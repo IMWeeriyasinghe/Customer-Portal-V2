@@ -188,13 +188,13 @@ The authenticated actor always remains the Portal Admin. Starting view-as create
 
 Implement version-controlled migrations for the following normalized model. Do not recreate Dataverse table shapes one-to-one.
 
+> **Revision note (Gate 1, 2026-08-18):** the original design carried separate `roles`/`user_roles` tables, a separate `sync_steps` table, and an `external_id_map` table from day one. Repository discovery confirmed the only global (non-client-scoped) role in the real model is Portal Admin, so a generic two-table RBAC layer was replaced with a single `users.is_portal_admin` flag; `sync_steps` was folded into a `sync_runs.step_results` JSON column since no per-stage independent retry/query requirement was identified; `external_id_map` was dropped until a concrete Dataverse migration-traceability need is confirmed. A `portal_announcements` table was added — it was missing from the original list even though it backs the legacy Dashboard's hero/news feed, a real P0 capability distinct from `audit_events`. `roles`/`user_roles`/`sync_steps`/`external_id_map` may be reinstated later if a real requirement emerges; this is a leaner launch schema, not a removal of capability.
+
 | Table | Purpose / essential constraints |
 |---|---|
-| `users` | Canonical portal identity; unique `entra_object_id`; normalized email indexed |
-| `roles` | Seed fixed role codes |
-| `user_roles` | Global user-role assignments with lifecycle/audit metadata |
+| `users` | Canonical portal identity; unique `entra_object_id`; normalized email indexed; `is_portal_admin` boolean for the one global role |
 | `clients` | Canonical clients; stable Bamboo/client source identifier unique where present |
-| `user_client_assignments` | Client User, Client Manager, and Diji CS relationships; prevents duplicate active relationship |
+| `user_client_assignments` | Client User, Client Manager, and Diji CS relationships via an `assignment_type` enum (`CLIENT_USER`, `CLIENT_MANAGER`, `DIJI_CS`); Client Manager rows carry a `manager_scope` (`CLIENT_WIDE`/`TEAM_SCOPED`); prevents duplicate active relationship |
 | `employees` | One record per Bamboo employee; unique `bamboo_employee_id` |
 | `employee_client_assignments` | Current and historical employee-client relationships; idempotent source key |
 | `employee_bp_assignments` | BP-to-employee relationship; launch default is one active BP per employee |
@@ -203,16 +203,15 @@ Implement version-controlled migrations for the following normalized model. Do n
 | `leave_balance_snapshots` | Time-stamped employee/client/type balance; retains source unit |
 | `leave_requests` | Unique Bamboo request, employee/client/type/status/dates/amount/unit |
 | `portal_preassignments` | Approved access intent before first Entra login |
-| `sync_runs` | One integration execution, counts, status, correlation ID, sanitized failure |
-| `sync_steps` | Per-stage result under a sync run |
+| `sync_runs` | One integration execution, counts, status, correlation ID, sanitized failure, and a `step_results` JSON column carrying per-stage detail |
 | `audit_events` | Append-only security/administration actions and correlation context |
-| `external_id_map` | Legacy Dataverse-to-SQL migration traceability |
 | `view_as_sessions` | Server-side admin view-as lifecycle |
+| `portal_announcements` | Admin-managed Dashboard hero/news content; display area, start/end date window, active flag, sort order — required for Dashboard P0 parity |
+
+Deferred, added only when a concrete need is confirmed: `sync_steps` (independent per-stage retry/query, if `sync_runs.step_results` proves insufficient), `external_id_map` (Dataverse migration traceability, if record-level tracing is required during cutover reconciliation), `roles`/`user_roles` (if a second global role is ever needed beyond Portal Admin).
 
 ```mermaid
 erDiagram
-    USERS ||--o{ USER_ROLES : has
-    ROLES ||--o{ USER_ROLES : assigns
     USERS ||--o{ USER_CLIENT_ASSIGNMENTS : receives
     CLIENTS ||--o{ USER_CLIENT_ASSIGNMENTS : scopes
     EMPLOYEES ||--o{ EMPLOYEE_CLIENT_ASSIGNMENTS : has
@@ -227,9 +226,9 @@ erDiagram
     EMPLOYEES ||--o{ LEAVE_REQUESTS : makes
     CLIENTS ||--o{ LEAVE_REQUESTS : scopes
     LEAVE_TYPES ||--o{ LEAVE_REQUESTS : categorizes
-    SYNC_RUNS ||--o{ SYNC_STEPS : contains
     USERS ||--o{ AUDIT_EVENTS : performs
     USERS ||--o{ VIEW_AS_SESSIONS : starts
+    USERS ||--o{ PORTAL_ANNOUNCEMENTS : authors
 ```
 
 Use database constraints plus service validation. At minimum implement foreign keys, unique stable source identifiers, appropriate indexes, timestamps, status/effective-date fields, and concurrency-safe idempotent upserts.
