@@ -74,12 +74,16 @@ def decode_and_validate_token(token: str, settings: Settings) -> dict[str, Any]:
         raise TokenValidationError("No matching signing key found for token 'kid'")
 
     try:
+        # jose.jwt.decode verifies the signature, "exp", and "nbf" (both on
+        # by default) in addition to "aud" here — issuer is checked
+        # explicitly below against an allow-list instead of jose's built-in
+        # check, so a single-tenant issuer string match is unambiguous.
         claims = jwt.decode(
             token,
             signing_key,
             algorithms=["RS256"],
             audience=settings.entra_api_audience,
-            options={"verify_iss": False},  # issuer checked explicitly below against an allow-list
+            options={"verify_iss": False},
         )
     except JOSEError as exc:
         raise TokenValidationError(f"Token signature/claims validation failed: {exc}") from exc
@@ -91,6 +95,14 @@ def decode_and_validate_token(token: str, settings: Settings) -> dict[str, Any]:
     object_id = claims.get("oid") or claims.get("sub")
     if not object_id:
         raise TokenValidationError("Token missing 'oid'/'sub' (object id)")
+
+    if settings.entra_required_scope:
+        # Delegated (user) tokens carry space-separated scopes in "scp".
+        granted_scopes = (claims.get("scp") or "").split()
+        if settings.entra_required_scope not in granted_scopes:
+            raise TokenValidationError(
+                f"Token is missing the required delegated scope {settings.entra_required_scope!r}"
+            )
 
     return claims
 

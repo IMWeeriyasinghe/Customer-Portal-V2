@@ -45,7 +45,15 @@ def _sign(private_key, claims: dict) -> str:
 
 def _base_claims() -> dict:
     now = int(time.time())
-    return {"iss": ISSUER, "aud": AUDIENCE, "oid": "user-object-id", "exp": now + 3600, "iat": now}
+    return {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "oid": "user-object-id",
+        "exp": now + 3600,
+        "nbf": now - 60,
+        "iat": now,
+        "scp": "access_as_user",
+    }
 
 
 def test_valid_token_is_accepted(monkeypatch, rsa_keypair):
@@ -99,6 +107,42 @@ def test_missing_object_id_is_rejected(monkeypatch, rsa_keypair):
 
     claims = _base_claims()
     del claims["oid"]
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_missing_scope_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    del claims["scp"]
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_wrong_scope_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["scp"] = "some_other_scope"
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_not_before_in_the_future_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["nbf"] = int(time.time()) + 3600
     token = _sign(private_key, claims)
 
     with pytest.raises(security.TokenValidationError):

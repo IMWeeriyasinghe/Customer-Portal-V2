@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     entra_api_audience: str = ""
     entra_allowed_issuers: str = ""  # comma-separated
     entra_frontend_client_id: str = ""
+    # Delegated scope the SPA must have requested and the API must find in
+    # the access token's "scp" claim (e.g. "access_as_user"). Empty disables
+    # the check — every real deployment should set this.
+    entra_required_scope: str = "access_as_user"
 
     # CORS
     allowed_origins: str = "http://localhost:3000"

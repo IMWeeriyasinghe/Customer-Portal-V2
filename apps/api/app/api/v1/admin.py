@@ -11,6 +11,7 @@ from app.models.assignment import STATUS_REVOKED, UserClientAssignment
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
 from app.models.sync import SyncRun
 from app.models.user import User
@@ -34,6 +35,7 @@ from app.repositories.preassignments import (
     list_preassignments,
     update_preassignment_status,
 )
+from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
@@ -455,12 +457,20 @@ def list_preassignments_endpoint(
     return [_preassignment_out(r) for r in rows]
 
 
+_VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, "DIJI_BP", PORTAL_ADMIN_ROLE)
+
+
 @router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)
 def create_preassignment_endpoint(
     payload: CreatePreassignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
 ) -> PreassignmentOut:
+    if payload.intended_role not in _VALID_PREASSIGNMENT_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"intended_role must be one of {_VALID_PREASSIGNMENT_ROLES}",
+        )
     row = create_preassignment(
         db, email=payload.email, intended_role=payload.intended_role, client_id_hint=payload.client_id_hint
     )

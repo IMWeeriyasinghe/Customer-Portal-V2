@@ -35,6 +35,7 @@ from app.models.preassignment import (
 )
 from app.models.user import User
 
+PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
 
 
@@ -44,6 +45,16 @@ def normalize_email(email: str) -> str:
 
 def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
     preassignment.status = STATUS_CONVERTED
+
+    if preassignment.intended_role == PORTAL_ADMIN_ROLE:
+        # Global role, not a client relationship - explicitly admin-
+        # approved in advance (someone with an existing Portal Admin
+        # session created this preassignment via the admin API), so
+        # activating it on first login does not violate "never
+        # auto-promote" - the promotion decision was already made by an
+        # existing admin, not inferred from the login itself.
+        user.is_portal_admin = True
+        return
 
     if preassignment.intended_role not in _ACTIVATABLE_CLIENT_ROLES:
         # DIJI_BP (and anything else) needs an employee_id the preassignment
