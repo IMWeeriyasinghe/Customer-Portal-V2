@@ -7,9 +7,11 @@ Clean-room Next.js + FastAPI + Azure SQL replacement for the legacy Power Pages/
 ```
 apps/web/          Next.js (TypeScript, App Router) frontend
 apps/api/           FastAPI backend (SQLAlchemy 2.x + Alembic, Azure SQL in uat/prod)
+apps/api/scripts/    smoke_test.py — live end-to-end check against a running server
 database/migrations/  Alembic migrations (script location for apps/api's alembic.ini)
 database/seed/         Synthetic dev/test seed data — never real personal data
 docs/                Discovery, parity, authorization, deployment, and delivery-status records
+docker-compose.yml   Local-only orchestration (never pushes/deploys anywhere)
 ```
 
 ## Backend (`apps/api`)
@@ -55,14 +57,30 @@ Health checks: `GET /health/live`, `GET /health/ready` (fails if the database is
 ```bash
 cd apps/web
 npm install
-cp .env.example .env.local   # real Entra values require an app registration — see docs/DELIVERY_STATUS.md
-npm run dev      # local dev server
-npm run build    # production build
-npm test         # vitest component tests
-npm run lint     # eslint
+cp .env.example .env.local   # point NEXT_PUBLIC_API_BASE_URL at your running API
+npm run dev        # local dev server
+npm run build      # production build
+npm run start      # serve the production build
+npm test           # vitest component tests
+npm run lint       # eslint
+npm run typecheck  # tsc --noEmit
 ```
 
-Sign-in requires a Microsoft Entra app registration (`NEXT_PUBLIC_ENTRA_*` env vars). Without one, protected pages show an explicit "sign-in is not configured" notice rather than a mock/bypassed signed-in state.
+Sign-in requires a Microsoft Entra app registration (`NEXT_PUBLIC_ENTRA_*` env vars). Without one, protected pages show an explicit "sign-in is not configured" notice rather than a mock/bypassed signed-in state — **unless** the backend is running with `ENVIRONMENT=dev`, in which case a clearly-marked "DEV MODE" identity selector appears instead (see below).
+
+## Local role testing without a real Entra tenant
+
+Start the API with `ENVIRONMENT=dev` (the default in `.env.example`). Every protected page then offers a **dev-only identity selector** — pick any seeded user (Portal Admin, Client User, Client Manager of either scope, Diji CS, Diji BP, or a no-relationship/revoked account) and the frontend authenticates as that user via an `X-Dev-User-Email` header instead of a real Entra token.
+
+This bypass is gated entirely by the backend's own `ENVIRONMENT` setting (`app/core/dev_auth.py`) — it is not a frontend flag, cannot be triggered by any client-supplied value, and structurally cannot activate against a UAT/Prod backend (`GET /api/v1/config` truthfully reports `dev_auth_enabled`, and the frontend only ever trusts that). See `docs/AUTHORIZATION_MATRIX.md` for the full explanation and test coverage.
+
+For a scripted, non-interactive proof, run the API in `dev` mode, seed it, then:
+
+```bash
+apps/api/.venv/Scripts/python.exe apps/api/scripts/smoke_test.py
+```
+
+This exercises all 9 seeded identities, the full FLOW.md §13 authorization matrix, cross-employee isolation, dashboard, and leave data against a live (not mocked) server.
 
 ## Database migrations
 
@@ -75,14 +93,20 @@ python -m alembic upgrade head
 python -m alembic downgrade -1   # verify a migration is reversible
 ```
 
-## Container image (API)
+## Local container images (never pushed anywhere)
 
 ```bash
-cd apps/api
-docker build -t diji-customer-portal-api:<git-commit-sha> .
+docker compose build
+docker compose up
 ```
 
-Not build-verified in this development environment (no Docker available) — see `docs/DEPLOYMENT_RUNBOOK.md`.
+Builds and runs both apps locally (API on :8000, web on :3000, a one-shot `migrate` service applies Alembic first). No `image:`/registry reference in `docker-compose.yml` by design — nothing here can be pushed to ACR or deployed externally. **Not build-verified** in this development environment (no Docker daemon available) — see `docs/DEPLOYMENT_RUNBOOK.md`.
+
+Individual images can also be built directly:
+```bash
+docker build -t diji-customer-portal-api:<git-commit-sha> apps/api
+docker build -t diji-customer-portal-web:<git-commit-sha> apps/web
+```
 
 ## Handover documentation
 
@@ -96,4 +120,4 @@ Not build-verified in this development environment (no Docker available) — see
 
 ## Status
 
-Gates 0–6 (FLOW.md §12) have a real, tested vertical slice in place: foundation, identity/authorization, BambooHR sync (fixture-tested), the portal UI (dashboard/staff/leave), and an admin console. See `docs/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred as of the latest commit — most notably, no Microsoft Entra app registration exists yet, so sign-in cannot be exercised end-to-end in a browser.
+A complete local Dev release candidate: Gates 0–6 (FLOW.md §12) have a real, tested implementation — foundation, identity/authorization (with a dev-only local role selector standing in for real Entra), BambooHR sync (fixture-tested), the full portal UI (dashboard/staff/leave, all states), and a complete admin console. Verified this session with a live integrated run (API + frontend together) and a non-mocked end-to-end smoke test. See `docs/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred, and the exact prerequisites for UAT/Azure deployment (not started — no Azure resources, ACR, or App Services have been touched).

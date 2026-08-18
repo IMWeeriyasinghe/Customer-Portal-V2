@@ -32,7 +32,16 @@ curl http://localhost:8000/health/live
 
 ### Frontend
 
-`apps/web` is a standard Next.js app (`npm run build`, `npm start`, or deploy to a Node/edge hosting target such as Azure Static Web Apps / App Service / Container Apps — final choice depends on confirmed Azure hosting decision, FLOW.md §17). Production build is verified working in this repo (see `docs/DELIVERY_STATUS.md`).
+`apps/web` is a standard Next.js app (`npm run build`, `npm start`, or deploy to a Node/edge hosting target such as Azure Static Web Apps / App Service / Container Apps — final choice depends on confirmed Azure hosting decision, FLOW.md §17). Production build is verified working in this repo (see `docs/DELIVERY_STATUS.md`). `apps/web/Dockerfile` uses Next's `standalone` output for a minimal image; **not build-verified** in this environment for the same reason as the API image.
+
+### Local Docker Compose (local-only — never pushes or deploys anywhere)
+
+```bash
+docker compose build
+docker compose up
+```
+
+Runs a one-shot `migrate` service (`alembic upgrade head` against a named volume), then `api` (port 8000) and `web` (port 3000), wired together with `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`. **Not build-verified** in this development environment — no Docker daemon is available here; `docker-compose.yml` syntax has been validated (`yaml.safe_load`) but the actual builds have not been run. Do not log in to or push to ACR from this compose file — it has no `image:`/registry reference by design.
 
 ## Environment configuration
 
@@ -40,7 +49,7 @@ Physically separate Dev/UAT/Prod (FLOW.md §3). Required app settings per enviro
 
 | Setting | Backend/Frontend | Notes |
 |---|---|---|
-| `ENVIRONMENT` | Backend | `dev`/`uat`/`prod` — fails closed (missing Entra/DB config) outside `dev`/`test` |
+| `ENVIRONMENT` | Backend | `dev`/`uat`/`prod` — fails closed (missing Entra/DB config) outside `dev`/`test`. **Only `dev` enables the `X-Dev-User-Email` local identity bypass** (`app/core/dev_auth.py`) — never set this to `dev` in UAT/Prod; doing so would also disable the Entra-required fail-closed validation and permit SQLite, which are much bigger red flags that make such a misconfiguration obvious in review |
 | `DATABASE_URL` | Backend | Azure SQL connection string in uat/prod; sqlite permitted only in dev/test |
 | `ENTRA_TENANT_ID`, `ENTRA_API_AUDIENCE`, `ENTRA_ALLOWED_ISSUERS` | Backend | Per-environment Entra app registration (external prerequisite, not yet provisioned) |
 | `ALLOWED_ORIGINS` | Backend | Comma-separated; must list the exact frontend origin(s) for that environment |

@@ -1,0 +1,52 @@
+# Local-only Docker Compose for the Dev release candidate. No image here
+# is pushed to any registry and nothing here provisions Azure resources —
+# see docs/DEPLOYMENT_RUNBOOK.md for the (separate, not-yet-executed) UAT/
+# Prod path. Not build-verified in this development environment (no
+# Docker daemon available here) — build/run it yourself with:
+#
+#   docker compose build
+#   docker compose up
+#
+# The API applies migrations itself on first boot via the `migrate`
+# one-shot service; both apps then start against a shared SQLite file on
+# a local named volume (dev/test only — uat/prod require Azure SQL, see
+# apps/api/app/core/config.py's fail-closed validation).
+
+services:
+  migrate:
+    build:
+      context: ./apps/api
+    environment:
+      ENVIRONMENT: dev
+      DATABASE_URL: sqlite:////data/dev.db
+    volumes:
+      - api-data:/data
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+
+  api:
+    build:
+      context: ./apps/api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      ENVIRONMENT: dev
+      DATABASE_URL: sqlite:////data/dev.db
+      ALLOWED_ORIGINS: http://localhost:3000
+    volumes:
+      - api-data:/data
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  api-data:
