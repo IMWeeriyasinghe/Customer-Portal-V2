@@ -1,5 +1,5 @@
 import { Configuration, PublicClientApplication } from "@azure/msal-browser";
-import { config } from "./config";
+import { config, isEntraConfigured } from "./config";
 
 export const msalConfig: Configuration = {
   auth: {
@@ -17,5 +17,8 @@ export const loginRequest = {
 };
 
 // A single MSAL instance for the whole app (msal-browser's documented
-// pattern) — only constructed client-side, since MSAL needs window/crypto.
-export const msalInstance = typeof window !== "undefined" ? new PublicClientApplication(msalConfig) : null;
+// pattern) — only constructed client-side (MSAL needs window/crypto) AND
+// only when a real Entra app registration is actually configured; an
+// empty clientId would otherwise construct an unusable/erroring instance.
+export const msalInstance =
+  typeof window !== "undefined" && isEntraConfigured() ? new PublicClientApplication(msalConfig) : null;

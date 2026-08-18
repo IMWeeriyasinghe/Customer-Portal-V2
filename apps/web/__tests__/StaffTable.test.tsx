@@ -2,8 +2,19 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-vi.mock("@/lib/useAccessToken", () => ({
-  useAccessToken: () => ({ token: "fake-token", loading: false, error: null }),
+const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
+
+vi.mock("@/lib/AuthContext", () => ({
+  useAuthContext: () => ({
+    headers: fakeAuthHeaders,
+    loading: false,
+    mode: "msal",
+    error: null,
+    devAuthAvailable: false,
+    devEmail: null,
+    selectDevIdentity: vi.fn(),
+    entraConfigured: true,
+  }),
 }));
 
 const mockStaff = [
@@ -106,10 +117,19 @@ describe("StaffTable", () => {
     await user.click(screen.getByText("Nadia Silva"));
 
     await waitFor(() => expect(screen.getByText("nadia@example.com")).toBeInTheDocument());
-    expect(api.getStaffDetail).toHaveBeenCalledWith("fake-token", "1");
-    expect(api.getLeaveBalances).toHaveBeenCalledWith("fake-token", "1");
+    expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1");
+    expect(api.getLeaveBalances).toHaveBeenCalledWith(fakeAuthHeaders, "1");
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/40 hours/)).toBeInTheDocument();
+  });
+
+  it("shows a session-expired state (not a generic error) on a 401", async () => {
+    const { ApiError } = await import("@/lib/api");
+    vi.mocked(api.listStaff).mockRejectedValue(new ApiError(401, "Token expired"));
+
+    render(<StaffTable />);
+
+    await waitFor(() => expect(screen.getByText(/session has expired/i)).toBeInTheDocument());
   });
 });

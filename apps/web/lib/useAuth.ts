@@ -1,0 +1,79 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api, type AuthHeaders, type PublicConfig } from "./api";
+import { isEntraConfigured } from "./config";
+import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
+import { useAccessToken } from "./useAccessToken";
+
+export type AuthMode = "loading" | "msal" | "dev" | "unauthenticated" | "not-configured";
+
+/**
+ * Unified auth state for the whole app: a real Entra token when signed in
+ * via MSAL, OR (dev environments only, per the server's own /api/v1/config
+ * — never assumed client-side) the dev identity selector's chosen user.
+ * Every api.* call takes the `headers` this returns and fails closed (401)
+ * if it's null — there is no third, unauthenticated path.
+ */
+export function useAuth() {
+  const { token, loading: msalLoading, error: msalError } = useAccessToken();
+  const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [devEmail, setDevEmailState] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getPublicConfig()
+      .then((cfg) => {
+        if (!cancelled) setPublicConfig(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setPublicConfig({ environment: "unknown", dev_auth_enabled: false });
+      })
+      .finally(() => {
+        if (!cancelled) setConfigLoading(false);
+      });
+    setDevEmailState(getStoredDevIdentity());
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectDevIdentity = useCallback((email: string | null) => {
+    setStoredDevIdentity(email);
+    setDevEmailState(email);
+  }, []);
+
+  const loading = msalLoading || configLoading;
+  const devAuthAvailable = publicConfig?.dev_auth_enabled ?? false;
+  const entraConfigured = isEntraConfigured();
+
+  let headers: AuthHeaders = null;
+  let mode: AuthMode = "loading";
+
+  if (!loading) {
+    if (token) {
+      headers = { Authorization: `Bearer ${token}` };
+      mode = "msal";
+    } else if (devAuthAvailable && devEmail) {
+      headers = { "X-Dev-User-Email": devEmail };
+      mode = "dev";
+    } else if (devAuthAvailable || entraConfigured) {
+      mode = "unauthenticated";
+    } else {
+      mode = "not-configured";
+    }
+  }
+
+  return {
+    headers,
+    loading,
+    mode,
+    error: msalError,
+    devAuthAvailable,
+    devEmail,
+    selectDevIdentity,
+    entraConfigured,
+  };
+}

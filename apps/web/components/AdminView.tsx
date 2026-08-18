@@ -1,89 +1,132 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAccessToken } from "@/lib/useAccessToken";
+import { useAuthContext } from "@/lib/AuthContext";
 import {
   api,
   ApiError,
   type AdminClient,
+  type AdminEmployee,
   type AdminUser,
   type AuditEvent,
   type Me,
+  type PortalAnnouncementAdmin,
+  type Preassignment,
   type Relationship,
   type SyncRun,
 } from "@/lib/api";
+import { SessionExpired } from "./SessionExpired";
 
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
+const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
+const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS", "DIJI_BP"];
 
 export function AdminView() {
-  const { token, loading: tokenLoading } = useAccessToken();
+  const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
   const [me, setMe] = useState<Me | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
+  const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
+  const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
+  const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Relationship grant form
   const [grantUserId, setGrantUserId] = useState("");
   const [grantClientId, setGrantClientId] = useState("");
   const [grantType, setGrantType] = useState(ASSIGNMENT_TYPES[0]);
+  const [grantManagerScope, setGrantManagerScope] = useState(MANAGER_SCOPES[0]);
+
+  // Team member form
+  const [teamAssignmentId, setTeamAssignmentId] = useState("");
+  const [teamEmployeeId, setTeamEmployeeId] = useState("");
+
+  // BP assignment form
+  const [bpUserId, setBpUserId] = useState("");
+  const [bpEmployeeId, setBpEmployeeId] = useState("");
+
+  // Preassignment form
+  const [preEmail, setPreEmail] = useState("");
+  const [preRole, setPreRole] = useState(PREASSIGNMENT_ROLES[0]);
+  const [preClientId, setPreClientId] = useState("");
+
+  // Announcement form
+  const [annTitle, setAnnTitle] = useState("");
+  const [annSubtitle, setAnnSubtitle] = useState("");
+  const [annArea, setAnnArea] = useState("News");
+
+  // View-as form
+  const [viewAsUserId, setViewAsUserId] = useState("");
+  const [viewAsReason, setViewAsReason] = useState("");
+  const [activeViewAsSessionId, setActiveViewAsSessionId] = useState<string | null>(null);
 
   function refresh() {
-    if (!token) return;
+    if (!headers) return;
     setLoading(true);
     Promise.all([
-      api.getMe(token),
-      api.listAdminUsers(token),
-      api.listAdminClients(token),
-      api.listRelationships(token),
-      api.listAuditEvents(token),
-      api.listSyncRuns(token),
+      api.getMe(headers),
+      api.listAdminUsers(headers),
+      api.listAdminClients(headers),
+      api.listAdminEmployees(headers),
+      api.listRelationships(headers),
+      api.listPreassignments(headers),
+      api.listAnnouncementsAdmin(headers),
+      api.listAuditEvents(headers),
+      api.listSyncRuns(headers),
     ])
-      .then(([meResult, u, c, r, a, s]) => {
+      .then(([meResult, u, c, emp, r, pre, ann, a, s]) => {
         setMe(meResult);
         setUsers(u);
         setClients(c);
+        setEmployees(emp);
         setRelationships(r);
+        setPreassignments(pre);
+        setAnnouncements(ann);
         setAuditEvents(a);
         setSyncRuns(s);
         setError(null);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load admin data"))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          setSessionExpired(true);
+        } else {
+          setError(err instanceof ApiError ? err.message : "Could not load admin data");
+        }
+      })
       .finally(() => setLoading(false));
   }
 
   useEffect(() => {
-    if (!tokenLoading) refresh();
+    if (!authLoading) refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, tokenLoading]);
+  }, [headers, authLoading]);
 
-  async function handleGrant(e: React.FormEvent) {
-    e.preventDefault();
-    if (!grantUserId || !grantClientId) return;
+  async function runAction(action: () => Promise<unknown>) {
     setActionError(null);
     try {
-      await api.grantRelationship(token, { user_id: grantUserId, client_id: grantClientId, assignment_type: grantType });
+      await action();
       refresh();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Could not grant relationship");
+      setActionError(err instanceof ApiError ? err.message : "Action failed");
     }
   }
 
-  async function handleRevoke(id: string) {
-    setActionError(null);
-    try {
-      await api.revokeRelationship(token, id);
-      refresh();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Could not revoke relationship");
-    }
-  }
+  const teamScopedRelationships = relationships.filter(
+    (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
+  );
 
-  if (tokenLoading || loading) {
+  if (authLoading || loading) {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading admin console…</div>;
+  }
+
+  if (sessionExpired) {
+    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
   }
 
   if (error) {
@@ -108,7 +151,7 @@ export function AdminView() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10 space-y-10">
+    <div className="mx-auto max-w-6xl px-4 py-6 space-y-10 sm:px-6 sm:py-10">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Admin
       </h1>
@@ -117,15 +160,30 @@ export function AdminView() {
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
       )}
 
+      {/* ---------------- Relationships ---------------- */}
       <section>
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Relationships
+          Relationships (Client User / Client Manager / Diji CS)
         </h2>
 
-        <form onSubmit={handleGrant} className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4" style={{ borderColor: "var(--dt-border-base)" }}>
-          <div>
-            <label className="block text-xs text-slate-500">User</label>
-            <select value={grantUserId} onChange={(e) => setGrantUserId(e.target.value)} className="rounded-md border px-2 py-1 text-sm" style={{ borderColor: "var(--dt-border-medium)" }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!grantUserId || !grantClientId) return;
+            runAction(() =>
+              api.grantRelationship(headers, {
+                user_id: grantUserId,
+                client_id: grantClientId,
+                assignment_type: grantType,
+                manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
+              })
+            );
+          }}
+          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          style={{ borderColor: "var(--dt-border-base)" }}
+        >
+          <Field label="User">
+            <select value={grantUserId} onChange={(e) => setGrantUserId(e.target.value)} className={selectCls}>
               <option value="">Select…</option>
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
@@ -133,10 +191,9 @@ export function AdminView() {
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500">Client</label>
-            <select value={grantClientId} onChange={(e) => setGrantClientId(e.target.value)} className="rounded-md border px-2 py-1 text-sm" style={{ borderColor: "var(--dt-border-medium)" }}>
+          </Field>
+          <Field label="Client">
+            <select value={grantClientId} onChange={(e) => setGrantClientId(e.target.value)} className={selectCls}>
               <option value="">Select…</option>
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -144,132 +201,452 @@ export function AdminView() {
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500">Type</label>
-            <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className="rounded-md border px-2 py-1 text-sm" style={{ borderColor: "var(--dt-border-medium)" }}>
+          </Field>
+          <Field label="Type">
+            <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className={selectCls}>
               {ASSIGNMENT_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>
               ))}
             </select>
-          </div>
-          <button
-            type="submit"
-            disabled={!grantUserId || !grantClientId}
-            className="rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
-            style={{ background: "var(--dt-gradient-brand)" }}
-          >
+          </Field>
+          {grantType === "CLIENT_MANAGER" && (
+            <Field label="Manager scope">
+              <select value={grantManagerScope} onChange={(e) => setGrantManagerScope(e.target.value)} className={selectCls}>
+                {MANAGER_SCOPES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <button type="submit" disabled={!grantUserId || !grantClientId} className={primaryBtnCls}>
             Grant
           </button>
         </form>
 
-        <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
-          <table className="w-full text-left text-sm">
-            <thead style={{ background: "var(--dt-surface-50)" }}>
-              <tr>
-                <th className="px-4 py-2">User</th>
-                <th className="px-4 py-2">Client</th>
-                <th className="px-4 py-2">Type</th>
-                <th className="px-4 py-2">Scope</th>
-                <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {relationships.map((r) => (
-                <tr key={r.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                  <td className="px-4 py-2">{r.user_email}</td>
-                  <td className="px-4 py-2">{r.client_name}</td>
-                  <td className="px-4 py-2">{r.assignment_type}</td>
-                  <td className="px-4 py-2">{r.manager_scope ?? "—"}</td>
-                  <td className="px-4 py-2">{r.status}</td>
-                  <td className="px-4 py-2">
-                    {r.status === "ACTIVE" && (
-                      <button type="button" onClick={() => handleRevoke(r.id)} className="text-red-700 underline">
-                        Revoke
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table
+          headers={["User", "Client", "Type", "Scope", "Status", ""]}
+          rows={relationships.map((r) => [
+            r.user_email,
+            r.client_name,
+            r.assignment_type,
+            r.manager_scope ?? "—",
+            r.status,
+            r.status === "ACTIVE" ? (
+              <button
+                key="revoke"
+                type="button"
+                onClick={() => runAction(() => api.revokeRelationship(headers, r.id))}
+                className="text-red-700 underline"
+              >
+                Revoke
+              </button>
+            ) : null,
+          ])}
+          emptyMessage="No relationships yet."
+        />
       </section>
 
+      {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Team-member assignment (team-scoped managers)
+        </h2>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Adding a member outside the manager&apos;s own client is rejected server-side (same-client validation).
+        </p>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!teamAssignmentId || !teamEmployeeId) return;
+            runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId));
+          }}
+          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          style={{ borderColor: "var(--dt-border-base)" }}
+        >
+          <Field label="Team-scoped manager relationship">
+            <select value={teamAssignmentId} onChange={(e) => setTeamAssignmentId(e.target.value)} className={selectCls}>
+              <option value="">Select…</option>
+              {teamScopedRelationships.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.user_email} — {r.client_name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Employee">
+            <select value={teamEmployeeId} onChange={(e) => setTeamEmployeeId(e.target.value)} className={selectCls}>
+              <option value="">Select…</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.display_name} ({emp.client_name ?? "no client"})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <button type="submit" disabled={!teamAssignmentId || !teamEmployeeId} className={primaryBtnCls}>
+            Add to team
+          </button>
+        </form>
+      </section>
+
+      {/* ---------------- Diji BP assignments ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Diji BP employee assignments
+        </h2>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!bpUserId || !bpEmployeeId) return;
+            runAction(() => api.grantBpAssignment(headers, bpUserId, bpEmployeeId));
+          }}
+          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          style={{ borderColor: "var(--dt-border-base)" }}
+        >
+          <Field label="Diji BP user">
+            <select value={bpUserId} onChange={(e) => setBpUserId(e.target.value)} className={selectCls}>
+              <option value="">Select…</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.email}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Employee">
+            <select value={bpEmployeeId} onChange={(e) => setBpEmployeeId(e.target.value)} className={selectCls}>
+              <option value="">Select…</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.display_name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <button type="submit" disabled={!bpUserId || !bpEmployeeId} className={primaryBtnCls}>
+            Assign BP
+          </button>
+        </form>
+      </section>
+
+      {/* ---------------- Portal preassignments ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Portal preassignments
+        </h2>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Approved access intent for a person who hasn&apos;t signed in yet — activated automatically on their first Entra login.
+        </p>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!preEmail) return;
+            runAction(() =>
+              api.createPreassignment(headers, {
+                email: preEmail,
+                intended_role: preRole,
+                client_id_hint: preClientId || null,
+              })
+            ).then(() => setPreEmail(""));
+          }}
+          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          style={{ borderColor: "var(--dt-border-base)" }}
+        >
+          <Field label="Email">
+            <input
+              type="email"
+              value={preEmail}
+              onChange={(e) => setPreEmail(e.target.value)}
+              className="rounded-md border px-2 py-1 text-sm"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+              placeholder="new.hire@example.com"
+            />
+          </Field>
+          <Field label="Intended role">
+            <select value={preRole} onChange={(e) => setPreRole(e.target.value)} className={selectCls}>
+              {PREASSIGNMENT_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Client hint (optional)">
+            <select value={preClientId} onChange={(e) => setPreClientId(e.target.value)} className={selectCls}>
+              <option value="">None</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <button type="submit" disabled={!preEmail} className={primaryBtnCls}>
+            Create
+          </button>
+        </form>
+
+        <Table
+          headers={["Email", "Intended role", "Status", ""]}
+          rows={preassignments.map((p) => [
+            p.email,
+            p.intended_role,
+            p.status,
+            p.status === "PENDING" ? (
+              <div key="actions" className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => runAction(() => api.patchPreassignment(headers, p.id, "APPROVED"))}
+                  className="text-emerald-700 underline"
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runAction(() => api.patchPreassignment(headers, p.id, "REJECTED"))}
+                  className="text-red-700 underline"
+                >
+                  Reject
+                </button>
+              </div>
+            ) : null,
+          ])}
+          emptyMessage="No preassignments yet."
+        />
+      </section>
+
+      {/* ---------------- Announcements ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Dashboard announcements
+        </h2>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!annTitle) return;
+            runAction(() =>
+              api.createAnnouncement(headers, { title: annTitle, subtitle: annSubtitle, display_area: annArea, is_active: true })
+            ).then(() => {
+              setAnnTitle("");
+              setAnnSubtitle("");
+            });
+          }}
+          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          style={{ borderColor: "var(--dt-border-base)" }}
+        >
+          <Field label="Title">
+            <input
+              value={annTitle}
+              onChange={(e) => setAnnTitle(e.target.value)}
+              className="rounded-md border px-2 py-1 text-sm"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            />
+          </Field>
+          <Field label="Subtitle">
+            <input
+              value={annSubtitle}
+              onChange={(e) => setAnnSubtitle(e.target.value)}
+              className="rounded-md border px-2 py-1 text-sm"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            />
+          </Field>
+          <Field label="Area">
+            <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={selectCls}>
+              <option value="Hero">Hero</option>
+              <option value="News">News</option>
+            </select>
+          </Field>
+          <button type="submit" disabled={!annTitle} className={primaryBtnCls}>
+            Create
+          </button>
+        </form>
+
+        <Table
+          headers={["Title", "Area", "Active", ""]}
+          rows={announcements.map((a) => [
+            a.title,
+            a.display_area,
+            a.is_active ? "Yes" : "No",
+            <div key="actions" className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }))}
+                className="text-blue-700 underline"
+              >
+                {a.is_active ? "Deactivate" : "Activate"}
+              </button>
+              <button
+                type="button"
+                onClick={() => runAction(() => api.deleteAnnouncement(headers, a.id))}
+                className="text-red-700 underline"
+              >
+                Delete
+              </button>
+            </div>,
+          ])}
+          emptyMessage="No announcements yet."
+        />
+      </section>
+
+      {/* ---------------- Audited view-as ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Audited view-as
+        </h2>
+
+        {activeViewAsSessionId ? (
+          <div className="mt-3 flex items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+            <span>View-as session active.</span>
+            <button
+              type="button"
+              onClick={() =>
+                runAction(() => api.endViewAs(headers, activeViewAsSessionId)).then(() => setActiveViewAsSessionId(null))
+              }
+              className="text-red-700 underline"
+            >
+              End view-as
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!viewAsUserId || !viewAsReason.trim()) return;
+              runAction(async () => {
+                const session = await api.startViewAs(headers, viewAsUserId, viewAsReason.trim());
+                setActiveViewAsSessionId(session.id);
+                setViewAsReason("");
+              });
+            }}
+            className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+            style={{ borderColor: "var(--dt-border-base)" }}
+          >
+            <Field label="Target user">
+              <select value={viewAsUserId} onChange={(e) => setViewAsUserId(e.target.value)} className={selectCls}>
+                <option value="">Select…</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.email}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Reason (mandatory)">
+              <input
+                value={viewAsReason}
+                onChange={(e) => setViewAsReason(e.target.value)}
+                className="w-64 rounded-md border px-2 py-1 text-sm"
+                style={{ borderColor: "var(--dt-border-medium)" }}
+                placeholder="e.g. support ticket #123"
+              />
+            </Field>
+            <button type="submit" disabled={!viewAsUserId || !viewAsReason.trim()} className={primaryBtnCls}>
+              Start view-as
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* ---------------- Sync runs ---------------- */}
       <section>
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Sync runs
         </h2>
-        <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
-          <table className="w-full text-left text-sm">
-            <thead style={{ background: "var(--dt-surface-50)" }}>
-              <tr>
-                <th className="px-4 py-2">Started</th>
-                <th className="px-4 py-2">Mode</th>
-                <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2">Correlation ID</th>
-              </tr>
-            </thead>
-            <tbody>
-              {syncRuns.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-4 py-4 text-center text-slate-500">
-                    No sync runs yet.
-                  </td>
-                </tr>
-              ) : (
-                syncRuns.map((run) => (
-                  <tr key={run.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                    <td className="px-4 py-2">{new Date(run.started_at).toLocaleString()}</td>
-                    <td className="px-4 py-2">{run.mode}</td>
-                    <td className="px-4 py-2">{run.status}</td>
-                    <td className="px-4 py-2 font-mono text-xs">{run.correlation_id}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <Table
+          headers={["Started", "Mode", "Status", "Correlation ID"]}
+          rows={syncRuns.map((run) => [
+            new Date(run.started_at).toLocaleString(),
+            run.mode,
+            run.status,
+            <span key="corr" className="font-mono text-xs">
+              {run.correlation_id}
+            </span>,
+          ])}
+          emptyMessage="No sync runs yet."
+        />
       </section>
 
+      {/* ---------------- Audit history ---------------- */}
       <section>
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Audit history
         </h2>
-        <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
-          <table className="w-full text-left text-sm">
-            <thead style={{ background: "var(--dt-surface-50)" }}>
-              <tr>
-                <th className="px-4 py-2">When</th>
-                <th className="px-4 py-2">Action</th>
-                <th className="px-4 py-2">Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {auditEvents.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="px-4 py-4 text-center text-slate-500">
-                    No audit events yet.
-                  </td>
-                </tr>
-              ) : (
-                auditEvents.map((e) => (
-                  <tr key={e.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                    <td className="px-4 py-2">{new Date(e.created_at).toLocaleString()}</td>
-                    <td className="px-4 py-2">{e.action}</td>
-                    <td className="px-4 py-2">
-                      {e.target_type}:{e.target_id}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <Table
+          headers={["When", "Action", "Target"]}
+          rows={auditEvents.map((e) => [
+            new Date(e.created_at).toLocaleString(),
+            e.action,
+            `${e.target_type}:${e.target_id}`,
+          ])}
+          emptyMessage="No audit events yet."
+        />
       </section>
+    </div>
+  );
+}
+
+const selectCls = "rounded-md border px-2 py-1 text-sm";
+const primaryBtnCls =
+  "rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs text-slate-500">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function Table({
+  headers,
+  rows,
+  emptyMessage,
+}: {
+  headers: string[];
+  rows: React.ReactNode[][];
+  emptyMessage: string;
+}) {
+  return (
+    <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+      <table className="w-full text-left text-sm">
+        <thead style={{ background: "var(--dt-surface-50)" }}>
+          <tr>
+            {headers.map((h, i) => (
+              <th key={i} className="px-4 py-2 whitespace-nowrap">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={headers.length} className="px-4 py-4 text-center text-slate-500">
+                {emptyMessage}
+              </td>
+            </tr>
+          ) : (
+            rows.map((cells, ri) => (
+              <tr key={ri} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                {cells.map((cell, ci) => (
+                  <td key={ci} className="px-4 py-2">
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }

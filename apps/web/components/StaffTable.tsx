@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useAccessToken } from "@/lib/useAccessToken";
+import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type StaffDetail, type StaffListItem } from "@/lib/api";
+import { SessionExpired } from "./SessionExpired";
 
 type SortBy = "" | "name" | "role" | "client";
 type SortDir = "asc" | "desc";
@@ -10,12 +11,13 @@ type SortDir = "asc" | "desc";
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
 export function StaffTable() {
-  const { token, loading: tokenLoading } = useAccessToken();
+  const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
 
   const [me, setMe] = useState<Me | null>(null);
   const [rows, setRows] = useState<StaffListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   const [term, setTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -34,11 +36,11 @@ export function StaffTable() {
   const isAdmin = me?.is_portal_admin ?? false;
 
   useEffect(() => {
-    if (tokenLoading) return;
+    if (authLoading) return;
 
     let cancelled = false;
 
-    if (!token) {
+    if (!headers) {
       Promise.resolve().then(() => {
         if (!cancelled) setLoading(false);
       });
@@ -48,7 +50,7 @@ export function StaffTable() {
     }
 
     setLoading(true);
-    Promise.all([api.getMe(token), api.listStaff(token)])
+    Promise.all([api.getMe(headers), api.listStaff(headers)])
       .then(([meResult, staffResult]) => {
         if (cancelled) return;
         setMe(meResult);
@@ -56,7 +58,12 @@ export function StaffTable() {
         setError(null);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load staff");
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setSessionExpired(true);
+        } else {
+          setError(err instanceof ApiError ? err.message : "Could not load staff");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -65,7 +72,7 @@ export function StaffTable() {
     return () => {
       cancelled = true;
     };
-  }, [token, tokenLoading]);
+  }, [headers, authLoading]);
 
   const roles = useMemo(() => Array.from(new Set(rows.map((r) => r.job_title || "-"))).sort(), [rows]);
   const clients = useMemo(
@@ -119,11 +126,11 @@ export function StaffTable() {
     setRequests([]);
     setDetailError(null);
 
-    if (!token) return;
+    if (!headers) return;
     Promise.all([
-      api.getStaffDetail(token, employeeId),
-      api.getLeaveBalances(token, employeeId),
-      api.getLeaveRequests(token, employeeId),
+      api.getStaffDetail(headers, employeeId),
+      api.getLeaveBalances(headers, employeeId),
+      api.getLeaveRequests(headers, employeeId),
     ])
       .then(([d, b, r]) => {
         setDetail(d);
@@ -133,8 +140,12 @@ export function StaffTable() {
       .catch((err) => setDetailError(err instanceof ApiError ? err.message : "Could not load employee details"));
   }
 
-  if (tokenLoading || loading) {
+  if (authLoading || loading) {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading assigned staff…</div>;
+  }
+
+  if (sessionExpired) {
+    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
   }
 
   if (error) {

@@ -8,19 +8,27 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Auth headers for a request — either a real Entra bearer token or (dev
+ * environments only) the X-Dev-User-Email header. null means "not
+ * authenticated yet"; every api.* call fails closed with a 401 in that
+ * case rather than silently calling the API unauthenticated.
+ */
+export type AuthHeaders = Record<string, string> | null;
+
 async function apiFetch<T>(
   path: string,
-  accessToken: string | null,
+  auth: AuthHeaders,
   init?: { method?: string; body?: unknown }
 ): Promise<T> {
-  if (!accessToken) {
+  if (!auth) {
     throw new ApiError(401, "Not signed in");
   }
 
   const response = await fetch(`${config.apiBaseUrl}${path}`, {
     method: init?.method ?? "GET",
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      ...auth,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
     },
     body: init?.body ? JSON.stringify(init.body) : undefined,
@@ -125,6 +133,16 @@ export interface AdminClient {
   is_active: boolean;
 }
 
+export interface AdminEmployee {
+  id: string;
+  display_name: string;
+  bamboo_employee_id: string;
+  job_title: string;
+  status: string;
+  client_id: string | null;
+  client_name: string | null;
+}
+
 export interface Relationship {
   id: string;
   user_id: string;
@@ -159,37 +177,127 @@ export interface SyncRun {
   sanitized_error: string;
 }
 
-export const api = {
-  getMe: (token: string | null) => apiFetch<Me>("/api/v1/me", token),
-  getDashboard: (token: string | null) => apiFetch<Dashboard>("/api/v1/dashboard", token),
-  listStaff: (token: string | null, clientId?: string) =>
-    apiFetch<StaffListItem[]>(`/api/v1/staff${clientId ? `?client_id=${clientId}` : ""}`, token),
-  getStaffDetail: (token: string | null, employeeId: string) =>
-    apiFetch<StaffDetail>(`/api/v1/staff/${employeeId}`, token),
-  getLeaveBalances: (token: string | null, employeeId: string) =>
-    apiFetch<LeaveBalance[]>(`/api/v1/staff/${employeeId}/leave-balances`, token),
-  getLeaveRequests: (token: string | null, employeeId: string) =>
-    apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, token),
+export interface Preassignment {
+  id: string;
+  email: string;
+  intended_role: string;
+  client_id_hint: string | null;
+  status: string;
+}
 
-  listAdminUsers: (token: string | null) => apiFetch<AdminUser[]>("/api/v1/admin/users", token),
-  listAdminClients: (token: string | null) => apiFetch<AdminClient[]>("/api/v1/admin/clients", token),
-  listRelationships: (token: string | null) => apiFetch<Relationship[]>("/api/v1/admin/relationships", token),
+export interface PortalAnnouncementAdmin {
+  id: string;
+  title: string;
+  subtitle: string;
+  cta_label: string;
+  cta_url: string;
+  image_url: string;
+  display_area: string;
+  sort_order: number;
+  is_active: boolean;
+  start_date: string | null;
+  end_date: string | null;
+}
+
+export interface PublicConfig {
+  environment: string;
+  dev_auth_enabled: boolean;
+}
+
+export interface DevIdentity {
+  email: string;
+  display_name: string;
+  is_portal_admin: boolean;
+  relationship_summary: string;
+}
+
+export const api = {
+  getPublicConfig: () => apiFetch<PublicConfig>("/api/v1/config", {}),
+  listDevIdentities: () => apiFetch<DevIdentity[]>("/api/v1/dev/identities", {}),
+
+  getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
+  getDashboard: (auth: AuthHeaders) => apiFetch<Dashboard>("/api/v1/dashboard", auth),
+  listStaff: (auth: AuthHeaders, params?: { clientId?: string; q?: string; limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.clientId) query.set("client_id", params.clientId);
+    if (params?.q) query.set("q", params.q);
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
+    if (params?.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return apiFetch<StaffListItem[]>(`/api/v1/staff${qs ? `?${qs}` : ""}`, auth);
+  },
+  getStaffDetail: (auth: AuthHeaders, employeeId: string) =>
+    apiFetch<StaffDetail>(`/api/v1/staff/${employeeId}`, auth),
+  getLeaveBalances: (auth: AuthHeaders, employeeId: string) =>
+    apiFetch<LeaveBalance[]>(`/api/v1/staff/${employeeId}/leave-balances`, auth),
+  getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>
+    apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, auth),
+
+  listAdminUsers: (auth: AuthHeaders) => apiFetch<AdminUser[]>("/api/v1/admin/users", auth),
+  listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
+  listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
+  listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
   grantRelationship: (
-    token: string | null,
+    auth: AuthHeaders,
     body: { user_id: string; client_id: string; assignment_type: string; manager_scope?: string | null }
-  ) => apiFetch<Relationship>("/api/v1/admin/user-client-assignments", token, { method: "POST", body }),
-  revokeRelationship: (token: string | null, id: string) =>
-    apiFetch<Relationship>(`/api/v1/admin/user-client-assignments/${id}`, token, {
+  ) => apiFetch<Relationship>("/api/v1/admin/user-client-assignments", auth, { method: "POST", body }),
+  revokeRelationship: (auth: AuthHeaders, id: string) =>
+    apiFetch<Relationship>(`/api/v1/admin/user-client-assignments/${id}`, auth, {
       method: "PATCH",
       body: { status: "REVOKED" },
     }),
-  listAuditEvents: (token: string | null) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", token),
-  listSyncRuns: (token: string | null) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", token),
-  startViewAs: (token: string | null, targetUserId: string, reason: string) =>
-    apiFetch<{ id: string }>("/api/v1/admin/view-as", token, {
+
+  addTeamMember: (auth: AuthHeaders, userClientAssignmentId: string, employeeId: string) =>
+    apiFetch<{ id: string }>("/api/v1/admin/manager-employee-assignments", auth, {
+      method: "POST",
+      body: { user_client_assignment_id: userClientAssignmentId, employee_id: employeeId },
+    }),
+  revokeTeamMember: (auth: AuthHeaders, id: string) =>
+    apiFetch<{ id: string }>(`/api/v1/admin/manager-employee-assignments/${id}`, auth, {
+      method: "PATCH",
+      body: { status: "REVOKED" },
+    }),
+
+  grantBpAssignment: (auth: AuthHeaders, userId: string, employeeId: string) =>
+    apiFetch<{ id: string }>("/api/v1/admin/employee-bp-assignments", auth, {
+      method: "POST",
+      body: { user_id: userId, employee_id: employeeId },
+    }),
+  revokeBpAssignment: (auth: AuthHeaders, id: string) =>
+    apiFetch<{ id: string }>(`/api/v1/admin/employee-bp-assignments/${id}`, auth, {
+      method: "PATCH",
+      body: { status: "REVOKED" },
+    }),
+
+  listPreassignments: (auth: AuthHeaders) => apiFetch<Preassignment[]>("/api/v1/admin/preassignments", auth),
+  createPreassignment: (
+    auth: AuthHeaders,
+    body: { email: string; intended_role: string; client_id_hint?: string | null }
+  ) => apiFetch<Preassignment>("/api/v1/admin/preassignments", auth, { method: "POST", body }),
+  patchPreassignment: (auth: AuthHeaders, id: string, statusValue: "APPROVED" | "REJECTED") =>
+    apiFetch<Preassignment>(`/api/v1/admin/preassignments/${id}`, auth, {
+      method: "PATCH",
+      body: { status: statusValue },
+    }),
+
+  listAnnouncementsAdmin: (auth: AuthHeaders) =>
+    apiFetch<PortalAnnouncementAdmin[]>("/api/v1/admin/announcements", auth),
+  createAnnouncement: (
+    auth: AuthHeaders,
+    body: { title: string; subtitle?: string; display_area: string; is_active?: boolean }
+  ) => apiFetch<PortalAnnouncementAdmin>("/api/v1/admin/announcements", auth, { method: "POST", body }),
+  updateAnnouncement: (auth: AuthHeaders, id: string, body: Partial<{ is_active: boolean; title: string }>) =>
+    apiFetch<PortalAnnouncementAdmin>(`/api/v1/admin/announcements/${id}`, auth, { method: "PATCH", body }),
+  deleteAnnouncement: (auth: AuthHeaders, id: string) =>
+    apiFetch<void>(`/api/v1/admin/announcements/${id}`, auth, { method: "DELETE" }),
+
+  listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
+  listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
+  startViewAs: (auth: AuthHeaders, targetUserId: string, reason: string) =>
+    apiFetch<{ id: string }>("/api/v1/admin/view-as", auth, {
       method: "POST",
       body: { target_user_id: targetUserId, reason },
     }),
-  endViewAs: (token: string | null, sessionId: string) =>
-    apiFetch<void>(`/api/v1/admin/view-as/${sessionId}`, token, { method: "DELETE" }),
+  endViewAs: (auth: AuthHeaders, sessionId: string) =>
+    apiFetch<void>(`/api/v1/admin/view-as/${sessionId}`, auth, { method: "DELETE" }),
 };

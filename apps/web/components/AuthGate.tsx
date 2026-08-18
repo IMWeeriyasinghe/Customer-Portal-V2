@@ -1,17 +1,26 @@
 "use client";
 
-import { isEntraConfigured } from "@/lib/config";
-import { AuthGateConfigured } from "./AuthGateConfigured";
+import { useAuthContext } from "@/lib/AuthContext";
+import { DevIdentitySelector } from "./DevIdentitySelector";
+import { SignInButton } from "./SignInButton";
 
 /**
- * Blocks rendering of `children` until the user is signed in via Entra.
- * If no Entra app registration is configured yet (FLOW.md §17 — a
- * confirmed external prerequisite, not something this app can fabricate),
- * shows an explicit configuration notice instead of a fake "signed in"
- * state — never a debug bypass (FLOW.md §14).
+ * Blocks rendering of `children` until the caller is authenticated —
+ * either via real Entra sign-in, or (dev environments only) a selected
+ * dev identity. Never fabricates a signed-in state (FLOW.md §14).
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  if (!isEntraConfigured()) {
+  const { mode, loading, devAuthAvailable, entraConfigured, devEmail, selectDevIdentity } = useAuthContext();
+
+  if (loading) {
+    return <div className="mx-auto max-w-md px-6 py-16 text-center text-sm text-slate-500">Loading…</div>;
+  }
+
+  if (mode === "msal" || mode === "dev") {
+    return <>{children}</>;
+  }
+
+  if (mode === "not-configured") {
     return (
       <div className="mx-auto max-w-md px-6 py-16 text-center">
         <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
@@ -20,11 +29,34 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
           This environment has no Microsoft Entra app registration configured
           (NEXT_PUBLIC_ENTRA_TENANT_ID / NEXT_PUBLIC_ENTRA_CLIENT_ID /
-          NEXT_PUBLIC_ENTRA_API_SCOPE). See docs/DELIVERY_STATUS.md.
+          NEXT_PUBLIC_ENTRA_API_SCOPE), and the backend reports it is not a
+          dev environment either. See docs/DELIVERY_STATUS.md.
         </p>
       </div>
     );
   }
 
-  return <AuthGateConfigured>{children}</AuthGateConfigured>;
+  // mode === "unauthenticated": offer whichever sign-in paths are actually available.
+  return (
+    <div className="mx-auto max-w-md space-y-6 px-6 py-16 text-center">
+      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Sign in required
+      </h1>
+
+      {entraConfigured && (
+        <div>
+          <p className="mb-3 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            Sign in with your Dijital Team Microsoft account to continue.
+          </p>
+          <SignInButton />
+        </div>
+      )}
+
+      {devAuthAvailable && (
+        <div className="text-left">
+          <DevIdentitySelector devEmail={devEmail} onSelect={selectDevIdentity} />
+        </div>
+      )}
+    </div>
+  );
 }

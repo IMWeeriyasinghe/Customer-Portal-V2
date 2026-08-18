@@ -1,21 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAccessToken } from "@/lib/useAccessToken";
+import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type Dashboard } from "@/lib/api";
+import { SessionExpired } from "./SessionExpired";
 
 export function DashboardView() {
-  const { token, loading: tokenLoading } = useAccessToken();
+  const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [heroIndex, setHeroIndex] = useState(0);
 
   useEffect(() => {
-    if (tokenLoading) return;
+    if (authLoading) return;
 
     let cancelled = false;
 
-    if (!token) {
+    if (!headers) {
       Promise.resolve().then(() => {
         if (!cancelled) setLoading(false);
       });
@@ -26,14 +29,19 @@ export function DashboardView() {
 
     setLoading(true);
     api
-      .getDashboard(token)
+      .getDashboard(headers)
       .then((data) => {
         if (cancelled) return;
         setDashboard(data);
         setError(null);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the dashboard");
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setSessionExpired(true);
+        } else {
+          setError(err instanceof ApiError ? err.message : "Could not load the dashboard");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -42,10 +50,14 @@ export function DashboardView() {
     return () => {
       cancelled = true;
     };
-  }, [token, tokenLoading]);
+  }, [headers, authLoading]);
 
-  if (tokenLoading || loading) {
+  if (authLoading || loading) {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading dashboard…</div>;
+  }
+
+  if (sessionExpired) {
+    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
   }
 
   if (error) {
@@ -56,25 +68,46 @@ export function DashboardView() {
     );
   }
 
-  const heroItem = dashboard?.hero[0];
+  const heroItems = dashboard?.hero ?? [];
+  const heroItem = heroItems[heroIndex] ?? heroItems[0];
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
-      <div className="rounded-xl p-8 text-white" style={{ background: "var(--dt-gradient-brand)" }}>
+    <div className="mx-auto max-w-6xl px-6 py-6 sm:py-10">
+      <div className="relative overflow-hidden rounded-xl p-6 text-white sm:p-8" style={{ background: "var(--dt-gradient-brand)" }}>
         <p className="text-sm uppercase tracking-wide opacity-90">Dijital Team</p>
-        <h1 className="mt-1 text-2xl font-bold">{heroItem?.title ?? "Welcome to the Customer Portal"}</h1>
+        <h1 className="mt-1 text-xl font-bold sm:text-2xl">{heroItem?.title ?? "Welcome to the Customer Portal"}</h1>
         <p className="mt-2 max-w-xl text-white/90">
           {heroItem?.subtitle ?? "Your announcements and updates will appear here."}
         </p>
+
+        {heroItems.length > 1 && (
+          <div className="mt-4 flex gap-2" role="tablist" aria-label="Select featured announcement">
+            {heroItems.map((item, index) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={index === heroIndex}
+                aria-label={`Go to slide ${index + 1}`}
+                onClick={() => setHeroIndex(index)}
+                className="h-2 w-2 rounded-full"
+                style={{ background: index === heroIndex ? "#fff" : "rgba(255,255,255,0.4)" }}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
-      <section className="mt-8" aria-label="News and updates">
+      <section className="mt-6 sm:mt-8" aria-label="News and updates">
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           News &amp; updates
         </h2>
 
         {!dashboard || dashboard.news.length === 0 ? (
-          <div className="mt-3 rounded-lg border border-dashed p-6 text-center text-sm" style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}>
+          <div
+            className="mt-3 rounded-lg border border-dashed p-6 text-center text-sm"
+            style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}
+          >
             No news right now. When admin posts updates, they will appear here.
           </div>
         ) : (
