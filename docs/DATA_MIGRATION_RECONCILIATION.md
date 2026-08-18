@@ -1,6 +1,13 @@
 # Data Migration & Reconciliation
 
-Status: **no real data has been migrated or reconciled yet** — this document records the mapping design and the validation evidence that exists so far (fixture-based sync tests), not a completed cutover reconciliation against live BambooHR/legacy Dataverse data.
+Status: a real, read-only reconciliation pass against the live BambooHR
+tenant has now run twice into a separate local database
+(`apps/api/data/dev-live.db`), proving idempotency and producing real
+aggregate counts — see "Live BambooHR sync results" below and
+`docs/BAMBOO_MAPPING.md` for the full sanitized field mapping. This is
+**not** a Dataverse cutover reconciliation (no legacy Dataverse data has
+been read or compared) — it is the BambooHR-source side of the mapping
+below, validated against the real source system.
 
 ## Source → target mapping
 
@@ -27,6 +34,46 @@ No live BambooHR or Dataverse data has been used. Validation is fixture-based (`
 3. **Dry-run isolation**: a `DRY_RUN` sync flushes every stage (so counts are real) then rolls back the entire transaction — nothing persists (`test_dry_run_persists_nothing`).
 4. **Safe client resolution**: the ported "explicit field → department-exact-match → bench default → disabled fallback" priority is unit-tested against the exact scenario that caused the legacy "blank client silently defaults to Dijital Team" bug (`tests/test_bamboo_upsert_rules.py::test_blank_client_never_silently_defaults_without_opt_in`).
 
-## Known gap before a real reconciliation pass
+## Live BambooHR sync results (real tenant, read-only)
 
-The BambooHR-fetch-to-normalized-row glue (calling `BambooHRClient` and mapping its raw responses into the row shapes `app/services/sync/stages.py` consumes) is not wired end-to-end yet — see `docs/DELIVERY_STATUS.md`. Until it exists, there is no way to run the sync against real BambooHR data, and therefore no real reconciliation counts (created/updated/skipped/failed/duplicate) to report against the legacy system yet. This is the next concrete step before any cutover reconciliation can begin (FLOW.md §16 step 3).
+Run via `apps/api/scripts/live_bamboo_sync.py --live`, twice, against
+`apps/api/data/dev-live.db` (gitignored, separate from the synthetic
+role-testing database):
+
+| Metric | Run 1 | Run 2 (idempotency check) |
+|---|---|---|
+| Employees | 489 created | 0 created, 489 updated |
+| Clients | 125 created | 0 created, 125 updated |
+| Employee-client assignments | 330 created | 0 created, 330 updated |
+| Leave types | 9 created | 0 created, 9 updated |
+| Leave balance snapshots | 662 created | 0 created, 662 updated |
+| Leave requests | 1,889 created | 0 created, 1,889 updated |
+
+Direct SQL duplicate-key queries after run 2 confirm zero duplicate
+employees, clients, assignment source keys, or leave-request Bamboo IDs.
+331 of 489 employees are active; 158 inactive; 10 landed on the Internal
+Bench default; 3 employees had an informational "ambiguous" duplicate
+Client Details row (same client, two rows — matches the legacy system's
+own documented split-schedule case, not a wrong-client placement); 192
+leave requests were skipped (predominantly historical requests tied to
+now-inactive employees, which the sync correctly excludes from the
+active-employee scope).
+
+A real cold-start correctness bug was found and fixed during the dry run
+before any write: department-fallback client matching only checked
+already-persisted clients in the database, so on a first/empty run it
+could not match a client that was only just discovered via another
+employee's Client Details row within the same run. Fixed with a two-pass
+resolution in `app/integrations/bamboo/source.py` (pass 1 discovers every
+client via explicit Client Details rows; pass 2 runs department fallback
+against the full discovered-plus-persisted client set). Re-running the
+dry run resolved both previously-unmatched department values with no
+employee ever placed under an incorrect client.
+
+## Known gap before a Dataverse cutover reconciliation
+
+This pass validates the BambooHR-source half of the mapping table above
+against the real source system. It does not read or compare against the
+legacy Dataverse tables — a true cutover reconciliation (FLOW.md §16 step
+3) still needs a read-only pass against the legacy Dataverse environment
+to diff record-for-record, which has not been requested or authorized.

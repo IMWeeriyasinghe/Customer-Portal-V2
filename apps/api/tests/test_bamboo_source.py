@@ -1,0 +1,183 @@
+"""
+Fixture-based tests for the fetch-and-normalize glue (app/integrations/
+bamboo/source.py). Uses a fake in-memory stand-in for BambooHRClient - no
+network access, no real BambooHR dependency - shaped exactly like what the
+real client's methods return (see tests/test_bamboo_client.py for the
+client's own contract tests).
+"""
+from datetime import date
+
+from app.integrations.bamboo.source import build_sync_input
+
+
+class _FakeBambooClient:
+    def __init__(
+        self,
+        *,
+        list_employees=None,
+        custom_reports=None,
+        employee_tables=None,
+        time_off_types=None,
+        time_off_requests=None,
+    ):
+        self._list_employees = list_employees or []
+        self._custom_reports = custom_reports or {}
+        self._employee_tables = employee_tables or {}
+        self._time_off_types = time_off_types or []
+        self._time_off_requests = time_off_requests or []
+
+    def list_employees(self):
+        return self._list_employees
+
+    def get_custom_report(self, *, title, fields):
+        return self._custom_reports.get(title, [])
+
+    def get_employee_table(self, *, employee_id, table_alias):
+        if employee_id in self._employee_tables:
+            return self._employee_tables[employee_id]
+        raise KeyError(f"no fixture for employee {employee_id}")
+
+    def get_time_off_types(self):
+        return self._time_off_types
+
+    def get_time_off_requests(self, *, start, end):
+        return self._time_off_requests
+
+
+def _employee_detail_row(emp_id: str, **overrides) -> dict:
+    row = {
+        "id": emp_id,
+        "1": "Nadia",
+        "2": "Silva",
+        "15": "nadia.silva@example.com",
+        "17": "Engineer",
+        "387": "Active",
+        "4589": "Manager Name",
+        "4590": "manager@example.com",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_build_sync_input_resolves_client_from_client_details_table(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+        employee_tables={"1001": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        time_off_types=[{"id": "88", "name": "Leave", "units": "hours"}],
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert report.employees_found == 1
+    assert report.active_employees == 1
+    assert report.clients_found == 1
+    assert report.employee_client_assignments_found == 1
+    assert report.failed_client_detail_fetches == 0
+    assert sync_input.client_rows[0]["name"] == "Acme Corp"
+    assert sync_input.assignment_rows[0]["employee_bamboo_id"] == "1001"
+    assert sync_input.employee_rows[0]["manager_email"] == "manager@example.com"
+
+
+def test_build_sync_input_bench_department_with_no_client_details_rows(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "2002", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("2002", **{"4": "Internal Bench"})]},
+        employee_tables={"2002": []},
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert report.internal_bench_count == 1
+    assert sync_input.assignment_rows[0]["client_source_key"] == "dijitalteam"
+
+
+def test_build_sync_input_unresolved_client_is_reported_not_defaulted(db_session):
+    """The legacy 'every blank client resolves to Dijital Team' bug must not be ported (FLOW.md §7)."""
+    client = _FakeBambooClient(
+        list_employees=[{"id": "3003", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("3003", **{"4": "Some Unmapped Dept"})]},
+        employee_tables={"3003": []},
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert sync_input.assignment_rows == []
+    assert report.unmatched_client_values == ["Some Unmapped Dept"]
+
+
+def test_build_sync_input_transient_client_details_failure_is_not_a_bench_signal(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "4004", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("4004")]},
+        employee_tables={},  # get_employee_table raises KeyError for 4004 -> simulated fetch failure
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert report.failed_client_detail_fetches == 1
+    assert "4004" in sync_input.fetch_failed_employee_bamboo_ids
+    assert sync_input.assignment_rows == []
+
+
+def test_build_sync_input_leave_balances_and_requests(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "5005", "status": "Active"}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("5005")],
+            "Portal Leave Balance Sync": [
+                {
+                    "id": "5005",
+                    "387": "Active",
+                    "4535.7": "64.00",
+                    "4535.4": "16.00",
+                    "4526.7": "8.00",
+                    "4526.4": "0.00",
+                }
+            ],
+        },
+        employee_tables={"5005": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        time_off_types=[
+            {"id": "88", "name": "Leave", "units": "hours"},
+            {"id": "86", "name": "TOIL", "units": "hours"},
+        ],
+        time_off_requests=[
+            {
+                "id": "req-1",
+                "employeeId": "5005",
+                "type": {"id": "88"},
+                "status": {"status": "approved"},
+                "start": "2026-09-01",
+                "end": "2026-09-03",
+                "amount": {"amount": "24", "unit": "hours"},
+            }
+        ],
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert report.leave_types_found == 2
+    assert report.leave_balances_found == 2
+    balances_by_type = {r["bamboo_type_id"]: r for r in sync_input.leave_balance_rows}
+    assert balances_by_type["88"]["balance"] == 64.0
+    assert balances_by_type["88"]["used_year_to_date"] == 16.0
+    assert balances_by_type["88"]["client_source_key"] == "acmecorp"
+
+    assert report.leave_requests_found == 1
+    assert sync_input.leave_request_rows[0]["bamboo_request_id"] == "req-1"
+    assert sync_input.leave_request_rows[0]["status"] == "approved"
+    assert sync_input.leave_request_rows[0]["amount"] == 24.0
+
+
+def test_build_sync_input_inactive_employee_excluded_from_assignments_and_leave(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "6006", "status": "Terminated"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("6006", **{"387": "Terminated"})]},
+    )
+
+    sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert report.inactive_employees == 1
+    assert report.active_employees == 0
+    assert sync_input.employee_rows[0]["status"] == "Terminated"
+    assert sync_input.assignment_rows == []

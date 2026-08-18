@@ -37,7 +37,12 @@ class BambooHRClient:
         self._timeout = timeout_seconds
         self._max_retries = max_retries
         self._backoff_base = backoff_base_seconds
-        self._client = httpx.Client(auth=self._auth, timeout=timeout_seconds, transport=transport)
+        self._client = httpx.Client(
+            auth=self._auth,
+            timeout=timeout_seconds,
+            transport=transport,
+            headers={"Accept": "application/json"},
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -140,4 +145,30 @@ class BambooHRClient:
             return data
         if isinstance(data, dict) and isinstance(data.get("rows"), list):
             return data["rows"]
+        return []
+
+    def get_time_off_types(self) -> list[dict]:
+        """GET /meta/time_off/types — tolerant of the several wrapper-key shapes BambooHR tenants return."""
+        response = self._request_with_retry("GET", f"{self._base_url}/meta/time_off/types")
+        return self._extract_list(
+            response.json(), keys=("timeOffTypes", "timeOffType", "types", "data", "items", "value")
+        )
+
+    def get_time_off_requests(self, *, start: str, end: str) -> list[dict]:
+        """GET /time_off/requests?start=&end= — no pagination; a single call covers the whole range."""
+        response = self._request_with_retry(
+            "GET", f"{self._base_url}/time_off/requests", params={"start": start, "end": end}
+        )
+        return self._extract_list(
+            response.json(), keys=("timeOffRequests", "timeOffRequest", "requests", "data", "value", "items")
+        )
+
+    @staticmethod
+    def _extract_list(data: Any, *, keys: tuple[str, ...]) -> list[dict]:
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            for key in keys:
+                if isinstance(data.get(key), list):
+                    return data[key]
         return []

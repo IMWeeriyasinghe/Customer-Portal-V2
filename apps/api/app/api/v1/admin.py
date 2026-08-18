@@ -7,11 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_portal_admin
 from app.core.db import get_db
-from app.models.assignment import STATUS_REVOKED, UserClientAssignment
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS, STATUS_REVOKED, UserClientAssignment
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee
-from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
 from app.models.sync import SyncRun
 from app.models.user import User
@@ -35,7 +34,6 @@ from app.repositories.preassignments import (
     list_preassignments,
     update_preassignment_status,
 )
-from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
@@ -58,6 +56,7 @@ from app.schemas.admin import (
     UserClientAssignmentOut,
 )
 from app.services.audit import record_audit_event
+from app.services.provisioning import PORTAL_ADMIN_ROLE
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 

@@ -6,7 +6,9 @@ from app.integrations.bamboo.client import BambooHRClient, BambooHRError
 
 def _client(handler) -> BambooHRClient:
     transport = httpx.MockTransport(handler)
-    return BambooHRClient(company_domain="test", api_key="key", max_retries=3, backoff_base_seconds=0, transport=transport)
+    return BambooHRClient(
+        company_domain="test", api_key="key", max_retries=3, backoff_base_seconds=0, transport=transport
+    )
 
 
 def test_list_employees_follows_cursor_pagination():
@@ -92,3 +94,28 @@ def test_get_employee_table_supports_list_and_rows_shapes():
 
     assert rows_1 == [{"customClientName": "Acme"}]
     assert rows_2 == [{"customClientName": "Beta"}]
+
+
+def test_get_time_off_types_accepts_wrapped_and_bare_shapes():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"timeOffTypes": [{"id": "88", "name": "Leave"}]})
+
+    with _client(handler) as client:
+        rows = client.get_time_off_types()
+
+    assert rows == [{"id": "88", "name": "Leave"}]
+
+
+def test_get_time_off_requests_sends_start_and_end_params():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["start"] = request.url.params.get("start")
+        captured["end"] = request.url.params.get("end")
+        return httpx.Response(200, json=[{"id": "req-1"}])
+
+    with _client(handler) as client:
+        rows = client.get_time_off_requests(start="2026-01-01", end="2026-12-31")
+
+    assert rows == [{"id": "req-1"}]
+    assert captured == {"start": "2026-01-01", "end": "2026-12-31"}

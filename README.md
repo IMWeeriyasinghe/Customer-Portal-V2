@@ -93,6 +93,42 @@ python -m alembic upgrade head
 python -m alembic downgrade -1   # verify a migration is reversible
 ```
 
+## Live BambooHR sync (real tenant, read-only)
+
+`apps/api/scripts/live_bamboo_sync.py` fetches from the real BambooHR
+tenant (credentials in `apps/api/.env`, gitignored, never committed) and
+writes only to a separate gitignored database,
+`apps/api/data/dev-live.db` — the synthetic role-testing database
+(`apps/api/dev.db`) is never touched by this script.
+
+```bash
+cd apps/api
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --migrate-only  # apply migrations to dev-live.db
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --check         # connectivity check only
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --dry-run       # fetch/normalize/validate, no writes
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --live          # writes to dev-live.db
+```
+
+See `docs/BAMBOO_MAPPING.md` for the full sanitized field mapping and
+`docs/DATA_MIGRATION_RECONCILIATION.md` for the latest real run's counts.
+
+## Switching between the synthetic and live Dev databases
+
+The API reads `DATABASE_URL` at startup (default: `apps/api/dev.db`, the
+synthetic seed database used for role-matrix testing). Point it at
+`dev-live.db` instead by setting the environment variable for that one
+process — `apps/api/.env` itself is left untouched either way:
+
+```bash
+# Synthetic (default) - role-matrix testing:
+cd apps/api && .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+
+# Real BambooHR-sourced data:
+cd apps/api && DATABASE_URL="sqlite:///./data/dev-live.db" .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+(PowerShell: `$env:DATABASE_URL = "sqlite:///./data/dev-live.db"; .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010`.)
+
 ## Local container images (never pushed anywhere)
 
 ```bash

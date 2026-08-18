@@ -25,6 +25,11 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     work_pattern: Mapped[str] = mapped_column(String(256), default="")
     public_holiday_calendar: Mapped[str] = mapped_column(String(256), default="")
+    # Informational only (Client Details table on the Bamboo side) - never
+    # used to grant Client Manager access or any relationship on its own;
+    # an admin must explicitly create a UserClientAssignment for that.
+    manager_name: Mapped[str] = mapped_column(String(256), default="")
+    manager_email: Mapped[str] = mapped_column(String(320), default="")
 
 
 class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):
