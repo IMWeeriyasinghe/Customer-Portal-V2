@@ -10,6 +10,8 @@ from app.repositories.employees import (
     get_visible_employee,
     list_visible_employees,
 )
+from app.repositories.leave_reads import list_leave_balances_for_employee, list_leave_requests_for_employee
+from app.schemas.leave import LeaveBalanceOut, LeaveRequestOut
 from app.schemas.staff import StaffDetail, StaffListItem
 from app.services.scope import Scope
 
@@ -65,3 +67,52 @@ def get_staff_detail(
         work_pattern=employee.work_pattern,
         public_holiday_calendar=employee.public_holiday_calendar,
     )
+
+
+def _require_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID):
+    employee = get_visible_employee(db, scope, employee_id)
+    if not employee:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+    return employee
+
+
+@router.get("/{employee_id}/leave-balances", response_model=list[LeaveBalanceOut])
+def get_staff_leave_balances(
+    employee_id: uuid.UUID,
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
+) -> list[LeaveBalanceOut]:
+    employee = _require_visible_employee(db, scope, employee_id)
+    rows = list_leave_balances_for_employee(db, employee.id)
+    return [
+        LeaveBalanceOut(
+            leave_type_name=type_name,
+            as_of_date=snapshot.as_of_date,
+            balance=float(snapshot.balance),
+            used_year_to_date=float(snapshot.used_year_to_date),
+            units=snapshot.units,
+        )
+        for snapshot, type_name in rows
+    ]
+
+
+@router.get("/{employee_id}/leave-requests", response_model=list[LeaveRequestOut])
+def get_staff_leave_requests(
+    employee_id: uuid.UUID,
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
+) -> list[LeaveRequestOut]:
+    employee = _require_visible_employee(db, scope, employee_id)
+    rows = list_leave_requests_for_employee(db, employee.id)
+    return [
+        LeaveRequestOut(
+            leave_type_name=type_name,
+            bamboo_request_id=req.bamboo_request_id,
+            status=req.status,
+            start_date=req.start_date,
+            end_date=req.end_date,
+            amount=float(req.amount),
+            units=req.units,
+        )
+        for req, type_name in rows
+    ]

@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.v1 import admin as admin_router
+from app.api.v1 import dashboard as dashboard_router
 from app.api.v1 import me as me_router
 from app.api.v1 import staff as staff_router
 from app.core.config import get_settings
@@ -25,6 +26,7 @@ app.add_middleware(
 app.include_router(me_router.router, prefix="/api/v1")
 app.include_router(staff_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
+app.include_router(dashboard_router.router, prefix="/api/v1")
 
 
 @app.get("/health/live")

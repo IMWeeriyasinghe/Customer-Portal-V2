@@ -27,7 +27,11 @@ from app.models import (
     Employee,
     EmployeeBPAssignment,
     EmployeeClientAssignment,
+    LeaveBalanceSnapshot,
+    LeaveRequest,
+    LeaveType,
     ManagerEmployeeAssignment,
+    PortalAnnouncement,
     User,
     UserClientAssignment,
 )
@@ -124,6 +128,41 @@ def seeded():
     )
     db.add(ManagerEmployeeAssignment(user_client_assignment_id=team_manager_assignment.id, employee_id=emp_b1.id))
     db.add(EmployeeBPAssignment(user_id=diji_bp.id, employee_id=emp_a1.id))
+
+    leave_type = LeaveType(bamboo_type_id="88", name="Leave", units="hours")
+    db.add(leave_type)
+    db.flush()
+    db.add(
+        LeaveBalanceSnapshot(
+            employee_id=emp_a1.id,
+            client_id=client_a.id,
+            leave_type_id=leave_type.id,
+            as_of_date=date(2026, 8, 18),
+            balance=40.0,
+            used_year_to_date=8.0,
+            units="hours",
+            retrieved_at=datetime.now(UTC),
+        )
+    )
+    db.add(
+        LeaveRequest(
+            employee_id=emp_a1.id,
+            client_id=client_a.id,
+            leave_type_id=leave_type.id,
+            bamboo_request_id="req-a1-1",
+            status="approved",
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 2),
+            amount=16.0,
+            units="hours",
+        )
+    )
+    db.add(
+        PortalAnnouncement(title="Welcome", subtitle="Portal is live", display_area="Hero", is_active=True, sort_order=0)
+    )
+    db.add(
+        PortalAnnouncement(title="News item", subtitle="Something happened", display_area="News", is_active=True, sort_order=0)
+    )
     db.commit()
 
     data = {

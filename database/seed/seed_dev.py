@@ -27,6 +27,7 @@ from app.models import (  # noqa: E402
     LeaveBalanceSnapshot,
     LeaveType,
     ManagerEmployeeAssignment,
+    PortalAnnouncement,
     User,
     UserClientAssignment,
 )
@@ -192,6 +193,26 @@ def run() -> None:
                 used_year_to_date=16.0,
                 units="hours",
                 retrieved_at=datetime.now(timezone.utc),
+            )
+        )
+
+        # --- Dashboard announcements (Gate 4 UI parity) -----------------------
+        db.add(
+            PortalAnnouncement(
+                title="Welcome to the Diji Customer Portal",
+                subtitle="Your announcements and updates will appear here.",
+                display_area="Hero",
+                is_active=True,
+                sort_order=0,
+            )
+        )
+        db.add(
+            PortalAnnouncement(
+                title="Portal development in progress",
+                subtitle="Staff and leave data shown here is synthetic seed data, not real personnel information.",
+                display_area="News",
+                is_active=True,
+                sort_order=0,
             )
         )
 
