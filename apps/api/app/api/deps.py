@@ -1,0 +1,53 @@
+from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.db import get_db
+from app.core.security import (
+    TokenValidationError,
+    decode_and_validate_token,
+    extract_bearer_token,
+)
+from app.models.user import User
+from app.services.provisioning import get_or_provision_user
+from app.services.scope import Scope, compute_scope
+
+
+def get_current_user(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    """
+    Validates the Entra bearer token and returns the corresponding portal
+    User, provisioning one on first login if needed. Any validation
+    failure is a 401 — there is no unauthenticated fallback identity.
+    """
+    token = extract_bearer_token(authorization)
+
+    try:
+        claims = decode_and_validate_token(token, settings)
+    except TokenValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    object_id = claims.get("oid") or claims["sub"]
+    email = claims.get("preferred_username") or claims.get("email") or ""
+    display_name = claims.get("name") or ""
+
+    user = get_or_provision_user(db, entra_object_id=object_id, email=email, display_name=display_name)
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+    return user
+
+
+def get_scope(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Scope:
+    return compute_scope(db, current_user)
+
+
+def require_portal_admin(current_user: User = Depends(get_current_user)) -> User:
+    if not current_user.is_portal_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Portal Admin role required")
+    return current_user

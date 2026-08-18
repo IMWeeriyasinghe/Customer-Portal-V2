@@ -4,6 +4,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.api.v1 import admin as admin_router
+from app.api.v1 import me as me_router
+from app.api.v1 import staff as staff_router
 from app.core.config import get_settings
 from app.core.db import get_db
 
@@ -18,6 +21,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(me_router.router, prefix="/api/v1")
+app.include_router(staff_router.router, prefix="/api/v1")
+app.include_router(admin_router.router, prefix="/api/v1")
 
 
 @app.get("/health/live")

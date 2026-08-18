@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from app.models import (
     Client,
@@ -34,11 +34,11 @@ def test_can_create_full_relationship_graph(db_session):
         employee_id=employee.id,
         client_id=client.id,
         leave_type_id=leave_type.id,
-        as_of_date=date.today(),
+        as_of_date=datetime.now(UTC).date(),
         balance=40.5,
         used_year_to_date=8,
         units="hours",
-        retrieved_at=datetime.now(timezone.utc),
+        retrieved_at=datetime.now(UTC),
     )
 
     db_session.add_all([assignment, eca, snapshot])
@@ -68,8 +68,10 @@ def test_employee_client_assignment_source_key_is_unique(db_session):
             employee_id=employee.id, client_id=client.id, source_key="dup-key", status="CURRENT"
         )
     )
+    from sqlalchemy.exc import IntegrityError
+
     try:
         db_session.commit()
-        assert False, "expected a uniqueness violation on duplicate source_key"
-    except Exception:
+        raise AssertionError("expected a uniqueness violation on duplicate source_key")
+    except IntegrityError:
         db_session.rollback()

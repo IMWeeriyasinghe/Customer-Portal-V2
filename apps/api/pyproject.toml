@@ -28,6 +28,15 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
+[tool.ruff]
+line-length = 115
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "DTZ", "BLE", "RUF"]
+ignore = [
+    "B008",  # FastAPI's Depends(...) in argument defaults is the documented idiom, not a bug
+]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

@@ -1,5 +1,9 @@
 from app.models.announcement import PortalAnnouncement
-from app.models.assignment import EmployeeBPAssignment, ManagerEmployeeAssignment, UserClientAssignment
+from app.models.assignment import (
+    EmployeeBPAssignment,
+    ManagerEmployeeAssignment,
+    UserClientAssignment,
+)
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment

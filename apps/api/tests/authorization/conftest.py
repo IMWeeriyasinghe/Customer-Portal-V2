@@ -1,0 +1,170 @@
+"""
+Shared fixtures for the FLOW.md §13 authorization matrix tests.
+
+Builds the same relationship shapes as database/seed/seed_dev.py (Portal
+Admin, Client User, Client-Wide Manager, Team-Scoped Manager with a team,
+Team-Scoped Manager with an empty team, Diji CS across two clients, Diji
+BP, and a user with no relationship at all) directly against an in-memory
+SQLite database, then exposes a TestClient factory that authenticates
+"as" a given seeded user by overriding get_current_user — the JWT
+validation layer itself has its own separate unit tests
+(tests/test_security.py) and is intentionally not re-exercised here so
+these tests stay focused on scope/authorization behavior.
+"""
+from datetime import UTC, date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api.deps import get_current_user
+from app.core.db import Base, get_db
+from app.main import app
+from app.models import (
+    Client,
+    Employee,
+    EmployeeBPAssignment,
+    EmployeeClientAssignment,
+    ManagerEmployeeAssignment,
+    User,
+    UserClientAssignment,
+)
+from app.models.assignment import (
+    CLIENT_MANAGER,
+    CLIENT_USER,
+    CLIENT_WIDE,
+    DIJI_CS,
+    STATUS_REVOKED,
+    TEAM_SCOPED,
+)
+
+
+@pytest.fixture()
+def seeded():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    db = SessionLocal()
+
+    client_a = Client(name="Acme Corp", name_normalized="acmecorp", source_key="acme")
+    client_b = Client(name="Beta Logistics", name_normalized="betalogistics", source_key="beta")
+    client_c = Client(name="Cascade Retail", name_normalized="cascaderetail", source_key="cascade")
+    db.add_all([client_a, client_b, client_c])
+    db.flush()
+
+    portal_admin = User(entra_object_id="admin-oid", email="admin@example.com", email_normalized="admin@example.com", is_portal_admin=True)
+    client_user_a = User(entra_object_id="cu-a-oid", email="cu.a@example.com", email_normalized="cu.a@example.com")
+    manager_wide_a = User(entra_object_id="mgr-wide-a-oid", email="mgr.wide.a@example.com", email_normalized="mgr.wide.a@example.com")
+    manager_team_b = User(entra_object_id="mgr-team-b-oid", email="mgr.team.b@example.com", email_normalized="mgr.team.b@example.com")
+    manager_team_empty_b = User(entra_object_id="mgr-empty-b-oid", email="mgr.empty.b@example.com", email_normalized="mgr.empty.b@example.com")
+    diji_cs_ab = User(entra_object_id="cs-ab-oid", email="cs.ab@example.com", email_normalized="cs.ab@example.com")
+    diji_bp = User(entra_object_id="bp-oid", email="bp@example.com", email_normalized="bp@example.com")
+    no_relationship = User(entra_object_id="orphan-oid", email="orphan@example.com", email_normalized="orphan@example.com")
+    revoked_client_user_a = User(entra_object_id="revoked-oid", email="revoked@example.com", email_normalized="revoked@example.com")
+
+    db.add_all(
+        [
+            portal_admin,
+            client_user_a,
+            manager_wide_a,
+            manager_team_b,
+            manager_team_empty_b,
+            diji_cs_ab,
+            diji_bp,
+            no_relationship,
+            revoked_client_user_a,
+        ]
+    )
+    db.flush()
+
+    db.add_all(
+        [
+            UserClientAssignment(user_id=client_user_a.id, client_id=client_a.id, assignment_type=CLIENT_USER),
+            UserClientAssignment(
+                user_id=manager_wide_a.id, client_id=client_a.id, assignment_type=CLIENT_MANAGER, manager_scope=CLIENT_WIDE
+            ),
+            UserClientAssignment(user_id=diji_cs_ab.id, client_id=client_a.id, assignment_type=DIJI_CS),
+            UserClientAssignment(user_id=diji_cs_ab.id, client_id=client_b.id, assignment_type=DIJI_CS),
+        ]
+    )
+    team_manager_assignment = UserClientAssignment(
+        user_id=manager_team_b.id, client_id=client_b.id, assignment_type=CLIENT_MANAGER, manager_scope=TEAM_SCOPED
+    )
+    empty_team_manager_assignment = UserClientAssignment(
+        user_id=manager_team_empty_b.id, client_id=client_b.id, assignment_type=CLIENT_MANAGER, manager_scope=TEAM_SCOPED
+    )
+    revoked_assignment = UserClientAssignment(
+        user_id=revoked_client_user_a.id,
+        client_id=client_a.id,
+        assignment_type=CLIENT_USER,
+        status=STATUS_REVOKED,
+        revoked_at=datetime.now(UTC),
+    )
+    db.add_all([team_manager_assignment, empty_team_manager_assignment, revoked_assignment])
+    db.flush()
+
+    emp_a1 = Employee(bamboo_employee_id="1", first_name="Nadia", last_name="Silva", display_name="Nadia Silva", job_title="Engineer")
+    emp_a2 = Employee(bamboo_employee_id="2", first_name="Tharindu", last_name="Perera", display_name="Tharindu Perera", job_title="Analyst")
+    emp_b1 = Employee(bamboo_employee_id="3", first_name="Chamari", last_name="Fernando", display_name="Chamari Fernando", job_title="Consultant")
+    emp_b2 = Employee(bamboo_employee_id="4", first_name="Ruwan", last_name="Jayasuriya", display_name="Ruwan Jayasuriya", job_title="Consultant")
+    emp_c1 = Employee(bamboo_employee_id="5", first_name="Amaya", last_name="Wickrama", display_name="Amaya Wickrama", job_title="Specialist")
+    db.add_all([emp_a1, emp_a2, emp_b1, emp_b2, emp_c1])
+    db.flush()
+
+    db.add_all(
+        [
+            EmployeeClientAssignment(employee_id=emp_a1.id, client_id=client_a.id, source_key="k1", status="CURRENT", start_date=date(2024, 1, 1)),
+            EmployeeClientAssignment(employee_id=emp_a2.id, client_id=client_a.id, source_key="k2", status="CURRENT", start_date=date(2024, 1, 1)),
+            EmployeeClientAssignment(employee_id=emp_b1.id, client_id=client_b.id, source_key="k3", status="CURRENT", start_date=date(2024, 1, 1)),
+            EmployeeClientAssignment(employee_id=emp_b2.id, client_id=client_b.id, source_key="k4", status="CURRENT", start_date=date(2024, 1, 1)),
+            EmployeeClientAssignment(employee_id=emp_c1.id, client_id=client_c.id, source_key="k5", status="CURRENT", start_date=date(2024, 1, 1)),
+        ]
+    )
+    db.add(ManagerEmployeeAssignment(user_client_assignment_id=team_manager_assignment.id, employee_id=emp_b1.id))
+    db.add(EmployeeBPAssignment(user_id=diji_bp.id, employee_id=emp_a1.id))
+    db.commit()
+
+    data = {
+        "db": db,
+        "clients": {"a": client_a, "b": client_b, "c": client_c},
+        "users": {
+            "admin": portal_admin,
+            "client_user_a": client_user_a,
+            "manager_wide_a": manager_wide_a,
+            "manager_team_b": manager_team_b,
+            "manager_team_empty_b": manager_team_empty_b,
+            "diji_cs_ab": diji_cs_ab,
+            "diji_bp": diji_bp,
+            "no_relationship": no_relationship,
+            "revoked_client_user_a": revoked_client_user_a,
+        },
+        "employees": {"a1": emp_a1, "a2": emp_a2, "b1": emp_b1, "b2": emp_b2, "c1": emp_c1},
+    }
+
+    yield data
+
+    db.close()
+    engine.dispose()
+
+
+@pytest.fixture()
+def client_factory(seeded):
+    """Returns a function client_factory(user_key_or_none) -> TestClient authenticated as that seeded user (or unauthenticated if None)."""
+
+    def _override_get_db():
+        yield seeded["db"]
+
+    def make(user_key: str | None) -> TestClient:
+        app.dependency_overrides[get_db] = _override_get_db
+        if user_key is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            user = seeded["users"][user_key]
+            app.dependency_overrides[get_current_user] = lambda u=user: u
+        return TestClient(app)
+
+    yield make
+
+    app.dependency_overrides.clear()

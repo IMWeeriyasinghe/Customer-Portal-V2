@@ -1,0 +1,127 @@
+"""
+Unit tests for Entra JWT validation (app/core/security.py), independent of
+the authorization matrix tests (which stub get_current_user entirely).
+Uses a locally generated RSA key pair and a monkeypatched JWKS fetch so no
+network access or real Entra tenant is required.
+"""
+import time
+
+import pytest
+from jose import jwk, jwt
+
+from app.core import security
+from app.core.config import Settings
+
+TENANT_ID = "11111111-1111-1111-1111-111111111111"
+AUDIENCE = "api://diji-customer-portal"
+ISSUER = f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
+KEY_ID = "test-key-1"
+
+
+def _settings() -> Settings:
+    return Settings(
+        environment="test",
+        entra_tenant_id=TENANT_ID,
+        entra_api_audience=AUDIENCE,
+        entra_allowed_issuers=ISSUER,
+        database_url="sqlite:///:memory:",
+    )
+
+
+@pytest.fixture()
+def rsa_keypair():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = jwk.construct(private_key.public_key(), algorithm="RS256").to_dict()
+    public_jwk["kid"] = KEY_ID
+    public_jwk["use"] = "sig"
+    return private_key, {"keys": [public_jwk]}
+
+
+def _sign(private_key, claims: dict) -> str:
+    return jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": KEY_ID})
+
+
+def _base_claims() -> dict:
+    now = int(time.time())
+    return {"iss": ISSUER, "aud": AUDIENCE, "oid": "user-object-id", "exp": now + 3600, "iat": now}
+
+
+def test_valid_token_is_accepted(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    token = _sign(private_key, _base_claims())
+    claims = security.decode_and_validate_token(token, _settings())
+    assert claims["oid"] == "user-object-id"
+
+
+def test_wrong_audience_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["aud"] = "api://someone-else"
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_wrong_issuer_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["iss"] = "https://login.microsoftonline.com/some-other-tenant/v2.0"
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_expired_token_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["exp"] = int(time.time()) - 60
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_missing_object_id_is_rejected(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    del claims["oid"]
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_unmatched_kid_is_rejected(monkeypatch, rsa_keypair):
+    private_key, _jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: {"keys": []})
+
+    token = _sign(private_key, _base_claims())
+
+    with pytest.raises(security.TokenValidationError):
+        security.decode_and_validate_token(token, _settings())
+
+
+def test_extract_bearer_token_requires_header():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        security.extract_bearer_token(None)
+
+    with pytest.raises(HTTPException):
+        security.extract_bearer_token("NotBearer xyz")
+
+    assert security.extract_bearer_token("Bearer abc.def.ghi") == "abc.def.ghi"
