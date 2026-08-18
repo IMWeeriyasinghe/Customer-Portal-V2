@@ -1,0 +1,34 @@
+import uuid
+from datetime import date
+
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.models.base import TimestampMixin, UUIDPKMixin
+
+DISPLAY_AREA_HERO = "Hero"
+DISPLAY_AREA_NEWS = "News"
+
+
+class PortalAnnouncement(UUIDPKMixin, TimestampMixin, Base):
+    """
+    Admin-managed Dashboard hero/news content (FLOW.md §6 revision note —
+    added because it backs a real P0 Dashboard capability that the original
+    schema draft omitted). Mirrors the legacy ds_portalannouncement fields
+    closely enough to preserve the hero-carousel + news-feed UX.
+    """
+
+    __tablename__ = "portal_announcements"
+
+    title: Mapped[str] = mapped_column(String(256))
+    subtitle: Mapped[str] = mapped_column(String(512), default="")
+    cta_label: Mapped[str] = mapped_column(String(128), default="")
+    cta_url: Mapped[str] = mapped_column(String(1024), default="")
+    image_url: Mapped[str] = mapped_column(String(1024), default="")
+    display_area: Mapped[str] = mapped_column(String(16), default=DISPLAY_AREA_NEWS)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

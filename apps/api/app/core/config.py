@@ -1,0 +1,74 @@
+"""
+Typed application settings.
+
+Fail-closed rule (FLOW.md §9): in any environment other than "dev", startup
+must fail if required Entra/production configuration is missing. Local dev
+and test are the only environments allowed to run with placeholder/absent
+Entra settings (e.g. against a SQLite database with auth disabled for fast
+iteration) — see Settings.validate_for_environment().
+"""
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+Environment = Literal["dev", "test", "uat", "prod"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    environment: Environment = "dev"
+
+    # Database
+    database_url: str = "sqlite:///./dev.db"
+
+    # Entra ID
+    entra_tenant_id: str = ""
+    entra_api_audience: str = ""
+    entra_allowed_issuers: str = ""  # comma-separated
+    entra_frontend_client_id: str = ""
+
+    # CORS
+    allowed_origins: str = "http://localhost:3000"
+
+    # BambooHR (Gate 3)
+    bamboo_company_domain: str = ""
+    bamboo_api_key: str = ""
+
+    # Feature flags
+    enable_bamboo_sync_writes: bool = False
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def entra_allowed_issuers_list(self) -> list[str]:
+        return [i.strip() for i in self.entra_allowed_issuers.split(",") if i.strip()]
+
+    @model_validator(mode="after")
+    def validate_for_environment(self) -> "Settings":
+        if self.environment in ("uat", "prod"):
+            missing = []
+            if not self.entra_tenant_id:
+                missing.append("ENTRA_TENANT_ID")
+            if not self.entra_api_audience:
+                missing.append("ENTRA_API_AUDIENCE")
+            if not self.entra_allowed_issuers:
+                missing.append("ENTRA_ALLOWED_ISSUERS")
+            if self.database_url.startswith("sqlite"):
+                missing.append("DATABASE_URL (sqlite is not permitted outside dev/test)")
+            if missing:
+                raise ValueError(
+                    f"Missing required production configuration for environment "
+                    f"'{self.environment}': {', '.join(missing)}"
+                )
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

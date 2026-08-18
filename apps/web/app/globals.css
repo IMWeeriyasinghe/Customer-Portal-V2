@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens ported from the legacy Power Pages portal's
+ * dt.global-tokens.css (Dijital Team branding — see docs/UI_PARITY.md).
+ * Values are copied verbatim so the new UI is visually consistent with
+ * the benchmark from the first screen (FLOW.md §4).
+ */
+:root {
+  --dt-space-2: 0.5rem;
+  --dt-space-3: 0.75rem;
+  --dt-space-4: 1rem;
+  --dt-space-5: 1.25rem;
+  --dt-space-6: 1.5rem;
+  --dt-space-8: 2rem;
+
+  --dt-radius-sm: 0.5rem;
+  --dt-radius-md: 0.75rem;
+  --dt-radius-lg: 1rem;
+  --dt-radius-xl: 1.25rem;
+  --dt-radius-pill: 999px;
+
+  --dt-brand-red: #c81e1e;
+  --dt-brand-orange: #f97316;
+  --dt-gradient-brand: linear-gradient(135deg, #c81e1e, #f97316, #fb923c);
+
+  --dt-surface-white: #ffffff;
+  --dt-surface-50: #f9fafb;
+  --dt-surface-100: #f3f4f6;
+
+  --dt-border-base: #e5e7eb;
+  --dt-border-medium: #d1d5db;
+  --dt-border-strong: #9ca3af;
+
+  --dt-text-primary: #0f172a;
+  --dt-text-secondary: #1e293b;
+  --dt-text-muted: #64748b;
+  --dt-text-placeholder: #94a3b8;
+
+  --dt-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --dt-shadow-sm: 0 2px 4px rgba(15, 23, 42, 0.06);
+  --dt-shadow-md: 0 4px 8px rgba(15, 23, 42, 0.08);
+  --dt-shadow-lg: 0 8px 16px rgba(15, 23, 42, 0.10);
+  --dt-shadow-focus-brand: 0 0 0 3px rgba(249, 115, 22, 0.25), 0 4px 12px rgba(15, 23, 42, 0.08);
+
+  --dt-text-xs: 0.75rem;
+  --dt-text-sm: 0.875rem;
+  --dt-text-base: 1rem;
+  --dt-text-lg: 1.125rem;
+
+  --dt-font-normal: 400;
+  --dt-font-medium: 500;
+  --dt-font-semibold: 600;
+  --dt-font-bold: 700;
+
+  --background: var(--dt-surface-50);
+  --foreground: var(--dt-text-primary);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* Visible focus outline everywhere (FLOW.md §4 rule 6: WCAG-oriented basics). */
+:focus-visible {
+  outline: 3px solid var(--dt-brand-orange);
+  outline-offset: 2px;
+}
