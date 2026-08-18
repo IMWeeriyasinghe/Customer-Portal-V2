@@ -10,28 +10,49 @@ from app.core.db import get_db
 from app.models.assignment import STATUS_REVOKED, UserClientAssignment
 from app.models.audit import AuditEvent
 from app.models.client import Client
+from app.models.employee import Employee
+from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
 from app.models.sync import SyncRun
 from app.models.user import User
 from app.models.view_as import ViewAsSession
+from app.repositories.announcements_admin import (
+    create_announcement,
+    delete_announcement,
+    list_all_announcements,
+    update_announcement,
+)
 from app.repositories.assignments import grant_client_assignment, revoke_client_assignment
 from app.repositories.employee_bp_assignments import grant_bp_assignment, revoke_bp_assignment
+from app.repositories.employees import current_client_for_employee
 from app.repositories.manager_employee_assignments import (
     SameClientValidationError,
     add_team_member,
     revoke_team_member,
 )
+from app.repositories.preassignments import (
+    create_preassignment,
+    list_preassignments,
+    update_preassignment_status,
+)
 from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
+    AdminEmployeeOut,
     AdminUserOut,
+    AnnouncementAdminOut,
     AuditEventOut,
+    CreateAnnouncementRequest,
+    CreatePreassignmentRequest,
     EmployeeBPAssignmentOut,
     GrantBPAssignmentRequest,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
+    PatchPreassignmentRequest,
     PatchUserClientAssignmentRequest,
+    PreassignmentOut,
     RelationshipOut,
     SyncRunOut,
+    UpdateAnnouncementRequest,
     UserClientAssignmentOut,
 )
 from app.services.audit import record_audit_event
@@ -160,6 +181,25 @@ def list_clients(
 ) -> list[AdminClientOut]:
     clients = db.query(Client).order_by(Client.name).all()
     return [AdminClientOut(id=c.id, name=c.name, is_active=c.is_active) for c in clients]
+
+
+@router.get("/employees", response_model=list[AdminEmployeeOut])
+def list_employees(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> list[AdminEmployeeOut]:
+    """Global employee list for admin use (picking a team member/BP target) — not scope-filtered."""
+    employees = db.query(Employee).order_by(Employee.display_name).all()
+    out = []
+    for e in employees:
+        client_id, client_name = current_client_for_employee(db, e.id)
+        out.append(
+            AdminEmployeeOut(
+                id=e.id, display_name=e.display_name, bamboo_employee_id=e.bamboo_employee_id,
+                job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
+            )
+        )
+    return out
 
 
 @router.get("/relationships", response_model=list[RelationshipOut])
@@ -392,6 +432,162 @@ def list_audit_events(
         )
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Portal preassignments (approved access intent before first Entra login)
+# ---------------------------------------------------------------------------
+
+
+def _preassignment_out(row) -> PreassignmentOut:
+    return PreassignmentOut(
+        id=row.id, email=row.email, intended_role=row.intended_role,
+        client_id_hint=row.client_id_hint, status=row.status,
+    )
+
+
+@router.get("/preassignments", response_model=list[PreassignmentOut])
+def list_preassignments_endpoint(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> list[PreassignmentOut]:
+    rows = list_preassignments(db)
+    return [_preassignment_out(r) for r in rows]
+
+
+@router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)
+def create_preassignment_endpoint(
+    payload: CreatePreassignmentRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> PreassignmentOut:
+    row = create_preassignment(
+        db, email=payload.email, intended_role=payload.intended_role, client_id_hint=payload.client_id_hint
+    )
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="preassignment.create",
+        correlation_id=str(row.id),
+        target_type="portal_preassignment",
+        target_id=str(row.id),
+        details={"email": row.email, "intended_role": row.intended_role},
+    )
+    return _preassignment_out(row)
+
+
+@router.patch("/preassignments/{preassignment_id}", response_model=PreassignmentOut)
+def patch_preassignment_endpoint(
+    preassignment_id: uuid.UUID,
+    payload: PatchPreassignmentRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> PreassignmentOut:
+    if payload.status not in (STATUS_APPROVED, STATUS_REJECTED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"status must be {STATUS_APPROVED!r} or {STATUS_REJECTED!r}",
+        )
+    row = update_preassignment_status(db, preassignment_id=preassignment_id, status=payload.status)
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preassignment not found")
+
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action=f"preassignment.{payload.status.lower()}",
+        correlation_id=str(row.id),
+        target_type="portal_preassignment",
+        target_id=str(row.id),
+    )
+    return _preassignment_out(row)
+
+
+# ---------------------------------------------------------------------------
+# Portal announcements (Dashboard hero/news content management)
+# ---------------------------------------------------------------------------
+
+
+def _announcement_out(row) -> AnnouncementAdminOut:
+    return AnnouncementAdminOut(
+        id=row.id, title=row.title, subtitle=row.subtitle, cta_label=row.cta_label, cta_url=row.cta_url,
+        image_url=row.image_url, display_area=row.display_area, sort_order=row.sort_order,
+        is_active=row.is_active, start_date=row.start_date, end_date=row.end_date,
+    )
+
+
+@router.get("/announcements", response_model=list[AnnouncementAdminOut])
+def list_announcements_endpoint(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> list[AnnouncementAdminOut]:
+    return [_announcement_out(r) for r in list_all_announcements(db)]
+
+
+@router.post("/announcements", response_model=AnnouncementAdminOut, status_code=status.HTTP_201_CREATED)
+def create_announcement_endpoint(
+    payload: CreateAnnouncementRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> AnnouncementAdminOut:
+    if payload.display_area not in ("Hero", "News"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="display_area must be 'Hero' or 'News'"
+        )
+
+    row = create_announcement(db, created_by_user_id=admin.id, **payload.model_dump())
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="announcement.create",
+        correlation_id=str(row.id),
+        target_type="portal_announcement",
+        target_id=str(row.id),
+        details={"title": row.title, "display_area": row.display_area},
+    )
+    return _announcement_out(row)
+
+
+@router.patch("/announcements/{announcement_id}", response_model=AnnouncementAdminOut)
+def update_announcement_endpoint(
+    announcement_id: uuid.UUID,
+    payload: UpdateAnnouncementRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> AnnouncementAdminOut:
+    row = update_announcement(db, announcement_id=announcement_id, **payload.model_dump(exclude_unset=True))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="announcement.update",
+        correlation_id=str(row.id),
+        target_type="portal_announcement",
+        target_id=str(row.id),
+    )
+    return _announcement_out(row)
+
+
+@router.delete("/announcements/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_announcement_endpoint(
+    announcement_id: uuid.UUID,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> None:
+    deleted = delete_announcement(db, announcement_id=announcement_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="announcement.delete",
+        correlation_id=str(announcement_id),
+        target_type="portal_announcement",
+        target_id=str(announcement_id),
+    )
 
 
 @router.get("/sync-runs", response_model=list[SyncRunOut])

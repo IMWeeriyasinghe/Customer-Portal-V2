@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel
 
@@ -16,6 +16,16 @@ class AdminClientOut(BaseModel):
     id: uuid.UUID
     name: str
     is_active: bool
+
+
+class AdminEmployeeOut(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    bamboo_employee_id: str
+    job_title: str
+    status: str
+    client_id: uuid.UUID | None
+    client_name: str | None
 
 
 class RelationshipOut(BaseModel):
@@ -94,3 +104,61 @@ class SyncRunOut(BaseModel):
     completed_at: datetime | None
     step_results: dict
     sanitized_error: str
+
+
+class CreatePreassignmentRequest(BaseModel):
+    email: str
+    intended_role: str  # CLIENT_USER | CLIENT_MANAGER | DIJI_CS | DIJI_BP
+    client_id_hint: uuid.UUID | None = None
+
+
+class PreassignmentOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    intended_role: str
+    client_id_hint: str | None
+    status: str
+
+
+class PatchPreassignmentRequest(BaseModel):
+    status: str  # APPROVED | REJECTED
+
+
+class CreateAnnouncementRequest(BaseModel):
+    title: str
+    subtitle: str = ""
+    cta_label: str = ""
+    cta_url: str = ""
+    image_url: str = ""
+    display_area: str  # Hero | News
+    sort_order: int = 0
+    is_active: bool = True
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class UpdateAnnouncementRequest(BaseModel):
+    title: str | None = None
+    subtitle: str | None = None
+    cta_label: str | None = None
+    cta_url: str | None = None
+    image_url: str | None = None
+    display_area: str | None = None
+    sort_order: int | None = None
+    is_active: bool | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class AnnouncementAdminOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    subtitle: str
+    cta_label: str
+    cta_url: str
+    image_url: str
+    display_area: str
+    sort_order: int
+    is_active: bool
+    start_date: date | None
+    end_date: date | None

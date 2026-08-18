@@ -9,7 +9,7 @@ No live BambooHR/Graph dependency — every row here is a synthetic fixture
 shaped like what app/integrations/bamboo/normalize.py would produce from a
 real API response.
 """
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
@@ -55,7 +55,7 @@ def _sample_input() -> SyncInput:
                 "balance": 64.0,
                 "used_year_to_date": 16.0,
                 "units": "hours",
-                "retrieved_at": datetime.now(timezone.utc),
+                "retrieved_at": datetime.now(UTC),
             }
         ],
         leave_request_rows=[

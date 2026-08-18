@@ -44,33 +44,63 @@ def current_client_for_employee(db: Session, employee_id: uuid.UUID) -> tuple[uu
 
 
 def list_visible_employees(
-    db: Session, scope: Scope, *, client_id_filter: uuid.UUID | None = None
-) -> list[Employee]:
+    db: Session,
+    scope: Scope,
+    *,
+    client_id_filter: uuid.UUID | None = None,
+    search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> tuple[list[Employee], int]:
     """
     Enforces scope server-side regardless of any caller-supplied filter
     (FLOW.md §4 rule 7, §13 case 3): a client_id_filter can only ever
     narrow the caller's own visible scope, never expand it. An
     out-of-scope filter yields an empty list, not an error, so scope
     cannot be probed by trial and error.
+
+    Returns (rows_for_this_page, total_matching_count) so callers can
+    build proper pagination without a second round trip.
     """
     if scope.is_portal_admin:
         query = db.query(Employee)
         if client_id_filter is not None:
             visible_ids = _current_employee_ids_for_client_admin(db, client_id_filter)
             query = query.filter(Employee.id.in_(visible_ids)) if visible_ids else query.filter(False)
-        return query.order_by(Employee.display_name).all()
+    else:
+        visible_ids = set(scope.visible_employee_ids)
+        if client_id_filter is not None:
+            if client_id_filter not in scope.visible_client_ids:
+                return [], 0
+            in_client = _current_employee_ids_for_client_admin(db, client_id_filter)
+            visible_ids &= in_client
 
-    visible_ids = set(scope.visible_employee_ids)
-    if client_id_filter is not None:
-        if client_id_filter not in scope.visible_client_ids:
-            return []
-        in_client = _current_employee_ids_for_client_admin(db, client_id_filter)
-        visible_ids &= in_client
+        if not visible_ids:
+            return [], 0
 
-    if not visible_ids:
-        return []
+        query = db.query(Employee).filter(Employee.id.in_(visible_ids))
 
-    return db.query(Employee).filter(Employee.id.in_(visible_ids)).order_by(Employee.display_name).all()
+    if search:
+        like = f"%{search.strip().lower()}%"
+        from sqlalchemy import func, or_
+
+        query = query.filter(
+            or_(
+                func.lower(Employee.display_name).like(like),
+                func.lower(Employee.job_title).like(like),
+                func.lower(Employee.work_email).like(like),
+            )
+        )
+
+    query = query.order_by(Employee.display_name)
+    total = query.count()
+
+    if limit is not None:
+        query = query.limit(limit).offset(offset)
+    elif offset:
+        query = query.offset(offset)
+
+    return query.all(), total
 
 
 def _current_employee_ids_for_client_admin(db: Session, client_id: uuid.UUID) -> set[uuid.UUID]:

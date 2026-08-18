@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
+from app.core.dev_auth import DEV_USER_HEADER, is_dev_auth_available, resolve_dev_user
 from app.core.security import (
     TokenValidationError,
     decode_and_validate_token,
@@ -15,6 +16,7 @@ from app.services.scope import Scope, compute_scope
 
 def get_current_user(
     authorization: str | None = Header(default=None),
+    dev_user_email: str | None = Header(default=None, alias=DEV_USER_HEADER),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> User:
@@ -22,7 +24,25 @@ def get_current_user(
     Validates the Entra bearer token and returns the corresponding portal
     User, provisioning one on first login if needed. Any validation
     failure is a 401 — there is no unauthenticated fallback identity.
+
+    Dev-only exception: if the server is deployed with ENVIRONMENT=dev
+    (never a client-controllable value — see app/core/dev_auth.py) and the
+    caller sends X-Dev-User-Email instead of a bearer token, the request
+    is authenticated as that already-seeded user without validating a real
+    Entra token. This never runs in uat/prod: is_dev_auth_available checks
+    the server's own environment setting, not anything the client sends.
     """
+    if is_dev_auth_available(settings) and dev_user_email and not authorization:
+        user = resolve_dev_user(db, settings=settings, email=dev_user_email)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"No seeded dev user found for {dev_user_email!r}",
+            )
+        if not user.is_active:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+        return user
+
     token = extract_bearer_token(authorization)
 
     try:

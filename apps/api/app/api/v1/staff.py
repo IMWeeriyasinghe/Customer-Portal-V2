@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_scope
@@ -32,11 +32,25 @@ def _to_list_item(db: Session, employee) -> StaffListItem:
 
 @router.get("", response_model=list[StaffListItem])
 def list_staff(
+    response: Response,
     client_id: uuid.UUID | None = None,
+    q: str | None = Query(default=None, description="Search over name, job title, and work email"),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db),
 ) -> list[StaffListItem]:
-    employees = list_visible_employees(db, scope, client_id_filter=client_id)
+    """
+    Server-enforced scope (never widened by client_id/q/limit/offset —
+    FLOW.md §4 rule 7). Pagination is optional and additive: omitting
+    limit/offset returns every visible row, as before, for backward
+    compatibility; total match count is always reported via
+    X-Total-Count so a caller can page without a second round trip.
+    """
+    employees, total = list_visible_employees(
+        db, scope, client_id_filter=client_id, search=q, limit=limit, offset=offset
+    )
+    response.headers["X-Total-Count"] = str(total)
     return [_to_list_item(db, e) for e in employees]
 
 
