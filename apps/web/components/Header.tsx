@@ -9,7 +9,6 @@ export function Header() {
         <nav className="flex gap-6 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
           <a href="/" className="hover:underline">Dashboard</a>
           <a href="/staff" className="hover:underline">Assigned Staff</a>
-          <a href="/leave" className="hover:underline">Leave</a>
         </nav>
       </div>
     </header>

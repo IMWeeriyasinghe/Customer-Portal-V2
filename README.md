@@ -55,9 +55,14 @@ Health checks: `GET /health/live`, `GET /health/ready` (fails if the database is
 ```bash
 cd apps/web
 npm install
+cp .env.example .env.local   # real Entra values require an app registration — see docs/DELIVERY_STATUS.md
 npm run dev      # local dev server
 npm run build    # production build
+npm test         # vitest component tests
+npm run lint     # eslint
 ```
+
+Sign-in requires a Microsoft Entra app registration (`NEXT_PUBLIC_ENTRA_*` env vars). Without one, protected pages show an explicit "sign-in is not configured" notice rather than a mock/bypassed signed-in state.
 
 ## Database migrations
 
