@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from app.integrations.bamboo.upsert_rules import normalize_key, remove_empty_values
+from app.integrations.bamboo.upsert_rules import BENCH_CLIENT_NAME_NORMALIZED, normalize_key, remove_empty_values
 from app.models.client import Client
 
 
@@ -9,9 +9,18 @@ def upsert_client(db: Session, *, name: str, source_key: str) -> tuple[Client, b
     Idempotent upsert by source_key. Blank incoming fields never overwrite
     an existing value (FLOW.md §10) — only non-empty fields are applied to
     an existing row.
+
+    is_internal_bench is derived from the name itself (never a caller-
+    supplied flag) so it's set correctly regardless of which resolution
+    path (explicit Client Details field vs. bench-department fallback)
+    produced this name — both represent the same real-world Internal
+    Bench pseudo-client and must carry the same authorization-boundary
+    flag (app/services/scope.py).
     """
+    name_normalized = normalize_key(name)
     existing = db.query(Client).filter(Client.source_key == source_key).first()
-    payload = remove_empty_values({"name": name, "name_normalized": normalize_key(name)})
+    payload = remove_empty_values({"name": name, "name_normalized": name_normalized})
+    payload["is_internal_bench"] = name_normalized == BENCH_CLIENT_NAME_NORMALIZED
 
     if existing:
         for key, value in payload.items():

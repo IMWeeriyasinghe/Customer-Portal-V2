@@ -9,17 +9,18 @@ from app.repositories.employees import (
     current_client_for_employee,
     get_visible_employee,
     list_visible_employees,
+    visible_client_relationships_for_employee,
 )
 from app.repositories.leave_reads import list_leave_balances_for_employee, list_leave_requests_for_employee
 from app.schemas.leave import LeaveBalanceOut, LeaveRequestOut
-from app.schemas.staff import StaffDetail, StaffListItem
+from app.schemas.staff import ClientRelationshipOut, StaffDetail, StaffListItem
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 
-def _to_list_item(db: Session, employee) -> StaffListItem:
-    client_id, client_name = current_client_for_employee(db, employee.id)
+def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
+    client_id, client_name = current_client_for_employee(db, scope, employee.id)
     return StaffListItem(
         employee_id=employee.id,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
@@ -51,12 +52,16 @@ def list_staff(
         db, scope, client_id_filter=client_id, search=q, limit=limit, offset=offset
     )
     response.headers["X-Total-Count"] = str(total)
-    return [_to_list_item(db, e) for e in employees]
+    return [_to_list_item(db, scope, e) for e in employees]
 
 
 @router.get("/{employee_id}", response_model=StaffDetail)
 def get_staff_detail(
     employee_id: uuid.UUID,
+    client_id: uuid.UUID | None = Query(
+        default=None,
+        description="Show this specific client relationship; must be one the caller is authorized to see",
+    ),
     scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db),
 ) -> StaffDetail:
@@ -66,14 +71,35 @@ def get_staff_detail(
         # (FLOW.md §13 case 12) — never reveal which one it was.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
 
-    client_id, client_name = current_client_for_employee(db, employee.id)
+    # Scope-intersected: a Client A-only caller never sees Anna's Client B
+    # relationship, even though Anna herself is visible to them (via
+    # Client A). Duplicate CURRENT rows for the same client collapse to
+    # one authoritative relationship (visible_client_relationships_for_employee).
+    relationships = [
+        ClientRelationshipOut(client_id=cid, client_name=name)
+        for cid, name in visible_client_relationships_for_employee(db, scope, employee.id)
+    ]
+
+    if client_id is not None:
+        match = next((r for r in relationships if r.client_id == client_id), None)
+        if not match:
+            # Same "not found" treatment as an out-of-scope employee_id —
+            # never reveal whether the relationship exists but is hidden.
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+        primary = match
+    elif relationships:
+        primary = relationships[0]
+    else:
+        primary = None
+
     return StaffDetail(
         employee_id=employee.id,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
         job_title=employee.job_title,
         status=employee.status,
-        client_id=client_id,
-        client_name=client_name,
+        client_id=primary.client_id if primary else None,
+        client_name=primary.client_name if primary else None,
+        client_relationships=relationships,
         first_name=employee.first_name,
         last_name=employee.last_name,
         work_email=employee.work_email,

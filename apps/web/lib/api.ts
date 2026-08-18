@@ -132,6 +132,11 @@ export interface StaffListItem {
   client_name: string | null;
 }
 
+export interface StaffClientRelationship {
+  client_id: string;
+  client_name: string;
+}
+
 export interface StaffDetail extends StaffListItem {
   first_name: string;
   last_name: string;
@@ -139,6 +144,11 @@ export interface StaffDetail extends StaffListItem {
   photo_url: string;
   work_pattern: string;
   public_holiday_calendar: string;
+  // Every CURRENT client relationship for this employee the caller is
+  // authorized to see - an employee legitimately assigned to more than
+  // one client (e.g. a Diji CS or Portal Admin viewing them) shows all of
+  // them here; client_id/client_name above are just the first/primary one.
+  client_relationships: StaffClientRelationship[];
 }
 
 export interface LeaveBalance {

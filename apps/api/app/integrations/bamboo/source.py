@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.client import BambooHRClient
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
-from app.integrations.bamboo.upsert_rules import normalize_key, resolve_client_name
+from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
 from app.services.sync.orchestrator import SyncInput
 
@@ -67,7 +67,9 @@ ACTIVE_STATUS_VALUE = "active"
 
 # --- Client Details table (per-employee, alias "customWorkPattern") ---------
 CLIENT_DETAILS_TABLE_ALIAS = "customWorkPattern"
-BENCH_DEFAULT_CLIENT_NAME = "Dijital Team"
+# BENCH_DEFAULT_CLIENT_NAME is the shared constant from upsert_rules.py -
+# app/repositories/clients.py uses the same constant to automatically flag
+# this client row as Client.is_internal_bench on upsert.
 
 # --- Leave balance field groups: parent field id -> ".suffix" per metric ----
 LEAVE_TYPE_BAMBOO_ID = "88"

@@ -389,7 +389,11 @@ function StaffDetailPanel({
               <dt className="text-slate-500">Email</dt>
               <dd>{detail.work_email || "—"}</dd>
               <dt className="text-slate-500">Client</dt>
-              <dd>{detail.client_name || "—"}</dd>
+              <dd>
+                {detail.client_relationships.length > 1
+                  ? detail.client_relationships.map((r) => r.client_name).join(", ")
+                  : detail.client_name || "—"}
+              </dd>
               <dt className="text-slate-500">Work pattern</dt>
               <dd>{detail.work_pattern || "—"}</dd>
               <dt className="text-slate-500">Public holiday calendar</dt>

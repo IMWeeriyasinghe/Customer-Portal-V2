@@ -36,6 +36,7 @@ const mockDetail = {
   photo_url: "",
   work_pattern: "Standard",
   public_holiday_calendar: "Sri Lanka",
+  client_relationships: [{ client_id: "c1", client_name: "Acme Corp" }],
 };
 
 vi.mock("@/lib/api", () => ({
@@ -122,6 +123,24 @@ describe("StaffTable", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/40 hours/)).toBeInTheDocument();
+  });
+
+  it("shows every authorized client relationship when an employee has more than one", async () => {
+    vi.mocked(api.getStaffDetail).mockResolvedValue({
+      ...mockDetail,
+      client_relationships: [
+        { client_id: "c1", client_name: "Acme Corp" },
+        { client_id: "c2", client_name: "Beta Logistics" },
+      ],
+    });
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+
+    await waitFor(() => expect(screen.getByText("Acme Corp, Beta Logistics")).toBeInTheDocument());
   });
 
   it("shows a session-expired state (not a generic error) on a 401", async () => {

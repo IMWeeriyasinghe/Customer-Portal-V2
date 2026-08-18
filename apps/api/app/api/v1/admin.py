@@ -57,6 +57,7 @@ from app.schemas.admin import (
 )
 from app.services.audit import record_audit_event
 from app.services.provisioning import PORTAL_ADMIN_ROLE
+from app.services.scope import Scope
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -190,10 +191,11 @@ def list_employees(
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
     """Global employee list for admin use (picking a team member/BP target) — not scope-filtered."""
+    admin_scope = Scope(user_id=admin.id, is_portal_admin=True)
     employees = db.query(Employee).order_by(Employee.display_name).all()
     out = []
     for e in employees:
-        client_id, client_name = current_client_for_employee(db, e.id)
+        client_id, client_name = current_client_for_employee(db, admin_scope, e.id)
         out.append(
             AdminEmployeeOut(
                 id=e.id, display_name=e.display_name, bamboo_employee_id=e.bamboo_employee_id,

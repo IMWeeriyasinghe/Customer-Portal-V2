@@ -27,6 +27,7 @@ from app.models.assignment import (
     ManagerEmployeeAssignment,
     UserClientAssignment,
 )
+from app.models.client import Client
 from app.models.employee import EmployeeClientAssignment
 from app.models.user import User
 
@@ -68,7 +69,22 @@ def compute_scope(db: Session, user: User) -> Scope:
         .all()
     )
 
+    bench_client_ids = _internal_bench_client_ids(db)
+
     for assignment in active_assignments:
+        # Internal Bench is never ordinary-external-client visibility:
+        # CLIENT_USER and CLIENT_MANAGER are the external, client-side
+        # roles, and must never see a bench-flagged client even if a
+        # relationship to it somehow exists (defense in depth - an admin
+        # should never grant this, but authorization must not depend on
+        # that alone). This relationship is skipped entirely, including
+        # from client_relationships, so a blocked grant is not even
+        # observable via /api/v1/me. DIJI_CS is an internal Dijital Team
+        # role and is unaffected by this check.
+        is_external_role = assignment.assignment_type in (CLIENT_USER, CLIENT_MANAGER)
+        if is_external_role and assignment.client_id in bench_client_ids:
+            continue
+
         scope.client_relationships.append(
             ClientRelationship(
                 client_id=assignment.client_id,
@@ -96,6 +112,11 @@ def compute_scope(db: Session, user: User) -> Scope:
     scope.visible_employee_ids |= _bp_employee_ids(db, user.id)
 
     return scope
+
+
+def _internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
+    rows = db.query(Client.id).filter(Client.is_internal_bench.is_(True)).all()
+    return {row[0] for row in rows}
 
 
 def _current_employee_ids_for_client(db: Session, client_id: uuid.UUID) -> set[uuid.UUID]:

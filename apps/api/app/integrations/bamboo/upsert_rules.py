@@ -13,9 +13,22 @@ from typing import Any
 
 BENCH_DEPARTMENT_NAMES = {"internal bench", "bench"}
 
+# The single canonical Internal Bench pseudo-client name/key. Shared (not
+# duplicated) between the sync glue (app/integrations/bamboo/source.py)
+# and app/repositories/clients.py, which uses BENCH_CLIENT_NAME_NORMALIZED
+# to automatically flag any client row under this name as
+# Client.is_internal_bench — regardless of whether it was created via the
+# bench-department fallback or via an employee's own explicit (but
+# bench-named) Client Details entry, both represent the same real-world
+# pseudo-client and must carry the same authorization-boundary flag.
+BENCH_DEFAULT_CLIENT_NAME = "Dijital Team"
+
 
 def normalize_key(value: str) -> str:
     return "".join(ch for ch in (value or "").strip().lower() if ch.isalnum())
+
+
+BENCH_CLIENT_NAME_NORMALIZED = normalize_key(BENCH_DEFAULT_CLIENT_NAME)
 
 
 def resolve_client_name(
@@ -23,7 +36,7 @@ def resolve_client_name(
     explicit_client_field: str,
     department: str,
     known_client_names_normalized: set[str],
-    bench_default_client_name: str = "Dijital Team",
+    bench_default_client_name: str = BENCH_DEFAULT_CLIENT_NAME,
     allow_default_fallback: bool = False,
     default_client_name: str = "",
 ) -> tuple[str, str]:
