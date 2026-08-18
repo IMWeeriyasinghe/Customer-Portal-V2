@@ -8,12 +8,20 @@ Entra settings (e.g. against a SQLite database with auth disabled for fast
 iteration) — see Settings.validate_for_environment().
 """
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["dev", "test", "uat", "prod"]
+
+# apps/api directory (parent of app/core/) — used to make the default
+# SQLite path independent of the process's current working directory, so
+# `alembic upgrade head`, `uvicorn app.main:app`, and scripts run from the
+# repo root all resolve to the exact same dev database file.
+_API_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_SQLITE_URL = f"sqlite:///{(_API_ROOT / 'dev.db').as_posix()}"
 
 
 class Settings(BaseSettings):
@@ -22,7 +30,7 @@ class Settings(BaseSettings):
     environment: Environment = "dev"
 
     # Database
-    database_url: str = "sqlite:///./dev.db"
+    database_url: str = _DEFAULT_SQLITE_URL
 
     # Entra ID
     entra_tenant_id: str = ""

@@ -1,14 +1,12 @@
 """
 FLOW.md §13 mandatory authorization tests. Each test is numbered to match
-the spec's list so gaps are easy to spot. Cases 14 and 15 are sync-behavior
-requirements (repeated-sync idempotency, transient-upstream-failure
-resilience) that depend on the Gate 3 BambooHR sync pipeline, which does
-not exist yet — they are marked xfail with a reason pointing at Gate 3,
-not silently omitted.
+the spec's list so gaps are easy to spot. Cases 14 and 15 (repeated-sync
+idempotency, transient-upstream-failure resilience) are exercised in
+tests/integration/test_sync.py::test_case_14_* and ::test_case_15_*, now
+that the Gate 3 BambooHR sync pipeline exists — see those tests for the
+actual assertions.
 """
 import uuid
-
-import pytest
 
 from app.repositories.assignments import grant_client_assignment
 
@@ -166,14 +164,6 @@ def test_case_13_duplicate_active_relationship_is_idempotent(seeded):
     assert created_second is False
     assert first.id == second.id
 
-
-# 14. Repeated sync does not duplicate employee, assignment, leave, or client records.
-@pytest.mark.xfail(reason="Depends on the Gate 3 BambooHR sync pipeline, not yet built.", strict=False)
-def test_case_14_repeated_sync_is_idempotent():
-    raise NotImplementedError("Covered by Gate 3 fixture-based sync tests once the sync pipeline exists.")
-
-
-# 15. Temporary upstream failure does not erase valid assignments or verified identities.
-@pytest.mark.xfail(reason="Depends on the Gate 3 BambooHR sync pipeline, not yet built.", strict=False)
-def test_case_15_transient_upstream_failure_preserves_existing_state():
-    raise NotImplementedError("Covered by Gate 3 fixture-based sync tests once the sync pipeline exists.")
+# 14 and 15 are implemented in tests/integration/test_sync.py (repeated
+# fixture sync idempotency, and transient Client Details fetch failure
+# never closing an existing valid assignment).

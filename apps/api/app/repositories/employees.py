@@ -1,10 +1,34 @@
 import uuid
+from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.integrations.bamboo.upsert_rules import remove_empty_values
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.services.scope import Scope
+
+
+def upsert_employee(db: Session, *, bamboo_employee_id: str, **fields: Any) -> tuple[Employee, bool]:
+    """
+    Idempotent upsert by bamboo_employee_id. Blank incoming fields never
+    overwrite an existing value (FLOW.md §10) — a field present in a
+    supporting source (directory/custom report) but blank for a given
+    employee simply leaves the previously synced value untouched.
+    """
+    existing = db.query(Employee).filter(Employee.bamboo_employee_id == bamboo_employee_id).first()
+    payload = remove_empty_values(fields)
+
+    if existing:
+        for key, value in payload.items():
+            setattr(existing, key, value)
+        db.flush()
+        return existing, False
+
+    employee = Employee(bamboo_employee_id=bamboo_employee_id, **payload)
+    db.add(employee)
+    db.flush()
+    return employee, True
 
 
 def current_client_for_employee(db: Session, employee_id: uuid.UUID) -> tuple[uuid.UUID, str] | tuple[None, None]:
