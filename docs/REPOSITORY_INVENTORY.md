@@ -7,7 +7,33 @@ Date: 2026-08-18
 - Root: `C:\Projects\Diji Projects\Customer Portal V2`
 - State at Gate 0 start: empty except `FLOW.md`.
 - Git: not a repository at Gate 0 start; initialized during Gate 1 (`git init`).
-- Target structure (FLOW.md §11, adapted): `apps/web` (Next.js), `apps/api` (FastAPI), `database/{migrations,seed}`, `tests/{authorization,integration,e2e}`, `docs/`.
+
+### Actual structure as of Gate 6 (matches the FLOW.md §11 target, adapted — no `diji-customer-portal/` wrapper directory was needed)
+
+```
+apps/web/          Next.js 16 (App Router, TypeScript, Tailwind) — apps/web/README.md is create-next-app's own boilerplate readme, not authoritative; see root README.md
+apps/api/           FastAPI (Python 3.12, SQLAlchemy 2.x, Alembic) — see apps/api/pyproject.toml
+database/migrations/  Alembic (script_location target from apps/api/alembic.ini)
+database/seed/         database/seed/seed_dev.py — synthetic dev/test data only
+docs/                This inventory, UI_PARITY, AUTHORIZATION_MATRIX, API, DEPLOYMENT_RUNBOOK, DATA_MIGRATION_RECONCILIATION, DELIVERY_STATUS
+```
+
+### Run commands (verified working — see root README.md for full detail)
+
+- Backend install: `cd apps/api && python -m venv .venv && .venv/Scripts/activate && pip install -e ".[dev]"`
+- Backend migrate: `cd apps/api && python -m alembic upgrade head`
+- Backend seed: `python database/seed/seed_dev.py` (from repo root, using `apps/api/.venv`'s Python)
+- Backend run: `cd apps/api && python -m uvicorn app.main:app --reload`
+- Backend test: `cd apps/api && python -m pytest` (60 passing as of Gate 5)
+- Backend lint: `cd apps/api && python -m ruff check app`
+- Frontend install/dev/build/test/lint: `cd apps/web && npm install && npm run dev|build|test|lint`
+
+### Reuse/discard findings, confirmed through implementation (supersedes the Gate 0-only guesses below)
+
+- BambooHR client (auth, pagination, retry/backoff) and normalization rules (alias/label/normalized field matching, safe client resolution, never-overwrite-blank) were re-implemented as new, independently tested code in `apps/api/app/integrations/bamboo/` — not copy-pasted from the legacy repo, per FLOW.md §7.
+- Dataverse persistence, `ds_*` entities, and `msal`-based Dataverse token auth were not ported at all — replaced by SQLAlchemy/Alembic against Azure SQL (dev: SQLite).
+- The legacy frontend's branding tokens (`dt.global-tokens.css`) were ported verbatim into `apps/web/app/globals.css`.
+- The legacy `dt.assignedstaff.js` interaction pattern (search/filter/sort/pagination/detail-drawer) was re-implemented in React (`apps/web/components/StaffTable.tsx`) with the scope boundary moved server-side (FLOW.md §4 rule 7) — client-side dedupe/bench-suppression logic was not ported since Gate 3's idempotent sync fixes the underlying data issue at the source instead.
 
 ## Legacy reference #1 — Power Pages frontend
 

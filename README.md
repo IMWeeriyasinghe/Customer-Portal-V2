@@ -75,6 +75,25 @@ python -m alembic upgrade head
 python -m alembic downgrade -1   # verify a migration is reversible
 ```
 
+## Container image (API)
+
+```bash
+cd apps/api
+docker build -t diji-customer-portal-api:<git-commit-sha> .
+```
+
+Not build-verified in this development environment (no Docker available) — see `docs/DEPLOYMENT_RUNBOOK.md`.
+
+## Handover documentation
+
+- [`docs/REPOSITORY_INVENTORY.md`](docs/REPOSITORY_INVENTORY.md) — legacy and new-project paths, reuse/discard findings.
+- [`docs/UI_PARITY.md`](docs/UI_PARITY.md) — legacy-to-new screen evidence and parity status.
+- [`docs/API.md`](docs/API.md) — endpoint catalogue against FLOW.md's required list.
+- [`docs/AUTHORIZATION_MATRIX.md`](docs/AUTHORIZATION_MATRIX.md) — roles, relationships, endpoint policy, test coverage.
+- [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) — build/promote/migrate/smoke-test/rollback.
+- [`docs/DATA_MIGRATION_RECONCILIATION.md`](docs/DATA_MIGRATION_RECONCILIATION.md) — source→target mapping and validation evidence.
+- [`docs/DELIVERY_STATUS.md`](docs/DELIVERY_STATUS.md) — what's complete, tested, blocked, or deferred, updated per gate.
+
 ## Status
 
-This project is under active build-out following FLOW.md's gated sequence. See `docs/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred as of the latest commit.
+Gates 0–6 (FLOW.md §12) have a real, tested vertical slice in place: foundation, identity/authorization, BambooHR sync (fixture-tested), the portal UI (dashboard/staff/leave), and an admin console. See `docs/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred as of the latest commit — most notably, no Microsoft Entra app registration exists yet, so sign-in cannot be exercised end-to-end in a browser.
