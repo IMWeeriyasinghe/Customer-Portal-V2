@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.dev_auth import is_dev_auth_available
-from app.models.assignment import STATUS_ACTIVE, UserClientAssignment
+from app.models.assignment import STATUS_ACTIVE, EmployeeBPAssignment, UserClientAssignment
 from app.models.user import User
 
 router = APIRouter(prefix="/dev", tags=["dev"])
@@ -47,11 +47,17 @@ def list_dev_identities(
                 .filter(UserClientAssignment.user_id == user.id, UserClientAssignment.status == STATUS_ACTIVE)
                 .all()
             )
-            if not rels:
-                summary = "No active relationship"
-            else:
-                parts = [f"{r.assignment_type}{f'/{r.manager_scope}' if r.manager_scope else ''}" for r in rels]
-                summary = ", ".join(parts)
+            parts = [f"{r.assignment_type}{f'/{r.manager_scope}' if r.manager_scope else ''}" for r in rels]
+
+            bp_count = (
+                db.query(EmployeeBPAssignment)
+                .filter(EmployeeBPAssignment.user_id == user.id, EmployeeBPAssignment.status == STATUS_ACTIVE)
+                .count()
+            )
+            if bp_count:
+                parts.append(f"DIJI_BP (x{bp_count})")
+
+            summary = ", ".join(parts) if parts else "No active relationship"
         out.append(
             DevIdentityOut(
                 email=user.email, display_name=user.display_name, is_portal_admin=user.is_portal_admin,

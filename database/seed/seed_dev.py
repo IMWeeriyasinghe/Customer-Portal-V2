@@ -281,11 +281,11 @@ def run() -> None:
 
         # --- Users -----------------------------------------------------------
         portal_admin = get_or_create_user(db, email="admin@dijitalteam.example", display_name="Portal Admin (Synthetic)", is_portal_admin=True)
-        client_user_a = get_or_create_user(db, email="client.user.a@acme.example", display_name="Client User — Acme")
-        manager_wide_a = get_or_create_user(db, email="manager.wide.a@acme.example", display_name="Client-Wide Manager — Acme")
-        manager_team_b = get_or_create_user(db, email="manager.team.b@beta.example", display_name="Team-Scoped Manager — Beta (has team)")
-        manager_team_empty_b = get_or_create_user(db, email="manager.empty.b@beta.example", display_name="Team-Scoped Manager — Beta (zero team members)")
-        diji_cs_ab = get_or_create_user(db, email="cs.ab@dijitalteam.example", display_name="Diji CS — Acme & Beta")
+        client_user_a = get_or_create_user(db, email="client.user.a@acme.example", display_name="Client User - Acme")
+        manager_wide_a = get_or_create_user(db, email="manager.wide.a@acme.example", display_name="Client-Wide Manager - Acme")
+        manager_team_b = get_or_create_user(db, email="manager.team.b@beta.example", display_name="Team-Scoped Manager - Beta (has team)")
+        manager_team_empty_b = get_or_create_user(db, email="manager.empty.b@beta.example", display_name="Team-Scoped Manager - Beta (zero team members)")
+        diji_cs_ab = get_or_create_user(db, email="cs.ab@dijitalteam.example", display_name="Diji CS - Acme & Beta")
         diji_bp = get_or_create_user(db, email="bp@dijitalteam.example", display_name="Diji BP (Synthetic)")
         no_relationship_user = get_or_create_user(db, email="orphan@example.com", display_name="Authenticated, No Relationship (Synthetic)")
         revoked_user = get_or_create_user(db, email="revoked@example.com", display_name="Revoked Relationship (Synthetic)")
