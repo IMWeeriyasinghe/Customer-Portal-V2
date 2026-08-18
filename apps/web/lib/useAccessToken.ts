@@ -1,65 +1,72 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { AccountInfo } from "@azure/msal-browser";
-import { loginRequest, msalInstance } from "./msal";
+import { acquireApiToken, msalInstance, type TokenResult } from "./msal";
+
+export type AccessTokenStatus =
+  | "loading"
+  | "ok"
+  | "unauthenticated"
+  | "interaction-in-progress"
+  | "interactive-redirect-started"
+  | "timed-out"
+  | "error";
 
 /**
- * Silently acquires an Entra access token for the signed-in account.
- * Returns null while unauthenticated or loading — callers must treat null
- * as "cannot call the API yet", never fall back to an unauthenticated
- * request (FLOW.md §5: Entra authenticates, the API always enforces).
+ * Silently acquires an Entra access token for the signed-in account, using
+ * the module-level MSAL singleton (lib/msal.ts) so initialize()/
+ * handleRedirectPromise() run exactly once for the whole page lifetime no
+ * matter how many components mount (including React Strict Mode's
+ * intentional double-invoke in dev).
  *
- * Uses the msalInstance singleton directly (lib/msal.ts) rather than the
- * @azure/msal-react useMsal() hook, so this hook is safe to call even
- * when no MsalProvider is mounted (i.e. Entra isn't configured at all —
- * see AuthProvider.tsx) — it simply returns no token in that case.
+ * Every MSAL outcome is surfaced as a distinct `status` - callers must not
+ * treat every non-"ok" status as "session expired" (FLOW.md §5: Entra
+ * authenticates, the API always enforces; a failed *acquisition* is not
+ * the same thing as a server-confirmed expired session).
  */
-export function useAccessToken(): { token: string | null; loading: boolean; error: string | null } {
+export function useAccessToken(): { token: string | null; status: AccessTokenStatus; message: string | null } {
   const [token, setToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<AccessTokenStatus>("loading");
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     if (!msalInstance) {
-      setLoading(false);
+      setStatus("unauthenticated");
       return;
     }
 
-    async function acquire() {
-      await msalInstance!.initialize();
-      // Completes any pending redirect login before checking accounts.
-      await msalInstance!.handleRedirectPromise().catch(() => null);
+    acquireApiToken().then((result: TokenResult) => {
+      if (cancelled) return;
 
-      const accounts: AccountInfo[] = msalInstance!.getAllAccounts();
-      if (accounts.length === 0) {
-        return null;
+      switch (result.status) {
+        case "ok":
+          setToken(result.token);
+          setStatus("ok");
+          setMessage(null);
+          break;
+        case "timed-out":
+          setToken(null);
+          setStatus("timed-out");
+          setMessage(result.message);
+          break;
+        case "error":
+          setToken(null);
+          setStatus("error");
+          setMessage(result.message);
+          break;
+        default:
+          setToken(null);
+          setStatus(result.status);
+          setMessage(null);
       }
-      const result = await msalInstance!.acquireTokenSilent({ ...loginRequest, account: accounts[0] });
-      return result.accessToken;
-    }
-
-    acquire()
-      .then((accessToken) => {
-        if (cancelled) return;
-        setToken(accessToken);
-        setError(null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setToken(null);
-        setError(err instanceof Error ? err.message : "Could not acquire an access token");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    });
 
     return () => {
       cancelled = true;
     };
   }, []);
 
-  return { token, loading, error };
+  return { token, status, message };
 }

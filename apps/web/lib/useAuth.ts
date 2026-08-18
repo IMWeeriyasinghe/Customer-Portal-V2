@@ -4,9 +4,25 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type AuthHeaders, type PublicConfig } from "./api";
 import { isEntraConfigured } from "./config";
 import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
+import { startInteractiveSignIn } from "./msal";
 import { useAccessToken } from "./useAccessToken";
 
-export type AuthMode = "loading" | "msal" | "dev" | "unauthenticated" | "not-configured";
+export type AuthMode =
+  | "loading"
+  | "msal"
+  | "dev"
+  | "unauthenticated"
+  | "not-configured"
+  // MSAL could not silently acquire a token (timed out / a transient
+  // error / an interaction is already in flight) - distinct from both
+  // "unauthenticated" (never signed in) and a server-confirmed expired
+  // session, so the UI can offer a Retry action instead of silently
+  // looping back to "Sign in with Microsoft" or claiming the session
+  // expired.
+  | "auth-retry"
+  // A page navigation just started (loginRedirect/acquireTokenRedirect in
+  // flight) - render a loading state, not an error.
+  | "redirecting";
 
 /**
  * Unified auth state for the whole app: a real Entra token when signed in
@@ -16,7 +32,7 @@ export type AuthMode = "loading" | "msal" | "dev" | "unauthenticated" | "not-con
  * if it's null — there is no third, unauthenticated path.
  */
 export function useAuth() {
-  const { token, loading: msalLoading, error: msalError } = useAccessToken();
+  const { token, status: tokenStatus, message: tokenMessage } = useAccessToken();
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [devEmail, setDevEmailState] = useState<string | null>(null);
@@ -45,7 +61,11 @@ export function useAuth() {
     setDevEmailState(email);
   }, []);
 
-  const loading = msalLoading || configLoading;
+  const retrySignIn = useCallback(() => {
+    void startInteractiveSignIn();
+  }, []);
+
+  const loading = tokenStatus === "loading" || configLoading;
   const devAuthAvailable = publicConfig?.dev_auth_enabled ?? false;
   const entraConfigured = isEntraConfigured();
 
@@ -59,6 +79,10 @@ export function useAuth() {
     } else if (devAuthAvailable && devEmail) {
       headers = { "X-Dev-User-Email": devEmail };
       mode = "dev";
+    } else if (tokenStatus === "interactive-redirect-started") {
+      mode = "redirecting";
+    } else if (tokenStatus === "timed-out" || tokenStatus === "error" || tokenStatus === "interaction-in-progress") {
+      mode = "auth-retry";
     } else if (devAuthAvailable || entraConfigured) {
       mode = "unauthenticated";
     } else {
@@ -70,10 +94,11 @@ export function useAuth() {
     headers,
     loading,
     mode,
-    error: msalError,
+    error: tokenMessage,
     devAuthAvailable,
     devEmail,
     selectDevIdentity,
     entraConfigured,
+    retrySignIn,
   };
 }

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type StaffDetail, type StaffListItem } from "@/lib/api";
-import { SessionExpired } from "./SessionExpired";
+import { AuthErrorState } from "./AuthErrorState";
 
 type SortBy = "" | "name" | "role" | "client";
 type SortDir = "asc" | "desc";
@@ -17,7 +17,7 @@ export function StaffTable() {
   const [rows, setRows] = useState<StaffListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
+  const [authError, setAuthError] = useState<ApiError | null>(null);
 
   const [term, setTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -60,7 +60,7 @@ export function StaffTable() {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
-          setSessionExpired(true);
+          setAuthError(err);
         } else {
           setError(err instanceof ApiError ? err.message : "Could not load staff");
         }
@@ -144,8 +144,15 @@ export function StaffTable() {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading assigned staff…</div>;
   }
 
-  if (sessionExpired) {
-    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
+  if (authError) {
+    return (
+      <AuthErrorState
+        errorCode={authError.errorCode}
+        message={authError.message}
+        mode={mode}
+        onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined}
+      />
+    );
   }
 
   if (error) {

@@ -1,12 +1,12 @@
 "use client";
 
-import { loginRequest, msalInstance } from "@/lib/msal";
+import { msalInstance, startInteractiveSignIn } from "@/lib/msal";
 
 export function SignInButton() {
   return (
     <button
       type="button"
-      onClick={() => msalInstance?.loginRedirect(loginRequest)}
+      onClick={() => void startInteractiveSignIn()}
       disabled={!msalInstance}
       className="rounded-md px-4 py-2 font-medium text-white disabled:opacity-40"
       style={{ background: "var(--dt-gradient-brand)" }}

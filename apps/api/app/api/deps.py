@@ -37,10 +37,16 @@ def get_current_user(
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"No seeded dev user found for {dev_user_email!r}",
+                detail={
+                    "error_code": "unknown_dev_user",
+                    "message": f"No seeded dev user found for {dev_user_email!r}",
+                },
             )
         if not user.is_active:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
+            )
         return user
 
     token = extract_bearer_token(authorization)
@@ -48,7 +54,10 @@ def get_current_user(
     try:
         claims = decode_and_validate_token(token, settings)
     except TokenValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
 
     object_id = claims.get("oid") or claims["sub"]
     email = claims.get("preferred_username") or claims.get("email") or ""
@@ -56,7 +65,10 @@ def get_current_user(
 
     user = get_or_provision_user(db, entra_object_id=object_id, email=email, display_name=display_name)
     if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
+        )
     return user
 
 

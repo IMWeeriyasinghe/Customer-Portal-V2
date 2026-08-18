@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     # Entra ID
     entra_tenant_id: str = ""
     entra_api_audience: str = ""
+    # Additional accepted "aud" values, comma-separated. Real Microsoft v2
+    # access tokens for an API registered with an Application ID URI
+    # commonly carry the bare client-id GUID as "aud" rather than the
+    # api://<guid> URI a caller requests as its scope prefix — both are
+    # legitimate, Microsoft-documented token shapes for the same API, so
+    # both must be accepted explicitly (never by weakening validation to
+    # "any audience", only by explicitly listing the accepted set).
+    entra_accepted_audiences: str = ""
     entra_allowed_issuers: str = ""  # comma-separated
     entra_frontend_client_id: str = ""
     # Delegated scope the SPA must have requested and the API must find in
@@ -59,6 +67,20 @@ class Settings(BaseSettings):
     @property
     def entra_allowed_issuers_list(self) -> list[str]:
         return [i.strip() for i in self.entra_allowed_issuers.split(",") if i.strip()]
+
+    @property
+    def entra_accepted_audiences_list(self) -> list[str]:
+        """The full accepted-audience set: entra_api_audience plus any entra_accepted_audiences entries."""
+        values = [self.entra_api_audience] if self.entra_api_audience else []
+        values += [a.strip() for a in self.entra_accepted_audiences.split(",") if a.strip()]
+        # De-duplicate while preserving order (a short, human-reviewable list).
+        seen: set[str] = set()
+        deduped = []
+        for value in values:
+            if value not in seen:
+                seen.add(value)
+                deduped.append(value)
+        return deduped
 
     @model_validator(mode="after")
     def validate_for_environment(self) -> "Settings":

@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type Dashboard } from "@/lib/api";
-import { SessionExpired } from "./SessionExpired";
+import { AuthErrorState } from "./AuthErrorState";
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
+  const [authError, setAuthError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
 
@@ -38,7 +38,7 @@ export function DashboardView() {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
-          setSessionExpired(true);
+          setAuthError(err);
         } else {
           setError(err instanceof ApiError ? err.message : "Could not load the dashboard");
         }
@@ -56,8 +56,15 @@ export function DashboardView() {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading dashboard…</div>;
   }
 
-  if (sessionExpired) {
-    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
+  if (authError) {
+    return (
+      <AuthErrorState
+        errorCode={authError.errorCode}
+        message={authError.message}
+        mode={mode}
+        onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined}
+      />
+    );
   }
 
   if (error) {

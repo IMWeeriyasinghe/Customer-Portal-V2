@@ -15,7 +15,7 @@ import {
   type Relationship,
   type SyncRun,
 } from "@/lib/api";
-import { SessionExpired } from "./SessionExpired";
+import { AuthErrorState } from "./AuthErrorState";
 
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
@@ -34,7 +34,7 @@ export function AdminView() {
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
+  const [authError, setAuthError] = useState<ApiError | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Relationship grant form
@@ -94,7 +94,7 @@ export function AdminView() {
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
-          setSessionExpired(true);
+          setAuthError(err);
         } else {
           setError(err instanceof ApiError ? err.message : "Could not load admin data");
         }
@@ -125,8 +125,15 @@ export function AdminView() {
     return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading admin console…</div>;
   }
 
-  if (sessionExpired) {
-    return <SessionExpired onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined} />;
+  if (authError) {
+    return (
+      <AuthErrorState
+        errorCode={authError.errorCode}
+        message={authError.message}
+        mode={mode}
+        onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined}
+      />
+    );
   }
 
   if (error) {

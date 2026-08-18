@@ -10,7 +10,8 @@ import { SignInButton } from "./SignInButton";
  * dev identity. Never fabricates a signed-in state (FLOW.md §14).
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const { mode, loading, devAuthAvailable, entraConfigured, devEmail, selectDevIdentity } = useAuthContext();
+  const { mode, loading, devAuthAvailable, entraConfigured, devEmail, selectDevIdentity, error, retrySignIn } =
+    useAuthContext();
 
   if (loading) {
     return <div className="mx-auto max-w-md px-6 py-16 text-center text-sm text-slate-500">Loading…</div>;
@@ -18,6 +19,33 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (mode === "msal" || mode === "dev") {
     return <>{children}</>;
+  }
+
+  if (mode === "redirecting") {
+    return (
+      <div className="mx-auto max-w-md px-6 py-16 text-center text-sm text-slate-500">Signing in…</div>
+    );
+  }
+
+  if (mode === "auth-retry") {
+    return (
+      <div className="mx-auto max-w-md space-y-4 px-6 py-16 text-center">
+        <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Sign-in didn&apos;t complete
+        </h1>
+        <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          {error ?? "We couldn't finish signing you in. This is usually temporary."}
+        </p>
+        <button
+          type="button"
+          onClick={retrySignIn}
+          className="rounded-md px-4 py-2 text-sm font-medium text-white"
+          style={{ background: "var(--dt-gradient-brand)" }}
+        >
+          Retry
+        </button>
+      </div>
+    );
   }
 
   if (mode === "not-configured") {

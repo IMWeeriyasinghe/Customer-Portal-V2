@@ -1,10 +1,39 @@
 import { config } from "./config";
 
+/**
+ * errorCode distinguishes WHY a request failed - callers must not treat
+ * every 401 as "your session expired" (a genuinely different situation
+ * from a config error, an invalid audience, a missing scope, or an
+ * unknown/deactivated user). "not_signed_in" is synthesized client-side
+ * (no auth headers available yet); every other code comes from the
+ * backend's structured {error_code, message} 401 body, or is
+ * "network_unavailable" when the API couldn't be reached at all.
+ */
+export type ApiErrorCode =
+  | "not_signed_in"
+  | "network_unavailable"
+  | "not_configured"
+  | "invalid_audience"
+  | "invalid_issuer"
+  | "invalid_token"
+  | "expired_token"
+  | "missing_scope"
+  | "missing_object_id"
+  | "malformed_token"
+  | "no_matching_key"
+  | "jwks_unavailable"
+  | "unknown_dev_user"
+  | "account_deactivated"
+  | "missing_bearer_token"
+  | "unknown";
+
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  errorCode: ApiErrorCode;
+  constructor(status: number, message: string, errorCode: ApiErrorCode = "unknown") {
     super(message);
     this.status = status;
+    this.errorCode = errorCode;
   }
 }
 
@@ -22,27 +51,38 @@ async function apiFetch<T>(
   init?: { method?: string; body?: unknown }
 ): Promise<T> {
   if (!auth) {
-    throw new ApiError(401, "Not signed in");
+    throw new ApiError(401, "Not signed in", "not_signed_in");
   }
 
-  const response = await fetch(`${config.apiBaseUrl}${path}`, {
-    method: init?.method ?? "GET",
-    headers: {
-      ...auth,
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: init?.body ? JSON.stringify(init.body) : undefined,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiBaseUrl}${path}`, {
+      method: init?.method ?? "GET",
+      headers: {
+        ...auth,
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach the API", "network_unavailable");
+  }
 
   if (!response.ok) {
-    let detail = response.statusText;
+    let message = response.statusText;
+    let errorCode: ApiErrorCode = "unknown";
     try {
       const body = await response.json();
-      detail = body.detail ?? detail;
+      if (body && typeof body.detail === "object" && body.detail) {
+        message = body.detail.message ?? message;
+        errorCode = (body.detail.error_code as ApiErrorCode) ?? "unknown";
+      } else if (typeof body.detail === "string") {
+        message = body.detail;
+      }
     } catch {
       // response body wasn't JSON — keep statusText
     }
-    throw new ApiError(response.status, typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new ApiError(response.status, message, errorCode);
   }
 
   if (response.status === 204) {

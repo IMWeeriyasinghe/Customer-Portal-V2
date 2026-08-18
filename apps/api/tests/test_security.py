@@ -149,6 +149,91 @@ def test_not_before_in_the_future_is_rejected(monkeypatch, rsa_keypair):
         security.decode_and_validate_token(token, _settings())
 
 
+def test_bare_guid_audience_is_accepted_when_configured(monkeypatch, rsa_keypair):
+    """
+    Real Microsoft v2 access tokens for an API registered with an
+    Application ID URI commonly carry the bare client-id GUID as "aud"
+    rather than the "api://<guid>" URI the SPA requests as its scope
+    prefix. ENTRA_ACCEPTED_AUDIENCES must accept this real token shape
+    without weakening validation to "any audience".
+    """
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    bare_guid = "49f510b9-87b1-4af6-bacf-2fef776affb6"
+    settings = Settings(
+        environment="test",
+        entra_tenant_id=TENANT_ID,
+        entra_api_audience=f"api://{bare_guid}",
+        entra_accepted_audiences=bare_guid,
+        entra_allowed_issuers=ISSUER,
+        database_url="sqlite:///:memory:",
+    )
+
+    claims = _base_claims()
+    claims["aud"] = bare_guid
+    token = _sign(private_key, claims)
+
+    validated = security.decode_and_validate_token(token, settings)
+    assert validated["aud"] == bare_guid
+
+
+def test_audience_outside_accepted_list_is_still_rejected(monkeypatch, rsa_keypair):
+    """Accepting a second, real token shape must never widen validation to arbitrary audiences."""
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    settings = Settings(
+        environment="test",
+        entra_tenant_id=TENANT_ID,
+        entra_api_audience=AUDIENCE,
+        entra_accepted_audiences="49f510b9-87b1-4af6-bacf-2fef776affb6",
+        entra_allowed_issuers=ISSUER,
+        database_url="sqlite:///:memory:",
+    )
+
+    claims = _base_claims()
+    claims["aud"] = "some-completely-unrelated-app"
+    token = _sign(private_key, claims)
+
+    with pytest.raises(security.TokenValidationError) as exc_info:
+        security.decode_and_validate_token(token, settings)
+    assert exc_info.value.code == "invalid_audience"
+
+
+def test_error_codes_are_stable_categories(monkeypatch, rsa_keypair):
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    claims = _base_claims()
+    claims["aud"] = "wrong"
+    token = _sign(private_key, claims)
+    with pytest.raises(security.TokenValidationError) as exc_info:
+        security.decode_and_validate_token(token, _settings())
+    assert exc_info.value.code == "invalid_audience"
+
+    claims = _base_claims()
+    claims["iss"] = "https://login.microsoftonline.com/other-tenant/v2.0"
+    token = _sign(private_key, claims)
+    with pytest.raises(security.TokenValidationError) as exc_info:
+        security.decode_and_validate_token(token, _settings())
+    assert exc_info.value.code == "invalid_issuer"
+
+    claims = _base_claims()
+    claims["exp"] = int(time.time()) - 60
+    token = _sign(private_key, claims)
+    with pytest.raises(security.TokenValidationError) as exc_info:
+        security.decode_and_validate_token(token, _settings())
+    assert exc_info.value.code == "expired_token"
+
+    claims = _base_claims()
+    del claims["scp"]
+    token = _sign(private_key, claims)
+    with pytest.raises(security.TokenValidationError) as exc_info:
+        security.decode_and_validate_token(token, _settings())
+    assert exc_info.value.code == "missing_scope"
+
+
 def test_unmatched_kid_is_rejected(monkeypatch, rsa_keypair):
     private_key, _jwks = rsa_keypair
     monkeypatch.setattr(security, "get_jwks", lambda tenant_id: {"keys": []})
