@@ -207,3 +207,142 @@ def test_dev_bypass_header_is_ignored_outside_dev_even_with_no_bearer_token(db_s
             settings=settings,
         )
     assert exc_info.value.status_code == 401
+
+
+# --- Email claim resolution (preferred_username -> email -> upn -> unique_name) ---
+
+
+def test_v2_token_resolves_email_from_preferred_username(db_session, rsa_keypair):
+    private_key, _ = rsa_keypair
+    token = _sign(
+        private_key,
+        _claims(oid="v2-oid", preferred_username="  V2.User@Dijitalteam.Example  "),
+    )
+
+    user = get_current_user(
+        authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+
+    assert user.email == "V2.User@Dijitalteam.Example"  # trimmed, case preserved
+    assert user.email_normalized == "v2.user@dijitalteam.example"  # lowercase
+
+
+def test_v1_style_token_resolves_email_from_upn_when_preferred_username_is_absent(db_session, rsa_keypair):
+    """
+    Real v1 (sts.windows.net-issued) tokens commonly carry "upn" instead
+    of "preferred_username" - the fallback chain must still resolve a
+    usable email rather than provisioning a blank one.
+    """
+    private_key, _ = rsa_keypair
+    claims = _claims(oid="v1-oid")
+    del claims["preferred_username"]
+    claims["upn"] = "v1.user@dijitalteam.example"
+    token = _sign(private_key, claims)
+
+    user = get_current_user(
+        authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+
+    assert user.email == "v1.user@dijitalteam.example"
+    assert user.email_normalized == "v1.user@dijitalteam.example"
+
+
+def test_email_claim_falls_back_through_email_then_unique_name(db_session, rsa_keypair):
+    private_key, _ = rsa_keypair
+
+    claims = _claims(oid="fallback-oid-1")
+    del claims["preferred_username"]
+    claims["email"] = "via.email.claim@dijitalteam.example"
+    token = _sign(private_key, claims)
+    user = get_current_user(
+        authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+    assert user.email_normalized == "via.email.claim@dijitalteam.example"
+
+    claims2 = _claims(oid="fallback-oid-2")
+    del claims2["preferred_username"]
+    claims2["unique_name"] = "via.unique.name@dijitalteam.example"
+    token2 = _sign(private_key, claims2)
+    user2 = get_current_user(
+        authorization=f"Bearer {token2}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+    assert user2.email_normalized == "via.unique.name@dijitalteam.example"
+
+
+def test_missing_every_email_claim_returns_structured_401_and_provisions_no_user(db_session, rsa_keypair):
+    private_key, _ = rsa_keypair
+    claims = _claims(oid="no-email-oid")
+    for key in ("preferred_username", "email", "upn", "unique_name"):
+        claims.pop(key, None)
+    token = _sign(private_key, claims)
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_current_user(authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings())
+
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail["error_code"] == "missing_email_claim"
+    assert db_session.query(User).filter_by(entra_object_id="no-email-oid").first() is None
+
+
+def test_existing_user_with_blank_email_is_backfilled_not_duplicated(db_session, rsa_keypair):
+    """Safe backfill for an existing oid: a blank-email user gets filled in, in place, on the next login."""
+    private_key, _ = rsa_keypair
+    object_id = "legacy-blank-email-oid"
+    legacy_user = User(
+        entra_object_id=object_id,
+        email="",
+        email_normalized="",
+        display_name="",
+        is_active=True,
+    )
+    db_session.add(legacy_user)
+    db_session.commit()
+    legacy_user_id = legacy_user.id
+
+    token = _sign(
+        private_key,
+        _claims(oid=object_id, preferred_username="backfilled@dijitalteam.example", name="Backfilled Name"),
+    )
+    user = get_current_user(
+        authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+
+    assert user.id == legacy_user_id  # same row, not a duplicate
+    assert user.email == "backfilled@dijitalteam.example"
+    assert user.email_normalized == "backfilled@dijitalteam.example"
+    assert user.display_name == "Backfilled Name"
+    assert db_session.query(User).filter_by(entra_object_id=object_id).count() == 1
+
+
+def test_existing_nonblank_email_is_never_overwritten_by_a_later_login(db_session, rsa_keypair):
+    private_key, _ = rsa_keypair
+    object_id = "stable-email-oid"
+    token1 = _sign(private_key, _claims(oid=object_id, preferred_username="original@dijitalteam.example"))
+    user1 = get_current_user(
+        authorization=f"Bearer {token1}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+    assert user1.email == "original@dijitalteam.example"
+
+    # A later login for the SAME oid with a DIFFERENT preferred_username
+    # (e.g. the person changed their UPN in Entra) must not silently
+    # rewrite an already-populated email out from under existing
+    # references/audit history.
+    token2 = _sign(private_key, _claims(oid=object_id, preferred_username="renamed@dijitalteam.example"))
+    user2 = get_current_user(
+        authorization=f"Bearer {token2}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+
+    assert user2.id == user1.id
+    assert user2.email == "original@dijitalteam.example"
+    assert db_session.query(User).filter_by(entra_object_id=object_id).count() == 1
+
+
+def test_duplicate_logins_never_create_a_second_user_row_for_the_same_oid(db_session, rsa_keypair):
+    private_key, _ = rsa_keypair
+    object_id = "same-oid-repeated"
+
+    for _ in range(3):
+        token = _sign(private_key, _claims(oid=object_id, preferred_username="repeat@dijitalteam.example"))
+        get_current_user(authorization=f"Bearer {token}", dev_user_email=None, db=db_session, settings=_settings())
+
+    assert db_session.query(User).filter_by(entra_object_id=object_id).count() == 1

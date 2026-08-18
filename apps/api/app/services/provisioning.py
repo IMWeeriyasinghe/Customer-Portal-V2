@@ -20,6 +20,7 @@ to. Rules:
 """
 from sqlalchemy.orm import Session
 
+from app.integrations.bamboo.upsert_rules import remove_empty_values
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
@@ -38,9 +39,33 @@ from app.models.user import User
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
 
+# Order matters: preferred_username (v2) is the primary, human-facing UPN
+# claim; email is a v1/optional-claim fallback; upn is the v1-token
+# equivalent of preferred_username; unique_name is the last-resort v1
+# fallback. The first non-blank claim wins - never merged/concatenated.
+EMAIL_CLAIM_KEYS = ("preferred_username", "email", "upn", "unique_name")
+
 
 def normalize_email(email: str) -> str:
     return (email or "").strip().lower()
+
+
+def resolve_entra_email(claims: dict) -> str:
+    """
+    Resolves a usable email from a validated token's claims, trying
+    EMAIL_CLAIM_KEYS in order and returning the first non-blank (trimmed)
+    value. Returns "" if none of them are usable - callers MUST treat that
+    as a structured authentication failure, never provision a user with a
+    blank email (see get_or_provision_user's own defensive guard below).
+    """
+    for key in EMAIL_CLAIM_KEYS:
+        value = claims.get(key)
+        if value is None:
+            continue
+        trimmed = str(value).strip()
+        if trimmed:
+            return trimmed
+    return ""
 
 
 def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
@@ -87,11 +112,42 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
 
 
 def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, display_name: str) -> User:
+    """
+    entra_object_id (oid) remains the sole stable identity: once a User
+    row exists for an oid, that row is always returned, and email is
+    never used to re-match an already-provisioned identity.
+
+    email/display_name are trimmed and, for an EXISTING user, only ever
+    used to backfill a currently-blank field (e.g. a user provisioned
+    before this fix, or before a v1-token login supplied a usable claim
+    for the first time) - an existing non-blank value is never replaced
+    by an incoming one, blank or otherwise. A brand-new user is never
+    created with a blank email - the caller (app/api/deps.py) must reject
+    a token with no usable email claim before reaching here, and this
+    function defends that invariant independently.
+    """
+    email = (email or "").strip()
+    display_name = (display_name or "").strip()
+    normalized = normalize_email(email)
+
     existing = db.query(User).filter(User.entra_object_id == entra_object_id).first()
     if existing:
+        backfill = remove_empty_values(
+            {"email": email, "email_normalized": normalized, "display_name": display_name}
+        )
+        changed = False
+        for key, value in backfill.items():
+            if not getattr(existing, key):
+                setattr(existing, key, value)
+                changed = True
+        if changed:
+            db.commit()
+            db.refresh(existing)
         return existing
 
-    normalized = normalize_email(email)
+    if not email or not normalized:
+        raise ValueError("Cannot provision a new user with a blank email")
+
     user = User(
         entra_object_id=entra_object_id,
         email=email,

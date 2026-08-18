@@ -10,7 +10,7 @@ from app.core.security import (
     extract_bearer_token,
 )
 from app.models.user import User
-from app.services.provisioning import get_or_provision_user
+from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 
 
@@ -60,8 +60,19 @@ def get_current_user(
         ) from exc
 
     object_id = claims.get("oid") or claims["sub"]
-    email = claims.get("preferred_username") or claims.get("email") or ""
-    display_name = claims.get("name") or ""
+    email = resolve_entra_email(claims)
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "error_code": "missing_email_claim",
+                "message": (
+                    "Token has no usable email claim "
+                    "(preferred_username/email/upn/unique_name all blank or absent)"
+                ),
+            },
+        )
+    display_name = (claims.get("name") or "").strip()
 
     user = get_or_provision_user(db, entra_object_id=object_id, email=email, display_name=display_name)
     if not user.is_active:
