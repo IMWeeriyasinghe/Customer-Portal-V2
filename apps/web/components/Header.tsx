@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export function Header() {
   return (
     <header className="border-b" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)" }}>
@@ -7,8 +9,9 @@ export function Header() {
           Dijital Team <span style={{ color: "var(--dt-brand-orange)" }}>Customer Portal</span>
         </span>
         <nav className="flex gap-6 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
-          <a href="/" className="hover:underline">Dashboard</a>
-          <a href="/staff" className="hover:underline">Assigned Staff</a>
+          <Link href="/" className="hover:underline">Dashboard</Link>
+          <Link href="/staff" className="hover:underline">Assigned Staff</Link>
+          <Link href="/admin" className="hover:underline">Admin</Link>
         </nav>
       </div>
     </header>

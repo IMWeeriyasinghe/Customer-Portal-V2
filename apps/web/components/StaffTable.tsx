@@ -34,19 +34,37 @@ export function StaffTable() {
   const isAdmin = me?.is_portal_admin ?? false;
 
   useEffect(() => {
-    if (tokenLoading || !token) {
-      if (!tokenLoading) setLoading(false);
-      return;
+    if (tokenLoading) return;
+
+    let cancelled = false;
+
+    if (!token) {
+      Promise.resolve().then(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
+
     setLoading(true);
     Promise.all([api.getMe(token), api.listStaff(token)])
       .then(([meResult, staffResult]) => {
+        if (cancelled) return;
         setMe(meResult);
         setRows(staffResult);
         setError(null);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load staff"))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load staff");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [token, tokenLoading]);
 
   const roles = useMemo(() => Array.from(new Set(rows.map((r) => r.job_title || "-"))).sort(), [rows]);
@@ -301,13 +319,12 @@ function SortableTh({
 }) {
   const active = sortBy === column;
   return (
-    <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
-      <button
-        type="button"
-        onClick={() => onSort(column)}
-        className="flex items-center gap-1"
-        aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-      >
+    <th
+      className="px-4 py-3 font-semibold"
+      style={{ color: "var(--dt-text-secondary)" }}
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button type="button" onClick={() => onSort(column)} className="flex items-center gap-1">
         {label}
         {active && <span aria-hidden="true">{sortDir === "asc" ? "▲" : "▼"}</span>}
       </button>

@@ -8,13 +8,22 @@ export class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(path: string, accessToken: string | null): Promise<T> {
+async function apiFetch<T>(
+  path: string,
+  accessToken: string | null,
+  init?: { method?: string; body?: unknown }
+): Promise<T> {
   if (!accessToken) {
     throw new ApiError(401, "Not signed in");
   }
 
   const response = await fetch(`${config.apiBaseUrl}${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+    method: init?.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: init?.body ? JSON.stringify(init.body) : undefined,
   });
 
   if (!response.ok) {
@@ -26,6 +35,10 @@ async function apiFetch<T>(path: string, accessToken: string | null): Promise<T>
       // response body wasn't JSON — keep statusText
     }
     throw new ApiError(response.status, typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return response.json() as Promise<T>;
@@ -98,6 +111,54 @@ export interface LeaveRequestItem {
   units: string;
 }
 
+export interface AdminUser {
+  id: string;
+  email: string;
+  display_name: string;
+  is_portal_admin: boolean;
+  is_active: boolean;
+}
+
+export interface AdminClient {
+  id: string;
+  name: string;
+  is_active: boolean;
+}
+
+export interface Relationship {
+  id: string;
+  user_id: string;
+  user_email: string;
+  client_id: string;
+  client_name: string;
+  assignment_type: string;
+  manager_scope: string | null;
+  status: string;
+  revoked_at: string | null;
+}
+
+export interface AuditEvent {
+  id: string;
+  actor_user_id: string;
+  action: string;
+  correlation_id: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SyncRun {
+  id: string;
+  correlation_id: string;
+  status: string;
+  mode: string;
+  started_at: string;
+  completed_at: string | null;
+  step_results: Record<string, unknown>;
+  sanitized_error: string;
+}
+
 export const api = {
   getMe: (token: string | null) => apiFetch<Me>("/api/v1/me", token),
   getDashboard: (token: string | null) => apiFetch<Dashboard>("/api/v1/dashboard", token),
@@ -109,4 +170,26 @@ export const api = {
     apiFetch<LeaveBalance[]>(`/api/v1/staff/${employeeId}/leave-balances`, token),
   getLeaveRequests: (token: string | null, employeeId: string) =>
     apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, token),
+
+  listAdminUsers: (token: string | null) => apiFetch<AdminUser[]>("/api/v1/admin/users", token),
+  listAdminClients: (token: string | null) => apiFetch<AdminClient[]>("/api/v1/admin/clients", token),
+  listRelationships: (token: string | null) => apiFetch<Relationship[]>("/api/v1/admin/relationships", token),
+  grantRelationship: (
+    token: string | null,
+    body: { user_id: string; client_id: string; assignment_type: string; manager_scope?: string | null }
+  ) => apiFetch<Relationship>("/api/v1/admin/user-client-assignments", token, { method: "POST", body }),
+  revokeRelationship: (token: string | null, id: string) =>
+    apiFetch<Relationship>(`/api/v1/admin/user-client-assignments/${id}`, token, {
+      method: "PATCH",
+      body: { status: "REVOKED" },
+    }),
+  listAuditEvents: (token: string | null) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", token),
+  listSyncRuns: (token: string | null) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", token),
+  startViewAs: (token: string | null, targetUserId: string, reason: string) =>
+    apiFetch<{ id: string }>("/api/v1/admin/view-as", token, {
+      method: "POST",
+      body: { target_user_id: targetUserId, reason },
+    }),
+  endViewAs: (token: string | null, sessionId: string) =>
+    apiFetch<void>(`/api/v1/admin/view-as/${sessionId}`, token, { method: "DELETE" }),
 };

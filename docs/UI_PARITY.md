@@ -44,8 +44,10 @@ This file tracks legacy-to-new screen evidence and parity status, per FLOW.md §
 
 | Item | Legacy behaviour | New behaviour | Status | Intentional enhancement |
 |---|---|---|---|---|
-| Client selector / view-as | Evidence limited (see Leave anti-pattern above); Admin web template source not exported in this clone | Server-side audited view-as, mandatory reason, visible in UI | Backend implemented (Gate 2); frontend UI pending Gate 5 | — |
-| Relationship management | Evidence via table-permissions only (`ds_clientuserassignment`, `ds_portalroleassignment`) | Grant/revoke `CLIENT_USER`/`CLIENT_MANAGER`/`DIJI_CS`/`DIJI_BP` relationships | Not started (Gate 5) | — |
+| Client selector / view-as | Evidence limited (see Leave anti-pattern above); Admin web template source not exported in this clone | Server-side audited view-as (`POST`/`DELETE /api/v1/admin/view-as`) | Backend implemented (Gate 2); no frontend trigger UI yet — `/admin` page covers relationships/audit/sync, not view-as | — |
+| Relationship management | Evidence via table-permissions only (`ds_clientuserassignment`, `ds_portalroleassignment`) | `/admin` page: grant form (user/client/type) + relationship table with per-row revoke; `CLIENT_USER`/`CLIENT_MANAGER`/`DIJI_CS` supported | Implemented | Team-scoped manager-employee assignment and BP assignment management exist on the backend (`POST`/`PATCH /api/v1/admin/manager-employee-assignments`, `.../employee-bp-assignments`, same-client validated) but have no dedicated frontend form yet — only the user-client relationship grant/revoke has a UI |
+| Sync status | Not observed in legacy evidence | `/admin` page: read-only sync-run history table (status/mode/correlation ID) | Implemented (read-only; triggering a new sync from the UI is deferred — no live BambooHR credentials to run against yet) | — |
+| Audit history | Not observed in legacy evidence | `/admin` page: audit-event history table (actor action/target/timestamp) | Implemented | New capability — legacy had no equivalent surfaced to admins |
 
 ## Sign-in
 

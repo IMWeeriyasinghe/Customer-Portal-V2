@@ -12,20 +12,36 @@ export function DashboardView() {
 
   useEffect(() => {
     if (tokenLoading) return;
+
+    let cancelled = false;
+
     if (!token) {
-      setLoading(false);
-      return;
+      Promise.resolve().then(() => {
+        if (!cancelled) setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     setLoading(true);
     api
       .getDashboard(token)
       .then((data) => {
+        if (cancelled) return;
         setDashboard(data);
         setError(null);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the dashboard"))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the dashboard");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [token, tokenLoading]);
 
   if (tokenLoading || loading) {

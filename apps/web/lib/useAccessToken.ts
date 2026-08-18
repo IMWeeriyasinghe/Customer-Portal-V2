@@ -17,24 +17,31 @@ export function useAccessToken(): { token: string | null; loading: boolean; erro
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (accounts.length === 0) {
-      setToken(null);
-      setLoading(false);
-      return;
-    }
+    let cancelled = false;
 
-    setLoading(true);
-    instance
-      .acquireTokenSilent({ ...loginRequest, account: accounts[0] })
-      .then((result) => {
-        setToken(result.accessToken);
+    const acquire =
+      accounts.length === 0
+        ? Promise.resolve(null)
+        : instance.acquireTokenSilent({ ...loginRequest, account: accounts[0] }).then((r) => r.accessToken);
+
+    acquire
+      .then((accessToken) => {
+        if (cancelled) return;
+        setToken(accessToken);
         setError(null);
       })
       .catch((err) => {
+        if (cancelled) return;
         setToken(null);
         setError(err instanceof Error ? err.message : "Could not acquire an access token");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [instance, accounts]);
 
   return { token, loading, error };
