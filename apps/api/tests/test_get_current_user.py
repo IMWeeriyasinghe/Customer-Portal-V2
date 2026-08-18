@@ -91,6 +91,27 @@ def test_valid_token_provisions_and_returns_a_new_user(db_session, rsa_keypair):
     assert user.is_portal_admin is False  # never auto-admin (explicit requirement)
 
 
+def test_v1_issuer_form_is_accepted_end_to_end_when_configured(db_session, rsa_keypair):
+    """
+    A real Microsoft-issued token for this tenant can carry the legacy v1
+    issuer (sts.windows.net/<tenant>/) instead of the v2 issuer - the full
+    get_current_user path (not just decode_and_validate_token) must accept
+    it once ENTRA_ALLOWED_ISSUERS lists both forms for this tenant.
+    """
+    private_key, _ = rsa_keypair
+    v1_issuer = f"https://sts.windows.net/{TENANT_ID}/"
+    token = _sign(private_key, _claims(iss=v1_issuer))
+
+    user = get_current_user(
+        authorization=f"Bearer {token}",
+        dev_user_email=None,
+        db=db_session,
+        settings=_settings(entra_allowed_issuers=f"{v1_issuer},{ISSUER}"),
+    )
+
+    assert user.entra_object_id == "11111111-aaaa-bbbb-cccc-111111111111"
+
+
 def test_wrong_tenant_issuer_is_rejected(db_session, rsa_keypair):
     private_key, _ = rsa_keypair
     wrong_issuer = f"https://login.microsoftonline.com/{OTHER_TENANT_ID}/v2.0"

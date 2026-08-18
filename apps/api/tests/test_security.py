@@ -234,6 +234,68 @@ def test_error_codes_are_stable_categories(monkeypatch, rsa_keypair):
     assert exc_info.value.code == "missing_scope"
 
 
+def test_both_v1_and_v2_issuers_are_accepted_for_the_same_tenant(monkeypatch, rsa_keypair):
+    """
+    A real Microsoft-issued token for one tenant can legitimately carry
+    either the legacy v1 issuer (sts.windows.net/<tenant>/) or the v2
+    issuer (login.microsoftonline.com/<tenant>/v2.0) depending on the
+    token version Entra minted - ENTRA_ALLOWED_ISSUERS must accept both
+    for the real Dev tenant without accepting any other tenant.
+    """
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    real_tenant_id = "2abce006-6ea2-4675-b39d-33e0a54c46c7"
+    v1_issuer = f"https://sts.windows.net/{real_tenant_id}/"
+    v2_issuer = f"https://login.microsoftonline.com/{real_tenant_id}/v2.0"
+    settings = Settings(
+        environment="test",
+        entra_tenant_id=real_tenant_id,
+        entra_api_audience=AUDIENCE,
+        entra_allowed_issuers=f"{v1_issuer},{v2_issuer}",
+        database_url="sqlite:///:memory:",
+    )
+
+    for issuer in (v1_issuer, v2_issuer):
+        claims = _base_claims()
+        claims["iss"] = issuer
+        token = _sign(private_key, claims)
+
+        validated = security.decode_and_validate_token(token, settings)
+        assert validated["iss"] == issuer
+
+
+def test_a_different_tenants_issuer_is_still_rejected(monkeypatch, rsa_keypair):
+    """Accepting the v1 issuer form must never widen validation to another tenant's issuer."""
+    private_key, jwks = rsa_keypair
+    monkeypatch.setattr(security, "get_jwks", lambda tenant_id: jwks)
+
+    real_tenant_id = "2abce006-6ea2-4675-b39d-33e0a54c46c7"
+    other_tenant_id = "99999999-9999-9999-9999-999999999999"
+    settings = Settings(
+        environment="test",
+        entra_tenant_id=real_tenant_id,
+        entra_api_audience=AUDIENCE,
+        entra_allowed_issuers=(
+            f"https://sts.windows.net/{real_tenant_id}/,"
+            f"https://login.microsoftonline.com/{real_tenant_id}/v2.0"
+        ),
+        database_url="sqlite:///:memory:",
+    )
+
+    for issuer in (
+        f"https://sts.windows.net/{other_tenant_id}/",
+        f"https://login.microsoftonline.com/{other_tenant_id}/v2.0",
+    ):
+        claims = _base_claims()
+        claims["iss"] = issuer
+        token = _sign(private_key, claims)
+
+        with pytest.raises(security.TokenValidationError) as exc_info:
+            security.decode_and_validate_token(token, settings)
+        assert exc_info.value.code == "invalid_issuer"
+
+
 def test_unmatched_kid_is_rejected(monkeypatch, rsa_keypair):
     private_key, _jwks = rsa_keypair
     monkeypatch.setattr(security, "get_jwks", lambda tenant_id: {"keys": []})

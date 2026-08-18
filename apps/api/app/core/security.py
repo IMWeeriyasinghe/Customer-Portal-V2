@@ -120,9 +120,12 @@ def decode_and_validate_token(token: str, settings: Settings) -> dict[str, Any]:
         # token's "aud" is commonly the bare API client-id GUID rather than
         # the api://<guid> Application ID URI a caller requests as its
         # scope prefix — both are legitimate for the same API). Issuer is
-        # likewise checked explicitly against an allow-list instead of
-        # jose's built-in check, so a single-tenant issuer string match is
-        # unambiguous.
+        # likewise checked explicitly below against an allow-list instead
+        # of jose's built-in single-string check, since a real token for
+        # one tenant can legitimately carry either the v1 issuer
+        # (sts.windows.net/<tenant>/) or the v2 issuer
+        # (login.microsoftonline.com/<tenant>/v2.0) — the list is still an
+        # explicit, tenant-scoped allow-list, never a wildcard.
         claims = jwt.decode(
             token,
             signing_key,
