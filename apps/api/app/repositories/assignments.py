@@ -1,8 +1,9 @@
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.models.assignment import STATUS_ACTIVE, UserClientAssignment
+from app.models.assignment import STATUS_ACTIVE, STATUS_REVOKED, UserClientAssignment
 
 
 def grant_client_assignment(
@@ -46,3 +47,20 @@ def grant_client_assignment(
     db.commit()
     db.refresh(assignment)
     return assignment, True
+
+
+def revoke_client_assignment(
+    db: Session, *, assignment_id: uuid.UUID, revoked_by_user_id: uuid.UUID
+) -> UserClientAssignment | None:
+    """Revoke (never delete — FLOW.md §12 Gate 5: 'use revoke/close semantics'). Idempotent if already revoked."""
+    assignment = db.query(UserClientAssignment).filter(UserClientAssignment.id == assignment_id).first()
+    if not assignment:
+        return None
+
+    if assignment.status == STATUS_ACTIVE:
+        assignment.status = STATUS_REVOKED
+        assignment.revoked_by_user_id = revoked_by_user_id
+        assignment.revoked_at = datetime.now(UTC)
+        db.commit()
+        db.refresh(assignment)
+    return assignment
