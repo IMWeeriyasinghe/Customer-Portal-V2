@@ -15,19 +15,59 @@ vi.mock("@/lib/AuthContext", () => ({
   }),
 }));
 
-const mockStaff = [
-  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
-  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
-];
-
-const mockBalances = [
-  { leave_type_name: "Leave", as_of_date: "2026-08-18", balance: 40, used_year_to_date: 8, units: "hours" },
-  { leave_type_name: "Time Off in Lieu (TOIL)", as_of_date: "2026-08-18", balance: 0, used_year_to_date: 0, units: "hours" },
+const mockTeamBalances = [
+  {
+    employee_id: "1",
+    employee_name: "Nadia Silva",
+    client_id: "c1",
+    client_name: "Acme Corp",
+    is_internal_bench: false,
+    balances: [
+      { leave_type_name: "Leave", balance: 40, used_year_to_date: 8, units: "hours" },
+      { leave_type_name: "TOIL", balance: -5, used_year_to_date: 2, units: "hours" },
+    ],
+  },
+  {
+    employee_id: "2",
+    employee_name: "Tharindu Perera",
+    client_id: "c1",
+    client_name: "Acme Corp",
+    is_internal_bench: false,
+    balances: [{ leave_type_name: "Leave", balance: 16, used_year_to_date: 0, units: "hours" }],
+  },
 ];
 
 const mockRequests = [
-  { leave_type_name: "Leave", bamboo_request_id: "req-1", status: "approved", start_date: "2026-09-01", end_date: "2026-09-03", amount: 24, units: "hours" },
-  { leave_type_name: "Leave", bamboo_request_id: "req-2", status: "requested", start_date: "2026-10-01", end_date: "2026-10-01", amount: 8, units: "hours" },
+  {
+    employee_id: "1",
+    employee_name: "Nadia Silva",
+    client_id: "c1",
+    client_name: "Acme Corp",
+    is_internal_bench: false,
+    leave_type_name: "Leave",
+    bamboo_request_id: "req-1",
+    status: "approved",
+    start_date: "2026-09-01",
+    end_date: "2026-09-02",
+    amount: 16,
+    units: "hours",
+    duration_days: 2,
+  },
+  {
+    employee_id: "2",
+    employee_name: "Tharindu Perera",
+    client_id: "c1",
+    client_name: "Acme Corp",
+    is_internal_bench: false,
+    leave_type_name: "TOIL",
+    bamboo_request_id: "req-2",
+    status: "requested",
+    start_date: "2026-10-01",
+    end_date: "2026-10-01",
+    amount: 8,
+    units: "hours",
+    duration_days: 1,
+  },
 ];
 
 vi.mock("@/lib/api", () => ({
@@ -41,97 +81,97 @@ vi.mock("@/lib/api", () => ({
     }
   },
   api: {
-    listStaff: vi.fn(),
-    getLeaveBalances: vi.fn(),
-    getLeaveRequests: vi.fn(),
+    getMe: vi.fn(),
+    getTeamBalances: vi.fn(),
+    getRecentRequests: vi.fn(),
   },
 }));
 
 import { api } from "@/lib/api";
 import { LeaveView } from "@/components/LeaveView";
 
-describe("LeaveView", () => {
+describe("LeaveView (Leave Management Dashboard)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(api.getLeaveBalances).mockResolvedValue(mockBalances);
-    vi.mocked(api.getLeaveRequests).mockResolvedValue(mockRequests);
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1",
+      email: "admin@example.com",
+      display_name: "Admin",
+      is_portal_admin: true,
+      client_relationships: [],
+      visible_client_count: 1,
+      visible_employee_count: 2,
+    });
+    vi.mocked(api.getTeamBalances).mockResolvedValue(mockTeamBalances);
+    vi.mocked(api.getRecentRequests).mockResolvedValue(mockRequests);
   });
 
-  it("auto-selects the employee when exactly one is visible, and shows their balances", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue([mockStaff[0]]);
-
+  it("shows the dashboard heading, KPIs, team balances and recent requests immediately - no employee selection required", async () => {
     render(<LeaveView />);
 
-    await waitFor(() => expect(screen.getByText("Leave balances")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Leave Management Dashboard")).toBeInTheDocument());
+    expect(screen.queryByLabelText("Select employee")).not.toBeInTheDocument();
+
     expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0);
-    expect(screen.getByText("40")).toBeInTheDocument();
-    expect(screen.getByText("Time Off in Lieu (TOIL)")).toBeInTheDocument();
+    expect(screen.getAllByText("Tharindu Perera").length).toBeGreaterThan(0);
+
+    // KPIs computed and rendered without any user interaction.
+    expect(screen.getByText("Pending Requests")).toBeInTheDocument();
+    expect(screen.getByText("Total Requests")).toBeInTheDocument();
   });
 
-  it("requires an explicit selection when more than one employee is visible", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
-
+  it("selecting a team-member row shows their donut/type-level breakdown", async () => {
     render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
 
-    await waitFor(() => expect(screen.getByLabelText("Select employee")).toBeInTheDocument());
-    expect(screen.getByText("Select an employee to view their leave.")).toBeInTheDocument();
-    expect(api.getLeaveBalances).not.toHaveBeenCalled();
-  });
-
-  it("selecting an employee loads and shows their leave request history with status badges", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
-
-    render(<LeaveView />);
-    await waitFor(() => expect(screen.getByLabelText("Select employee")).toBeInTheDocument());
+    expect(screen.getByText("Select a team member")).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Select employee"), "1");
+    await user.click(screen.getByRole("button", { name: /View leave breakdown for Nadia Silva/i }));
 
-    await waitFor(() => expect(api.getLeaveRequests).toHaveBeenCalledWith(expect.anything(), "1"));
-    await waitFor(() => expect(screen.getByText("Leave request history")).toBeInTheDocument());
-    const table = within(screen.getByRole("table"));
-    expect(table.getByText("approved")).toBeInTheDocument();
-    expect(table.getByText("requested")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Select a team member")).not.toBeInTheDocument());
+    expect(screen.getAllByText("Leave").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("TOIL").length).toBeGreaterThan(0);
   });
 
-  it("filtering by status narrows the request list without losing other requests permanently", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue([mockStaff[0]]);
-
+  it("searching the team balances table narrows the rows", async () => {
     render(<LeaveView />);
-    await waitFor(() => expect(screen.getByText("Leave request history")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+
+    const balancesSection = screen.getByRole("region", { name: "Leave balances by team member" });
+    const user = userEvent.setup();
+    await user.type(within(balancesSection).getByLabelText("Search team members"), "Tharindu");
+
+    expect(within(balancesSection).queryByText("Nadia Silva")).not.toBeInTheDocument();
+    expect(within(balancesSection).getByText("Tharindu Perera")).toBeInTheDocument();
+  });
+
+  it("filtering recent requests by status narrows the table", async () => {
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getByText(/Recent Requests/)).toBeInTheDocument());
+
+    const recentSection = screen.getByRole("region", { name: "Recent leave requests" });
+    expect(within(recentSection).getByText("Tharindu Perera")).toBeInTheDocument();
+    expect(within(recentSection).getAllByText("Nadia Silva").length).toBeGreaterThan(0);
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "approved");
+    await user.selectOptions(screen.getByLabelText("Filter by status"), "requested");
 
-    let table = within(screen.getByRole("table"));
-    expect(table.getByText("approved")).toBeInTheDocument();
-    expect(table.queryByText("requested")).not.toBeInTheDocument();
-
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "");
-    table = within(screen.getByRole("table"));
-    expect(table.getByText("requested")).toBeInTheDocument();
+    // Only Tharindu's "requested" row should remain in the Recent Requests table.
+    expect(within(recentSection).queryAllByText("Nadia Silva")).toHaveLength(0);
+    expect(within(recentSection).getByText("Tharindu Perera")).toBeInTheDocument();
   });
 
-  it("shows an empty state when the selected employee has no leave requests", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue([mockStaff[0]]);
-    vi.mocked(api.getLeaveRequests).mockResolvedValue([]);
-
+  it("shows an empty state when there is no team balance data at all", async () => {
+    vi.mocked(api.getTeamBalances).mockResolvedValue([]);
     render(<LeaveView />);
-
-    await waitFor(() => expect(screen.getByText("No leave requests for this employee.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Leave Management Dashboard")).toBeInTheDocument());
+    expect(screen.getAllByText("No rows.").length).toBeGreaterThan(0);
   });
 
-  it("shows an empty state when the caller has no assigned staff at all", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue([]);
-
-    render(<LeaveView />);
-
-    await waitFor(() => expect(screen.getByText("No assigned staff to show leave for.")).toBeInTheDocument());
-  });
-
-  it("shows a retry-capable error state when the staff list fails to load", async () => {
+  it("shows a retry-capable error state when the dashboard fails to load", async () => {
     const { ApiError } = await import("@/lib/api");
-    vi.mocked(api.listStaff).mockRejectedValue(new ApiError(500, "Server error"));
+    vi.mocked(api.getTeamBalances).mockRejectedValue(new ApiError(500, "Server error"));
 
     render(<LeaveView />);
 
@@ -139,18 +179,26 @@ describe("LeaveView", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("never leaks another employee's leave data when switching selection", async () => {
-    vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
-
+  it("Export Report and Export Leave Balances buttons are present and enabled once data loads", async () => {
     render(<LeaveView />);
-    await waitFor(() => expect(screen.getByLabelText("Select employee")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
 
+    expect(screen.getByRole("button", { name: /Export Report/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Export Leave Balances/ })).toBeEnabled();
+  });
+
+  it("Refresh re-fetches the dashboard data", async () => {
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+
+    // headers is a fresh object identity every render (lib/useAuth.ts), so
+    // the fetch effect can legitimately fire more than once on mount alone -
+    // this asserts Refresh causes at least one additional fetch beyond
+    // whatever the initial load already triggered, not an exact count.
+    const callsBeforeRefresh = vi.mocked(api.getTeamBalances).mock.calls.length;
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Select employee"), "1");
-    await waitFor(() => expect(screen.getByText("Leave request history")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Refresh/ }));
 
-    expect(screen.getByRole("table")).toBeInTheDocument();
-    expect(api.getLeaveBalances).toHaveBeenLastCalledWith(expect.anything(), "1");
-    expect(api.getLeaveRequests).toHaveBeenLastCalledWith(expect.anything(), "1");
+    await waitFor(() => expect(vi.mocked(api.getTeamBalances).mock.calls.length).toBeGreaterThan(callsBeforeRefresh));
   });
 });
