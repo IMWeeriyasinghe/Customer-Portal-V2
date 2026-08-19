@@ -44,9 +44,17 @@ test.describe("Client User (single client)", () => {
     await expect(page.getByLabel("Filter by client")).toHaveCount(0);
   });
 
-  test("cannot reach the admin console", async ({ page }) => {
+  test("Admin is not offered in navigation, and direct navigation is still denied server-side", async ({ page }) => {
     await selectDevIdentity(page, "client.user.a@acme.example");
-    await page.getByRole("link", { name: "Admin" }).click();
+    // The app shell omits (never disables) unauthorized links - assert
+    // absence rather than a disabled state (docs/CORE_UI_PARITY.md
+    // "Application shell": "Do not display unauthorized links as disabled
+    // items; omit them").
+    await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
+
+    // Navigation hiding is never the authorization boundary - the backend
+    // must still reject a direct visit.
+    await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
   });
 });
