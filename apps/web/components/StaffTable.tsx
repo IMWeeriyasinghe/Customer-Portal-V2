@@ -162,7 +162,7 @@ export function StaffTable() {
   }
 
   if (authLoading) {
-    return <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6" />;
+    return <div className="mx-auto max-w-[1600px] px-4 py-10 sm:px-6 lg:px-8" />;
   }
 
   if (authError) {
@@ -178,7 +178,7 @@ export function StaffTable() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      <div className="mx-auto max-w-[1600px] px-4 py-10 sm:px-6 lg:px-8">
         <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
       </div>
     );
@@ -187,7 +187,7 @@ export function StaffTable() {
   const columnCount = showClientContext ? 4 : 3;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Assigned Staff
       </h1>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import {
   api,
@@ -17,6 +17,18 @@ import {
   type SyncRun,
 } from "@/lib/api";
 import { AuthErrorState } from "./AuthErrorState";
+
+const ADMIN_SECTIONS = [
+  { id: "admin-users", label: "Users" },
+  { id: "admin-relationships", label: "Relationships" },
+  { id: "admin-team", label: "Team assignments" },
+  { id: "admin-bp", label: "Diji BP assignments" },
+  { id: "admin-preassignments", label: "Preassignments" },
+  { id: "admin-announcements", label: "Announcements" },
+  { id: "admin-viewas", label: "View-as" },
+  { id: "admin-sync", label: "Synchronization" },
+  { id: "admin-audit", label: "Audit history" },
+];
 
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
@@ -77,6 +89,32 @@ export function AdminView() {
   const [syncDryRun, setSyncDryRun] = useState(true);
   const [syncRunning, setSyncRunning] = useState(false);
   const [lastSyncResult, setLastSyncResult] = useState<SyncRun | null>(null);
+
+  // Section-nav scroll-spy (docs/CORE_UI_PARITY.md "Application shell" - Admin
+  // navigation). Sections stay permanently mounted (anchor-scroll, not
+  // panel-switching) so no form ever loses in-progress state when the user
+  // jumps between sections.
+  const [activeSection, setActiveSection] = useState(ADMIN_SECTIONS[0].id);
+  const sectionElementsRef = useRef<Record<string, HTMLElement | null>>({});
+
+  useEffect(() => {
+    const elements = ADMIN_SECTIONS.map((s) => sectionElementsRef.current[s.id]).filter(
+      (el): el is HTMLElement => el != null
+    );
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          setActiveSection(visible[0].target.id);
+        }
+      },
+      { rootMargin: "-112px 0px -70% 0px", threshold: 0 }
+    );
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [loading]);
 
   function refresh() {
     if (!headers) return;
@@ -223,17 +261,56 @@ export function AdminView() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 space-y-10 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Admin
       </h1>
 
-      {actionError && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
-      )}
+      <nav
+        aria-label="Admin sections"
+        className="sticky top-14 z-30 -mx-4 mt-4 overflow-x-auto border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
+        style={{ borderColor: "var(--dt-border-base)" }}
+      >
+        <div className="flex gap-1 whitespace-nowrap">
+          {ADMIN_SECTIONS.map((s) => {
+            const active = activeSection === s.id;
+            return (
+              <a
+                key={s.id}
+                href={`#${s.id}`}
+                aria-current={active ? "page" : undefined}
+                className="rounded-full px-3 py-1.5 text-sm font-medium transition-colors"
+                style={
+                  active
+                    ? {
+                        background: "var(--dt-pill-active-bg)",
+                        borderColor: "var(--dt-pill-active-border)",
+                        color: "var(--dt-pill-active-text)",
+                        border: "1px solid",
+                      }
+                    : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+                }
+              >
+                {s.label}
+              </a>
+            );
+          })}
+        </div>
+      </nav>
 
-      {/* ---------------- Users ---------------- */}
-      <section>
+      <div className="mt-6 space-y-10">
+        {actionError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
+        )}
+
+        {/* ---------------- Users ---------------- */}
+        <section
+          id="admin-users"
+          ref={(el) => {
+            sectionElementsRef.current["admin-users"] = el;
+          }}
+          className="scroll-mt-28"
+        >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Users
         </h2>
@@ -351,7 +428,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Relationships ---------------- */}
-      <section>
+      <section
+        id="admin-relationships"
+        ref={(el) => {
+          sectionElementsRef.current["admin-relationships"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Relationships (Client User / Client Manager / Diji CS)
         </h2>
@@ -448,7 +531,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
-      <section>
+      <section
+        id="admin-team"
+        ref={(el) => {
+          sectionElementsRef.current["admin-team"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Team-member assignment (team-scoped managers)
         </h2>
@@ -492,7 +581,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Diji BP assignments ---------------- */}
-      <section>
+      <section
+        id="admin-bp"
+        ref={(el) => {
+          sectionElementsRef.current["admin-bp"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Diji BP employee assignments
         </h2>
@@ -533,7 +628,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Portal preassignments ---------------- */}
-      <section>
+      <section
+        id="admin-preassignments"
+        ref={(el) => {
+          sectionElementsRef.current["admin-preassignments"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Portal preassignments
         </h2>
@@ -624,7 +725,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Announcements ---------------- */}
-      <section>
+      <section
+        id="admin-announcements"
+        ref={(el) => {
+          sectionElementsRef.current["admin-announcements"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Dashboard announcements
         </h2>
@@ -702,7 +809,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Audited view-as ---------------- */}
-      <section>
+      <section
+        id="admin-viewas"
+        ref={(el) => {
+          sectionElementsRef.current["admin-viewas"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Audited view-as
         </h2>
@@ -761,7 +874,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Sync runs ---------------- */}
-      <section>
+      <section
+        id="admin-sync"
+        ref={(el) => {
+          sectionElementsRef.current["admin-sync"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           BambooHR synchronization
         </h2>
@@ -832,7 +951,13 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Audit history ---------------- */}
-      <section>
+      <section
+        id="admin-audit"
+        ref={(el) => {
+          sectionElementsRef.current["admin-audit"] = el;
+        }}
+        className="scroll-mt-28"
+      >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Audit history
         </h2>
@@ -845,7 +970,8 @@ export function AdminView() {
           ])}
           emptyMessage="No audit events yet."
         />
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

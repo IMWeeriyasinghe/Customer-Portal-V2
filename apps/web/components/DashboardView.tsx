@@ -81,7 +81,7 @@ export function DashboardView() {
 
   if (authLoading || loading) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         <SkeletonBlock className="h-52 w-full rounded-xl sm:h-64" />
         <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <SkeletonCard />
@@ -105,7 +105,7 @@ export function DashboardView() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      <div className="mx-auto max-w-[1400px] px-4 py-10 sm:px-6 lg:px-8">
         <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
       </div>
     );
@@ -115,7 +115,7 @@ export function DashboardView() {
   const firstName = me?.display_name?.trim().split(/\s+/)[0];
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       {firstName && (
         <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
           Welcome back, <span style={{ color: "var(--dt-text-primary)", fontWeight: 600 }}>{firstName}</span>
