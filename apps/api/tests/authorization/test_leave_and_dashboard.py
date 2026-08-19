@@ -31,6 +31,38 @@ def test_leave_balances_visible_for_in_scope_employee(client_factory, seeded):
     assert body[0]["balance"] == 40.0
 
 
+def test_leave_balances_shows_only_the_latest_snapshot_per_type(client_factory, seeded):
+    """A later-day re-sync creates a NEW snapshot row instead of updating the old one - only the newest shows."""
+    from datetime import UTC, date, datetime
+
+    from app.models import LeaveBalanceSnapshot, LeaveType
+
+    db = seeded["db"]
+    emp = seeded["employees"]["a1"]
+    client_a = seeded["clients"]["a"]
+    leave_type = db.query(LeaveType).filter(LeaveType.bamboo_type_id == "88").first()
+    db.add(
+        LeaveBalanceSnapshot(
+            employee_id=emp.id,
+            client_id=client_a.id,
+            leave_type_id=leave_type.id,
+            as_of_date=date(2026, 9, 1),
+            balance=99.0,
+            used_year_to_date=1.0,
+            units="hours",
+            retrieved_at=datetime.now(UTC),
+        )
+    )
+    db.commit()
+
+    client = client_factory("client_user_a")
+    body = client.get(f"/api/v1/staff/{emp.id}/leave-balances").json()
+
+    matching = [b for b in body if b["leave_type_name"] == "Leave"]
+    assert len(matching) == 1
+    assert matching[0]["balance"] == 99.0
+
+
 def test_leave_requests_visible_for_in_scope_employee(client_factory, seeded):
     client = client_factory("client_user_a")
     emp = seeded["employees"]["a1"]

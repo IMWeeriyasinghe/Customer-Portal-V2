@@ -1,16 +1,42 @@
 import uuid
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.models.client import Client
+from app.models.employee import Employee
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
+from app.services.scope import Scope
 
 
 def list_leave_balances_for_employee(
     db: Session, employee_id: uuid.UUID
 ) -> list[tuple[LeaveBalanceSnapshot, str]]:
+    """
+    Current balance only - the LATEST as_of_date snapshot per leave type,
+    never every historical snapshot a re-sync has ever produced (a
+    balance snapshot is taken on each sync run; showing all of them here
+    would duplicate the same leave type once per sync day - the same
+    "latest per type" rule already applied to the team-wide Leave
+    dashboard's bulk endpoint).
+    """
+    latest_dates = (
+        db.query(
+            LeaveBalanceSnapshot.leave_type_id.label("leave_type_id"),
+            func.max(LeaveBalanceSnapshot.as_of_date).label("as_of_date"),
+        )
+        .filter(LeaveBalanceSnapshot.employee_id == employee_id)
+        .group_by(LeaveBalanceSnapshot.leave_type_id)
+        .subquery()
+    )
     rows = (
         db.query(LeaveBalanceSnapshot, LeaveType.name)
         .join(LeaveType, LeaveType.id == LeaveBalanceSnapshot.leave_type_id)
+        .join(
+            latest_dates,
+            (LeaveBalanceSnapshot.leave_type_id == latest_dates.c.leave_type_id)
+            & (LeaveBalanceSnapshot.as_of_date == latest_dates.c.as_of_date),
+        )
         .filter(LeaveBalanceSnapshot.employee_id == employee_id)
         .order_by(LeaveBalanceSnapshot.as_of_date.desc())
         .all()
@@ -27,3 +53,119 @@ def list_leave_requests_for_employee(db: Session, employee_id: uuid.UUID) -> lis
         .all()
     )
     return rows
+
+
+def _scoped_employee_ids(scope: Scope, db: Session) -> set[uuid.UUID] | None:
+    """None means 'no employee-id restriction' (Portal Admin) - every other caller gets an explicit id set."""
+    if scope.is_portal_admin:
+        return None
+    return set(scope.visible_employee_ids)
+
+
+def list_current_team_balances(
+    db: Session, scope: Scope
+) -> list[tuple[uuid.UUID, str, str, str, uuid.UUID | None, str | None, bool, str, float, float, str]]:
+    """
+    One row per (employee, leave_type) at each employee's LATEST as_of_date
+    only (docs/CORE_UI_PARITY.md "Leave Management Dashboard" - the Team
+    Balances table shows current balances, not the full historical
+    snapshot series that per-employee leave-requests/-balances keeps).
+
+    Returns (employee_id, display_name, first_name, last_name, client_id,
+    client_name, is_internal_bench, leave_type_name, balance,
+    used_year_to_date, units) - display_name/first_name/last_name are
+    returned separately (not pre-merged) because display_name is blank
+    for some real employees; the caller applies the same fallback
+    staff.py's _to_list_item already uses.
+    """
+    employee_ids = _scoped_employee_ids(scope, db)
+    if employee_ids is not None and not employee_ids:
+        return []
+
+    latest_dates = db.query(
+        LeaveBalanceSnapshot.employee_id.label("employee_id"),
+        LeaveBalanceSnapshot.leave_type_id.label("leave_type_id"),
+        func.max(LeaveBalanceSnapshot.as_of_date).label("as_of_date"),
+    ).group_by(LeaveBalanceSnapshot.employee_id, LeaveBalanceSnapshot.leave_type_id)
+    if employee_ids is not None:
+        latest_dates = latest_dates.filter(LeaveBalanceSnapshot.employee_id.in_(employee_ids))
+    latest_dates = latest_dates.subquery()
+
+    query = (
+        db.query(
+            Employee.id,
+            Employee.display_name,
+            Employee.first_name,
+            Employee.last_name,
+            Client.id,
+            Client.name,
+            Client.is_internal_bench,
+            LeaveType.name,
+            LeaveBalanceSnapshot.balance,
+            LeaveBalanceSnapshot.used_year_to_date,
+            LeaveBalanceSnapshot.units,
+        )
+        .join(
+            latest_dates,
+            (LeaveBalanceSnapshot.employee_id == latest_dates.c.employee_id)
+            & (LeaveBalanceSnapshot.leave_type_id == latest_dates.c.leave_type_id)
+            & (LeaveBalanceSnapshot.as_of_date == latest_dates.c.as_of_date),
+        )
+        .join(Employee, Employee.id == LeaveBalanceSnapshot.employee_id)
+        .join(LeaveType, LeaveType.id == LeaveBalanceSnapshot.leave_type_id)
+        .outerjoin(Client, Client.id == LeaveBalanceSnapshot.client_id)
+    )
+    if not scope.is_portal_admin:
+        # Defense in depth: a snapshot's own client_id (when set) must also
+        # be one the caller can see, even though employee-level scoping
+        # already implies this in practice.
+        visible_clients = scope.visible_client_ids
+        query = query.filter(
+            (LeaveBalanceSnapshot.client_id.is_(None)) | (LeaveBalanceSnapshot.client_id.in_(visible_clients))
+        )
+
+    return query.order_by(Employee.display_name).all()
+
+
+def list_scoped_leave_requests(
+    db: Session, scope: Scope
+) -> list[tuple[uuid.UUID, str, str, str, uuid.UUID | None, str | None, bool, str, LeaveRequest]]:
+    """
+    Every leave request the caller may see, across every employee in
+    scope - one bulk query, no per-employee round trips (docs/
+    CORE_UI_PARITY.md "Leave Management Dashboard": legacy fetches this
+    once, server-side, then aggregates client-side; V2 does the same,
+    just via one HTTP round trip instead of Liquid/FetchXML).
+
+    Returns (employee_id, display_name, first_name, last_name, client_id,
+    client_name, is_internal_bench, leave_type_name, request) - see
+    list_current_team_balances() for why the name fields are separate.
+    """
+    employee_ids = _scoped_employee_ids(scope, db)
+    if employee_ids is not None and not employee_ids:
+        return []
+
+    query = (
+        db.query(
+            Employee.id,
+            Employee.display_name,
+            Employee.first_name,
+            Employee.last_name,
+            Client.id,
+            Client.name,
+            Client.is_internal_bench,
+            LeaveType.name,
+            LeaveRequest,
+        )
+        .join(Employee, Employee.id == LeaveRequest.employee_id)
+        .join(LeaveType, LeaveType.id == LeaveRequest.leave_type_id)
+        .outerjoin(Client, Client.id == LeaveRequest.client_id)
+    )
+    if employee_ids is not None:
+        query = query.filter(LeaveRequest.employee_id.in_(employee_ids))
+    if not scope.is_portal_admin:
+        query = query.filter(
+            (LeaveRequest.client_id.is_(None)) | (LeaveRequest.client_id.in_(scope.visible_client_ids))
+        )
+
+    return query.order_by(LeaveRequest.start_date.desc()).all()
