@@ -23,17 +23,18 @@ valid API response safely" case the brief allows, not an authorization
 change. No filtering logic was added or changed; the badge only labels
 the `status` field the API already returns.
 
-## 2. Employee photo is never populated
+## 2. Employee photo — RESOLVED in the exact-parity pass (docs/CORE_UI_PARITY.md)
 
-`Employee.photo_url` exists in the schema and API response but is never
-populated by the current BambooHR sync (no photo field is mapped in
-`app/integrations/bamboo/source.py`). Legacy never had a photo asset
-either (its avatar fallback is text-initials-only, no image file) — so
-this is not a regression, but it means V2's `<Avatar>` component will
-**always** render initials in practice against real data, never a photo,
-even though the code path for a photo exists. Documented here so a future
-photo-mapping pass isn't surprised to find zero real photo URLs to test
-against.
+Originally recorded here as "never populated." A deeper re-investigation
+for the Assigned Team/Leave exact-parity pass found that **legacy does
+show real photos** (sourced from BambooHR's `photoUrl` field via
+`GET /employees`/`GET /employees/directory`) — the earlier "legacy never
+had a photo asset" finding was wrong for this legacy build. Fixed: sync
+now calls `client.get_directory()` (previously dead code) and populates
+`Employee.photo_url`/`mobile_phone`; a new authenticated, scope-checked
+`GET /api/v1/staff/{id}/photo` proxy serves it. Verified against a real
+live sync: 489/489 employees got a real photo URL. See
+`docs/CORE_UI_PARITY.md` "Page 2 — Assigned Team" for the full writeup.
 
 ## 3. `manager_name`/`manager_email` sourced from a possibly-mislabeled Bamboo field
 
@@ -43,14 +44,21 @@ legacy Client Details table's "manager name" field alias
 name for what it's used for. Carried forward as informational display
 data only (never used for authorization) — not touched this pass.
 
-## 4. Leave balance `as_of_date` can be identical across snapshots taken on the same calendar day
+## 4. Leave balance `as_of_date` has whole-day granularity only
 
 `upsert_leave_balance_snapshot` is idempotent by (employee, leave_type,
-`as_of_date`), so re-running a sync on the same day updates the existing
-row rather than creating a new one — this is correct idempotent behavior,
-not a bug, but it means the UI's "as of {date}" display always shows a
-whole-day granularity, never a same-day intra-day update timestamp
-(`retrieved_at` does carry that, but it's not currently surfaced in the
-API response's `LeaveBalanceOut` schema). Not changed this pass since it
-would require a schema/response-shape change; the rebuilt Leave UI simply
-displays the date it's given.
+`as_of_date`), so a same-day re-sync updates the existing row - correct,
+not a bug - but the UI's "as of {date}" display only ever shows whole-day
+granularity, never a same-day intra-day update timestamp (`retrieved_at`
+does carry that, but isn't surfaced in `LeaveBalanceOut`). Not changed
+this pass since it would require a response-shape change.
+
+**Related, and fixed in the exact-parity pass:** a sync run on a
+*different* day creates a genuinely new snapshot row (correct - it's a
+new historical data point), and both `GET /staff/{id}/leave-balances`
+(the Assigned Team drawer) and the new team-wide endpoints now correctly
+show only the latest snapshot per leave type, not every historical one.
+Before this fix, running two live syncs on different days (as this pass
+did, to populate real photo/phone data) made the drawer visibly show the
+same leave type twice with two different "as of" dates - a real display
+bug, not a data issue, now corrected in `app/repositories/leave_reads.py`.

@@ -32,7 +32,7 @@ test.describe("Client User (single client)", () => {
     await expect(page.getByText("Client(s) you have access to")).toBeVisible();
     await expect(page.getByText("1", { exact: true }).first()).toBeVisible();
 
-    await page.getByRole("link", { name: "Assigned Staff" }).click();
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     await expect(page.getByText("Nadia Silva")).toBeVisible();
     await expect(page.getByText("Tharindu Perera")).toBeVisible();
 
@@ -63,7 +63,7 @@ test.describe("Diji CS (multiple clients)", () => {
   test("sees a client selector and staff from every assigned client", async ({ page }) => {
     await selectDevIdentity(page, "cs.ab@dijitalteam.example");
 
-    await page.getByRole("link", { name: "Assigned Staff" }).click();
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     await expect(page.getByLabel("Filter by client")).toBeVisible();
 
     await expect(page.getByText("Nadia Silva")).toBeVisible();
@@ -77,8 +77,11 @@ test.describe("Team-scoped Manager with an empty team", () => {
   test("sees zero employees - never falls back to the whole client", async ({ page }) => {
     await selectDevIdentity(page, "manager.empty.b@beta.example");
 
-    await page.getByRole("link", { name: "Assigned Staff" }).click();
-    await expect(page.getByText("No staff match the current filters.")).toBeVisible();
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
+    // No filters were applied - this is a genuine zero-row scope, so the
+    // empty state shows legacy's exact string (docs/CORE_UI_PARITY.md
+    // "Assigned Team"), not the "no results after filtering" variant.
+    await expect(page.getByText("No Active staff records found.")).toBeVisible();
   });
 });
 
@@ -86,8 +89,11 @@ test.describe("Revoked relationship", () => {
   test("sees an empty scope, not the client they used to have access to", async ({ page }) => {
     await selectDevIdentity(page, "revoked@example.com");
 
-    await page.getByRole("link", { name: "Assigned Staff" }).click();
-    await expect(page.getByText("No staff match the current filters.")).toBeVisible();
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
+    // No filters were applied - this is a genuine zero-row scope, so the
+    // empty state shows legacy's exact string (docs/CORE_UI_PARITY.md
+    // "Assigned Team"), not the "no results after filtering" variant.
+    await expect(page.getByText("No Active staff records found.")).toBeVisible();
   });
 });
 
