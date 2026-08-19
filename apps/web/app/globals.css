@@ -42,6 +42,8 @@
   --dt-shadow-md: 0 4px 8px rgba(15, 23, 42, 0.08);
   --dt-shadow-lg: 0 8px 16px rgba(15, 23, 42, 0.10);
   --dt-shadow-focus-brand: 0 0 0 3px rgba(249, 115, 22, 0.25), 0 4px 12px rgba(15, 23, 42, 0.08);
+  /* Card shadow recipe from legacy .dt-card (dt.assignedstaff.css / dt.leave.css). */
+  --dt-shadow-card: 0 6px 16px rgba(17, 24, 39, 0.06);
 
   --dt-text-xs: 0.75rem;
   --dt-text-sm: 0.875rem;
@@ -52,6 +54,21 @@
   --dt-font-medium: 500;
   --dt-font-semibold: 600;
   --dt-font-bold: 700;
+
+  /*
+   * The "selected/active pill" gradient - reused verbatim in legacy for
+   * the active nav link, the active pagination button, and Leave's
+   * active pagination button (docs/CORE_UI_PARITY.md §"shared
+   * findings"). One token set here, one place to change it.
+   */
+  --dt-pill-active-bg: linear-gradient(135deg, #fee2e2, #fffbeb);
+  --dt-pill-active-border: rgba(200, 30, 30, 0.35);
+  --dt-pill-active-text: #b91c1c;
+
+  /* Avatar-with-initials recipe (legacy has no photo asset - see docs/CORE_UI_DATA_ISSUES.md #2). */
+  --dt-avatar-border: rgba(245, 124, 0, 0.35);
+  --dt-avatar-bg: rgba(245, 124, 0, 0.08);
+  --dt-avatar-text: #b91c1c;
 
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);
@@ -78,4 +95,27 @@ body {
 :focus-visible {
   outline: 3px solid var(--dt-brand-orange);
   outline-offset: 2px;
+}
+
+/* Shared card primitive (legacy .dt-card recipe - docs/CORE_UI_PARITY.md). */
+.dt-card {
+  background: var(--dt-surface-white);
+  border: 1px solid var(--dt-border-base);
+  border-radius: var(--dt-radius-lg);
+  box-shadow: var(--dt-shadow-card);
+}
+
+/* Skeleton loading shimmer - subtle, no layout shift once real content arrives. */
+@keyframes dt-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.dt-skeleton {
+  background: linear-gradient(90deg, var(--dt-surface-100) 25%, var(--dt-surface-50) 37%, var(--dt-surface-100) 63%);
+  background-size: 200% 100%;
+  animation: dt-shimmer 1.4s ease infinite;
+  border-radius: var(--dt-radius-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dt-skeleton { animation: none; }
 }

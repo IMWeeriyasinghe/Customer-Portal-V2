@@ -1,0 +1,55 @@
+"use client";
+
+/** Explicit "Internal Bench" label - driven by the server's is_internal_bench flag, never by matching a client name. */
+export function BenchBadge() {
+  return (
+    <span
+      className="ml-1.5 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+      style={{ background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)", border: "1px solid var(--dt-border-base)" }}
+    >
+      Internal Bench
+    </span>
+  );
+}
+
+/** Employment status (Active/Inactive/Terminated/...) - see docs/CORE_UI_DATA_ISSUES.md #1 for why this exists. */
+export function StatusBadge({ status }: { status: string }) {
+  const isActive = status.trim().toLowerCase() === "active";
+  return (
+    <span
+      className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+      style={
+        isActive
+          ? { background: "#d1e7dd", color: "#0f5132" }
+          : { background: "#e2e3e5", color: "#41464b" }
+      }
+    >
+      {status || "Unknown"}
+    </span>
+  );
+}
+
+const LEAVE_STATUS_STYLES: Record<string, { bg: string; text: string }> = {
+  approved: { bg: "#d1e7dd", text: "#0f5132" },
+  requested: { bg: "#fff3cd", text: "#664d03" },
+  pending: { bg: "#fff3cd", text: "#664d03" },
+  denied: { bg: "#f8d7da", text: "#842029" },
+  canceled: { bg: "#e2e3e5", text: "#41464b" },
+  cancelled: { bg: "#e2e3e5", text: "#41464b" },
+  superceded: { bg: "#d3d3d4", text: "#212529" },
+  superseded: { bg: "#d3d3d4", text: "#212529" },
+};
+
+/** Leave request status pill - same 5-status color mapping as legacy's .mi-badge-* classes. */
+export function LeaveStatusBadge({ status }: { status: string }) {
+  const key = status.trim().toLowerCase();
+  const style = LEAVE_STATUS_STYLES[key] ?? { bg: "#e2e3e5", text: "#41464b" };
+  return (
+    <span
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize"
+      style={{ background: style.bg, color: style.text }}
+    >
+      {status || "Unknown"}
+    </span>
+  );
+}
