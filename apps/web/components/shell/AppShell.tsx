@@ -7,6 +7,7 @@ import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from "@/lib/side
 import { MobileDrawer } from "./MobileDrawer";
 import { Sidebar } from "./Sidebar";
 import { TopHeader } from "./TopHeader";
+import { ViewAsBanner } from "./ViewAsBanner";
 
 /**
  * Top header + left sidebar (desktop) / overlay drawer (< 1024px) shell
@@ -56,6 +57,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex flex-1 flex-col">
       <TopHeader onOpenDrawer={() => setDrawerOpen(true)} menuButtonRef={menuButtonRef} />
+      {authenticated && <ViewAsBanner />}
       <div className="flex flex-1 items-start">
         {authenticated && !isBelowDesktop && <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapsed} />}
         <main id="main-content" className="min-w-0 flex-1">

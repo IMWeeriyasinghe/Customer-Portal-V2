@@ -1,7 +1,21 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+# Only these URL schemes are ever accepted for an announcement's cta_url/
+# image_url - rejects javascript:, data:, vbscript: and any other scheme
+# that could turn a link/image field into script execution.
+_ALLOWED_URL_SCHEMES = ("https://", "http://")
+
+
+def _validate_optional_url(value: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    if not v.startswith(_ALLOWED_URL_SCHEMES) and not v.startswith("/"):
+        raise ValueError("must be an http(s) URL or a site-relative path")
+    return v
 
 
 class AdminUserOut(BaseModel):
@@ -44,6 +58,7 @@ class AdminClientOut(BaseModel):
     name: str
     is_active: bool
     is_internal_bench: bool = False
+    classification: str = "external"
 
 
 class AdminEmployeeOut(BaseModel):
@@ -55,6 +70,7 @@ class AdminEmployeeOut(BaseModel):
     client_id: uuid.UUID | None
     client_name: str | None
     is_internal_bench: bool = False
+    classification: str = "external"
 
 
 class RelationshipOut(BaseModel):
@@ -159,11 +175,19 @@ class CreateAnnouncementRequest(BaseModel):
     cta_label: str = ""
     cta_url: str = ""
     image_url: str = ""
+    alt_text: str = ""
+    attachment_url: str = ""
+    attachment_name: str = ""
+    attachment_mime: str = ""
     display_area: str  # Hero | News
     sort_order: int = 0
     is_active: bool = True
     start_date: date | None = None
     end_date: date | None = None
+
+    _validate_cta_url = field_validator("cta_url")(_validate_optional_url)
+    _validate_image_url = field_validator("image_url")(_validate_optional_url)
+    _validate_attachment_url = field_validator("attachment_url")(_validate_optional_url)
 
 
 class UpdateAnnouncementRequest(BaseModel):
@@ -172,11 +196,20 @@ class UpdateAnnouncementRequest(BaseModel):
     cta_label: str | None = None
     cta_url: str | None = None
     image_url: str | None = None
+    alt_text: str | None = None
+    attachment_url: str | None = None
+    attachment_name: str | None = None
+    attachment_mime: str | None = None
     display_area: str | None = None
     sort_order: int | None = None
     is_active: bool | None = None
     start_date: date | None = None
     end_date: date | None = None
+
+    @field_validator("cta_url", "image_url", "attachment_url")
+    @classmethod
+    def _validate_url_when_present(cls, value: str | None) -> str | None:
+        return None if value is None else _validate_optional_url(value)
 
 
 class AnnouncementAdminOut(BaseModel):
@@ -186,6 +219,10 @@ class AnnouncementAdminOut(BaseModel):
     cta_label: str
     cta_url: str
     image_url: str
+    alt_text: str
+    attachment_url: str
+    attachment_name: str
+    attachment_mime: str
     display_area: str
     sort_order: int
     is_active: bool

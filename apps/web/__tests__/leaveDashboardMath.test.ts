@@ -8,6 +8,12 @@ import {
   defaultRecentRequestsView,
   requestsToCsv,
   teamBalancesToCsv,
+  balanceSummaryByType,
+  statusBreakdown,
+  capacityPlanning30d,
+  monthlyLeaveRequestTrend,
+  clientRequestBreakdown,
+  leaveTypeDistribution,
 } from "@/lib/leaveDashboardMath";
 import type { RecentRequestRow, TeamBalanceRow } from "@/lib/api";
 
@@ -22,9 +28,10 @@ function makeRequest(overrides: Partial<RecentRequestRow>): RecentRequestRow {
   return {
     employee_id: "e1",
     employee_name: "Nadia Silva",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     leave_type_name: "Leave",
     bamboo_request_id: "r1",
     status: "approved",
@@ -41,9 +48,10 @@ function makeTeamRow(overrides: Partial<TeamBalanceRow>): TeamBalanceRow {
   return {
     employee_id: "e1",
     employee_name: "Nadia Silva",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     balances: [{ leave_type_name: "Leave", balance: 10, used_year_to_date: 5, units: "hours" }],
     ...overrides,
   };
@@ -171,13 +179,103 @@ describe("defaultRecentRequestsView", () => {
 describe("CSV export", () => {
   it("requestsToCsv includes the exact legacy header row and quotes fields", () => {
     const csv = requestsToCsv([makeRequest({ employee_name: 'Nadia "N" Silva' })]);
-    expect(csv.split("\r\n")[0]).toBe('"Employee","Client","Type","Start","End","Duration","Status"');
+    expect(csv.split("\r\n")[0]).toBe('"Team Member","Client","Type","Start","End","Duration","Status"');
     expect(csv).toContain('"Nadia ""N"" Silva"');
   });
 
   it("teamBalancesToCsv includes the exact legacy header row and an 'h' unit suffix", () => {
     const csv = teamBalancesToCsv([makeTeamRow({})]);
-    expect(csv.split("\r\n")[0]).toBe('"Employee","Client","TotalBalanceHours","UnitSuffix"');
+    expect(csv.split("\r\n")[0]).toBe('"Team Member","Client","TotalBalanceHours","UnitSuffix"');
     expect(csv).toContain('"h"');
+  });
+});
+
+describe("Leave analytics widgets", () => {
+  it("balanceSummaryByType sums balance/used in hours across the whole team, per type", () => {
+    const rows = [
+      makeTeamRow({
+        employee_id: "e1",
+        balances: [{ leave_type_name: "Leave", balance: 10, used_year_to_date: 2, units: "hours" }],
+      }),
+      makeTeamRow({
+        employee_id: "e2",
+        balances: [{ leave_type_name: "Leave", balance: 1, used_year_to_date: 0.5, units: "days" }],
+      }),
+    ];
+    const summary = balanceSummaryByType(rows);
+    expect(summary).toHaveLength(1);
+    // 10h + (1 day * 8) = 18h; 2h + (0.5 day * 8) = 6h
+    expect(summary[0].totalBalanceHours).toBe(18);
+    expect(summary[0].totalUsedHours).toBe(6);
+  });
+
+  it("balanceSummaryByType returns an empty list when there are no balances", () => {
+    expect(balanceSummaryByType([])).toEqual([]);
+  });
+
+  it("statusBreakdown counts every status present, unfiltered", () => {
+    const requests = [
+      makeRequest({ status: "approved" }),
+      makeRequest({ status: "approved" }),
+      makeRequest({ status: "denied" }),
+      makeRequest({ status: "canceled" }),
+    ];
+    const breakdown = statusBreakdown(requests);
+    expect(breakdown.find((s) => s.status === "approved")?.count).toBe(2);
+    expect(breakdown.find((s) => s.status === "denied")?.count).toBe(1);
+    expect(breakdown.find((s) => s.status === "canceled")?.count).toBe(1);
+  });
+
+  it("capacityPlanning30d only counts approved requests and dedupes one employee per day", () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const requests = [
+      // Same employee, two overlapping approved requests on today - must count once, not twice.
+      makeRequest({ employee_id: "e1", status: "approved", start_date: isoOffset(0), end_date: isoOffset(2) }),
+      makeRequest({ employee_id: "e1", status: "approved", start_date: isoOffset(1), end_date: isoOffset(1) }),
+      // A pending request must not count toward capacity at all.
+      makeRequest({ employee_id: "e2", status: "requested", start_date: isoOffset(0), end_date: isoOffset(0) }),
+    ];
+    const days = capacityPlanning30d(requests, today);
+    expect(days).toHaveLength(30);
+    expect(days[0].count).toBe(1);
+    expect(days[1].count).toBe(1);
+  });
+
+  it("monthlyLeaveRequestTrend buckets by request start month over the trailing window", () => {
+    const today = new Date();
+    const points = monthlyLeaveRequestTrend(
+      [makeRequest({ start_date: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01` })],
+      3,
+      today
+    );
+    expect(points).toHaveLength(3);
+    expect(points[points.length - 1].count).toBe(1);
+  });
+
+  it("clientRequestBreakdown groups a null client under Internal Bench rather than dropping it", () => {
+    const requests = [
+      makeRequest({ client_name: "Acme Corp" }),
+      makeRequest({ client_name: null }),
+    ];
+    const breakdown = clientRequestBreakdown(requests);
+    expect(breakdown.find((c) => c.clientName === "Internal Bench")?.count).toBe(1);
+    expect(breakdown.find((c) => c.clientName === "Acme Corp")?.count).toBe(1);
+  });
+
+  it("leaveTypeDistribution computes percent of total requests per type", () => {
+    const requests = [
+      makeRequest({ leave_type_name: "Leave" }),
+      makeRequest({ leave_type_name: "Leave" }),
+      makeRequest({ leave_type_name: "TOIL" }),
+    ];
+    const dist = leaveTypeDistribution(requests);
+    const leave = dist.find((d) => d.typeName === "Leave");
+    expect(leave?.count).toBe(2);
+    expect(leave?.percent).toBeCloseTo(66.67, 1);
+  });
+
+  it("leaveTypeDistribution returns an empty list for zero requests, never divides by zero", () => {
+    expect(leaveTypeDistribution([])).toEqual([]);
   });
 });

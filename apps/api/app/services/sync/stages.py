@@ -12,6 +12,7 @@ None of these functions commit — the orchestrator (app/services/sync/
 orchestrator.py) owns the transaction so a DRY_RUN can flush (to compute
 real counts/ids) and then roll back everything at the end.
 """
+import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -27,6 +28,18 @@ from app.repositories.employee_client_assignments import (
 )
 from app.repositories.employees import upsert_employee
 from app.repositories.leave import upsert_leave_balance_snapshot, upsert_leave_request, upsert_leave_type
+from app.services.employee_cleanup import (
+    count_unknown_status_employees,
+    find_confirmed_inactive_employees_for_purge,
+    purge_inactive_employees,
+)
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+
+# If a run would deactivate more than this fraction of the current active
+# roster, something is more likely wrong with the BambooHR response (a
+# truncated page, an empty/garbage payload) than with the roster itself -
+# skip reconciliation entirely rather than mass-deactivating real people.
+RECONCILE_GUARD_RATIO = 0.5
 
 
 def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -46,6 +59,148 @@ def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> di
         created += int(was_created)
         updated += int(not was_created)
     return {"created": created, "updated": updated, "total": len(employee_rows)}
+
+
+def reconcile_missing_employees_stage(
+    db: Session,
+    *,
+    seen_bamboo_ids: set[str],
+    pagination_confirmed: bool,
+    as_of: date | None = None,
+) -> dict[str, Any]:
+    """
+    Soft-deactivates any employee the DB currently marks Active whose
+    bamboo_employee_id did not appear anywhere in this run's fetched
+    /employees response at all (genuinely removed from BambooHR - an
+    employee merely reported as Inactive/Terminated by Bamboo is already
+    handled by the normal upsert in sync_employees_stage above, since they
+    ARE present in employee_rows with that status). Never a hard delete:
+    employees has 5 dependent FK tables (leave_requests,
+    leave_balance_snapshots, employee_client_assignments,
+    manager_employee_assignments, employee_bp_assignments) with no
+    ondelete=CASCADE, and leave history must be retained regardless.
+
+    Only runs when pagination_confirmed is True - the caller must only
+    pass True when every expected BambooHR /employees page was actually
+    fetched this run (build_sync_input raises rather than returning a
+    partial employee_rows list on any page failure, so a SyncInput that
+    reached here at all already proves full pagination completed - tests
+    that want to simulate a partial/incomplete run pass False directly).
+    Also guarded against a suspiciously empty or small `seen_bamboo_ids`
+    (RECONCILE_GUARD_RATIO) so a bad/truncated API response can never mass
+    -deactivate the roster.
+    """
+    as_of = as_of or datetime.now(UTC).date()
+
+    if not pagination_confirmed:
+        return {
+            "status": "skipped_partial_pagination",
+            "active_before": None,
+            "active_after": None,
+            "inactive_marked": 0,
+        }
+
+    currently_active = db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).all()
+    active_before = len(currently_active)
+
+    if not seen_bamboo_ids:
+        return {
+            "status": "skipped_guard_triggered",
+            "reason": "this run's employee fetch reported zero employees",
+            "active_before": active_before,
+            "active_after": active_before,
+            "inactive_marked": 0,
+        }
+
+    to_deactivate = [e for e in currently_active if e.bamboo_employee_id not in seen_bamboo_ids]
+
+    if active_before > 0 and (len(to_deactivate) / active_before) > RECONCILE_GUARD_RATIO:
+        return {
+            "status": "skipped_guard_triggered",
+            "reason": (
+                f"would deactivate {len(to_deactivate)} of {active_before} active employees "
+                f"({len(to_deactivate) / active_before:.0%}), over the "
+                f"{RECONCILE_GUARD_RATIO:.0%} safety threshold"
+            ),
+            "active_before": active_before,
+            "active_after": active_before,
+            "inactive_marked": 0,
+        }
+
+    for employee in to_deactivate:
+        employee.status = "Inactive"
+        close_stale_assignments_for_employee(db, employee_id=employee.id, keep_source_keys=set(), as_of=as_of)
+
+    if to_deactivate:
+        db.flush()
+
+    return {
+        "status": "applied",
+        "active_before": active_before,
+        "active_after": active_before - len(to_deactivate),
+        "inactive_marked": len(to_deactivate),
+    }
+
+
+def purge_confirmed_inactive_employees_stage(
+    db: Session,
+    *,
+    reconciliation_status: str,
+    physical_purge_enabled: bool,
+    actor_user_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    """
+    Physically deletes every confirmed-inactive (Inactive/Terminated -
+    never Unknown/blank) employee projection and its dependents, in the
+    same transaction as the rest of this sync run. This is the real,
+    default production behavior of a verified-complete sync (UAT
+    remediation round 2) - not an optional flag left permanently off.
+
+    Only runs when the roster reconciliation above actually applied
+    (reconciliation_status == "applied") - that step is what validates
+    the incoming active roster (pagination-complete, non-empty, within
+    the shrink-ratio guard). Purging itself never shrinks the active
+    count (it only ever touches already-inactive rows), so it is
+    deliberately NOT re-validated against that same guard - it piggybacks
+    on the roster validation already having passed this run.
+
+    physical_purge_enabled is the Settings.sync_physical_purge_enabled
+    operational off-switch (checked by the caller, passed in here rather
+    than importing Settings directly, keeping this module settings-free
+    like every other stage). actor_user_id is required for the audit
+    trail (AuditEvent.actor_user_id is a mandatory FK) - if the caller
+    has no real actor to attribute this to (e.g. a script run with no
+    resolvable admin/system user), purge is skipped rather than guessing.
+    """
+    unknown_status_count = count_unknown_status_employees(db)
+
+    if not physical_purge_enabled:
+        return {"status": "skipped_disabled_by_config", "purged": 0, "unknown_status_count": unknown_status_count}
+    if reconciliation_status != "applied":
+        return {
+            "status": "skipped_reconciliation_not_applied",
+            "reason": f"reconciliation status was '{reconciliation_status}', not 'applied'",
+            "purged": 0,
+            "unknown_status_count": unknown_status_count,
+        }
+    if actor_user_id is None:
+        return {"status": "skipped_no_actor", "purged": 0, "unknown_status_count": unknown_status_count}
+
+    targets = find_confirmed_inactive_employees_for_purge(db)
+    if not targets:
+        return {"status": "applied", "purged": 0, "unknown_status_count": unknown_status_count}
+
+    report = purge_inactive_employees(db, employees=targets, actor_user_id=actor_user_id)
+    return {
+        "status": "applied",
+        "purged": report.employees_purged,
+        "leave_requests_removed": report.leave_requests_removed,
+        "leave_balance_snapshots_removed": report.leave_balance_snapshots_removed,
+        "manager_employee_assignments_removed": report.manager_employee_assignments_removed,
+        "employee_bp_assignments_removed": report.employee_bp_assignments_removed,
+        "employee_client_assignments_removed": report.employee_client_assignments_removed,
+        "unknown_status_count": unknown_status_count,
+    }
 
 
 def sync_employee_client_assignments_stage(
@@ -181,6 +336,8 @@ def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -
 
 __all__ = [
     "load_known_client_names_normalized",
+    "purge_confirmed_inactive_employees_stage",
+    "reconcile_missing_employees_stage",
     "sync_clients_stage",
     "sync_employee_client_assignments_stage",
     "sync_employees_stage",

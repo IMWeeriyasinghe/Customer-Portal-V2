@@ -82,6 +82,29 @@
   --dt-sidebar-width-expanded: 236px;
   --dt-sidebar-width-collapsed: 72px;
 
+  /*
+   * TopHeader.tsx's real measured height (0.25rem gradient strip + 3.5rem
+   * row = 3.75rem/60px) - UAT Round 3 §3 found this hard-coded
+   * independently and incorrectly as 3.5rem/56px in three places
+   * (Sidebar.tsx, AdminView.tsx's tablist, MobileDrawer.tsx), and the
+   * desktop StaffDetailPanel didn't account for it at all (inset-y-4 =
+   * 16px), overlapping the header outright. Every one of those now
+   * reads this single token instead of repeating the literal.
+   */
+  --dt-header-height: 3.75rem;
+
+  /*
+   * Documented z-index scale (UAT Round 3 §3) - header sits above the
+   * nav rail and the Assigned Team detail panel so neither can ever
+   * cover it; true modals/overlays (mobile drawer, dropdowns, the
+   * mobile detail modal) stay above all three.
+   */
+  --dt-z-nav: 30;
+  --dt-z-panel: 35;
+  --dt-z-header: 40;
+  --dt-z-drawer: 50;
+  --dt-z-dropdown: 50;
+
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);
 }
@@ -130,4 +153,30 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .dt-skeleton { animation: none; }
+}
+
+/*
+ * Restrained entrance/cross-fade touches (UAT Round 3 - Dynamic-555-
+ * inspired motion, kept subtle): transform/opacity only, short, plays
+ * once (never loops/perpetual). Every use is also gated behind
+ * lib/usePrefersReducedMotion.ts in JS so a reduced-motion user never
+ * even mounts the animated class - this CSS-level guard is defense in
+ * depth for anywhere the class is applied unconditionally.
+ */
+@keyframes dt-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.dt-fade-in {
+  animation: dt-fade-in 220ms ease-out;
+}
+@keyframes dt-rise-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dt-rise-in {
+  animation: dt-rise-in 200ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dt-fade-in, .dt-rise-in { animation: none; }
 }

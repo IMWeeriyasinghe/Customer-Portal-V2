@@ -23,3 +23,19 @@ class ViewAsSession(UUIDPKMixin, TimestampMixin, Base):
     reason: Mapped[str] = mapped_column(String(512))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Session-binding (UAT Round 3 §6): the raw key is generated once,
+    # returned to the initiating browser only, and never stored or logged
+    # - only its SHA-256 hash lives here (app/services/view_as_security.py).
+    # A request must present the matching raw key (X-View-As-Session
+    # header) for the effective-scope substitution to apply, so starting
+    # View-As in one tab/device never silently affects the same admin's
+    # other concurrent sessions.
+    session_key_hash: Mapped[str] = mapped_column(String(64), index=True)
+    # Time-limited: get_effective_user() treats a session past this as
+    # inactive and auto-exits it (recording an audit event) the next time
+    # it's consulted - never silently lingers active forever.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How the session ended, for audit clarity - "admin" (explicit Exit
+    # View) or "expired" (lazily detected on first use past expires_at).
+    # Blank while still active.
+    ended_reason: Mapped[str] = mapped_column(String(16), default="")

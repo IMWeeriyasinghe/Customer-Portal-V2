@@ -52,6 +52,12 @@ function formatLongDate(iso: string): string {
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 }
 
+function formatFetchedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 function isWeekend(d: Date): boolean {
   const day = d.getDay();
   return day === 0 || day === 6;
@@ -91,6 +97,7 @@ export function CalendarView() {
 
   const [holidays, setHolidays] = useState<Holiday[] | null>(null);
   const [configured, setConfigured] = useState(true);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<ApiError | null>(null);
@@ -113,6 +120,7 @@ export function CalendarView() {
         setConfigured(result.configured);
         setHolidays(result.holidays);
         setFetchError(result.error);
+        setFetchedAt(result.fetched_at);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -185,7 +193,7 @@ export function CalendarView() {
   function onExport() {
     const yearHolidays = (holidays ?? []).filter((h) => h.date.startsWith(String(viewYear)));
     if (yearHolidays.length === 0) {
-      window.alert(`No mandated public holidays found for ${viewYear}`);
+      window.alert(`No public holidays found for ${viewYear}`);
       return;
     }
     const ics = buildIcsExport(yearHolidays);
@@ -193,7 +201,7 @@ export function CalendarView() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `SriLankaMandatedPublicHolidays_${viewYear}.ics`;
+    a.download = `SriLankaPublicHolidays_${viewYear}.ics`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -218,11 +226,16 @@ export function CalendarView() {
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Calendar
+        Sri Lanka Public Holiday Calendar
       </h1>
       <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Sri Lanka mandated public holiday calendar.
+        Showing public holidays configured for the portal&apos;s private-sector working calendar.
       </p>
+      {fetchedAt && !loading && !fetchError && (
+        <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          Loaded from the configured public holiday feed · {formatFetchedAt(fetchedAt)}
+        </p>
+      )}
 
       {loading ? (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -324,7 +337,14 @@ export function CalendarView() {
                     onClick={() => onCellClick(date, dayHolidays)}
                     disabled={dayHolidays.length === 0}
                     title={dayHolidays.map((h) => h.name).join(", ") || undefined}
-                    className="relative flex aspect-square flex-col items-center justify-start rounded-md border p-1 text-xs transition-colors disabled:cursor-default"
+                    aria-label={
+                      dayHolidays.length > 0
+                        ? `${formatLongDate(key)}: ${dayHolidays
+                            .map((h) => `${h.name} (${CATEGORY_LABELS[h.category] ?? "Other"})`)
+                            .join(", ")}`
+                        : formatLongDate(key)
+                    }
+                    className="relative flex h-14 flex-col items-center justify-start rounded-md border p-1 text-xs transition-colors disabled:cursor-default sm:h-16"
                     style={{
                       borderColor: isToday ? "#2563eb" : "var(--dt-border-base)",
                       background: highlightKey === key ? "#fef9c3" : primary ? CATEGORY_COLORS[primary.category]?.bg : weekend ? "#fff1f2" : "white",
@@ -360,11 +380,11 @@ export function CalendarView() {
           <div className="space-y-4">
             <div className="dt-card p-4">
               <h2 className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                Upcoming mandated public holidays
+                Upcoming public holidays
               </h2>
               {(holidays ?? []).length === 0 ? (
                 <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                  No mandated public holidays found for {viewYear}.
+                  No public holidays found for {viewYear}.
                 </p>
               ) : (
                 <ul className="mt-2 max-h-96 space-y-1.5 overflow-y-auto">
@@ -402,7 +422,7 @@ export function CalendarView() {
                 Export
               </h2>
               <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                Download {viewYear}&apos;s mandated public holidays as an ICS file.
+                Download {viewYear}&apos;s public holidays as an ICS file.
               </p>
               <button type="button" onClick={onExport} className={`${primaryBtnCls} mt-3 w-full`}>
                 📅 Download ICS

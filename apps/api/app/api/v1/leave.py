@@ -31,15 +31,17 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     grouped: dict = {}
     order: list = []
     for row in rows:
-        emp_id, display_name, first_name, last_name = row[0], row[1], row[2], row[3]
-        client_id, client_name, is_bench, type_name, balance, used_ytd, units = row[4:]
+        emp_id, display_name, first_name, last_name, photo_url = row[0], row[1], row[2], row[3], row[4]
+        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[5:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
                 employee_name=_display_name(display_name, first_name, last_name),
+                has_photo=bool(photo_url),
                 client_id=client_id,
                 client_name=client_name,
                 is_internal_bench=bool(is_bench),
+                classification=classification or "external",
                 balances=[],
             )
             order.append(emp_id)
@@ -70,9 +72,11 @@ def get_recent_requests(
         RecentRequestRow(
             employee_id=emp_id,
             employee_name=_display_name(display_name, first_name, last_name),
+            has_photo=bool(photo_url),
             client_id=client_id,
             client_name=client_name,
             is_internal_bench=bool(is_bench),
+            classification=classification or "external",
             leave_type_name=type_name,
             bamboo_request_id=req.bamboo_request_id,
             status=req.status,
@@ -82,5 +86,17 @@ def get_recent_requests(
             units=req.units,
             duration_days=_duration_days(req.start_date, req.end_date),
         )
-        for emp_id, display_name, first_name, last_name, client_id, client_name, is_bench, type_name, req in rows
+        for (
+            emp_id,
+            display_name,
+            first_name,
+            last_name,
+            photo_url,
+            client_id,
+            client_name,
+            is_bench,
+            classification,
+            type_name,
+            req,
+        ) in rows
     ]

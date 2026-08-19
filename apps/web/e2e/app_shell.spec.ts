@@ -28,8 +28,8 @@ test.describe("Desktop shell (>= 1280px)", () => {
     await expect(sidebar.getByRole("link", { name: "Leave" })).toBeVisible();
     await expect(sidebar.getByRole("link", { name: "Calendar" })).toBeVisible();
     await expect(sidebar.getByRole("link", { name: "Admin" })).toBeVisible();
-    // Expanded state shows the "Collapse" label.
-    await expect(page.getByRole("button", { name: "Collapse" })).toBeVisible();
+    // Expanded state shows the top-of-sidebar hamburger toggle labeled "Collapse sidebar".
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
   });
 
   test("navigates to each page via the sidebar", async ({ page }) => {
@@ -56,11 +56,11 @@ test.describe("Desktop shell (>= 1280px)", () => {
 
   test("collapsing the sidebar persists across a reload", async ({ page }) => {
     await selectDevIdentity(page, "admin@dijitalteam.example");
-    await page.getByRole("button", { name: "Collapse" }).click();
-    await expect(page.getByRole("button", { name: "Expand" })).toBeVisible();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole("button", { name: "Expand" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
     // Nav items are still present and reachable, just icon-only.
     const sidebar = page.getByRole("complementary", { name: "Sidebar" });
     await expect(sidebar.getByRole("link", { name: "Leave" })).toBeVisible();
@@ -97,7 +97,7 @@ test.describe("Narrow desktop / tablet (1024-1279px)", () => {
 
   test("sidebar defaults to collapsed", async ({ page }) => {
     await selectDevIdentity(page, "admin@dijitalteam.example");
-    await expect(page.getByRole("button", { name: "Expand" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   });
 
   test("no horizontal overflow", async ({ page }) => {

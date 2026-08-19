@@ -6,12 +6,13 @@ import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type 
 import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
-import { BenchBadge, LeaveStatusBadge, StatusBadge } from "./ui/Badge";
+import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge, StatusBadge } from "./ui/Badge";
+import { Combobox } from "./ui/Combobox";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock, SkeletonTableRows } from "./ui/Skeleton";
 
-type SortBy = "" | "name" | "role" | "client";
+type SortBy = "" | "name" | "role" | "client" | "dob";
 type SortDir = "asc" | "desc";
 
 // Exact legacy option set (dt.assignedstaff.js #dtStaffPageSize).
@@ -44,6 +45,15 @@ export function StaffTable() {
   const [requests, setRequests] = useState<LeaveRequestItem[]>([]);
   const [detailError, setDetailError] = useState<string | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const activeRequestIdRef = useRef<string | null>(null);
+  // Explicit click-away protected regions (desktop non-modal panel): a
+  // click landing inside either of these never closes the panel, and a
+  // click landing outside both AND outside the panel itself does. Kept
+  // as two separate regions (not one "whole content column" boundary)
+  // so blank whitespace between/around them still counts as a genuine
+  // click-away.
+  const tableRegionRef = useRef<HTMLDivElement>(null);
+  const controlsRegionRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = me?.is_portal_admin ?? false;
   const isMobile = useIsMobile();
@@ -117,9 +127,14 @@ export function StaffTable() {
     const dir = sortBy ? sortDir : "asc";
     const factor = dir === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
-      const va = by === "role" ? a.job_title : by === "client" ? a.client_name ?? "" : a.display_name;
-      const vb = by === "role" ? b.job_title : by === "client" ? b.client_name ?? "" : b.display_name;
-      const cmp = va.localeCompare(vb, undefined, { sensitivity: "base", numeric: true });
+      let cmp: number;
+      if (by === "dob") {
+        cmp = dobSortKey(a.date_of_birth) - dobSortKey(b.date_of_birth);
+      } else {
+        const va = by === "role" ? a.job_title : by === "client" ? a.client_name ?? "" : a.display_name;
+        const vb = by === "role" ? b.job_title : by === "client" ? b.client_name ?? "" : b.display_name;
+        cmp = va.localeCompare(vb, undefined, { sensitivity: "base", numeric: true });
+      }
       return cmp !== 0 ? cmp * factor : a.display_name.localeCompare(b.display_name);
     });
   }, [filtered, sortBy, sortDir]);
@@ -147,6 +162,7 @@ export function StaffTable() {
 
   function openDetail(employeeId: string, trigger: HTMLElement | null) {
     lastTriggerRef.current = trigger;
+    activeRequestIdRef.current = employeeId;
     setSelectedId(employeeId);
     setDetail(null);
     setBalances([]);
@@ -160,14 +176,22 @@ export function StaffTable() {
       api.getLeaveRequests(headers, employeeId),
     ])
       .then(([d, b, r]) => {
+        // Ignore a slow response for a row the user has since clicked away
+        // from - without this, A's late-arriving fetch could overwrite B's
+        // panel after a rapid A -> B -> C switch.
+        if (activeRequestIdRef.current !== employeeId) return;
         setDetail(d);
         setBalances(b);
         setRequests(r);
       })
-      .catch((err) => setDetailError(err instanceof ApiError ? err.message : "Could not load employee details"));
+      .catch((err) => {
+        if (activeRequestIdRef.current !== employeeId) return;
+        setDetailError(err instanceof ApiError ? err.message : "Could not load team member details");
+      });
   }
 
   function closeDetail() {
+    activeRequestIdRef.current = null;
     setSelectedId(null);
     lastTriggerRef.current?.focus();
   }
@@ -195,7 +219,7 @@ export function StaffTable() {
     );
   }
 
-  const columnCount = (showClientContext ? 6 : 5);
+  const columnCount = (showClientContext ? 5 : 4);
 
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -206,6 +230,7 @@ export function StaffTable() {
         Team directory and contact details for everyone assigned to your account.
       </p>
 
+      <div ref={controlsRegionRef}>
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <div>
           <label htmlFor="staff-search" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
@@ -226,51 +251,35 @@ export function StaffTable() {
           />
         </div>
         <div>
-          <label htmlFor="staff-role-filter" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
             Role
-          </label>
-          <select
-            id="staff-role-filter"
-            aria-label="Filter by role"
+          </span>
+          <Combobox
+            label="Filter by role"
             value={roleFilter}
-            onChange={(e) => {
-              setRoleFilter(e.target.value);
+            onChange={(v) => {
+              setRoleFilter(v);
               setPage(1);
             }}
-            className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-            style={{ borderColor: "var(--dt-border-medium)" }}
-          >
-            <option value="">All roles</option>
-            {roles.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            options={[{ value: "", label: "All roles" }, ...roles.map((r) => ({ value: r, label: r }))]}
+            placeholder="All roles"
+          />
         </div>
         {showClientContext && (
           <div>
-            <label htmlFor="staff-client-filter" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
               Client
-            </label>
-            <select
-              id="staff-client-filter"
-              aria-label="Filter by client"
+            </span>
+            <Combobox
+              label="Filter by client"
               value={clientFilter}
-              onChange={(e) => {
-                setClientFilter(e.target.value);
+              onChange={(v) => {
+                setClientFilter(v);
                 setPage(1);
               }}
-              className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            >
-              <option value="">All clients</option>
-              {clients.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+              options={[{ value: "", label: "All clients" }, ...clients.map((c) => ({ value: c, label: c }))]}
+              placeholder="All clients"
+            />
           </div>
         )}
         {hasActiveFilters && (
@@ -295,7 +304,9 @@ export function StaffTable() {
           {clientFilter && <FilterChip label={`Client: ${clientFilter}`} onClear={() => setClientFilter("")} />}
         </div>
       )}
+      </div>
 
+      <div ref={tableRegionRef}>
       {loading ? (
         <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
           <table className="w-full text-left text-sm">
@@ -332,8 +343,8 @@ export function StaffTable() {
                       {showClientContext && row.client_name ? ` · ${row.client_name}` : ""}
                     </p>
                     <div className="mt-1 flex items-center gap-1.5">
-                      <StatusBadge status={row.status} />
-                      {row.is_internal_bench && <BenchBadge />}
+                      {row.classification === "internal_bench" && <BenchBadge />}
+                      {row.classification === "needs_review" && <NeedsReviewBadge />}
                     </div>
                   </div>
                 </button>
@@ -367,12 +378,7 @@ export function StaffTable() {
                   <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
                     Phone
                   </th>
-                  <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
-                    DOB
-                  </th>
-                  <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
-                    Status
-                  </th>
+                  <SortableTh label="DOB" column="dob" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
               <tbody>
@@ -401,13 +407,19 @@ export function StaffTable() {
                     {showClientContext && (
                       <td className="px-4 py-3">
                         {row.client_name || "—"}
-                        {row.is_internal_bench && <BenchBadge />}
+                        {row.classification === "internal_bench" && <BenchBadge />}
+                        {row.classification === "needs_review" && <NeedsReviewBadge />}
                       </td>
                     )}
                     <td className="px-4 py-3">{row.mobile_phone || "—"}</td>
-                    <td className="px-4 py-3">{row.date_of_birth ? formatDate(row.date_of_birth) : "—"}</td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={row.status} />
+                      {row.date_of_birth ? (
+                        <span aria-label={`Date of birth: ${formatDobShort(row.date_of_birth)}`}>
+                          {formatDobShort(row.date_of_birth)}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -442,6 +454,7 @@ export function StaffTable() {
           </div>
         </>
       )}
+      </div>
 
       {selectedId && (
         <StaffDetailPanel
@@ -450,6 +463,9 @@ export function StaffTable() {
           requests={requests}
           error={detailError}
           onClose={closeDetail}
+          modal={isMobile}
+          tableRegionRef={tableRegionRef}
+          controlsRegionRef={controlsRegionRef}
         />
       )}
     </div>
@@ -526,13 +542,19 @@ function SortableTh({
   const active = sortBy === column;
   return (
     <th
-      className="px-4 py-3 font-semibold"
+      className="whitespace-nowrap px-4 py-3 font-semibold"
       style={{ color: "var(--dt-text-secondary)" }}
       aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
     >
       <button type="button" onClick={() => onSort(column)} className="flex items-center gap-1">
         {label}
-        {active && <span aria-hidden="true">{sortDir === "asc" ? "▲" : "▼"}</span>}
+        <span
+          aria-hidden="true"
+          className="inline-block w-3 shrink-0 text-center"
+          style={{ color: active ? "var(--dt-text-primary)" : "var(--dt-text-muted)" }}
+        >
+          {active ? (sortDir === "asc" ? "▲" : "▼") : "⇅"}
+        </span>
       </button>
     </th>
   );
@@ -544,12 +566,27 @@ function StaffDetailPanel({
   requests,
   error,
   onClose,
+  modal,
+  tableRegionRef,
+  controlsRegionRef,
 }: {
   detail: StaffDetail | null;
   balances: LeaveBalance[];
   requests: LeaveRequestItem[];
   error: string | null;
   onClose: () => void;
+  /** True only on mobile (<1024px), where a genuine full-screen modal
+   *  drawer is appropriate. On desktop/tablet the panel is a non-modal
+   *  docked aside so the table underneath stays fully clickable - fixes
+   *  the "two clicks to switch rows" bug (a full-viewport backdrop was
+   *  swallowing the first click on a different row before it could reach
+   *  that row's own onClick handler). */
+  modal: boolean;
+  /** Explicit click-away protected regions (desktop only) - a click
+   *  inside either one never closes the panel; a click outside both AND
+   *  outside the panel itself does. */
+  tableRegionRef: React.RefObject<HTMLDivElement | null>;
+  controlsRegionRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -565,7 +602,7 @@ function StaffDetailPanel({
         onClose();
         return;
       }
-      if (e.key !== "Tab" || !panelRef.current) return;
+      if (!modal || e.key !== "Tab" || !panelRef.current) return;
       const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
         (el) => el.offsetParent !== null
       );
@@ -582,25 +619,46 @@ function StaffDetailPanel({
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, modal]);
 
-  return (
+  // Click-away-to-close, desktop only (the mobile modal already has its
+  // own full-screen backdrop onClick). Uses pointerdown (fires before
+  // click, consistent mouse+touch ordering) and containment checks
+  // against three explicit regions - the panel itself, the table/card
+  // list, and the filters/search/sort/pagination controls - rather than
+  // one broad "whole content column" boundary, so genuine blank
+  // whitespace anywhere else in the page (below the table, beside cards,
+  // page background) correctly closes the panel while a click on a row,
+  // inside the panel, or on any control never does, regardless of
+  // whether that control happens to be a link/input/native button.
+  useEffect(() => {
+    if (modal) return;
+    function onPointerDown(e: PointerEvent) {
+      const target = e.target as Node;
+      if (panelRef.current?.contains(target)) return;
+      if (tableRegionRef.current?.contains(target)) return;
+      if (controlsRegionRef.current?.contains(target)) return;
+      onClose();
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [onClose, modal, tableRegionRef, controlsRegionRef]);
+
+  const panel = (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/30"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Employee details"
-      onClick={onClose}
+      ref={panelRef}
+      className={
+        modal
+          ? "flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
+          : "flex h-full w-full max-w-md flex-col overflow-y-auto rounded-lg border bg-white shadow-lg"
+      }
+      style={modal ? undefined : { borderColor: "var(--dt-border-base)" }}
+      onClick={(e) => e.stopPropagation()}
     >
-      <div
-        ref={panelRef}
-        className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b px-6 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-          <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-            Employee details
-          </h2>
+      <div className="flex items-center justify-between border-b px-6 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Team member details
+        </h2>
           <button
             ref={closeButtonRef}
             type="button"
@@ -632,7 +690,7 @@ function StaffDetailPanel({
           {detail && (
             <div className="space-y-6 text-sm">
               <div className="flex items-center gap-4">
-                <EmployeeAvatar employeeId={detail.employee_id} hasPhoto={detail.has_photo} name={detail.display_name} size="lg" />
+                <EmployeeAvatar employeeId={detail.employee_id} hasPhoto={detail.has_photo} name={detail.display_name} size="xl" />
                 <div>
                   <div className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
                     {detail.display_name}
@@ -650,7 +708,10 @@ function StaffDetailPanel({
               </DetailSection>
 
               <DetailSection title="Personal">
-                <DetailRow label="Date of birth" value={detail.date_of_birth ? formatDate(detail.date_of_birth) : "—"} />
+                <DetailRow
+                  label="Date of birth"
+                  value={detail.date_of_birth ? formatDobShort(detail.date_of_birth) : "—"}
+                />
                 <DetailRow label="Hire date" value={detail.hire_date ? formatDate(detail.hire_date) : "—"} />
               </DetailSection>
 
@@ -675,14 +736,15 @@ function StaffDetailPanel({
                     {detail.client_relationships.map((r) => (
                       <li key={r.client_id} className="flex items-center justify-between">
                         <span>{r.client_name}</span>
-                        {r.is_internal_bench && <BenchBadge />}
+                        {r.classification === "internal_bench" && <BenchBadge />}
+                        {r.classification === "needs_review" && <NeedsReviewBadge />}
                       </li>
                     ))}
                   </ul>
                 )}
                 {detail.client_relationships.length > 1 && (
                   <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                    This employee is assigned to multiple clients you&apos;re authorized to view.
+                    This team member is assigned to multiple clients you&apos;re authorized to view.
                   </p>
                 )}
               </DetailSection>
@@ -746,7 +808,34 @@ function StaffDetailPanel({
             </div>
           )}
         </div>
+    </div>
+  );
+
+  if (modal) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex justify-end bg-black/30"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Team member details"
+        onClick={onClose}
+      >
+        {panel}
       </div>
+    );
+  }
+
+  // Non-modal: a docked side panel, not an overlay dialog. The table
+  // beneath and to the left stays fully interactive so clicking a
+  // different row switches the panel's contents in one click.
+  return (
+    <div
+      className="fixed right-4 flex"
+      role="region"
+      aria-label="Team member details"
+      style={{ top: "calc(var(--dt-header-height) + 0.5rem)", bottom: "0.5rem", zIndex: "var(--dt-z-panel)" }}
+    >
+      {panel}
     </div>
   );
 }
@@ -775,4 +864,21 @@ function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+// Privacy: date of birth is never shown with a year anywhere in this UI
+// (table, mobile card, drawer, aria-labels) - only month and day.
+function formatDobShort(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+// Sort key ignores year entirely so a December birthday doesn't sort after
+// a January birthday just because the underlying year differs.
+function dobSortKey(iso: string | null | undefined): number {
+  if (!iso) return Number.POSITIVE_INFINITY;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return Number.POSITIVE_INFINITY;
+  return d.getUTCMonth() * 31 + d.getUTCDate();
 }

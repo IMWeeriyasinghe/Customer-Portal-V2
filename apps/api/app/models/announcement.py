@@ -26,9 +26,20 @@ class PortalAnnouncement(UUIDPKMixin, TimestampMixin, Base):
     cta_label: Mapped[str] = mapped_column(String(128), default="")
     cta_url: Mapped[str] = mapped_column(String(1024), default="")
     image_url: Mapped[str] = mapped_column(String(1024), default="")
+    # Accessible alt text for image_url (required whenever an image is
+    # set - WCAG requirement called out explicitly in the Content
+    # Management spec). Never derived/guessed; blank when there's no image.
+    alt_text: Mapped[str] = mapped_column(String(256), default="")
     display_area: Mapped[str] = mapped_column(String(16), default=DISPLAY_AREA_NEWS)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # Optional downloadable attachment (PDF only this pass - see
+    # app/services/document_sniff.py). 1:1 with the announcement, so
+    # plain columns rather than a separate table.
+    attachment_url: Mapped[str] = mapped_column(String(1024), default="")
+    attachment_name: Mapped[str] = mapped_column(String(256), default="")
+    attachment_mime: Mapped[str] = mapped_column(String(64), default="")

@@ -3,21 +3,30 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type Me, type RecentRequestRow, type TeamBalanceRow } from "@/lib/api";
+import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
 import {
+  balanceSummaryByType,
   buildDonuts,
+  capacityPlanning30d,
+  clientRequestBreakdown,
   colorForType,
   computeKpis,
   defaultRecentRequestsView,
   downloadCsv,
+  leaveTypeDistribution,
+  monthlyLeaveRequestTrend,
   requestsToCsv,
   STATUS_FILTER_OPTIONS,
+  statusBreakdown,
   teamBalancesToCsv,
   toHours,
   totalBalanceHours,
 } from "@/lib/leaveDashboardMath";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
-import { BenchBadge, LeaveStatusBadge } from "./ui/Badge";
+import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge } from "./ui/Badge";
+import { Combobox } from "./ui/Combobox";
+import { AnalyticsIcon, RequestsIcon, TeamMemberIcon } from "./leaveIcons";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
@@ -134,9 +143,9 @@ export function LeaveView() {
 
       {loading ? (
         <div className="mt-6 space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="flex flex-wrap gap-2">
             {Array.from({ length: 8 }).map((_, i) => (
-              <SkeletonBlock key={i} className="h-20 w-full" />
+              <SkeletonBlock key={i} className="h-9 w-28" />
             ))}
           </div>
           <SkeletonBlock className="h-96 w-full" />
@@ -148,68 +157,65 @@ export function LeaveView() {
         </div>
       ) : (
         <>
-          <KpiRow kpis={kpis} />
-          <TeamBalancesSection rows={teamRows} showClientContext={showClientContext} />
+          <CompactSummaryStrip kpis={kpis} />
+          <TeamBalancesSection rows={teamRows} showClientContext={showClientContext} kpis={kpis} />
           <RecentRequestsSection rows={requests} showClientContext={showClientContext} />
+          <AnalyticsSection teamRows={teamRows} requests={requests} />
         </>
       )}
     </div>
   );
 }
 
-// ---------------- KPIs ----------------
+// ---------------- Compact summary strip ----------------
+// Replaces the old full-height KPI card grid, which pushed the two
+// operational tables (Leave Balance by Team Member, Recent Requests)
+// below the fold - the business-preferred order puts those two first
+// (UAT remediation Gate 3 item 2). Same computeKpis() formulas, just a
+// single-row band of small chips instead of eight large cards.
 
-function KpiRow({ kpis }: { kpis: ReturnType<typeof computeKpis> }) {
+function CompactSummaryStrip({ kpis }: { kpis: ReturnType<typeof computeKpis> }) {
+  const chips: { value: string | number; label: string; accent?: string }[] = [
+    { value: kpis.pendingCount, label: "Pending", accent: "#ffc107" },
+    { value: kpis.onLeaveToday, label: "On leave today", accent: "#0dcaf0" },
+    { value: kpis.upcoming30, label: "Upcoming (30d)" },
+    { value: kpis.negativeBalance, label: "Negative balance", accent: "#dc3545" },
+    { value: kpis.activeTeamMembers, label: "Active team members" },
+    { value: kpis.totalRequests, label: "Total requests", accent: "#0d6efd" },
+    { value: `${kpis.approvalRate}%`, label: "Approval rate", accent: "#198754" },
+    { value: kpis.avgDuration, label: "Avg duration (d)" },
+  ];
   return (
-    <div className="mt-6 space-y-3">
-      <KpiGroup label="Right now">
-        <KpiCard value={kpis.pendingCount} label="Pending Requests" sub="Awaiting approval" accent="#ffc107" />
-        <KpiCard value={kpis.onLeaveToday} label="On Leave Today" sub="Active approved" accent="#0dcaf0" />
-        <KpiCard value={kpis.negativeBalance} label="Negative Balance" sub="Team members overdrawn" accent="#dc3545" />
-        <KpiCard value={kpis.activeTeamMembers} label="Active Team Members" sub="With leave records" />
-      </KpiGroup>
-      <KpiGroup label="Upcoming">
-        <KpiCard value={kpis.upcoming30} label="Upcoming (30d)" sub="Starting next 30 days" />
-      </KpiGroup>
-      <KpiGroup label="Historical">
-        <KpiCard value={kpis.totalRequests} label="Total Requests" sub="All time requests" accent="#0d6efd" />
-        <KpiCard value={`${kpis.approvalRate}%`} label="Approval Rate" sub="Approved vs denied" accent="#198754" />
-        <KpiCard value={kpis.avgDuration} label="Avg Duration" sub="Days per request" />
-      </KpiGroup>
-    </div>
-  );
-}
-
-function KpiGroup({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <p className="mb-1.5 text-xs font-bold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-        {label}
-      </p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{children}</div>
-    </div>
-  );
-}
-
-function KpiCard({ value, label, sub, accent }: { value: string | number; label: string; sub: string; accent?: string }) {
-  return (
-    <div className="dt-card p-4" style={accent ? { borderLeft: `4px solid ${accent}` } : undefined}>
-      <p className="text-2xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        {value}
-      </p>
-      <p className="mt-1 text-xs font-bold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-        {label}
-      </p>
-      <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-        {sub}
-      </p>
+    <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="Leave summary">
+      {chips.map((c) => (
+        <div
+          key={c.label}
+          className="dt-card flex items-center gap-2 px-3 py-2"
+          style={c.accent ? { borderLeft: `3px solid ${c.accent}` } : undefined}
+        >
+          <span className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            {c.value}
+          </span>
+          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            {c.label}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
 
 // ---------------- Team Balances + drill-down ----------------
 
-function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow[]; showClientContext: boolean }) {
+function TeamBalancesSection({
+  rows,
+  showClientContext,
+  kpis,
+}: {
+  rows: TeamBalanceRow[];
+  showClientContext: boolean;
+  kpis: ReturnType<typeof computeKpis>;
+}) {
   const [search, setSearch] = useState("");
   const [clientFilter, setClientFilter] = useState("");
   const [sortBy, setSortBy] = useState<TeamSortBy>("name");
@@ -254,8 +260,9 @@ function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow
 
   return (
     <section className="mt-8" aria-label="Leave balances by team member">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        👤 Leave Balances by Team Member
+      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        <TeamMemberIcon />
+        Leave Balances by Team Member
       </h2>
 
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -281,27 +288,19 @@ function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow
             </div>
             {showClientContext && (
               <div>
-                <label htmlFor="emp-bal-client" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
                   Client
-                </label>
-                <select
-                  id="emp-bal-client"
-                  aria-label="Filter team balances by client"
+                </span>
+                <Combobox
+                  label="Filter team balances by client"
                   value={clientFilter}
-                  onChange={(e) => {
-                    setClientFilter(e.target.value);
+                  onChange={(v) => {
+                    setClientFilter(v);
                     setPage(1);
                   }}
-                  className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-                  style={{ borderColor: "var(--dt-border-medium)" }}
-                >
-                  <option value="">All clients</option>
-                  {clients.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  options={[{ value: "", label: "All clients" }, ...clients.map((c) => ({ value: c, label: c }))]}
+                  placeholder="All clients"
+                />
               </div>
             )}
             {(search || clientFilter) && (
@@ -364,7 +363,7 @@ function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow
                     >
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-2">
-                          <EmployeeAvatar employeeId={row.employee_id} hasPhoto={false} name={row.employee_name} size="sm" />
+                          <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.employee_name} size="sm" />
                           <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                             {row.employee_name || "—"}
                           </span>
@@ -373,7 +372,8 @@ function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow
                       {showClientContext && (
                         <td className="px-3 py-2">
                           {row.client_name || "—"}
-                          {row.is_internal_bench && <BenchBadge />}
+                          {row.classification === "internal_bench" && <BenchBadge />}
+                          {row.classification === "needs_review" && <NeedsReviewBadge />}
                         </td>
                       )}
                       <td className="px-3 py-2 font-medium">{totalBalanceHours(row).toFixed(2)}h</td>
@@ -408,12 +408,8 @@ function TeamBalancesSection({ rows, showClientContext }: { rows: TeamBalanceRow
           </div>
         </div>
 
-        <div className="dt-card p-4 lg:col-span-5">
-          {!selectedRow ? (
-            <EmptyState title="Select a team member" subtitle="Click a row on the left to view balance breakdown." />
-          ) : (
-            <EmployeeBreakdown row={selectedRow} />
-          )}
+        <div className="dt-card flex min-h-105 flex-col p-4 lg:col-span-5">
+          {!selectedRow ? <BalanceDrilldownEmptyState kpis={kpis} /> : <EmployeeBreakdown row={selectedRow} />}
         </div>
       </div>
     </section>
@@ -435,12 +431,71 @@ function TeamSortTh({
 }) {
   const active = sortBy === column;
   return (
-    <th className="px-3 py-2 font-semibold" style={{ color: "var(--dt-text-secondary)" }} aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+    <th
+      className="whitespace-nowrap px-3 py-2 font-semibold"
+      style={{ color: "var(--dt-text-secondary)" }}
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+    >
       <button type="button" onClick={() => onSort(column)} className="flex items-center gap-1">
         {label}
-        {active && <span aria-hidden="true">{sortDir === "asc" ? "▲" : "▼"}</span>}
+        <SortIcon active={active} dir={sortDir} />
       </button>
     </th>
+  );
+}
+
+/** Fixed-width icon slot so a header's rendered width never changes
+ *  between not-sorted/asc/desc states - a conditionally-rendered
+ *  indicator span was exactly what made column widths shift on repeated
+ *  sort clicks. A visible neutral glyph (not near-invisible) marks an
+ *  inactive-but-sortable column; the real ▲/▼ marks the active one. */
+function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block w-3 shrink-0 text-center"
+      style={{ color: active ? "var(--dt-text-primary)" : "var(--dt-text-muted)" }}
+    >
+      {active ? (dir === "asc" ? "▲" : "▼") : "⇅"}
+    </span>
+  );
+}
+
+function BalanceDrilldownEmptyState({ kpis }: { kpis: ReturnType<typeof computeKpis> }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center text-center">
+      <div
+        className="mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl"
+        style={{ background: "var(--dt-surface-100)" }}
+        aria-hidden="true"
+      >
+        👤
+      </div>
+      <p className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Select a team member
+      </p>
+      <p className="mt-1 max-w-xs text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Click a row on the left to see their total balance, balance by leave type, usage, and a chart breakdown.
+      </p>
+      <div className="mt-5 grid w-full max-w-xs grid-cols-2 gap-2 text-left">
+        <div className="rounded-lg border p-2.5" style={{ borderColor: "var(--dt-border-base)" }}>
+          <p className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            {kpis.activeTeamMembers}
+          </p>
+          <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Team members with balances
+          </p>
+        </div>
+        <div className="rounded-lg border p-2.5" style={{ borderColor: "var(--dt-border-base)" }}>
+          <p className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            {kpis.negativeBalance}
+          </p>
+          <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            With a negative balance
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -451,7 +506,7 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
   return (
     <div>
       <div className="flex items-center gap-3">
-        <EmployeeAvatar employeeId={row.employee_id} hasPhoto={false} name={row.employee_name} size="md" />
+        <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.employee_name} size="md" />
         <div>
           <p className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             {row.employee_name || "—"}
@@ -611,8 +666,9 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
 
   return (
     <section className="mt-8" aria-label="Recent leave requests">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        📝 Recent Requests
+      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        <RequestsIcon />
+        Recent Requests
       </h2>
 
       <div className="dt-card mt-3 p-4">
@@ -637,74 +693,53 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
           </div>
           {showClientContext && (
             <div>
-              <label htmlFor="req-client" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
                 Client
-              </label>
-              <select
-                id="req-client"
-                aria-label="Filter requests by client"
+              </span>
+              <Combobox
+                label="Filter requests by client"
                 value={clientFilter}
-                onChange={(e) => {
-                  setClientFilter(e.target.value);
+                onChange={(v) => {
+                  setClientFilter(v);
                   setPage(1);
                 }}
-                className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-                style={{ borderColor: "var(--dt-border-medium)" }}
-              >
-                <option value="">All clients</option>
-                {clients.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                options={[{ value: "", label: "All clients" }, ...clients.map((c) => ({ value: c, label: c }))]}
+                placeholder="All clients"
+              />
             </div>
           )}
           <div>
-            <label htmlFor="req-type" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
               Type
-            </label>
-            <select
-              id="req-type"
-              aria-label="Filter by leave type"
+            </span>
+            <Combobox
+              label="Filter by leave type"
               value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value);
+              onChange={(v) => {
+                setTypeFilter(v);
                 setPage(1);
               }}
-              className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            >
-              <option value="">All types</option>
-              {types.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              options={[{ value: "", label: "All types" }, ...types.map((t) => ({ value: t, label: t }))]}
+              placeholder="All types"
+            />
           </div>
           <div>
-            <label htmlFor="req-status" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
               Status
-            </label>
-            <select
-              id="req-status"
-              aria-label="Filter by status"
+            </span>
+            <Combobox
+              label="Filter by status"
               value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
+              onChange={(v) => {
+                setStatusFilter(v);
                 setPage(1);
               }}
-              className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            >
-              <option value="">All statuses</option>
-              {STATUS_FILTER_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s.charAt(0).toUpperCase() + s.slice(1)}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "All statuses" },
+                ...STATUS_FILTER_OPTIONS.map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) })),
+              ]}
+              placeholder="All statuses"
+            />
           </div>
           {hasActiveFilters && (
             <button
@@ -743,7 +778,8 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
                     {showClientContext && (
                       <td className="px-3 py-2">
                         {r.client_name || "—"}
-                        {r.is_internal_bench && <BenchBadge />}
+                        {r.classification === "internal_bench" && <BenchBadge />}
+                        {r.classification === "needs_review" && <NeedsReviewBadge />}
                       </td>
                     )}
                     <td className="px-3 py-2">{r.leave_type_name}</td>
@@ -799,12 +835,200 @@ function ReqSortTh({
 }) {
   const active = sortBy === column;
   return (
-    <th className="px-3 py-2 font-semibold" style={{ color: "var(--dt-text-secondary)" }} aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+    <th
+      className="whitespace-nowrap px-3 py-2 font-semibold"
+      style={{ color: "var(--dt-text-secondary)" }}
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+    >
       <button type="button" onClick={() => onSort(column)} className="flex items-center gap-1">
         {label}
-        {active && <span aria-hidden="true">{sortDir === "asc" ? "▲" : "▼"}</span>}
+        <SortIcon active={active} dir={sortDir} />
       </button>
     </th>
+  );
+}
+
+// ---------------- Analytics (below the operational tables) ----------------
+// The 6 legacy aggregate widgets (docs/CORE_UI_PARITY.md previously
+// documented these as deliberately not rebuilt). Pure client-side
+// aggregations over data the page already has - see
+// lib/leaveDashboardMath.ts for the exact source/status/date-window/unit
+// documentation per widget. Deliberately placed below Team Balances and
+// Recent Requests (business-preferred order, UAT remediation).
+
+function AnalyticsSection({ teamRows, requests }: { teamRows: TeamBalanceRow[]; requests: RecentRequestRow[] }) {
+  const balanceByType = useMemo(() => balanceSummaryByType(teamRows), [teamRows]);
+  const statusCounts = useMemo(() => statusBreakdown(requests), [requests]);
+  const capacity = useMemo(() => capacityPlanning30d(requests), [requests]);
+  const trend = useMemo(() => monthlyLeaveRequestTrend(requests), [requests]);
+  const clientCounts = useMemo(() => clientRequestBreakdown(requests), [requests]);
+  const typeDistribution = useMemo(() => leaveTypeDistribution(requests), [requests]);
+
+  return (
+    <section className="mt-8" aria-label="Leave analytics">
+      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        <AnalyticsIcon />
+        Analytics
+      </h2>
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <AnalyticsCard title="Balance Summary by Leave Type" empty={balanceByType.length === 0}>
+          <BarList
+            items={balanceByType.map((t) => ({
+              label: t.typeName,
+              value: t.totalBalanceHours,
+              color: t.color,
+              formatted: `${t.totalBalanceHours.toFixed(1)}h balance · ${t.totalUsedHours.toFixed(1)}h used`,
+            }))}
+          />
+        </AnalyticsCard>
+
+        <AnalyticsCard title="Request Status Breakdown" empty={statusCounts.length === 0}>
+          <BarList
+            items={statusCounts.map((s) => ({
+              label: s.status.charAt(0).toUpperCase() + s.status.slice(1),
+              value: s.count,
+              color: colorForType(s.status),
+              formatted: String(s.count),
+            }))}
+          />
+        </AnalyticsCard>
+
+        <AnalyticsCard
+          title="Capacity Planning (next 30 days)"
+          empty={capacity.every((d) => d.count === 0)}
+          subtitle="Distinct team members with an approved request overlapping each day."
+        >
+          <CapacityStrip days={capacity} />
+        </AnalyticsCard>
+
+        <AnalyticsCard title="Monthly Leave Request Trend" empty={trend.every((m) => m.count === 0)}>
+          <TrendBars points={trend} />
+        </AnalyticsCard>
+
+        <AnalyticsCard title="Client Breakdown" empty={clientCounts.length === 0}>
+          <BarList
+            items={clientCounts.map((c) => ({
+              label: c.clientName,
+              value: c.count,
+              color: colorForType(c.clientName),
+              formatted: String(c.count),
+            }))}
+          />
+        </AnalyticsCard>
+
+        <AnalyticsCard title="Leave Type Distribution" empty={typeDistribution.length === 0}>
+          <BarList
+            items={typeDistribution.map((t) => ({
+              label: t.typeName,
+              value: t.percent,
+              color: t.color,
+              formatted: `${t.count} (${t.percent.toFixed(0)}%)`,
+            }))}
+          />
+        </AnalyticsCard>
+      </div>
+    </section>
+  );
+}
+
+function AnalyticsCard({
+  title,
+  subtitle,
+  empty,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  empty: boolean;
+  children: React.ReactNode;
+}) {
+  const reducedMotion = usePrefersReducedMotion();
+  return (
+    <div className={`dt-card p-4 ${reducedMotion ? "" : "dt-rise-in"}`}>
+      <h3 className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        {title}
+      </h3>
+      {subtitle && (
+        <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {subtitle}
+        </p>
+      )}
+      <div className="mt-3">
+        {empty ? (
+          <p className="py-6 text-center text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            No data for this view.
+          </p>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BarList({ items }: { items: { label: string; value: number; color: string; formatted: string }[] }) {
+  const max = Math.max(1, ...items.map((i) => Math.abs(i.value)));
+  return (
+    <ul className="space-y-2">
+      {items.slice(0, 8).map((item) => (
+        <li key={item.label} title={`${item.label}: ${item.formatted}`}>
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-medium" style={{ color: "var(--dt-text-primary)" }}>
+              <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
+              {item.label}
+            </span>
+            <span style={{ color: "var(--dt-text-muted)" }}>{item.formatted}</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--dt-surface-100)" }}>
+            <div
+              className="h-full rounded-full"
+              style={{ width: `${Math.min(100, (Math.abs(item.value) / max) * 100)}%`, background: item.color }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CapacityStrip({ days }: { days: { date: string; count: number }[] }) {
+  const max = Math.max(1, ...days.map((d) => d.count));
+  return (
+    <div className="flex items-end gap-1" style={{ height: "80px" }} role="img" aria-label="Approved absences over the next 30 days">
+      {days.map((d) => (
+        <div
+          key={d.date}
+          title={`${formatDate(d.date)}: ${d.count} on approved leave`}
+          className="flex-1 rounded-t"
+          style={{
+            height: `${Math.max(4, (d.count / max) * 100)}%`,
+            background: d.count > 0 ? "var(--dt-brand-orange, #f97316)" : "var(--dt-surface-100)",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TrendBars({ points }: { points: { month: string; count: number }[] }) {
+  const max = Math.max(1, ...points.map((p) => p.count));
+  return (
+    <div className="flex items-end justify-between gap-2" style={{ height: "100px" }}>
+      {points.map((p) => (
+        <div key={p.month} className="flex flex-1 flex-col items-center gap-1" title={`${p.month}: ${p.count} requests`}>
+          <div
+            className="w-full rounded-t"
+            style={{
+              height: `${Math.max(4, (p.count / max) * 80)}px`,
+              background: "var(--dt-brand-orange, #f97316)",
+            }}
+          />
+          <span className="text-[10px]" style={{ color: "var(--dt-text-muted)" }}>
+            {p.month.slice(5)}
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }
 

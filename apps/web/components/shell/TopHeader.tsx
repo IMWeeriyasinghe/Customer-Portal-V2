@@ -16,8 +16,12 @@ export function TopHeader({
 
   return (
     <header
-      className="sticky top-0 z-40 border-b"
-      style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)" }}
+      className="sticky top-0 border-b"
+      style={{
+        borderColor: "var(--dt-border-base)",
+        background: "var(--dt-surface-white)",
+        zIndex: "var(--dt-z-header)",
+      }}
     >
       <div className="h-1 w-full" style={{ background: "var(--dt-gradient-brand)" }} />
       <div className="flex h-14 items-center gap-3 px-4 sm:px-6">

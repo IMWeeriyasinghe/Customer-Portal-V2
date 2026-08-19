@@ -66,7 +66,50 @@ cd apps/api
 python -m alembic upgrade head
 ```
 
-Back up UAT/Production before any migration that isn't purely additive. Current migration history (all additive, all verified upgrade/downgrade/upgrade locally against a fresh disposable SQLite database): `d85362a3e05a` ("initial lean launch schema") → `d6af09e342e6` ("add employee manager_name and manager_email") → `ba3939136e14` ("add clients.is_internal_bench") — see `docs/DATA_MIGRATION_RECONCILIATION.md`.
+Back up UAT/Production before any migration that isn't purely additive. Current migration history (all additive, all verified upgrade/downgrade/upgrade locally against a fresh disposable SQLite database): `d85362a3e05a` ("initial lean launch schema") → `d6af09e342e6` ("add employee manager_name and manager_email") → `ba3939136e14` ("add clients.is_internal_bench") → `a1f2c3d4e5b6` ("add employee mobile_phone") → `b2c3d4e5f6a7` ("add announcement alt_text and updated_by_user_id") → `c3d4e5f6a7b8` ("add announcement attachment columns") → `e4f5a6b7c8d9` ("add clients.classification" — UAT Round 3 Dijital Team/Internal Bench split) → `f5a6b7c8d9e0` ("add view_as_sessions session binding" — UAT Round 3 real View-As) — see `docs/DATA_MIGRATION_RECONCILIATION.md`.
+
+### Applying the UAT Round 3 migrations to a real local database (PowerShell)
+
+Both `e4f5a6b7c8d9` and `f5a6b7c8d9e0` are additive-only (new nullable-with-default/server-default columns; `e4f5a6b7c8d9` also backfills the single pre-existing ambiguous "Dijital Team" client row to `classification="needs_review"` and retires its `source_key` — see `docs/DATA_MIGRATION_RECONCILIATION.md` for exactly why). Still, always back up first. Exact commands used to apply these to this repo's own `dev.db`/`data/dev-live.db` this round (adapt the `-Path`/`-Destination` for UAT/Prod):
+
+```powershell
+cd apps\api
+
+# 1. Backup (never skip, even for an additive migration)
+Copy-Item -Path .\data\dev-live.db -Destination .\data\dev-live-before-round3-migration.db
+
+# 2. Confirm current revision before touching anything
+.venv\Scripts\python.exe -m alembic current
+
+# 3. Confirm there is exactly one head (a branched history would need manual resolution first)
+.venv\Scripts\python.exe -m alembic heads
+
+# 4. Upgrade (DATABASE_URL selects which database file - omit it to use the default from .env / dev.db)
+$env:DATABASE_URL = "sqlite:///./data/dev-live.db"
+.venv\Scripts\python.exe -m alembic upgrade head
+Remove-Item Env:\DATABASE_URL
+
+# 5. Post-upgrade verification - row counts must match the backup, and the
+#    backfill must have produced exactly the expected needs_review state
+.venv\Scripts\python.exe -c "
+import sqlite3
+before = sqlite3.connect('data/dev-live-before-round3-migration.db')
+after = sqlite3.connect('data/dev-live.db')
+print('clients before:', before.execute('SELECT count(*) FROM clients').fetchone())
+print('clients after: ', after.execute('SELECT count(*) FROM clients').fetchone())
+print(after.execute(\"SELECT classification, count(*) FROM clients GROUP BY classification\").fetchall())
+"
+
+# 6. API smoke test - start the server against the migrated database and confirm it serves
+$env:DATABASE_URL = "sqlite:///./data/dev-live.db"
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+# in a second terminal: curl http://127.0.0.1:8010/api/v1/config
+
+# 7. Restore from backup if anything looks wrong (stop the API process first)
+Copy-Item -Path .\data\dev-live-before-round3-migration.db -Destination .\data\dev-live.db -Force
+```
+
+For UAT/Production, replace the SQLite `Copy-Item` backup step with the platform's real backup mechanism (Azure SQL: a point-in-time restore point or an explicit `BACKUP DATABASE`) before step 4, and never run step 4 there without separate, explicit authorization — this repo's own `dev.db`/`data/dev-live.db` are local development databases, not production data.
 
 ## Local Dev testing (this repo's current actual state — read this before the sections above)
 

@@ -93,14 +93,14 @@ describe("AppShell", () => {
     const user = userEvent.setup();
     const { unmount } = render(<AppShell>content</AppShell>);
 
-    const collapseButton = screen.getByRole("button", { name: "Collapse" });
-    expect(collapseButton).toHaveAttribute("aria-pressed", "false");
+    const collapseButton = screen.getByRole("button", { name: "Collapse sidebar" });
+    expect(collapseButton).toHaveAttribute("aria-expanded", "true");
     await user.click(collapseButton);
     await waitFor(() => expect(window.localStorage.getItem("dt-sidebar-collapsed")).toBe("true"));
 
     unmount();
     render(<AppShell>content</AppShell>);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Expand" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute("aria-expanded", "false"));
   });
 
   it("opens the mobile drawer via the hamburger and closes it with Escape, returning focus", async () => {

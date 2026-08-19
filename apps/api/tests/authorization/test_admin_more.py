@@ -17,6 +17,19 @@ def test_admin_employees_list_requires_admin(client_factory):
     assert {"Nadia Silva", "Tharindu Perera", "Chamari Fernando", "Ruwan Jayasuriya", "Amaya Wickrama"} <= names
 
 
+def test_admin_employees_list_excludes_inactive_employees(client_factory, seeded):
+    """UAT remediation round 2: the portal is active-team-member-only end
+    to end - an admin must not be able to select an inactive person
+    through this picker (feeds the team/BP-assignment/preassignment
+    pickers in the Admin UI)."""
+    seeded["employees"]["a2"].status = "Inactive"
+    seeded["db"].commit()
+
+    admin = client_factory("admin")
+    names = {row["display_name"] for row in admin.get("/api/v1/admin/employees").json()}
+    assert "Tharindu Perera" not in names
+
+
 def test_preassignment_create_and_approve_lifecycle(client_factory, seeded):
     admin = client_factory("admin")
     client_a = seeded["clients"]["a"]

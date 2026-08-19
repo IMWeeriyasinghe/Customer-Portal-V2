@@ -15,6 +15,12 @@ class StaffListItem(BaseModel):
     # client name client-side - the frontend must label Internal Bench
     # from this field, not by string-matching "Dijital Team".
     is_internal_bench: bool = False
+    # The single source of truth for Dijital Team / Internal Bench /
+    # external / needs_review (app/services/client_classification.py) -
+    # the frontend must render its label/badge from this field, never
+    # from client_name or is_internal_bench alone (a needs_review client
+    # is never presented as Internal Bench nor as Dijital Team).
+    classification: str = "external"
     mobile_phone: str = ""
     date_of_birth: date | None = None
     # Never the raw BambooHR photo URL - the frontend fetches
@@ -27,6 +33,7 @@ class ClientRelationshipOut(BaseModel):
     client_id: uuid.UUID
     client_name: str
     is_internal_bench: bool = False
+    classification: str = "external"
 
 
 class StaffDetail(StaffListItem):

@@ -1,7 +1,20 @@
 from sqlalchemy.orm import Session
 
-from app.integrations.bamboo.upsert_rules import BENCH_CLIENT_NAME_NORMALIZED, normalize_key, remove_empty_values
+from app.integrations.bamboo.upsert_rules import (
+    BENCH_CLIENT_NAME_NORMALIZED,
+    DIJITAL_TEAM_CLIENT_NAME_NORMALIZED,
+    normalize_key,
+    remove_empty_values,
+)
 from app.models.client import Client
+
+
+def _classify_by_name(name_normalized: str) -> str:
+    if name_normalized == BENCH_CLIENT_NAME_NORMALIZED:
+        return "internal_bench"
+    if name_normalized == DIJITAL_TEAM_CLIENT_NAME_NORMALIZED:
+        return "dijital_team"
+    return "external"
 
 
 def upsert_client(db: Session, *, name: str, source_key: str) -> tuple[Client, bool]:
@@ -10,19 +23,31 @@ def upsert_client(db: Session, *, name: str, source_key: str) -> tuple[Client, b
     an existing value (FLOW.md §10) — only non-empty fields are applied to
     an existing row.
 
-    is_internal_bench is derived from the name itself (never a caller-
-    supplied flag) so it's set correctly regardless of which resolution
-    path (explicit Client Details field vs. bench-department fallback)
-    produced this name — both represent the same real-world Internal
-    Bench pseudo-client and must carry the same authorization-boundary
-    flag (app/services/scope.py).
+    classification (and is_internal_bench, kept strictly in sync with it)
+    is derived from the resolved name itself (never a caller-supplied
+    flag) so it's set correctly regardless of which resolution path
+    (explicit Client Details field vs. bench-department fallback)
+    produced this name. A "needs_review" row (a retired legacy row from
+    before the classification fix) is never touched here — its source_key
+    was deliberately retired during migration so a new sync can never
+    match and silently re-contaminate it; a fresh sync always creates a
+    new, correctly-classified row instead.
     """
     name_normalized = normalize_key(name)
     existing = db.query(Client).filter(Client.source_key == source_key).first()
     payload = remove_empty_values({"name": name, "name_normalized": name_normalized})
-    payload["is_internal_bench"] = name_normalized == BENCH_CLIENT_NAME_NORMALIZED
+    classification = _classify_by_name(name_normalized)
+    payload["classification"] = classification
+    payload["is_internal_bench"] = classification == "internal_bench"
 
     if existing:
+        if existing.classification == "needs_review":
+            # Defense in depth: an unreconciled legacy row must never be
+            # silently reclassified by an ordinary sync upsert - only the
+            # explicit reconciliation script (with its own dry-run/apply
+            # safeguards) may resolve a needs_review row.
+            payload.pop("classification", None)
+            payload.pop("is_internal_bench", None)
         for key, value in payload.items():
             setattr(existing, key, value)
         db.flush()

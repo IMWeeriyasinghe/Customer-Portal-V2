@@ -40,16 +40,20 @@ describe("DashboardView", () => {
       email: "user@example.com",
       display_name: "Test User",
       is_portal_admin: false,
-      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
-      visible_client_count: 1,
+      client_relationships: [
+        { client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
+        { client_id: "c2", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
+      ],
+      visible_client_count: 2,
       visible_employee_count: 4,
+      client_scope_kind: "client", viewing_as: null,
     });
   });
 
   it("renders the hero announcement and news items when present", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({
-      hero: [{ id: "h1", title: "Welcome Back", subtitle: "Great to see you", cta_label: "", cta_url: "", image_url: "", display_area: "Hero" }],
-      news: [{ id: "n1", title: "New feature", subtitle: "Details here", cta_label: "", cta_url: "", image_url: "", display_area: "News" }],
+      hero: [{ id: "h1", title: "Welcome Back", subtitle: "Great to see you", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "Hero", published_at: "2026-06-01" }],
+      news: [{ id: "n1", title: "New feature", subtitle: "Details here", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "News", published_at: "2026-06-01" }],
     });
 
     render(<DashboardView />);
@@ -65,23 +69,66 @@ describe("DashboardView", () => {
     render(<DashboardView />);
 
     await waitFor(() => expect(screen.getByText("Client(s) you have access to")).toBeInTheDocument());
-    expect(screen.getByText("1")).toBeInTheDocument();
-    expect(screen.getByText("Employee(s) visible to you")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Active Team Members in Your Scope")).toBeInTheDocument();
     expect(screen.getByText("4")).toBeInTheDocument();
   });
 
-  it("labels totals as 'Total clients'/'Total employees' for a Portal Admin", async () => {
+  it("labels totals as 'Total clients'/'Active Team Members' for a Portal Admin", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
     vi.mocked(api.getMe).mockResolvedValue({
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-      client_relationships: [], visible_client_count: 5, visible_employee_count: 42,
+      client_relationships: [], visible_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", viewing_as: null,
     });
 
     render(<DashboardView />);
 
     await waitFor(() => expect(screen.getByText("Total clients")).toBeInTheDocument());
-    expect(screen.getByText("Total employees")).toBeInTheDocument();
+    expect(screen.getByText("Active Team Members")).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
+  });
+
+  it("labels totals as 'Assigned Clients' for a Diji CS user, regardless of client count", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1", email: "cs@example.com", display_name: "CS", is_portal_admin: false,
+      client_relationships: [{ client_id: "c1", assignment_type: "DIJI_CS", manager_scope: null }],
+      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", viewing_as: null,
+    });
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Assigned Clients")).toBeInTheDocument());
+    expect(screen.queryByText("Client(s) you have access to")).not.toBeInTheDocument();
+  });
+
+  it("omits the redundant client-count card for a single-client Client User", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1", email: "cu@example.com", display_name: "CU", is_portal_admin: false,
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
+      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", viewing_as: null,
+    });
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Active Team Members in Your Scope")).toBeInTheDocument());
+    expect(screen.queryByText("Client(s) you have access to")).not.toBeInTheDocument();
+  });
+
+  it("omits the client-count card entirely for a Diji BP user (employee-scoped, no client relationships)", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
+      client_relationships: [], visible_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", viewing_as: null,
+    });
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Active Team Members in Your Scope")).toBeInTheDocument());
+    expect(screen.queryByText("Client(s) you have access to")).not.toBeInTheDocument();
+    expect(screen.queryByText("Total clients")).not.toBeInTheDocument();
+    expect(screen.queryByText("Assigned Clients")).not.toBeInTheDocument();
   });
 
   it("shows the empty-news state when there are no active news items", async () => {
@@ -114,8 +161,8 @@ describe("DashboardView", () => {
   it("renders navigation dots and switches slides when multiple hero items are active", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({
       hero: [
-        { id: "h1", title: "Slide One", subtitle: "First", cta_label: "", cta_url: "", image_url: "", display_area: "Hero" },
-        { id: "h2", title: "Slide Two", subtitle: "Second", cta_label: "", cta_url: "", image_url: "", display_area: "Hero" },
+        { id: "h1", title: "Slide One", subtitle: "First", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "Hero", published_at: "2026-06-01" },
+        { id: "h2", title: "Slide Two", subtitle: "Second", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "Hero", published_at: "2026-06-01" },
       ],
       news: [],
     });
@@ -128,5 +175,79 @@ describe("DashboardView", () => {
 
     dots[1].click();
     await waitFor(() => expect(screen.getByText("Slide Two")).toBeInTheDocument());
+  });
+
+  function newsItem(id: string, title: string) {
+    return {
+      id, title, subtitle: `${title} subtitle`, cta_label: "", cta_url: "", image_url: "", alt_text: "",
+      display_area: "News", published_at: "2026-06-01",
+    };
+  }
+
+  it("renders a lead-only layout with no supporting/rail sections for a single news item", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [newsItem("n1", "Only Story")] });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByText("Only Story")).toBeInTheDocument());
+    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
+  });
+
+  it("renders lead + supporting + Latest rail once there are more items than fit as supporting", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({
+      hero: [],
+      news: [
+        newsItem("n1", "Lead Story"),
+        newsItem("n2", "Support One"),
+        newsItem("n3", "Support Two"),
+        newsItem("n4", "Support Three"),
+        newsItem("n5", "Rail Item One"),
+        newsItem("n6", "Rail Item Two"),
+      ],
+    });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByText("Lead Story")).toBeInTheDocument());
+    expect(screen.getByText("Support Three")).toBeInTheDocument();
+
+    const rail = screen.getByLabelText("Latest news");
+    expect(rail.textContent).toContain("Rail Item One");
+    expect(rail.textContent).toContain("Rail Item Two");
+    // The rail is title+date only - no subtitle duplicated there.
+    expect(rail.textContent).not.toContain("Rail Item One subtitle");
+  });
+
+  it("shows the empty state, not a hand-rolled dashed box, when there are zero news items", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByText("No news right now.")).toBeInTheDocument());
+  });
+
+  it("never auto-advances the hero under prefers-reduced-motion", async () => {
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal("matchMedia", matchMediaMock);
+    vi.useFakeTimers();
+
+    vi.mocked(api.getDashboard).mockResolvedValue({
+      hero: [
+        { id: "h1", title: "Slide One", subtitle: "", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "Hero", published_at: "2026-06-01" },
+        { id: "h2", title: "Slide Two", subtitle: "", cta_label: "", cta_url: "", image_url: "", alt_text: "", display_area: "Hero", published_at: "2026-06-01" },
+      ],
+      news: [],
+    });
+
+    render(<DashboardView />);
+    await vi.waitFor(() => expect(screen.getByText("Slide One")).toBeInTheDocument());
+
+    vi.advanceTimersByTime(30000);
+    expect(screen.getByText("Slide One")).toBeInTheDocument();
+    expect(screen.queryByText("Slide Two")).not.toBeInTheDocument();
+
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });

@@ -150,7 +150,7 @@ function buildCsv(headers: string[], rows: (string | number)[][]): string {
 
 export function requestsToCsv(requests: RecentRequestRow[]): string {
   return buildCsv(
-    ["Employee", "Client", "Type", "Start", "End", "Duration", "Status"],
+    ["Team Member", "Client", "Type", "Start", "End", "Duration", "Status"],
     requests.map((r) => [
       r.employee_name,
       r.client_name ?? "",
@@ -165,9 +165,173 @@ export function requestsToCsv(requests: RecentRequestRow[]): string {
 
 export function teamBalancesToCsv(rows: TeamBalanceRow[]): string {
   return buildCsv(
-    ["Employee", "Client", "TotalBalanceHours", "UnitSuffix"],
+    ["Team Member", "Client", "TotalBalanceHours", "UnitSuffix"],
     rows.map((r) => [r.employee_name, r.client_name ?? "", totalBalanceHours(r).toFixed(2), "h"])
   );
+}
+
+// ---------------------------------------------------------------------
+// Analytics widgets (UAT remediation Gate 3 item 7) - the 6 legacy
+// aggregate widgets docs/CORE_UI_PARITY.md previously documented as
+// deliberately not rebuilt. Each is a pure client-side aggregation over
+// the same already-scope-authorized teamRows/requests the page already
+// has in memory (no new backend endpoints), exactly as that doc's own
+// "reasonable fast-follow" note describes. Source records/statuses/date
+// windows/units/multi-client treatment/empty-state behavior for each are
+// documented alongside the corresponding UI section in LeaveView.tsx and
+// in docs/CORE_UI_PARITY.md.
+
+export interface TypeBalanceSummary {
+  typeName: string;
+  totalBalanceHours: number;
+  totalUsedHours: number;
+  color: string;
+}
+
+/** Balance Summary by Leave Type: team-wide total balance/used, in hours
+ *  (deliberately corrected from legacy's own hours/days inconsistency in
+ *  this one widget - docs/CORE_UI_PARITY.md - to match the Team table's
+ *  and donuts' hours convention everywhere else on this page). Source:
+ *  teamRows (every visible team member's current balance snapshot).
+ *  Multi-client team members contribute their own balances once each,
+ *  same as the Team Balances table itself - no fan-out. */
+export function balanceSummaryByType(teamRows: TeamBalanceRow[]): TypeBalanceSummary[] {
+  const byType = new Map<string, { balance: number; used: number }>();
+  for (const row of teamRows) {
+    for (const b of row.balances) {
+      const entry = byType.get(b.leave_type_name) ?? { balance: 0, used: 0 };
+      entry.balance += toHours(b.balance, b.units);
+      entry.used += toHours(b.used_year_to_date, b.units);
+      byType.set(b.leave_type_name, entry);
+    }
+  }
+  return Array.from(byType.entries())
+    .map(([typeName, v]) => ({
+      typeName,
+      totalBalanceHours: v.balance,
+      totalUsedHours: v.used,
+      color: colorForType(typeName),
+    }))
+    .sort((a, b) => b.totalBalanceHours - a.totalBalanceHours);
+}
+
+export interface StatusCount {
+  status: string;
+  count: number;
+}
+
+/** Status Breakdown: request count by status. Source: requests, every
+ *  status present (approved/requested/denied/canceled/superceded) -
+ *  nothing excluded, unlike the KPI strip's approval-rate math. */
+export function statusBreakdown(requests: RecentRequestRow[]): StatusCount[] {
+  const byStatus = new Map<string, number>();
+  for (const r of requests) {
+    byStatus.set(r.status, (byStatus.get(r.status) ?? 0) + 1);
+  }
+  return Array.from(byStatus.entries())
+    .map(([status, count]) => ({ status, count }))
+    .sort((a, b) => b.count - a.count);
+}
+
+export interface CapacityDay {
+  date: string; // yyyy-mm-dd
+  count: number;
+}
+
+/** Capacity Planning (next 30 days): how many distinct team members have
+ *  an *approved* request overlapping each of the next 30 days - only
+ *  "approved" counts as upcoming absence (same rule as the upcoming30
+ *  KPI). A team member with two overlapping approved requests on the
+ *  same day is counted once for that day, not once per request. Source:
+ *  requests; date window: today through today+29 inclusive. */
+export function capacityPlanning30d(requests: RecentRequestRow[], today: Date = startOfToday()): CapacityDay[] {
+  const approved = requests.filter((r) => r.status === "approved");
+  const days: CapacityDay[] = [];
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() + i);
+    const iso = toIsoDate(d);
+    const onLeave = new Set<string>();
+    for (const r of approved) {
+      if (r.start_date <= iso && r.end_date >= iso) onLeave.add(r.employee_id);
+    }
+    days.push({ date: iso, count: onLeave.size });
+  }
+  return days;
+}
+
+export interface MonthlyTrendPoint {
+  month: string; // yyyy-mm
+  count: number;
+}
+
+/** Monthly Leave Request Trend: request count per calendar month
+ *  (by start_date), trailing `months` months including the current one.
+ *  Source: requests, every status (a raw volume trend, not an
+ *  approved-only measure). */
+export function monthlyLeaveRequestTrend(requests: RecentRequestRow[], months = 6, today: Date = startOfToday()): MonthlyTrendPoint[] {
+  const buckets: MonthlyTrendPoint[] = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
+    buckets.push({ month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, count: 0 });
+  }
+  const index = new Map(buckets.map((b) => [b.month, b]));
+  for (const r of requests) {
+    const key = r.start_date.slice(0, 7);
+    const bucket = index.get(key);
+    if (bucket) bucket.count += 1;
+  }
+  return buckets;
+}
+
+export interface ClientRequestCount {
+  clientName: string;
+  count: number;
+}
+
+/** Client Breakdown: request volume by client. Source: requests; a
+ *  request with no client (Internal Bench) is grouped under "Internal
+ *  Bench" rather than dropped. Non-admin scope already only ever sees
+ *  their own clients' requests, so this degrades gracefully rather than
+ *  needing an admin-only code path. */
+export function clientRequestBreakdown(requests: RecentRequestRow[]): ClientRequestCount[] {
+  const byClient = new Map<string, number>();
+  for (const r of requests) {
+    const name = r.client_name ?? "Internal Bench";
+    byClient.set(name, (byClient.get(name) ?? 0) + 1);
+  }
+  return Array.from(byClient.entries())
+    .map(([clientName, count]) => ({ clientName, count }))
+    .sort((a, b) => b.count - a.count);
+}
+
+export interface TypeDistributionSlice {
+  typeName: string;
+  count: number;
+  percent: number;
+  color: string;
+}
+
+/** Leave Type Distribution: proportion of total requests by leave type.
+ *  Source: requests, every status (request volume, not balance). */
+export function leaveTypeDistribution(requests: RecentRequestRow[]): TypeDistributionSlice[] {
+  const byType = new Map<string, number>();
+  for (const r of requests) {
+    byType.set(r.leave_type_name, (byType.get(r.leave_type_name) ?? 0) + 1);
+  }
+  const total = requests.length;
+  return Array.from(byType.entries())
+    .map(([typeName, count]) => ({
+      typeName,
+      count,
+      percent: total > 0 ? (count / total) * 100 : 0,
+      color: colorForType(typeName),
+    }))
+    .sort((a, b) => b.count - a.count);
+}
+
+function toIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function formatShortDate(iso: string): string {

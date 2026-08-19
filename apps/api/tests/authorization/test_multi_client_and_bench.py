@@ -54,7 +54,11 @@ def bench_seeded():
     client_a = Client(name="Client A", name_normalized="clienta", source_key="client-a")
     client_b = Client(name="Client B", name_normalized="clientb", source_key="client-b")
     bench = Client(
-        name="Dijital Team", name_normalized="dijitalteam", source_key="dijitalteam", is_internal_bench=True
+        name="Internal Bench",
+        name_normalized="internalbench",
+        source_key="internalbench",
+        is_internal_bench=True,
+        classification="internal_bench",
     )
     db.add_all([client_a, client_b, bench])
     db.flush()
@@ -248,7 +252,7 @@ def test_scenario_5_internal_bench_employee_visible_and_labeled_for_authorized_i
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["client_name"] == "Dijital Team"
+    assert body["client_name"] == "Internal Bench"
     # The frontend must label Bench from this explicit flag, never by
     # matching the client name string.
     assert body["is_internal_bench"] is True

@@ -1,0 +1,91 @@
+/**
+ * Restrained inline-SVG icon set for the Admin category tablist (UAT
+ * Round 3 §7 visual uplift) - one per category, matching the same
+ * stroke-width/size convention already used for chrome controls
+ * (components/shell/icons.tsx). currentColor throughout so each icon
+ * inherits the tab's own active/inactive text color rather than
+ * introducing separate per-category hues.
+ */
+type IconProps = { className?: string };
+
+const base = {
+  width: 18,
+  height: 18,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.75,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+};
+
+/** Overview - a dashboard/insight glyph. */
+export function OverviewIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="3" y="3" width="7" height="9" rx="1.5" />
+      <rect x="14" y="3" width="7" height="5" rx="1.5" />
+      <rect x="14" y="12" width="7" height="9" rx="1.5" />
+      <rect x="3" y="16" width="7" height="5" rx="1.5" />
+    </svg>
+  );
+}
+
+/** Access & Relationships - a people/network glyph. */
+export function AccessIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <circle cx="8" cy="8" r="3" />
+      <circle cx="17" cy="8" r="3" />
+      <path d="M2.5 20c0-3 2.5-5.5 5.5-5.5S13.5 17 13.5 20" />
+      <path d="M13 15.2c2.6.4 4.5 2.6 4.5 4.8" />
+    </svg>
+  );
+}
+
+/** Team Assignments - a hierarchy/org-chart glyph. */
+export function TeamAssignmentsIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <circle cx="12" cy="4.5" r="2" />
+      <path d="M12 6.5V11" />
+      <path d="M5 17v-2a2 2 0 012-2h10a2 2 0 012 2v2" />
+      <circle cx="5" cy="19.5" r="2" />
+      <circle cx="12" cy="19.5" r="2" />
+      <circle cx="19" cy="19.5" r="2" />
+    </svg>
+  );
+}
+
+/** Dashboard Content - a layout/content-tiles glyph. */
+export function ContentIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="3" y="4" width="18" height="6" rx="1.5" />
+      <rect x="3" y="13" width="8" height="7" rx="1.5" />
+      <rect x="13" y="13" width="8" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+/** Data Synchronization - a refresh/data-flow glyph. */
+export function SyncIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M4 12a8 8 0 0114-5.3L21 9" />
+      <path d="M21 4v5h-5" />
+      <path d="M20 12a8 8 0 01-14 5.3L3 15" />
+      <path d="M3 20v-5h5" />
+    </svg>
+  );
+}
+
+/** Audit & Diagnostics - a shield/activity glyph. */
+export function AuditIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
+      <path d="M9 12l2 2 4-4" />
+    </svg>
+  );
+}

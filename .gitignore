@@ -25,6 +25,10 @@ dist/
 *.db
 *.sqlite3
 
+# Locally-stored Content Management uploads (dev/UAT only - production
+# uses Azure Blob Storage, see docs/DELIVERY_STATUS.md)
+apps/api/data/media/
+
 # OS / editor
 .DS_Store
 Thumbs.db

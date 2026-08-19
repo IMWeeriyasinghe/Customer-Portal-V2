@@ -35,6 +35,27 @@ def test_falls_back_to_first_last_name_when_display_name_is_blank(client_factory
     assert req_row["employee_name"] == "Nadia Silva"
 
 
+def test_has_photo_reflects_employee_photo_url(client_factory, seeded):
+    """Leave's avatars must wire up to the same has_photo signal StaffTable
+    uses, not a hard-coded False (UAT remediation Gate 3 item 3)."""
+    db = seeded["db"]
+    emp_a1 = seeded["employees"]["a1"]
+    emp_a1.photo_url = "https://bamboo.example/photo.jpg"
+    db.commit()
+
+    client = client_factory("client_user_a")
+
+    balances_row = next(
+        r for r in client.get("/api/v1/leave/team-balances").json() if r["employee_id"] == str(emp_a1.id)
+    )
+    assert balances_row["has_photo"] is True
+
+    requests_row = next(
+        r for r in client.get("/api/v1/leave/recent-requests").json() if r["employee_id"] == str(emp_a1.id)
+    )
+    assert requests_row["has_photo"] is True
+
+
 def test_team_balances_groups_by_employee_with_all_types(client_factory, seeded):
     db = seeded["db"]
     emp_a1 = seeded["employees"]["a1"]

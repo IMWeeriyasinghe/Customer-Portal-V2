@@ -32,18 +32,22 @@ class TeamLeaveTypeBalance(BaseModel):
 class TeamBalanceRow(BaseModel):
     employee_id: uuid.UUID
     employee_name: str
+    has_photo: bool = False
     client_id: uuid.UUID | None = None
     client_name: str | None = None
     is_internal_bench: bool = False
+    classification: str = "external"
     balances: list[TeamLeaveTypeBalance] = []
 
 
 class RecentRequestRow(BaseModel):
     employee_id: uuid.UUID
     employee_name: str
+    has_photo: bool = False
     client_id: uuid.UUID | None = None
     client_name: str | None = None
     is_internal_bench: bool = False
+    classification: str = "external"
     leave_type_name: str
     bamboo_request_id: str
     status: str

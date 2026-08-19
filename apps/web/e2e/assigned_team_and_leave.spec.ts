@@ -31,12 +31,12 @@ test.describe("Assigned Team", () => {
     const row = page.getByRole("button", { name: /View details for Nadia Silva/i });
     await row.click();
 
-    const dialog = page.getByRole("dialog", { name: "Employee details" });
-    await expect(dialog).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Employee details" })).toBeVisible();
+    const panel = page.getByRole("region", { name: "Team member details" });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Team member details" })).toBeVisible();
 
     await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    await expect(panel).toHaveCount(0);
     await expect(row).toBeFocused();
   });
 
@@ -45,11 +45,11 @@ test.describe("Assigned Team", () => {
     await page.getByRole("link", { name: "Assigned Team" }).click();
     await page.getByRole("button", { name: /View details for Nadia Silva/i }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Employee details" });
-    await expect(dialog.getByText("PERSONAL")).toBeVisible();
-    await expect(dialog.getByText("Date of birth")).toBeVisible();
-    await expect(dialog.getByText("Hire date")).toBeVisible();
-    await expect(dialog.getByText("Phone")).toBeVisible();
+    const panel = page.getByRole("region", { name: "Team member details" });
+    await expect(panel.getByText("Personal")).toBeVisible();
+    await expect(panel.getByText("Date of birth")).toBeVisible();
+    await expect(panel.getByText("Hire date")).toBeVisible();
+    await expect(panel.getByText("Phone")).toBeVisible();
   });
 
   test("rows-per-page offers the legacy option set (10/20/50/100)", async ({ page }) => {
@@ -76,8 +76,8 @@ test.describe("Leave Management Dashboard", () => {
     await expect(page.getByRole("heading", { name: "Leave Management Dashboard" })).toBeVisible();
     await expect(page.getByLabel("Select employee")).toHaveCount(0);
 
-    await expect(page.getByText("Pending Requests")).toBeVisible();
-    await expect(page.getByText("Total Requests")).toBeVisible();
+    await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+    await expect(page.getByText("Total requests", { exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Leave balances by team member" })).toBeVisible();
 
     const recentSection = page.getByRole("region", { name: "Recent leave requests" });
@@ -112,7 +112,9 @@ test.describe("Leave Management Dashboard", () => {
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Leave" }).click();
 
     const recentSection = page.getByRole("region", { name: "Recent leave requests" });
-    await recentSection.getByLabel("Filter by status").selectOption("approved");
+    const statusFilter = recentSection.getByLabel("Filter by status");
+    await statusFilter.click();
+    await page.getByRole("option", { name: "Approved" }).click();
     await expect(recentSection.getByRole("table")).toBeVisible();
   });
 

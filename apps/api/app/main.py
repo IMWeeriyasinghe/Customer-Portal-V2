@@ -31,12 +31,30 @@ app.add_middleware(
 )
 
 
+def _json_safe_validation_errors(exc: RequestValidationError) -> list[dict]:
+    """
+    Pydantic's raw error() dicts can carry a non-JSON-serializable object
+    in ctx["error"] - specifically, the actual exception instance a
+    custom `field_validator` raised (e.g. `raise ValueError("...")`),
+    which json.dumps cannot encode. Every other error field is already a
+    plain str/int, so only ctx["error"] needs stringifying.
+    """
+    errors = []
+    for error in exc.errors():
+        error = dict(error)
+        ctx = error.get("ctx")
+        if isinstance(ctx, dict) and "error" in ctx:
+            error["ctx"] = {**ctx, "error": str(ctx["error"])}
+        errors.append(error)
+    return errors
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request, exc: RequestValidationError):
     """Consistent {"detail": "...", "errors": [...]} shape for every 422, instead of FastAPI's bare errors list."""
     return JSONResponse(
         status_code=422,
-        content={"detail": "Request validation failed", "errors": exc.errors()},
+        content={"detail": "Request validation failed", "errors": _json_safe_validation_errors(exc)},
     )
 
 

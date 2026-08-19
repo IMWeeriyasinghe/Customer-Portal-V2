@@ -12,6 +12,24 @@ export function BenchBadge() {
   );
 }
 
+/**
+ * An unreconciled legacy client relationship - driven by the server's
+ * classification="needs_review" state (UAT Round 3). Must never render
+ * as Dijital Team or as Internal Bench, and must never be shown alongside
+ * BenchBadge for the same relationship - the two are mutually exclusive.
+ */
+export function NeedsReviewBadge() {
+  return (
+    <span
+      className="ml-1.5 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+      style={{ background: "#fff3cd", color: "#664d03", border: "1px solid #ffe69c" }}
+      title="This client relationship could not be safely classified as Dijital Team or Internal Bench and is pending review."
+    >
+      Needs Review
+    </span>
+  );
+}
+
 /** Employment status (Active/Inactive/Terminated/...) - see docs/CORE_UI_DATA_ISSUES.md #1 for why this exists. */
 export function StatusBadge({ status }: { status: string }) {
   const isActive = status.trim().toLowerCase() === "active";

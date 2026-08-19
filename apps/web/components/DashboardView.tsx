@@ -3,12 +3,20 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuthContext } from "@/lib/AuthContext";
-import { api, ApiError, type Dashboard, type Me } from "@/lib/api";
+import { api, ApiError, type Announcement, type Dashboard, type Me } from "@/lib/api";
+import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
 import { AuthErrorState } from "./AuthErrorState";
-import { ErrorState } from "./ui/EmptyState";
+import { AuthenticatedImage } from "./ui/AuthenticatedImage";
+import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { SkeletonBlock, SkeletonCard } from "./ui/Skeleton";
 
 const HERO_ROTATE_MS = 8000;
+// Editorial composition thresholds (UAT Round 3 §3 dashboard redesign):
+// news[0] is always the dominant lead story; the next few are compact
+// supporting stories; anything beyond that is a title+date-only rail
+// entry. Never padded with placeholders - a short list simply omits the
+// slots it doesn't have content for.
+const MAX_SUPPORTING_STORIES = 3;
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
@@ -20,6 +28,7 @@ export function DashboardView() {
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     if (authLoading) return;
@@ -65,15 +74,17 @@ export function DashboardView() {
   const heroItems = dashboard?.hero ?? [];
 
   // Auto-rotate every 8s, matching legacy (dt.dashboard.js) - paused on
-  // hover/focus and when the tab is hidden, resumed otherwise.
+  // hover/focus and when the tab is hidden, resumed otherwise. Disabled
+  // entirely under prefers-reduced-motion (UAT Round 3 §3) - manual
+  // prev/next/dot navigation remains fully available either way.
   useEffect(() => {
-    if (heroItems.length <= 1 || heroPaused) return;
+    if (heroItems.length <= 1 || heroPaused || reducedMotion) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       setHeroIndex((i) => (i + 1) % heroItems.length);
     }, HERO_ROTATE_MS);
     return () => window.clearInterval(timer);
-  }, [heroItems.length, heroPaused]);
+  }, [heroItems.length, heroPaused, reducedMotion]);
 
   useEffect(() => {
     setHeroIndex(0);
@@ -123,7 +134,7 @@ export function DashboardView() {
       )}
 
       <div
-        className="relative mt-2 overflow-hidden rounded-xl text-white shadow-lg"
+        className="relative mt-2 min-h-[19rem] overflow-hidden rounded-xl text-white shadow-lg sm:min-h-[24rem]"
         style={{ background: heroItem?.image_url ? undefined : "var(--dt-gradient-brand)" }}
         onMouseEnter={() => setHeroPaused(true)}
         onMouseLeave={() => setHeroPaused(false)}
@@ -133,33 +144,42 @@ export function DashboardView() {
         aria-roledescription="carousel"
         aria-label="Featured announcements"
       >
-        {heroItem?.image_url && (
-          // eslint-disable-next-line @next/next/no-img-element -- announcement images are admin-supplied runtime URLs
-          <img src={heroItem.image_url} alt="" className="absolute inset-0 h-full w-full object-cover" aria-hidden="true" />
-        )}
+        <div key={heroItem?.id ?? heroIndex} className={reducedMotion ? undefined : "dt-fade-in"}>
+          {heroItem?.image_url && (
+            <AuthenticatedImage
+              src={heroItem.image_url}
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+        </div>
         <div
-          className="relative p-6 sm:p-8"
+          className="relative flex min-h-[19rem] flex-col justify-end p-6 sm:min-h-[24rem] sm:p-10"
           style={
             heroItem?.image_url
-              ? { background: "linear-gradient(to top, rgba(2,6,23,.82), rgba(2,6,23,.28) 60%, rgba(2,6,23,.05))" }
+              ? { background: "linear-gradient(to top, rgba(2,6,23,.86), rgba(2,6,23,.32) 60%, rgba(2,6,23,.05))" }
               : undefined
           }
         >
-          <p className="text-sm uppercase tracking-wide opacity-90">Dijital Team</p>
-          <h1 className="mt-1 text-xl font-bold sm:text-2xl">{heroItem?.title ?? "Welcome to the Customer Portal"}</h1>
-          <p className="mt-2 max-w-xl text-white/90">
-            {heroItem?.subtitle ?? "Your announcements and updates will appear here."}
-          </p>
-          {heroItem?.cta_label && heroItem.cta_url && (
-            <a
-              href={heroItem.cta_url}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-4 inline-flex items-center gap-1 rounded-full border border-white/70 bg-white/15 px-4 py-1.5 text-xs font-bold uppercase tracking-wide backdrop-blur-sm hover:bg-white/25"
-            >
-              {heroItem.cta_label} <span aria-hidden="true">↗</span>
-            </a>
-          )}
+          <div key={`${heroItem?.id ?? heroIndex}-text`} className={reducedMotion ? undefined : "dt-fade-in"}>
+            <p className="text-sm font-semibold uppercase tracking-wide opacity-90">Dijital Team</p>
+            <h1 className="mt-2 max-w-3xl text-2xl font-bold leading-tight sm:text-4xl">
+              {heroItem?.title ?? "Welcome to the Customer Portal"}
+            </h1>
+            <p className="mt-3 max-w-xl text-base text-white/90 sm:text-lg">
+              {heroItem?.subtitle ?? "Your announcements and updates will appear here."}
+            </p>
+            {heroItem?.cta_label && heroItem.cta_url && (
+              <a
+                href={heroItem.cta_url}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-white/15 px-4 py-2 text-xs font-bold uppercase tracking-wide backdrop-blur-sm hover:bg-white/25"
+              >
+                {heroItem.cta_label} <span aria-hidden="true">↗</span>
+              </a>
+            )}
+          </div>
 
           {heroItems.length > 1 && (
             <div className="mt-5 flex items-center gap-3">
@@ -203,15 +223,13 @@ export function DashboardView() {
 
       {me && (
         <section className="mt-6 grid grid-cols-1 gap-3 sm:mt-8 sm:grid-cols-3" aria-label="Your access summary">
-          <SummaryCard
-            value={me.visible_client_count}
-            label={me.is_portal_admin ? "Total clients" : "Client(s) you have access to"}
-            icon="🏢"
-          />
+          {clientCountCardLabel(me) && (
+            <SummaryCard value={me.visible_client_count} label={clientCountCardLabel(me)!} icon="🏢" />
+          )}
           <Link href="/staff" className="block">
             <SummaryCard
               value={me.visible_employee_count}
-              label={me.is_portal_admin ? "Total employees" : "Employee(s) visible to you"}
+              label={me.is_portal_admin ? "Active Team Members" : "Active Team Members in Your Scope"}
               icon="👥"
               action="View Assigned Staff →"
             />
@@ -235,51 +253,194 @@ export function DashboardView() {
         </div>
 
         {!dashboard || dashboard.news.length === 0 ? (
-          <div
-            className="mt-3 rounded-lg border border-dashed p-6 text-center text-sm"
-            style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}
-          >
-            No news right now. When admin posts updates, they will appear here.
+          <div className="mt-3">
+            <EmptyState
+              title="No news right now."
+              subtitle="When admin posts updates, they will appear here."
+            />
           </div>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {dashboard.news.map((item) => (
-              <article
-                key={item.id}
-                className="dt-card overflow-hidden transition-shadow hover:shadow-md"
-              >
-                {item.image_url && (
-                  // eslint-disable-next-line @next/next/no-img-element -- announcement images are admin-supplied runtime URLs
-                  <img src={item.image_url} alt="" className="h-32 w-full object-cover" />
-                )}
-                <div className="p-4">
-                  <h3 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                    {item.title}
-                  </h3>
-                  {item.subtitle && (
-                    <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                      {item.subtitle}
-                    </p>
-                  )}
-                  {item.cta_label && item.cta_url && (
-                    <a
-                      href={item.cta_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-2 inline-block text-sm font-medium"
-                      style={{ color: "var(--dt-brand-orange)" }}
-                    >
-                      {item.cta_label} →
-                    </a>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
+          <NewsEditorialGrid news={dashboard.news} reducedMotion={reducedMotion} />
         )}
       </section>
     </div>
   );
+}
+
+function formatNewsDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+/**
+ * Editorial News & Updates composition (UAT Round 3 §3 dashboard
+ * redesign, primary deliverable) - a dominant lead story, a few
+ * supporting image-led stories, and a right-side Latest rail on wide
+ * screens, matching the legacy benchmark's hierarchy. Adapts to the
+ * actual item count rather than padding with placeholders: 1 item is
+ * lead-only, a handful is lead+supporting with no rail, many items get
+ * the full lead/supporting/rail composition.
+ */
+function NewsEditorialGrid({ news, reducedMotion }: { news: Announcement[]; reducedMotion: boolean }) {
+  const [lead, ...rest] = news;
+  const supporting = rest.slice(0, MAX_SUPPORTING_STORIES);
+  const rail = rest.slice(MAX_SUPPORTING_STORIES);
+
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className={`grid grid-cols-1 gap-4 ${rail.length > 0 ? "lg:col-span-8" : "lg:col-span-12"}`}>
+        <NewsLead item={lead} reducedMotion={reducedMotion} />
+        {supporting.length > 0 && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {supporting.map((item, i) => (
+              <NewsSupporting key={item.id} item={item} reducedMotion={reducedMotion} delayMs={(i + 1) * 40} />
+            ))}
+          </div>
+        )}
+      </div>
+      {rail.length > 0 && <NewsLatestRail items={rail} reducedMotion={reducedMotion} />}
+    </div>
+  );
+}
+
+function NewsLead({ item, reducedMotion }: { item: Announcement; reducedMotion: boolean }) {
+  return (
+    <article className={`dt-card overflow-hidden ${reducedMotion ? "" : "dt-rise-in"}`}>
+      <div className="sm:flex">
+        {item.image_url && (
+          <AuthenticatedImage
+            src={item.image_url}
+            alt={item.alt_text || ""}
+            className="h-48 w-full object-cover sm:h-auto sm:w-2/5"
+          />
+        )}
+        <div className="flex-1 p-5 sm:p-6">
+          <p className="text-xs font-medium uppercase tracking-wide" style={{ color: "var(--dt-brand-orange)" }}>
+            {formatNewsDate(item.published_at)}
+          </p>
+          <h3 className="mt-1 text-xl font-bold leading-snug sm:text-2xl" style={{ color: "var(--dt-text-primary)" }}>
+            {item.title}
+          </h3>
+          {item.subtitle && (
+            <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+              {item.subtitle}
+            </p>
+          )}
+          {item.cta_label && item.cta_url && (
+            <a
+              href={item.cta_url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-block text-sm font-semibold"
+              style={{ color: "var(--dt-brand-orange)" }}
+            >
+              {item.cta_label} →
+            </a>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function NewsSupporting({
+  item,
+  reducedMotion,
+  delayMs,
+}: {
+  item: Announcement;
+  reducedMotion: boolean;
+  delayMs: number;
+}) {
+  return (
+    <article
+      className={`dt-card overflow-hidden transition-shadow hover:shadow-md ${reducedMotion ? "" : "dt-rise-in"}`}
+      style={reducedMotion ? undefined : { animationDelay: `${delayMs}ms` }}
+    >
+      {item.image_url && (
+        <AuthenticatedImage src={item.image_url} alt={item.alt_text || ""} className="h-32 w-full object-cover" />
+      )}
+      <div className="p-4">
+        <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {formatNewsDate(item.published_at)}
+        </p>
+        <h3 className="mt-1 font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          {item.title}
+        </h3>
+        {item.subtitle && (
+          <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            {item.subtitle}
+          </p>
+        )}
+        {item.cta_label && item.cta_url && (
+          <a
+            href={item.cta_url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 inline-block text-sm font-medium"
+            style={{ color: "var(--dt-brand-orange)" }}
+          >
+            {item.cta_label} →
+          </a>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function NewsLatestRail({ items, reducedMotion }: { items: Announcement[]; reducedMotion: boolean }) {
+  return (
+    <aside className="lg:col-span-4" aria-label="Latest news">
+      <div className={`dt-card p-4 ${reducedMotion ? "" : "dt-fade-in"}`}>
+        <h3 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-secondary)" }}>
+          Latest
+        </h3>
+        <ul className="mt-3 space-y-3">
+          {items.map((item) => (
+            <li key={item.id} className="border-t pt-3 first:border-t-0 first:pt-0" style={{ borderColor: "var(--dt-border-base)" }}>
+              {item.cta_url ? (
+                <a href={item.cta_url} target="_blank" rel="noreferrer" className="block hover:underline">
+                  <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                    {item.title}
+                  </p>
+                </a>
+              ) : (
+                <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                  {item.title}
+                </p>
+              )}
+              <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                {formatNewsDate(item.published_at)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Label bucket is role-derived (me.client_scope_kind), never cardinality-
+ * derived - a Client Manager with several relationships still gets the
+ * "client" wording, never "Assigned Clients" (which is Diji CS-only).
+ * Returns null when the card adds no value (a single-client "client"-kind
+ * user, or a Diji BP employee-kind user with no client relationships at
+ * all) rather than a redundant "1 total client" card.
+ */
+function clientCountCardLabel(me: Me): string | null {
+  switch (me.client_scope_kind) {
+    case "all":
+      return "Total clients";
+    case "assigned":
+      return "Assigned Clients";
+    case "employee":
+      return null;
+    case "client":
+    default:
+      return me.visible_client_count === 1 ? null : "Client(s) you have access to";
+  }
 }
 
 function SummaryCard({

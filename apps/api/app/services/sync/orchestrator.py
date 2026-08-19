@@ -20,6 +20,8 @@ from sqlalchemy.orm import Session
 
 from app.models.sync import SyncRun
 from app.services.sync.stages import (
+    purge_confirmed_inactive_employees_stage,
+    reconcile_missing_employees_stage,
     sync_clients_stage,
     sync_employee_client_assignments_stage,
     sync_employees_stage,
@@ -42,6 +44,25 @@ class SyncInput:
     leave_balance_rows: list[dict[str, Any]] = field(default_factory=list)
     leave_request_rows: list[dict[str, Any]] = field(default_factory=list)
     as_of: date | None = None
+    # True only when the caller can positively confirm every expected
+    # BambooHR /employees page was fetched this run (build_sync_input
+    # always either completes every page or raises before producing a
+    # SyncInput at all - see app/integrations/bamboo/client.py's
+    # list_employees, which propagates any page failure as an exception
+    # rather than returning a partial list). Tests that want to exercise
+    # "partial sync must not prune" pass False directly. Never inferred
+    # from "the HTTP request succeeded" alone.
+    pagination_confirmed: bool = True
+    # The admin who triggered this sync (live-sync HTTP path) or a
+    # resolved system/operator user (CLI script) - required to attribute
+    # the physical-purge audit trail (AuditEvent.actor_user_id is a
+    # mandatory FK). None means "no real actor available" - purge is
+    # skipped rather than guessing, never a hard failure of the sync.
+    actor_user_id: uuid.UUID | None = None
+    # Settings.sync_physical_purge_enabled, threaded through explicitly
+    # rather than importing Settings here (orchestrator/stages stay
+    # settings-free, like every other stage).
+    physical_purge_enabled: bool = True
 
 
 def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RUN) -> SyncRun:
@@ -60,6 +81,37 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
         step_results["leave_types"] = sync_leave_types_stage(db, sync_input.leave_type_rows)
         step_results["clients"] = sync_clients_stage(db, sync_input.client_rows)
         step_results["employees"] = sync_employees_stage(db, sync_input.employee_rows)
+
+        if mode == MODE_DRY_RUN:
+            # Everything else this stage would do gets rolled back anyway
+            # (like every other stage), but reconciliation is reported as
+            # explicitly skipped rather than "applied" so a dry-run report
+            # never implies a deactivation happened.
+            step_results["reconciliation"] = {
+                "status": "skipped_dry_run",
+                "active_before": None,
+                "active_after": None,
+                "inactive_marked": 0,
+            }
+            step_results["purge"] = {
+                "status": "skipped_dry_run",
+                "purged": 0,
+                "unknown_status_count": None,
+            }
+        else:
+            step_results["reconciliation"] = reconcile_missing_employees_stage(
+                db,
+                seen_bamboo_ids={row["bamboo_employee_id"] for row in sync_input.employee_rows},
+                pagination_confirmed=sync_input.pagination_confirmed,
+                as_of=sync_input.as_of,
+            )
+            step_results["purge"] = purge_confirmed_inactive_employees_stage(
+                db,
+                reconciliation_status=step_results["reconciliation"]["status"],
+                physical_purge_enabled=sync_input.physical_purge_enabled,
+                actor_user_id=sync_input.actor_user_id,
+            )
+
         step_results["employee_client_assignments"] = sync_employee_client_assignments_stage(
             db,
             sync_input.assignment_rows,

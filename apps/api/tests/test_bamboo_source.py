@@ -123,7 +123,7 @@ def test_build_sync_input_bench_department_with_no_client_details_rows(db_sessio
     sync_input, report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
 
     assert report.internal_bench_count == 1
-    assert sync_input.assignment_rows[0]["client_source_key"] == "dijitalteam"
+    assert sync_input.assignment_rows[0]["client_source_key"] == "internalbench"
 
 
 def test_build_sync_input_unresolved_client_is_reported_not_defaulted(db_session):

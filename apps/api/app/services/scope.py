@@ -115,7 +115,11 @@ def compute_scope(db: Session, user: User) -> Scope:
 
 
 def _internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
-    rows = db.query(Client.id).filter(Client.is_internal_bench.is_(True)).all()
+    # needs_review is included here too (defense in depth): an
+    # unreconciled legacy row is an ambiguous internal pseudo-client, not
+    # a genuine external client - CLIENT_USER/CLIENT_MANAGER must never
+    # see it either, exactly like a confirmed Internal Bench row.
+    rows = db.query(Client.id).filter(Client.classification.in_(("internal_bench", "needs_review"))).all()
     return {row[0] for row in rows}
 
 

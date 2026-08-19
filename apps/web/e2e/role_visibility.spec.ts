@@ -29,8 +29,12 @@ test.describe("Client User (single client)", () => {
   test("sees only their own client's staff, no client selector, correct dashboard total", async ({ page }) => {
     await selectDevIdentity(page, "client.user.a@acme.example");
 
-    await expect(page.getByText("Client(s) you have access to")).toBeVisible();
-    await expect(page.getByText("1", { exact: true }).first()).toBeVisible();
+    // UAT Round 3 §4: a single-client user gets no redundant "1 total
+    // client" card - the portal-wide/assigned-clients wording never
+    // appears for this role either.
+    await expect(page.getByText("Client(s) you have access to")).toHaveCount(0);
+    await expect(page.getByText("Total clients")).toHaveCount(0);
+    await expect(page.getByText("Assigned Clients")).toHaveCount(0);
 
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     await expect(page.getByText("Nadia Silva")).toBeVisible();
@@ -98,22 +102,26 @@ test.describe("Revoked relationship", () => {
 });
 
 test.describe("Portal Admin", () => {
-  test("sees the true total client/employee counts and the full user list in Admin", async ({ page }) => {
+  test("sees the true total client/active-team-member counts, and Admin opens with Overview as the default category", async ({ page }) => {
     await selectDevIdentity(page, "admin@dijitalteam.example");
 
     await expect(page.getByText("Total clients")).toBeVisible();
-    await expect(page.getByText("Total employees")).toBeVisible();
+    await expect(page.getByText("Active Team Members")).toBeVisible();
 
     await page.getByRole("link", { name: "Admin" }).click();
     await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "admin@dijitalteam.example" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "client.user.a@acme.example" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Signed in as")).toBeVisible();
   });
 
-  test("can search the admin user list", async ({ page }) => {
+  test("Access & Relationships (Users) is reachable in one action and search still works", async ({ page }) => {
     await selectDevIdentity(page, "admin@dijitalteam.example");
     await page.getByRole("link", { name: "Admin" }).click();
     await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
+
+    await page.getByRole("tab", { name: "Access & Relationships" }).click();
+    await expect(page.getByRole("button", { name: "admin@dijitalteam.example" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "client.user.a@acme.example" })).toBeVisible();
 
     await page.getByLabel("Search users").fill("cs.ab");
     await expect(page.getByRole("button", { name: "cs.ab@dijitalteam.example" })).toBeVisible();

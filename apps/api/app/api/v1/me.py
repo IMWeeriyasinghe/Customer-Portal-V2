@@ -1,21 +1,46 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_scope
+from app.api.deps import get_active_view_as_session, get_current_user, get_effective_user, get_scope
 from app.core.db import get_db
+from app.models.assignment import DIJI_CS
 from app.models.client import Client
 from app.models.employee import Employee
 from app.models.user import User
-from app.schemas.me import ClientRelationshipOut, MeOut
+from app.models.view_as import ViewAsSession
+from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/me", tags=["me"])
 
 
+def _client_scope_kind(scope: Scope) -> str:
+    """
+    Role/assignment-type derived, never cardinality-derived (UAT Round 3
+    §4 - a Client Manager with two client relationships is still
+    "client", not "assigned"; Diji CS is "assigned" even with exactly one
+    client). Diji BP has zero UserClientAssignment rows by definition, so
+    it falls out as "employee" only when the caller also has visible
+    employees via the BP path but no client relationships at all.
+    """
+    if scope.is_portal_admin:
+        return "all"
+    if any(r.assignment_type == DIJI_CS for r in scope.client_relationships):
+        return "assigned"
+    if scope.client_relationships:
+        return "client"
+    if scope.visible_employee_ids:
+        return "employee"
+    return "client"
+
+
 @router.get("", response_model=MeOut)
 def read_me(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_effective_user),
+    real_user: User = Depends(get_current_user),
     scope: Scope = Depends(get_scope),
+    active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
     db: Session = Depends(get_db),
 ) -> MeOut:
     if scope.is_portal_admin:
@@ -25,10 +50,25 @@ def read_me(
         # for a real dashboard total, an admin's counts must reflect every
         # active client/employee, not the literal (empty) scope set.
         visible_client_count = db.query(Client).filter(Client.is_active.is_(True)).count()
-        visible_employee_count = db.query(Employee).count()
+        visible_employee_count = (
+            db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).count()
+        )
     else:
         visible_client_count = len(scope.visible_client_ids)
-        visible_employee_count = len(scope.visible_employee_ids)
+        # scope.visible_employee_ids is assignment-relationship-derived only
+        # (app/services/scope.py's compute_scope() never joins Employee at
+        # all) - it can include a BambooHR-inactive employee whose
+        # EmployeeClientAssignment row is still CURRENT. Intersect with the
+        # canonical active-status predicate so this count matches every
+        # other active-only surface (list_visible_employees, Leave's bulk
+        # endpoints) rather than being a fourth, independently-wrong count.
+        visible_employee_count = (
+            0
+            if not scope.visible_employee_ids
+            else db.query(Employee.id)
+            .filter(Employee.id.in_(scope.visible_employee_ids), Employee.status == ACTIVE_STATUS_CANONICAL)
+            .count()
+        )
 
     return MeOut(
         user_id=current_user.id,
@@ -43,4 +83,17 @@ def read_me(
         ],
         visible_client_count=visible_client_count,
         visible_employee_count=visible_employee_count,
+        client_scope_kind=_client_scope_kind(scope),
+        viewing_as=(
+            ViewingAsOut(
+                session_id=active_view_as.id,
+                actor_email=real_user.email,
+                actor_display_name=real_user.display_name,
+                target_email=current_user.email,
+                target_display_name=current_user.display_name,
+                expires_at=active_view_as.expires_at.isoformat(),
+            )
+            if active_view_as is not None
+            else None
+        ),
     )

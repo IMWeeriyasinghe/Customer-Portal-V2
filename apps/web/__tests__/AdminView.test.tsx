@@ -2,9 +2,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+// A stable object identity (not a fresh literal per call) so the
+// AdminView mount-fetch effect (keyed on [headers, authLoading]) doesn't
+// re-fire on every unrelated re-render - avoids a transient "Loading
+// admin console..." flash mid-interaction in these tests.
+const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
+
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
-    headers: { Authorization: "Bearer fake-token" },
+    headers: fakeAuthHeaders,
     loading: false,
     mode: "msal",
     error: null,
@@ -38,6 +44,12 @@ vi.mock("@/lib/api", () => ({
     listRelationships: vi.fn(),
     listPreassignments: vi.fn(),
     listAnnouncementsAdmin: vi.fn(),
+    createAnnouncement: vi.fn(),
+    updateAnnouncement: vi.fn(),
+    deleteAnnouncement: vi.fn(),
+    uploadAnnouncementMedia: vi.fn(),
+    uploadAnnouncementAttachment: vi.fn(),
+    deleteStagedAnnouncementMedia: vi.fn(),
     listAuditEvents: vi.fn(),
     listSyncRuns: vi.fn(),
     triggerSync: vi.fn(),
@@ -47,12 +59,22 @@ vi.mock("@/lib/api", () => ({
 import { api } from "@/lib/api";
 import { AdminView } from "@/components/AdminView";
 
+async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: string) {
+  // headers is a fresh object identity every render (lib/useAuth.ts), so
+  // the mount fetch effect can legitimately re-fire on an unrelated
+  // re-render (same known quirk documented elsewhere in this codebase,
+  // e.g. StaffTable.test.tsx/LeaveView.test.tsx) - wait for the tab to be
+  // present again (post any transient loading flash) before clicking.
+  await waitFor(() => expect(screen.getByRole("tab", { name })).toBeInTheDocument());
+  await user.click(screen.getByRole("tab", { name }));
+}
+
 describe("AdminView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getMe).mockResolvedValue({
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-      client_relationships: [], visible_client_count: 0, visible_employee_count: 0,
+      client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", viewing_as: null,
     });
     vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
@@ -67,6 +89,10 @@ describe("AdminView", () => {
 
   it("search filters the user list by email or name", async () => {
     render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user0 = userEvent.setup();
+    await selectCategory(user0, "Access & Relationships");
+
     await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument();
 
@@ -88,9 +114,11 @@ describe("AdminView", () => {
     });
 
     render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
     await waitFor(() => expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument());
 
-    const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "cs@example.com" }));
 
     await waitFor(() => expect(screen.getByText(/cs-oid/)).toBeInTheDocument());
@@ -101,10 +129,12 @@ describe("AdminView", () => {
     vi.mocked(api.patchUserActive).mockResolvedValue({ id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: false });
 
     render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
     await waitFor(() => expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument());
 
     const row = screen.getByRole("button", { name: "cs@example.com" }).closest("tr")!;
-    const user = userEvent.setup();
     await user.click(within(row).getByText("Deactivate"));
 
     expect(window.confirm).toHaveBeenCalled();
@@ -115,14 +145,119 @@ describe("AdminView", () => {
     vi.stubGlobal("confirm", vi.fn(() => false));
 
     render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
     await waitFor(() => expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument());
 
     const row = screen.getByRole("button", { name: "cs@example.com" }).closest("tr")!;
-    const user = userEvent.setup();
     await user.click(within(row).getByText("Deactivate"));
 
     expect(window.confirm).toHaveBeenCalled();
     expect(api.patchUserActive).not.toHaveBeenCalled();
+  });
+
+  it("never produces a React controlled/uncontrolled input warning across create, edit-with-missing-fields, and reset", async () => {
+    // Simulates a real API response where optional string fields come
+    // back undefined despite the TS type promising "always a string" -
+    // proves beginEditAnnouncement's defensive `?? ""` actually matters,
+    // not just that the type-safe path (which was already fine) works.
+    const announcementMissingFields = {
+      id: "a1",
+      title: "Old announcement",
+      subtitle: undefined,
+      cta_label: undefined,
+      cta_url: undefined,
+      image_url: undefined,
+      alt_text: undefined,
+      attachment_url: undefined,
+      attachment_name: undefined,
+      attachment_mime: undefined,
+      display_area: "News",
+      sort_order: 0,
+      is_active: true,
+      start_date: null,
+      end_date: null,
+    };
+    vi.mocked(api.listAnnouncementsAdmin).mockResolvedValue([announcementMissingFields as never]);
+
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Dashboard Content");
+    await waitFor(() => expect(screen.getByText("Old announcement")).toBeInTheDocument());
+
+    const form = screen.getByTestId("announcement-form");
+
+    // Fresh create: type into the title field.
+    await user.type(within(form).getAllByRole("textbox")[0], "x");
+
+    // Edit an existing announcement whose optional fields are undefined.
+    await user.click(within(screen.getByText("Old announcement").closest("tr")!).getByText("Edit"));
+    await waitFor(() => expect(screen.getByText("Save changes")).toBeInTheDocument());
+
+    // Reset back to a fresh create form.
+    await user.click(screen.getByText("Cancel edit"));
+
+    const warnings = consoleError.mock.calls
+      .flat()
+      .filter((arg) => typeof arg === "string" && arg.includes("controlled"));
+    expect(warnings).toHaveLength(0);
+
+    consoleError.mockRestore();
+  });
+
+  it("Overview is the default category, and every original section is present but only the active category's content is visible", async () => {
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true"));
+
+    expect(screen.getByText("Signed in as")).toBeVisible();
+    // Users content (Access & Relationships) is mounted (present in the
+    // document) but not visible while Overview is the active category.
+    const usersSection = document.getElementById("admin-users");
+    expect(usersSection).not.toBeNull();
+    expect(usersSection).toHaveAttribute("hidden");
+  });
+
+  it("switching categories preserves in-progress form state in a hidden category", async () => {
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Dashboard Content");
+    await waitFor(() => expect(screen.getByTestId("announcement-form")).not.toHaveAttribute("hidden"));
+
+    const titleInput = within(screen.getByTestId("announcement-form")).getAllByRole("textbox")[0];
+    fireEvent.change(titleInput, { target: { value: "Draft title" } });
+    expect(titleInput).toHaveValue("Draft title");
+
+    await selectCategory(user, "Overview");
+    expect(screen.getByTestId("announcement-form").closest("section")).toHaveAttribute("hidden");
+
+    await selectCategory(user, "Dashboard Content");
+    expect(within(screen.getByTestId("announcement-form")).getAllByRole("textbox")[0]).toHaveValue("Draft title");
+  });
+
+  it("supports roving-tabindex arrow-key navigation between category tabs", async () => {
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    const accessTab = screen.getByRole("tab", { name: "Access & Relationships" });
+    expect(overviewTab).toHaveAttribute("tabindex", "0");
+    expect(accessTab).toHaveAttribute("tabindex", "-1");
+
+    const user = userEvent.setup();
+    await user.click(overviewTab);
+    fireEvent.keyDown(overviewTab, { key: "ArrowRight" });
+    expect(accessTab).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(accessTab, { key: "End" });
+    expect(screen.getByRole("tab", { name: "Audit & Diagnostics" })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit & Diagnostics" }), { key: "Home" });
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
   it("triggering a sync shows the resulting step counts", async () => {
@@ -133,9 +268,11 @@ describe("AdminView", () => {
     });
 
     render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Data Synchronization");
     await waitFor(() => expect(screen.getByText("Run sync now")).toBeInTheDocument());
 
-    const user = userEvent.setup();
     await user.click(screen.getByText("Run sync now"));
 
     expect(window.confirm).toHaveBeenCalled();

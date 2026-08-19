@@ -1,11 +1,11 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_portal_admin
+from app.api.deps import require_no_active_view_as, require_portal_admin
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
@@ -28,6 +28,7 @@ from app.models.view_as import ViewAsSession
 from app.repositories.announcements_admin import (
     create_announcement,
     delete_announcement,
+    get_announcement,
     list_all_announcements,
     update_announcement,
 )
@@ -70,11 +71,18 @@ from app.schemas.admin import (
     UserClientAssignmentOut,
 )
 from app.services.audit import record_audit_event
+from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
+from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.services.scope import Scope
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
+from app.services.view_as_security import generate_session_key, hash_session_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+VIEW_AS_SESSION_TTL_MINUTES = 30
 
 
 class StartViewAsRequest(BaseModel):
@@ -86,9 +94,32 @@ class ViewAsSessionOut(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID
     target_user_id: uuid.UUID
+    target_email: str
+    target_display_name: str
     reason: str
     started_at: datetime
+    expires_at: datetime
     ended_at: datetime | None
+    # The raw opaque key - returned exactly once, here, on start. Never
+    # persisted (only its hash is), never included in any other response,
+    # never logged/audited. The frontend must store this itself
+    # (sessionStorage, tab-scoped) and send it back as X-View-As-Session.
+    session_key: str | None = None
+
+
+def _view_as_out(session: ViewAsSession, target: User, *, session_key: str | None = None) -> ViewAsSessionOut:
+    return ViewAsSessionOut(
+        id=session.id,
+        actor_user_id=session.actor_user_id,
+        target_user_id=session.target_user_id,
+        target_email=target.email,
+        target_display_name=target.display_name,
+        reason=session.reason,
+        started_at=session.started_at,
+        expires_at=session.expires_at,
+        ended_at=session.ended_at,
+        session_key=session_key,
+    )
 
 
 @router.post("/view-as", response_model=ViewAsSessionOut, status_code=status.HTTP_201_CREATED)
@@ -98,11 +129,12 @@ def start_view_as(
     db: Session = Depends(get_db),
 ) -> ViewAsSessionOut:
     """
-    Starts an audited view-as session. The authenticated actor always
-    remains the Portal Admin (FLOW.md §5) — this never mutates the caller's
-    own identity, only records a server-side session an authorization
-    dependency can later consult to compute an *effective* scope on top of
-    the admin's own.
+    Starts a real, server-enforced View-As session (UAT Round 3 §6). The
+    authenticated actor always remains the Portal Admin — this never
+    mutates the caller's own identity, only records a server-side session
+    that app/api/deps.py's get_effective_user()/get_scope() consult to
+    compute an *effective* scope on top of the admin's own, for requests
+    that present the returned session_key.
     """
     if not payload.reason.strip():
         raise HTTPException(
@@ -112,17 +144,38 @@ def start_view_as(
     target = db.query(User).filter(User.id == payload.target_user_id).first()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
 
+    # One active session per admin at a time - prevents chained/stacked
+    # impersonation and keeps the audit trail unambiguous.
+    existing = (
+        db.query(ViewAsSession)
+        .filter(ViewAsSession.actor_user_id == admin.id, ViewAsSession.ended_at.is_(None))
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A View-As session is already active. Exit it before starting another.",
+        )
+
+    now = datetime.now(UTC)
+    raw_key = generate_session_key()
     session = ViewAsSession(
         actor_user_id=admin.id,
         target_user_id=target.id,
         reason=payload.reason.strip(),
-        started_at=datetime.now(UTC),
+        started_at=now,
+        expires_at=now + timedelta(minutes=VIEW_AS_SESSION_TTL_MINUTES),
+        session_key_hash=hash_session_key(raw_key),
     )
     db.add(session)
     db.commit()
     db.refresh(session)
 
+    # The raw key itself is never included in the audit payload - only
+    # the session id (which is not sufficient to authenticate a request).
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -130,17 +183,10 @@ def start_view_as(
         correlation_id=str(session.id),
         target_type="user",
         target_id=str(target.id),
-        details={"reason": session.reason},
+        details={"reason": session.reason, "expires_at": session.expires_at.isoformat()},
     )
 
-    return ViewAsSessionOut(
-        id=session.id,
-        actor_user_id=session.actor_user_id,
-        target_user_id=session.target_user_id,
-        reason=session.reason,
-        started_at=session.started_at,
-        ended_at=session.ended_at,
-    )
+    return _view_as_out(session, target, session_key=raw_key)
 
 
 @router.delete("/view-as/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -159,6 +205,7 @@ def end_view_as(
 
     if session.ended_at is None:
         session.ended_at = datetime.now(UTC)
+        session.ended_reason = "admin"
         db.commit()
 
         record_audit_event(
@@ -169,6 +216,34 @@ def end_view_as(
             target_type="user",
             target_id=str(session.target_user_id),
         )
+
+
+@router.get("/view-as/active", response_model=ViewAsSessionOut | None)
+def get_active_view_as(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> ViewAsSessionOut | None:
+    """
+    Lets the frontend recover an active session after a hard refresh: it
+    still has the raw key in sessionStorage, but needs the display
+    metadata (target name/expiry) for the banner without re-sending the
+    key over a GET. Never returns the key itself.
+    """
+    session = (
+        db.query(ViewAsSession)
+        .filter(ViewAsSession.actor_user_id == admin.id, ViewAsSession.ended_at.is_(None))
+        .first()
+    )
+    if session is None:
+        return None
+    now = datetime.now(UTC)
+    expires_at = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=UTC)
+    if expires_at <= now:
+        return None
+    target = db.query(User).filter(User.id == session.target_user_id).first()
+    if target is None:
+        return None
+    return _view_as_out(session, target)
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +327,7 @@ def patch_user_active(
     payload: PatchUserActiveRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
     """
     Activate/deactivate a portal user. A deactivated user is rejected at
@@ -295,7 +371,13 @@ def list_clients(
 ) -> list[AdminClientOut]:
     clients = db.query(Client).order_by(Client.name).all()
     return [
-        AdminClientOut(id=c.id, name=c.name, is_active=c.is_active, is_internal_bench=c.is_internal_bench)
+        AdminClientOut(
+            id=c.id,
+            name=c.name,
+            is_active=c.is_active,
+            is_internal_bench=c.is_internal_bench,
+            classification=c.classification,
+        )
         for c in clients
     ]
 
@@ -305,17 +387,29 @@ def list_employees(
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
-    """Global employee list for admin use (picking a team member/BP target) — not scope-filtered."""
+    """
+    Global employee list for admin use (picking a team member/BP target) -
+    not scope-filtered (every client is visible to an admin picker), but
+    IS active-status-filtered: the portal is active-team-member-only end
+    to end, so an admin must never be able to select/assign an inactive
+    person through this or any picker built on it (team assignment, BP
+    assignment, preassignment matching).
+    """
     admin_scope = Scope(user_id=admin.id, is_portal_admin=True)
-    employees = db.query(Employee).order_by(Employee.display_name).all()
+    employees = (
+        db.query(Employee)
+        .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+        .order_by(Employee.display_name)
+        .all()
+    )
     out = []
     for e in employees:
-        client_id, client_name, is_bench = current_client_for_employee(db, admin_scope, e.id)
+        client_id, client_name, is_bench, classification = current_client_for_employee(db, admin_scope, e.id)
         out.append(
             AdminEmployeeOut(
                 id=e.id, display_name=e.display_name, bamboo_employee_id=e.bamboo_employee_id,
                 job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
-                is_internal_bench=is_bench,
+                is_internal_bench=is_bench, classification=classification,
             )
         )
     return out
@@ -356,6 +450,7 @@ def create_user_client_assignment(
     payload: GrantUserClientAssignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserClientAssignmentOut:
     assignment, created = grant_client_assignment(
         db,
@@ -391,6 +486,7 @@ def patch_user_client_assignment(
     payload: PatchUserClientAssignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserClientAssignmentOut:
     if payload.status != STATUS_REVOKED:
         raise HTTPException(
@@ -428,6 +524,7 @@ def create_manager_employee_assignment(
     payload: AddTeamMemberRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
     try:
         row, created = add_team_member(
@@ -459,6 +556,7 @@ def patch_manager_employee_assignment(
     payload: PatchUserClientAssignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
     if payload.status != STATUS_REVOKED:
         raise HTTPException(
@@ -490,6 +588,7 @@ def create_employee_bp_assignment(
     payload: GrantBPAssignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> EmployeeBPAssignmentOut:
     row, created = grant_bp_assignment(db, user_id=payload.user_id, employee_id=payload.employee_id)
     if created:
@@ -510,6 +609,7 @@ def patch_employee_bp_assignment(
     payload: PatchUserClientAssignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> EmployeeBPAssignmentOut:
     if payload.status != STATUS_REVOKED:
         raise HTTPException(
@@ -582,6 +682,7 @@ def create_preassignment_endpoint(
     payload: CreatePreassignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
     if payload.intended_role not in _VALID_PREASSIGNMENT_ROLES:
         raise HTTPException(
@@ -609,6 +710,7 @@ def patch_preassignment_endpoint(
     payload: PatchPreassignmentRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
     if payload.status not in (STATUS_APPROVED, STATUS_REJECTED):
         raise HTTPException(
@@ -638,9 +740,86 @@ def patch_preassignment_endpoint(
 def _announcement_out(row) -> AnnouncementAdminOut:
     return AnnouncementAdminOut(
         id=row.id, title=row.title, subtitle=row.subtitle, cta_label=row.cta_label, cta_url=row.cta_url,
-        image_url=row.image_url, display_area=row.display_area, sort_order=row.sort_order,
+        image_url=row.image_url, alt_text=row.alt_text,
+        attachment_url=row.attachment_url, attachment_name=row.attachment_name,
+        attachment_mime=row.attachment_mime,
+        display_area=row.display_area, sort_order=row.sort_order,
         is_active=row.is_active, start_date=row.start_date, end_date=row.end_date,
     )
+
+
+@router.post("/announcements/media", status_code=status.HTTP_201_CREATED)
+async def upload_announcement_media(
+    file: UploadFile = File(...),
+    admin: User = Depends(require_portal_admin),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> dict[str, str]:
+    """
+    Stores one image for use as an announcement's image_url (local-dev
+    ContentStorage implementation - see app/services/content_storage.py
+    for the swap point to Azure Blob Storage in production). The returned
+    url is what the admin then sets as image_url on a create/update call;
+    this endpoint does not itself touch any announcement row.
+    """
+    body = await file.read()
+    try:
+        url = save_upload(body, settings=settings)
+    except ContentStorageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+    return {"url": url}
+
+
+@router.delete("/announcements/media", status_code=status.HTTP_204_NO_CONTENT)
+def delete_staged_announcement_media(
+    url: str,
+    admin: User = Depends(require_portal_admin),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> None:
+    """
+    Cleans up a locally-stored file the admin uploaded but then removed/
+    replaced/cancelled *before saving* - the frontend only ever calls this
+    for a staged, not-yet-persisted upload (a file already referenced by
+    a saved announcement's image_url/attachment_url is left alone here;
+    the existing update/delete endpoints' own lifecycle cleanup handles
+    that case when the announcement itself is actually saved/deleted).
+    Safe no-op for anything that isn't a locally-stored url this store
+    issued (delete_stored_media already enforces that), so this can never
+    be used to delete an arbitrary path or an external https:// URL.
+    """
+    delete_stored_media(url, settings=settings)
+
+
+@router.post("/announcements/attachment", status_code=status.HTTP_201_CREATED)
+async def upload_announcement_attachment(
+    file: UploadFile = File(...),
+    admin: User = Depends(require_portal_admin),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> dict[str, str]:
+    """
+    Stores one PDF for use as an announcement's optional downloadable
+    attachment. DOCX is explicitly not supported this pass (see
+    app/services/document_sniff.py) - only a real, complete PDF (magic
+    header + trailer) is accepted, never trusted by extension/declared
+    content-type alone. The original filename is kept only as a display
+    label (attachment_name) - the stored file itself always gets a
+    server-generated name (save_upload never trusts a client filename).
+    """
+    body = await file.read()
+    if len(body) > settings.announcement_attachment_max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Attachment exceeds the {settings.announcement_attachment_max_bytes // (1024 * 1024)}MB limit",
+        )
+    if not sniff_pdf(body):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unrecognized attachment format - only PDF is accepted (DOCX is not yet supported)",
+        )
+    url = save_raw(body, extension=".pdf", settings=settings)
+    return {"url": url, "name": file.filename or "attachment.pdf", "mime": PDF_CONTENT_TYPE}
 
 
 @router.get("/announcements", response_model=list[AnnouncementAdminOut])
@@ -656,6 +835,7 @@ def create_announcement_endpoint(
     payload: CreateAnnouncementRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AnnouncementAdminOut:
     if payload.display_area not in ("Hero", "News"):
         raise HTTPException(
@@ -681,10 +861,28 @@ def update_announcement_endpoint(
     payload: UpdateAnnouncementRequest,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AnnouncementAdminOut:
-    row = update_announcement(db, announcement_id=announcement_id, **payload.model_dump(exclude_unset=True))
+    existing = get_announcement(db, announcement_id=announcement_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+    previous_image_url = existing.image_url
+    previous_attachment_url = existing.attachment_url
+
+    fields = payload.model_dump(exclude_unset=True)
+    row = update_announcement(db, announcement_id=announcement_id, updated_by_user_id=admin.id, **fields)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    # Clean up a now-orphaned locally-stored file only when its field
+    # actually changed to something else - never on every unrelated edit,
+    # and never for an externally-hosted URL (delete_stored_media is a
+    # no-op for anything it didn't itself issue).
+    if "image_url" in fields and row.image_url != previous_image_url:
+        delete_stored_media(previous_image_url, settings=settings)
+    if "attachment_url" in fields and row.attachment_url != previous_attachment_url:
+        delete_stored_media(previous_attachment_url, settings=settings)
 
     record_audit_event(
         db,
@@ -702,10 +900,27 @@ def delete_announcement_endpoint(
     announcement_id: uuid.UUID,
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> None:
+    existing = get_announcement(db, announcement_id=announcement_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+    image_url = existing.image_url
+    attachment_url = existing.attachment_url
+
     deleted = delete_announcement(db, announcement_id=announcement_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    # A hard delete of the announcement row is the only thing that also
+    # cleans up its stored image/attachment - deactivating/expiring an
+    # announcement (still "active":false or past its date window) leaves
+    # the files in place, since the row itself still exists and could
+    # reference them again (docs/DELIVERY_STATUS.md documents this
+    # explicitly).
+    delete_stored_media(image_url, settings=settings)
+    delete_stored_media(attachment_url, settings=settings)
 
     record_audit_event(
         db,
@@ -727,6 +942,7 @@ def trigger_sync_run(
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> SyncRunOut:
     """
     Manual BambooHR synchronization, triggered from the admin UI.
@@ -753,6 +969,9 @@ def trigger_sync_run(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=sanitize_bamboo_error(str(exc), api_key=settings.bamboo_api_key),
             ) from exc
+
+        sync_input.actor_user_id = admin.id
+        sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
         result = run_full_sync(db, sync_input, mode=mode)

@@ -34,4 +34,5 @@ def read_holidays(
         year=year,
         configured=True,
         holidays=[HolidayOut(date=h.holiday_date, name=h.name, category=h.category) for h in holidays],
+        fetched_at=datetime.now(UTC),
     )

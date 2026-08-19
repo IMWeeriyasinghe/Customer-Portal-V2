@@ -12,10 +12,17 @@ export function Avatar({
 }: {
   name: string;
   photoUrl?: string | null;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
 }) {
   const initials = getInitials(name);
-  const dims = size === "lg" ? "h-16 w-16 text-lg" : size === "sm" ? "h-8 w-8 text-xs" : "h-11 w-11 text-sm";
+  const dims =
+    size === "xl"
+      ? "h-20 w-20 text-xl"
+      : size === "lg"
+        ? "h-16 w-16 text-lg"
+        : size === "sm"
+          ? "h-8 w-8 text-xs"
+          : "h-11 w-11 text-sm";
 
   return (
     <span

@@ -21,7 +21,7 @@ export function EmployeeAvatar({
   employeeId: string;
   hasPhoto: boolean;
   name: string;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
 }) {
   const { headers } = useAuthContext();
   const photoUrl = useAuthenticatedImage(

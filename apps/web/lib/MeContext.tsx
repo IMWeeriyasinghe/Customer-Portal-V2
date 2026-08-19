@@ -19,7 +19,7 @@ const MeContext = createContext<MeContextValue>({ me: null, loading: true });
  * "don't redesign page interiors" scope).
  */
 export function MeProvider({ children }: { children: React.ReactNode }) {
-  const { headers, loading: authLoading } = useAuthContext();
+  const { headers, loading: authLoading, viewAsKey, setViewAsKey } = useAuthContext();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -35,7 +35,16 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     api
       .getMe(headers)
       .then((m) => {
-        if (!cancelled) setMe(m);
+        if (cancelled) return;
+        setMe(m);
+        // Self-heals a stale sessionStorage key (UAT Round 3 §6): if we
+        // sent a key but the server reports no active session for it
+        // (already expired, or ended from elsewhere), stop sending it -
+        // a "lost" client state always recovers from the server's
+        // authoritative status rather than getting stuck.
+        if (viewAsKey && !m.viewing_as) {
+          setViewAsKey(null);
+        }
       })
       .catch(() => {
         if (!cancelled) setMe(null);
@@ -46,7 +55,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [headers, authLoading]);
+  }, [headers, authLoading, viewAsKey, setViewAsKey]);
 
   return <MeContext.Provider value={{ me, loading }}>{children}</MeContext.Provider>;
 }

@@ -18,9 +18,9 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
-  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, mobile_phone: "", date_of_birth: null, has_photo: false },
-  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
+  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
 ];
 
 const mockDetail = {
@@ -30,7 +30,7 @@ const mockDetail = {
   status: "Active",
   client_id: "c1",
   client_name: "Acme Corp",
-  is_internal_bench: false,
+  is_internal_bench: false, classification: "external" as const,
   mobile_phone: "+94 71 111 1111",
   date_of_birth: "1990-01-01",
   has_photo: false,
@@ -43,7 +43,7 @@ const mockDetail = {
   manager_name: "",
   manager_email: "",
   business_partner_name: null,
-  client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false }],
+  client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const }],
 };
 
 vi.mock("@/lib/api", () => ({
@@ -76,6 +76,7 @@ describe("StaffTable", () => {
       client_relationships: [],
       visible_client_count: 2,
       visible_employee_count: 3,
+      client_scope_kind: "all", viewing_as: null,
     });
     vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
     vi.mocked(api.getStaffDetail).mockResolvedValue(mockDetail);
@@ -111,7 +112,9 @@ describe("StaffTable", () => {
     await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Filter by role"), "Analyst");
+    const roleFilter = screen.getByLabelText("Filter by role");
+    await user.click(roleFilter);
+    await user.click(await screen.findByRole("option", { name: "Analyst" }));
 
     expect(screen.queryByText("Nadia Silva")).not.toBeInTheDocument();
     expect(screen.getByText("Tharindu Perera")).toBeInTheDocument();
@@ -128,16 +131,143 @@ describe("StaffTable", () => {
     expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1");
     expect(api.getLeaveBalances).toHaveBeenCalledWith(fakeAuthHeaders, "1");
 
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText((_, el) => el?.textContent === "40 hours")).toBeInTheDocument();
+    // jsdom's default viewport is desktop-width, so the detail panel
+    // renders as a non-modal docked region here, not a dialog (fixes the
+    // "two clicks to switch rows" bug - the panel no longer captures
+    // clicks on the table behind it at desktop widths).
+    const panel = screen.getByRole("region", { name: "Team member details" });
+    expect(within(panel).getByText((_, el) => el?.textContent === "40 hours")).toBeInTheDocument();
+  });
+
+  it("clicking a different row switches the panel in one click, A to B to C", async () => {
+    vi.mocked(api.getStaffDetail).mockImplementation(async (_headers, id) => ({
+      ...mockDetail,
+      employee_id: id,
+      display_name: mockStaff.find((r) => r.employee_id === id)!.display_name,
+    }));
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1"));
+
+    await user.click(screen.getByText("Tharindu Perera"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "2"));
+
+    await user.click(screen.getByText("Chamari Fernando"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "3"));
+
+    const panel = screen.getByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText("Chamari Fernando")).toBeInTheDocument());
+  });
+
+  it("clicking genuine empty space closes the panel", async () => {
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Team member details" })).toBeInTheDocument());
+
+    // The outer page heading is outside the table region, the controls
+    // region, and the panel itself - genuine empty space.
+    await user.click(screen.getByRole("heading", { name: "Assigned Team" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Team member details" })).not.toBeInTheDocument()
+    );
+  });
+
+  it("positions the desktop detail panel below the shared header-height token, never overlapping it", async () => {
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+
+    expect(panel.style.top).toBe("calc(var(--dt-header-height) + 0.5rem)");
+    expect(panel.style.zIndex).toBe("var(--dt-z-panel)");
+  });
+
+  it("clicking inside the detail panel does not close it", async () => {
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText("nadia@example.com")).toBeInTheDocument());
+
+    await user.click(within(panel).getByText("Nadia Silva"));
+
+    expect(screen.getByRole("region", { name: "Team member details" })).toBeInTheDocument();
+  });
+
+  it("clicking a search/filter control does not close the panel", async () => {
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Team member details" })).toBeInTheDocument());
+
+    await user.click(screen.getByLabelText("Search assigned staff"));
+
+    expect(screen.getByRole("region", { name: "Team member details" })).toBeInTheDocument();
+  });
+
+  it("Escape still closes the panel", async () => {
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Team member details" })).toBeInTheDocument());
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Team member details" })).not.toBeInTheDocument()
+    );
+  });
+
+  it("a late-arriving response for a previously-selected row never overwrites the currently-selected one", async () => {
+    let resolveNadia!: (value: typeof mockDetail) => void;
+    vi.mocked(api.getStaffDetail).mockImplementation(async (_headers, id) => {
+      if (id === "1") {
+        return new Promise((resolve) => {
+          resolveNadia = resolve;
+        });
+      }
+      return { ...mockDetail, employee_id: id, display_name: "Tharindu Perera" };
+    });
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva")); // A - fetch never resolves yet
+    await user.click(screen.getByText("Tharindu Perera")); // B - resolves immediately
+
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText("Tharindu Perera")).toBeInTheDocument());
+
+    // A's late response now arrives - must not overwrite B's panel.
+    resolveNadia({ ...mockDetail, employee_id: "1", display_name: "Nadia Silva" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(within(panel).getByText("Tharindu Perera")).toBeInTheDocument();
   });
 
   it("shows every authorized client relationship when an employee has more than one", async () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
       client_relationships: [
-        { client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
-        { client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false },
+        { client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const },
+        { client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const },
       ],
     });
 
@@ -147,9 +277,9 @@ describe("StaffTable", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("Nadia Silva"));
 
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(within(dialog).getByText(/Acme Corp/)).toBeInTheDocument());
-    expect(within(dialog).getByText(/Beta Logistics/)).toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText(/Acme Corp/)).toBeInTheDocument());
+    expect(within(panel).getByText(/Beta Logistics/)).toBeInTheDocument();
   });
 
   it("shows a client selector for a non-admin user whose visible data spans multiple clients", async () => {
@@ -164,6 +294,7 @@ describe("StaffTable", () => {
       ],
       visible_client_count: 2,
       visible_employee_count: 3,
+      client_scope_kind: "assigned", viewing_as: null,
     });
 
     render(<StaffTable />);
@@ -181,6 +312,7 @@ describe("StaffTable", () => {
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
       visible_client_count: 1,
       visible_employee_count: 2,
+      client_scope_kind: "client", viewing_as: null,
     });
     vi.mocked(api.listStaff).mockResolvedValue(mockStaff.filter((r) => r.client_id === "c1"));
 
@@ -194,8 +326,8 @@ describe("StaffTable", () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
       client_name: "Dijital Team",
-      is_internal_bench: true,
-      client_relationships: [{ client_id: "bench", client_name: "Dijital Team", is_internal_bench: true }],
+      is_internal_bench: true, classification: "internal_bench" as const,
+      client_relationships: [{ client_id: "bench", client_name: "Dijital Team", is_internal_bench: true, classification: "internal_bench" as const }],
     });
 
     render(<StaffTable />);
@@ -205,6 +337,24 @@ describe("StaffTable", () => {
     await user.click(screen.getByText("Nadia Silva"));
 
     await waitFor(() => expect(screen.getByText("Internal Bench")).toBeInTheDocument());
+  });
+
+  it("labels an unreconciled legacy relationship as Needs Review, never as Dijital Team or Internal Bench", async () => {
+    vi.mocked(api.getStaffDetail).mockResolvedValue({
+      ...mockDetail,
+      client_name: "Dijital Team",
+      is_internal_bench: false, classification: "needs_review" as const,
+      client_relationships: [{ client_id: "legacy", client_name: "Dijital Team", is_internal_bench: false, classification: "needs_review" as const }],
+    });
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+
+    await waitFor(() => expect(screen.getByText("Needs Review")).toBeInTheDocument());
+    expect(screen.queryByText("Internal Bench")).not.toBeInTheDocument();
   });
 
   it("shows a session-expired state (not a generic error) on a 401", async () => {

@@ -22,6 +22,7 @@ from app.integrations.bamboo.client import BambooHRClient
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
+from app.services.employee_status import is_active_status, normalize_employee_status
 from app.services.sync.orchestrator import SyncInput
 
 # --- Employee profile custom-report field IDs -------------------------------
@@ -62,8 +63,6 @@ EMPLOYEE_REPORT_FIELDS = [
     MANAGER_EMAIL_FIELD,
     WORK_PATTERN_FIELD,
 ]
-
-ACTIVE_STATUS_VALUE = "active"
 
 # --- Client Details table (per-employee, alias "customWorkPattern") ---------
 CLIENT_DETAILS_TABLE_ALIAS = "customWorkPattern"
@@ -192,7 +191,7 @@ def build_sync_input(
         status = clean_text(list_row.get("status")) or clean_text(
             bamboo_get_value(rep_row, STATUS_FIELD, "status")
         )
-        is_active = status.strip().lower() == ACTIVE_STATUS_VALUE
+        is_active = is_active_status(status)
         if is_active:
             active_employee_ids.add(emp_id)
             report.active_employees += 1
@@ -224,7 +223,11 @@ def build_sync_input(
                 "work_email": work_email,
                 "mobile_phone": clean_text(bamboo_get_value(rep_row, MOBILE_PHONE_FIELD, "mobilePhone")),
                 "job_title": clean_text(bamboo_get_value(rep_row, JOB_TITLE_FIELD, "jobTitle")),
-                "status": "Active" if is_active else (status or "Inactive"),
+                # Canonicalized once here so the DB only ever holds a
+                # normalized status value; every read-side active/inactive
+                # check goes through the same predicate (app/services/
+                # employee_status.py), never a raw-string comparison.
+                "status": "Active" if is_active else (normalize_employee_status(status) if status else "Inactive"),
                 "photo_url": photo_url,
                 "date_of_birth": _parse_date(bamboo_get_value(rep_row, DOB_FIELD, "dateOfBirth")),
                 "hire_date": _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate")),

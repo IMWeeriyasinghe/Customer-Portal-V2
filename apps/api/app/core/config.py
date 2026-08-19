@@ -69,6 +69,23 @@ class Settings(BaseSettings):
     # be swapped/disabled without a code change.
     public_holiday_ics_url: str = "https://www.officeholidays.com/ics/sri-lanka"
 
+    # Local-development Content Management image storage (Gate 5 UAT
+    # remediation). Never stores raw image blobs in SQL - files live on
+    # disk, only a served URL is persisted on the announcement row.
+    # Production is expected to swap this for Azure Blob Storage (see
+    # docs/DELIVERY_STATUS.md for the documented env-var/container design);
+    # this setting is the local-dev/UAT stand-in only.
+    announcement_media_dir: str = str(_API_ROOT / "data" / "media" / "announcements")
+    announcement_media_max_bytes: int = 5 * 1024 * 1024
+    announcement_attachment_max_bytes: int = 10 * 1024 * 1024
+
+    # Whether a verified-complete sync automatically physically purges
+    # confirmed-inactive (Inactive/Terminated) employee projections and
+    # their dependent portal-cached records - the documented, approved
+    # production behavior (see docs/DELIVERY_STATUS.md). An operational
+    # off-switch, not a "this feature doesn't really exist yet" flag.
+    sync_physical_purge_enabled: bool = True
+
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

@@ -70,6 +70,63 @@ against the full discovered-plus-persisted client set). Re-running the
 dry run resolved both previously-unmatched department values with no
 employee ever placed under an incorrect client.
 
+## UAT Round 3 - Dijital Team / Internal Bench classification split
+
+`e4f5a6b7c8d9` (see `docs/DEPLOYMENT_RUNBOOK.md`'s migration history) fixes
+the conflation bug reported by the business owner: before this migration,
+`Client.is_internal_bench` was a boolean set purely by name-matching
+"Dijital Team", so a genuine internal Dijital Team employee and a genuine
+bench/unassigned employee resolved to the exact same client row and were
+indistinguishable. `Client.classification` (`external` | `dijital_team` |
+`internal_bench` | `needs_review`) is now the source of truth;
+`is_internal_bench` is kept strictly in sync with it.
+
+The migration itself only ever does one thing to existing data: every
+`Client` row that was `is_internal_bench=True` before the migration (in
+practice, this repo's `dev-live.db` has exactly one such row) is moved to
+`classification="needs_review"` (`is_internal_bench` flips to `False` as
+a consequence) and its `source_key` is retired (suffixed
+`:legacy-needs-review`) so a future sync can never silently rematch and
+re-contaminate it. It does **not** attempt to guess which employees on
+that row are genuinely Dijital Team vs. genuinely bench — see below.
+
+**Why no automatic reclassification happened**: `Employee` and
+`EmployeeClientAssignment` do not persist the raw BambooHR Department or
+explicit-Client-field value that originally produced an assignment to
+the ambiguous row — only the already-resolved `client_id` is stored.
+There is therefore no authoritative evidence in this database alone to
+re-derive who's genuinely Dijital Team vs. genuinely bench. Real
+reconciliation requires `apps/api/scripts/reconcile_dijital_team_classification.py`
+run with an authoritative `--source-file` export (or a future authorized
+live BambooHR sync, which was explicitly out of scope this round).
+
+To check whether any employees are still on the `needs_review` row, and
+reconcile them once an authoritative source export is available:
+
+```powershell
+cd apps\api
+# Report-only (no source file) - lists who is affected, states plainly
+# that no authoritative evidence is available in this database:
+.venv\Scripts\python.exe scripts\reconcile_dijital_team_classification.py `
+    --database-url sqlite:///./data/dev-live.db
+
+# Dry-run against a supplied evidence export (never fetched live):
+.venv\Scripts\python.exe scripts\reconcile_dijital_team_classification.py `
+    --database-url sqlite:///./data/dev-live.db --source-file export.json
+
+# Apply, once the dry-run report above has been reviewed and approved:
+.venv\Scripts\python.exe scripts\reconcile_dijital_team_classification.py `
+    --database-url sqlite:///./data/dev-live.db --source-file export.json --apply
+```
+
+This has **not** been run with `--apply` against `dev-live.db` this
+round — no `--source-file` evidence export was supplied, and running it
+live-authorized against BambooHR was explicitly out of scope. Until it
+is, any employee on the legacy row displays as "Needs Review" everywhere
+(Assigned Team, Leave, Admin, exports, Analytics, View-As) — never as
+Dijital Team, never as Internal Bench, and never counted in either
+bucket's totals/filters.
+
 ## Known gap before a Dataverse cutover reconciliation
 
 This pass validates the BambooHR-source half of the mapping table above

@@ -19,9 +19,10 @@ const mockTeamBalances = [
   {
     employee_id: "1",
     employee_name: "Nadia Silva",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     balances: [
       { leave_type_name: "Leave", balance: 40, used_year_to_date: 8, units: "hours" },
       { leave_type_name: "TOIL", balance: -5, used_year_to_date: 2, units: "hours" },
@@ -30,9 +31,10 @@ const mockTeamBalances = [
   {
     employee_id: "2",
     employee_name: "Tharindu Perera",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     balances: [{ leave_type_name: "Leave", balance: 16, used_year_to_date: 0, units: "hours" }],
   },
 ];
@@ -41,9 +43,10 @@ const mockRequests = [
   {
     employee_id: "1",
     employee_name: "Nadia Silva",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     leave_type_name: "Leave",
     bamboo_request_id: "req-1",
     status: "approved",
@@ -56,9 +59,10 @@ const mockRequests = [
   {
     employee_id: "2",
     employee_name: "Tharindu Perera",
+    has_photo: false,
     client_id: "c1",
     client_name: "Acme Corp",
-    is_internal_bench: false,
+    is_internal_bench: false, classification: "external" as const,
     leave_type_name: "TOIL",
     bamboo_request_id: "req-2",
     status: "requested",
@@ -101,12 +105,13 @@ describe("LeaveView (Leave Management Dashboard)", () => {
       client_relationships: [],
       visible_client_count: 1,
       visible_employee_count: 2,
+      client_scope_kind: "all", viewing_as: null,
     });
     vi.mocked(api.getTeamBalances).mockResolvedValue(mockTeamBalances);
     vi.mocked(api.getRecentRequests).mockResolvedValue(mockRequests);
   });
 
-  it("shows the dashboard heading, KPIs, team balances and recent requests immediately - no employee selection required", async () => {
+  it("shows the dashboard heading, summary strip, team balances and recent requests immediately - no employee selection required", async () => {
     render(<LeaveView />);
 
     await waitFor(() => expect(screen.getByText("Leave Management Dashboard")).toBeInTheDocument());
@@ -115,9 +120,9 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Tharindu Perera").length).toBeGreaterThan(0);
 
-    // KPIs computed and rendered without any user interaction.
-    expect(screen.getByText("Pending Requests")).toBeInTheDocument();
-    expect(screen.getByText("Total Requests")).toBeInTheDocument();
+    // Compact summary strip (KPIs) computed and rendered without any user interaction.
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByText("Total requests")).toBeInTheDocument();
   });
 
   it("selecting a team-member row shows their donut/type-level breakdown", async () => {
@@ -155,7 +160,9 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     expect(within(recentSection).getAllByText("Nadia Silva").length).toBeGreaterThan(0);
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "requested");
+    const statusFilter = screen.getByLabelText("Filter by status");
+    await user.click(statusFilter);
+    await user.click(await screen.findByRole("option", { name: "Requested" }));
 
     // Only Tharindu's "requested" row should remain in the Recent Requests table.
     expect(within(recentSection).queryAllByText("Nadia Silva")).toHaveLength(0);

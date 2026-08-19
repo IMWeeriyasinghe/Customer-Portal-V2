@@ -8,6 +8,7 @@ from app.models.assignment import STATUS_ACTIVE, EmployeeBPAssignment
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.user import User
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.scope import Scope
 
 
@@ -35,21 +36,23 @@ def upsert_employee(db: Session, *, bamboo_employee_id: str, **fields: Any) -> t
 
 def visible_client_relationships_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
-) -> list[tuple[uuid.UUID, str, bool]]:
+) -> list[tuple[uuid.UUID, str, bool, str]]:
     """
-    The distinct (client_id, client_name, is_internal_bench) triples for
-    this employee's CURRENT assignments that are within the caller's own
-    scope (every current client if Portal Admin) — never a client the
-    caller isn't authorized for (a Client A-only user must never learn
-    Anna's Client B relationship, even when fetching Anna's own record
-    because she's also visible to them via Client A). One row per client
-    even if duplicate CURRENT assignment rows exist for the same
-    (employee, client) pair (DISTINCT collapses those to a single
-    authoritative relationship). Ordered by client name for a stable
-    "primary" pick.
+    The distinct (client_id, client_name, is_internal_bench,
+    classification) rows for this employee's CURRENT assignments that are
+    within the caller's own scope (every current client if Portal Admin)
+    — never a client the caller isn't authorized for (a Client A-only
+    user must never learn Anna's Client B relationship, even when
+    fetching Anna's own record because she's also visible to them via
+    Client A). One row per client even if duplicate CURRENT assignment
+    rows exist for the same (employee, client) pair (DISTINCT collapses
+    those to a single authoritative relationship). Ordered by client name
+    for a stable "primary" pick. classification is the single source of
+    truth (app/services/client_classification.py) consumers must display
+    - never re-derive Dijital Team / Internal Bench from the client name.
     """
     query = (
-        db.query(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench)
+        db.query(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench, Client.classification)
         .join(Client, Client.id == EmployeeClientAssignment.client_id)
         .filter(EmployeeClientAssignment.employee_id == employee_id, EmployeeClientAssignment.status == "CURRENT")
     )
@@ -59,16 +62,16 @@ def visible_client_relationships_for_employee(
         query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
 
     rows = query.distinct().order_by(Client.name).all()
-    return [(row[0], row[1], row[2]) for row in rows]
+    return [(row[0], row[1], row[2], row[3]) for row in rows]
 
 
 def current_client_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
-) -> tuple[uuid.UUID, str, bool] | tuple[None, None, bool]:
+) -> tuple[uuid.UUID, str, bool, str] | tuple[None, None, bool, str]:
     """The deterministic 'primary' relationship for list/summary display - see the plural helper above."""
     relationships = visible_client_relationships_for_employee(db, scope, employee_id)
     if not relationships:
-        return None, None, False
+        return None, None, False, "external"
     return relationships[0]
 
 
@@ -109,6 +112,14 @@ def list_visible_employees(
 
         query = db.query(Employee).filter(Employee.id.in_(visible_ids))
 
+    # Only the current, active operational roster is ever listed - an
+    # employee BambooHR reports as inactive/terminated/unknown never
+    # appears here, for Portal Admin or anyone else (no "show inactive"
+    # escape hatch exists or is requested). Employee.status is written in
+    # its canonical form by the sync (app/services/employee_status.py), so
+    # this equality check is exactly the shared active predicate.
+    query = query.filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+
     if search:
         like = f"%{search.strip().lower()}%"
         from sqlalchemy import func, or_
@@ -142,10 +153,18 @@ def _current_employee_ids_for_client_admin(db: Session, client_id: uuid.UUID) ->
 
 
 def get_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID) -> Employee | None:
-    """Returns None for both a nonexistent id and an out-of-scope id (FLOW.md §13 case 12: identical treatment)."""
+    """Returns None for a nonexistent id, an out-of-scope id, and an
+    inactive employee's id - all three get identical treatment (FLOW.md
+    §13 case 12), so an inactive team member's detail/photo/leave-balance/
+    leave-request endpoints all 404 exactly like an id the caller was
+    never authorized for."""
     if not scope.can_see_employee(employee_id):
         return None
-    return db.query(Employee).filter(Employee.id == employee_id).first()
+    return (
+        db.query(Employee)
+        .filter(Employee.id == employee_id, Employee.status == ACTIVE_STATUS_CANONICAL)
+        .first()
+    )
 
 
 def business_partner_name_for_employee(db: Session, employee_id: uuid.UUID) -> str | None:

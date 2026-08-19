@@ -49,6 +49,7 @@ describe("CalendarView", () => {
       configured: false,
       holidays: [],
       error: null,
+      fetched_at: null,
     });
 
     render(<CalendarView />);
@@ -64,11 +65,12 @@ describe("CalendarView", () => {
       configured: true,
       holidays: mockHolidays,
       error: null,
+      fetched_at: "2026-08-19T00:00:00Z",
     });
 
     render(<CalendarView />);
 
-    await waitFor(() => expect(screen.getByText("Upcoming mandated public holidays")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Upcoming public holidays")).toBeInTheDocument());
     expect(screen.getByText("Duruthu Full Moon Poya Day")).toBeInTheDocument();
     expect(screen.getByText("Independence Day")).toBeInTheDocument();
     expect(screen.getByText("Poya / Vesak")).toBeInTheDocument();
@@ -80,10 +82,11 @@ describe("CalendarView", () => {
       configured: true,
       holidays: mockHolidays,
       error: null,
+      fetched_at: "2026-08-19T00:00:00Z",
     });
 
     render(<CalendarView />);
-    await waitFor(() => expect(screen.getByText("Upcoming mandated public holidays")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Upcoming public holidays")).toBeInTheDocument());
 
     const monthHeading = screen.getByRole("heading", { name: /\d{4}$/ });
     const initialMonth = monthHeading.textContent;
@@ -102,6 +105,7 @@ describe("CalendarView", () => {
       configured: true,
       holidays: [],
       error: "Could not reach the holiday calendar feed",
+      fetched_at: null,
     });
 
     render(<CalendarView />);
@@ -119,8 +123,8 @@ describe("CalendarView", () => {
     vi.mocked(api.getCalendarHolidays).mockImplementation(() =>
       Promise.resolve(
         succeed
-          ? { year: 2026, configured: true, holidays: mockHolidays, error: null }
-          : { year: 2026, configured: true, holidays: [], error: "boom" }
+          ? { year: 2026, configured: true, holidays: mockHolidays, error: null, fetched_at: "2026-08-19T00:00:00Z" }
+          : { year: 2026, configured: true, holidays: [], error: "boom", fetched_at: null }
       )
     );
 

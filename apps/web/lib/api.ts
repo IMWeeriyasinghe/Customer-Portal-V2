@@ -92,10 +92,47 @@ async function apiFetch<T>(
   return response.json() as Promise<T>;
 }
 
+/** Multipart upload, separate from apiFetch since that always JSON-encodes its body. */
+async function apiUpload<T>(path: string, auth: AuthHeaders, file: File): Promise<T> {
+  if (!auth) {
+    throw new ApiError(401, "Not signed in", "not_signed_in");
+  }
+  const form = new FormData();
+  form.append("file", file);
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiBaseUrl}${path}`, { method: "POST", headers: { ...auth }, body: form });
+  } catch {
+    throw new ApiError(0, "Could not reach the API", "network_unavailable");
+  }
+
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") message = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response.json() as Promise<T>;
+}
+
 export interface ClientRelationship {
   client_id: string;
   assignment_type: string;
   manager_scope: string | null;
+}
+
+export interface ViewingAs {
+  session_id: string;
+  actor_email: string;
+  actor_display_name: string;
+  target_email: string;
+  target_display_name: string;
+  expires_at: string;
 }
 
 export interface Me {
@@ -106,6 +143,13 @@ export interface Me {
   client_relationships: ClientRelationship[];
   visible_client_count: number;
   visible_employee_count: number;
+  // Role/assignment-type derived label bucket, never cardinality-derived
+  // - "all" (Portal Admin), "assigned" (Diji CS), "client" (Client User/
+  // Client Manager, any relationship count), "employee" (Diji BP).
+  client_scope_kind: "all" | "assigned" | "client" | "employee";
+  // Non-null only when THIS request's X-View-As-Session header resolved
+  // to an active session - drives the persistent "Viewing as" banner.
+  viewing_as: ViewingAs | null;
 }
 
 export interface Announcement {
@@ -115,7 +159,9 @@ export interface Announcement {
   cta_label: string;
   cta_url: string;
   image_url: string;
+  alt_text: string;
   display_area: string;
+  published_at: string;
 }
 
 export interface Dashboard {
@@ -134,6 +180,7 @@ export interface CalendarHolidays {
   configured: boolean;
   holidays: Holiday[];
   error: string | null;
+  fetched_at: string | null;
 }
 
 export interface StaffListItem {
@@ -146,6 +193,10 @@ export interface StaffListItem {
   // Explicit flag from Client.is_internal_bench - always label Bench from
   // this field, never by matching the client name string client-side.
   is_internal_bench: boolean;
+  // Single source of truth for Dijital Team / Internal Bench / external /
+  // needs_review - render the label/badge from this, never from
+  // client_name or is_internal_bench alone.
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
   mobile_phone: string;
   date_of_birth: string | null;
   // Never a raw photo URL - true means GET /staff/{id}/photo (authenticated,
@@ -157,6 +208,7 @@ export interface StaffClientRelationship {
   client_id: string;
   client_name: string;
   is_internal_bench: boolean;
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
 }
 
 export interface StaffDetail extends StaffListItem {
@@ -206,18 +258,22 @@ export interface TeamLeaveTypeBalance {
 export interface TeamBalanceRow {
   employee_id: string;
   employee_name: string;
+  has_photo: boolean;
   client_id: string | null;
   client_name: string | null;
   is_internal_bench: boolean;
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
   balances: TeamLeaveTypeBalance[];
 }
 
 export interface RecentRequestRow {
   employee_id: string;
   employee_name: string;
+  has_photo: boolean;
   client_id: string | null;
   client_name: string | null;
   is_internal_bench: boolean;
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
   leave_type_name: string;
   bamboo_request_id: string;
   status: string;
@@ -264,6 +320,7 @@ export interface AdminClient {
   name: string;
   is_active: boolean;
   is_internal_bench: boolean;
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
 }
 
 export interface AdminEmployee {
@@ -275,6 +332,7 @@ export interface AdminEmployee {
   client_id: string | null;
   client_name: string | null;
   is_internal_bench: boolean;
+  classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
 }
 
 export interface Relationship {
@@ -311,6 +369,21 @@ export interface SyncRun {
   sanitized_error: string;
 }
 
+export interface ViewAsSession {
+  id: string;
+  actor_user_id: string;
+  target_user_id: string;
+  target_email: string;
+  target_display_name: string;
+  reason: string;
+  started_at: string;
+  expires_at: string;
+  ended_at: string | null;
+  // Present only in the response to startViewAs - never persisted, never
+  // included in any other response (GET /admin/view-as/active omits it).
+  session_key?: string;
+}
+
 export interface Preassignment {
   id: string;
   email: string;
@@ -326,11 +399,32 @@ export interface PortalAnnouncementAdmin {
   cta_label: string;
   cta_url: string;
   image_url: string;
+  alt_text: string;
+  attachment_url: string;
+  attachment_name: string;
+  attachment_mime: string;
   display_area: string;
   sort_order: number;
   is_active: boolean;
   start_date: string | null;
   end_date: string | null;
+}
+
+export interface AnnouncementFormFields {
+  title: string;
+  subtitle?: string;
+  cta_label?: string;
+  cta_url?: string;
+  image_url?: string;
+  alt_text?: string;
+  attachment_url?: string;
+  attachment_name?: string;
+  attachment_mime?: string;
+  display_area: string;
+  sort_order?: number;
+  is_active?: boolean;
+  start_date?: string | null;
+  end_date?: string | null;
 }
 
 export interface PublicConfig {
@@ -428,24 +522,29 @@ export const api = {
 
   listAnnouncementsAdmin: (auth: AuthHeaders) =>
     apiFetch<PortalAnnouncementAdmin[]>("/api/v1/admin/announcements", auth),
-  createAnnouncement: (
-    auth: AuthHeaders,
-    body: { title: string; subtitle?: string; display_area: string; is_active?: boolean }
-  ) => apiFetch<PortalAnnouncementAdmin>("/api/v1/admin/announcements", auth, { method: "POST", body }),
-  updateAnnouncement: (auth: AuthHeaders, id: string, body: Partial<{ is_active: boolean; title: string }>) =>
+  createAnnouncement: (auth: AuthHeaders, body: AnnouncementFormFields) =>
+    apiFetch<PortalAnnouncementAdmin>("/api/v1/admin/announcements", auth, { method: "POST", body }),
+  updateAnnouncement: (auth: AuthHeaders, id: string, body: Partial<AnnouncementFormFields>) =>
     apiFetch<PortalAnnouncementAdmin>(`/api/v1/admin/announcements/${id}`, auth, { method: "PATCH", body }),
   deleteAnnouncement: (auth: AuthHeaders, id: string) =>
     apiFetch<void>(`/api/v1/admin/announcements/${id}`, auth, { method: "DELETE" }),
+  uploadAnnouncementMedia: (auth: AuthHeaders, file: File) =>
+    apiUpload<{ url: string }>("/api/v1/admin/announcements/media", auth, file),
+  uploadAnnouncementAttachment: (auth: AuthHeaders, file: File) =>
+    apiUpload<{ url: string; name: string; mime: string }>("/api/v1/admin/announcements/attachment", auth, file),
+  deleteStagedAnnouncementMedia: (auth: AuthHeaders, url: string) =>
+    apiFetch<void>(`/api/v1/admin/announcements/media?url=${encodeURIComponent(url)}`, auth, { method: "DELETE" }),
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
   triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
     apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),
   startViewAs: (auth: AuthHeaders, targetUserId: string, reason: string) =>
-    apiFetch<{ id: string }>("/api/v1/admin/view-as", auth, {
+    apiFetch<ViewAsSession>("/api/v1/admin/view-as", auth, {
       method: "POST",
       body: { target_user_id: targetUserId, reason },
     }),
   endViewAs: (auth: AuthHeaders, sessionId: string) =>
     apiFetch<void>(`/api/v1/admin/view-as/${sessionId}`, auth, { method: "DELETE" }),
+  getActiveViewAs: (auth: AuthHeaders) => apiFetch<ViewAsSession | null>("/api/v1/admin/view-as/active", auth),
 };

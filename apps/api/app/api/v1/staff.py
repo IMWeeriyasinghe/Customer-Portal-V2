@@ -16,13 +16,14 @@ from app.repositories.employees import (
 from app.repositories.leave_reads import list_leave_balances_for_employee, list_leave_requests_for_employee
 from app.schemas.leave import LeaveBalanceOut, LeaveRequestOut
 from app.schemas.staff import ClientRelationshipOut, StaffDetail, StaffListItem
+from app.services.image_sniff import ALLOWED_IMAGE_CONTENT_TYPES, sniff_image_content_type
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 
 def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
-    client_id, client_name, is_bench = current_client_for_employee(db, scope, employee.id)
+    client_id, client_name, is_bench, classification = current_client_for_employee(db, scope, employee.id)
     return StaffListItem(
         employee_id=employee.id,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
@@ -31,6 +32,7 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
         client_id=client_id,
         client_name=client_name,
         is_internal_bench=is_bench,
+        classification=classification,
         mobile_phone=employee.mobile_phone,
         date_of_birth=employee.date_of_birth,
         has_photo=bool(employee.photo_url),
@@ -82,8 +84,12 @@ def get_staff_detail(
     # Client A). Duplicate CURRENT rows for the same client collapse to
     # one authoritative relationship (visible_client_relationships_for_employee).
     relationships = [
-        ClientRelationshipOut(client_id=cid, client_name=name, is_internal_bench=is_bench)
-        for cid, name, is_bench in visible_client_relationships_for_employee(db, scope, employee.id)
+        ClientRelationshipOut(
+            client_id=cid, client_name=name, is_internal_bench=is_bench, classification=classification
+        )
+        for cid, name, is_bench, classification in visible_client_relationships_for_employee(
+            db, scope, employee.id
+        )
     ]
 
     if client_id is not None:
@@ -106,6 +112,7 @@ def get_staff_detail(
         client_id=primary.client_id if primary else None,
         client_name=primary.client_name if primary else None,
         is_internal_bench=primary.is_internal_bench if primary else False,
+        classification=primary.classification if primary else "external",
         mobile_phone=employee.mobile_phone,
         date_of_birth=employee.date_of_birth,
         has_photo=bool(employee.photo_url),
@@ -136,26 +143,6 @@ def _require_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID)
 # same 404-for-both-"missing"-and-"out-of-scope" treatment used
 # everywhere else in this router (FLOW.md §13 case 12), so a client
 # cannot learn anything about another client's employee by trying ids.
-_ALLOWED_PHOTO_CONTENT_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
-
-
-def _sniff_image_content_type(body: bytes) -> str | None:
-    """
-    BambooHR's photo CDN serves real photos as generic
-    application/octet-stream (confirmed against the live tenant during
-    this pass) - the upstream Content-Type header cannot be trusted, so
-    the actual bytes are sniffed via each format's magic number instead.
-    Returns None if the body isn't a recognized image at all.
-    """
-    if body.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if body.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if body.startswith((b"GIF87a", b"GIF89a")):
-        return "image/gif"
-    if body.startswith(b"RIFF") and body[8:12] == b"WEBP":
-        return "image/webp"
-    return None
 
 
 @router.get("/{employee_id}/photo")
@@ -180,8 +167,8 @@ def get_staff_photo(
     header_content_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
     content_type = (
         header_content_type
-        if header_content_type in _ALLOWED_PHOTO_CONTENT_TYPES
-        else _sniff_image_content_type(upstream.content)
+        if header_content_type in ALLOWED_IMAGE_CONTENT_TYPES
+        else sniff_image_content_type(upstream.content)
     )
     if content_type is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")

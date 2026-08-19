@@ -15,6 +15,10 @@ def list_all_announcements(db: Session) -> list[PortalAnnouncement]:
     )
 
 
+def get_announcement(db: Session, *, announcement_id: uuid.UUID) -> PortalAnnouncement | None:
+    return db.query(PortalAnnouncement).filter(PortalAnnouncement.id == announcement_id).first()
+
+
 def create_announcement(db: Session, *, created_by_user_id: uuid.UUID, **fields: Any) -> PortalAnnouncement:
     row = PortalAnnouncement(created_by_user_id=created_by_user_id, **fields)
     db.add(row)

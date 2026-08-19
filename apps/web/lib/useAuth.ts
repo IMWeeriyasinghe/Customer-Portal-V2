@@ -6,6 +6,7 @@ import { isEntraConfigured } from "./config";
 import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
 import { signOutRedirect, startInteractiveSignIn } from "./msal";
 import { useAccessToken } from "./useAccessToken";
+import { getStoredViewAsKey, setStoredViewAsKey } from "./viewAsStorage";
 
 export type AuthMode =
   | "loading"
@@ -36,6 +37,7 @@ export function useAuth() {
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [devEmail, setDevEmailState] = useState<string | null>(null);
+  const [viewAsKey, setViewAsKeyState] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,6 +53,7 @@ export function useAuth() {
         if (!cancelled) setConfigLoading(false);
       });
     setDevEmailState(getStoredDevIdentity());
+    setViewAsKeyState(getStoredViewAsKey());
     return () => {
       cancelled = true;
     };
@@ -59,6 +62,19 @@ export function useAuth() {
   const selectDevIdentity = useCallback((email: string | null) => {
     setStoredDevIdentity(email);
     setDevEmailState(email);
+  }, []);
+
+  /**
+   * Sets (or clears) the active View-As session key - persisted to
+   * sessionStorage so it survives a refresh in this tab (UAT Round 3
+   * §6). Every subsequent api.* call automatically carries it via
+   * `headers` below until this is cleared (Exit View, a self-healing
+   * clear when the server reports the header didn't resolve, or
+   * sign-out).
+   */
+  const setViewAsKey = useCallback((key: string | null) => {
+    setStoredViewAsKey(key);
+    setViewAsKeyState(key);
   }, []);
 
   const retrySignIn = useCallback(() => {
@@ -77,10 +93,16 @@ export function useAuth() {
   // see docs/CORE_UI_PARITY.md "avoid repeated upstream requests").
   const headers = useMemo((): AuthHeaders => {
     if (loading) return null;
-    if (token) return { Authorization: `Bearer ${token}` };
-    if (devAuthAvailable && devEmail) return { "X-Dev-User-Email": devEmail };
-    return null;
-  }, [loading, token, devAuthAvailable, devEmail]);
+    let base: AuthHeaders = null;
+    if (token) base = { Authorization: `Bearer ${token}` };
+    else if (devAuthAvailable && devEmail) base = { "X-Dev-User-Email": devEmail };
+    if (!base) return null;
+    // The View-As header is request-scoped, not identity-scoped - it
+    // rides along on every call once set, but a request from a tab that
+    // never received the key (or after Exit View) simply omits it,
+    // resolving as the caller's own real scope (app/api/deps.py).
+    return viewAsKey ? { ...base, "X-View-As-Session": viewAsKey } : base;
+  }, [loading, token, devAuthAvailable, devEmail, viewAsKey]);
 
   let mode: AuthMode = "loading";
 
@@ -102,6 +124,7 @@ export function useAuth() {
 
   /** Signs out of whichever identity is currently active - dev selector or real MSAL account. */
   function signOut() {
+    setViewAsKey(null);
     if (mode === "dev") {
       selectDevIdentity(null);
     } else {
@@ -120,5 +143,7 @@ export function useAuth() {
     entraConfigured,
     retrySignIn,
     signOut,
+    viewAsKey,
+    setViewAsKey,
   };
 }
