@@ -20,6 +20,7 @@ class _FakeBambooClient:
         time_off_types=None,
         time_off_requests=None,
         directory=None,
+        employee_fields=None,
     ):
         self._list_employees = list_employees or []
         self._custom_reports = custom_reports or {}
@@ -27,6 +28,8 @@ class _FakeBambooClient:
         self._time_off_types = time_off_types or []
         self._time_off_requests = time_off_requests or []
         self._directory = directory or []
+        # {employee_id: {"supervisorEId": "...", "displayName": "...", "workEmail": "..."}}
+        self._employee_fields = employee_fields or {}
 
     def list_employees(self):
         return self._list_employees
@@ -48,6 +51,10 @@ class _FakeBambooClient:
     def get_time_off_requests(self, *, start, end):
         return self._time_off_requests
 
+    def get_employee_fields(self, *, employee_id, fields):
+        row = self._employee_fields.get(employee_id, {})
+        return {f: row[f] for f in fields if f in row}
+
 
 def _employee_detail_row(emp_id: str, **overrides) -> dict:
     row = {
@@ -57,8 +64,6 @@ def _employee_detail_row(emp_id: str, **overrides) -> dict:
         "15": "nadia.silva@example.com",
         "17": "Engineer",
         "387": "Active",
-        "4589": "Manager Name",
-        "4590": "manager@example.com",
     }
     row.update(overrides)
     return row
@@ -68,7 +73,19 @@ def test_build_sync_input_resolves_client_from_client_details_table(db_session):
     client = _FakeBambooClient(
         list_employees=[{"id": "1001", "status": "Active"}],
         custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
-        employee_tables={"1001": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        employee_tables={
+            "1001": [
+                {
+                    "id": "row-1",
+                    "customClientName": "Acme Corp",
+                    "customAustralianWorkingDaysandHours": "Jane Client Manager",
+                    "customManagerEmail": "jane.cm@acme.example",
+                    "customManagerPhoneNumber": "+61 400 000 000",
+                    "customWorkPattern1": "5 days",
+                    "customPublicHolidayCalendar": "NSW",
+                }
+            ]
+        },
         time_off_types=[{"id": "88", "name": "Leave", "units": "hours"}],
     )
 
@@ -80,8 +97,23 @@ def test_build_sync_input_resolves_client_from_client_details_table(db_session):
     assert report.employee_client_assignments_found == 1
     assert report.failed_client_detail_fetches == 0
     assert sync_input.client_rows[0]["name"] == "Acme Corp"
-    assert sync_input.assignment_rows[0]["employee_bamboo_id"] == "1001"
-    assert sync_input.employee_rows[0]["manager_email"] == "manager@example.com"
+    assignment = sync_input.assignment_rows[0]
+    assert assignment["employee_bamboo_id"] == "1001"
+    # Per-CLIENT-ENGAGEMENT Client Manager identity, read from the Client
+    # Details row itself - never from the employee custom report (the
+    # confirmed root cause of employees.manager_name/manager_email always
+    # being empty - see docs/BAMBOO_MAPPING.md).
+    assert assignment["client_manager_name"] == "Jane Client Manager"
+    assert assignment["client_manager_email"] == "jane.cm@acme.example"
+    assert assignment["client_manager_phone"] == "+61 400 000 000"
+    assert assignment["work_pattern"] == "5 days"
+    assert assignment["public_holiday_calendar"] == "NSW"
+    # The employee-level mirror picks up the primary (only) assignment's values.
+    assert sync_input.employee_rows[0]["work_pattern"] == "5 days"
+    assert sync_input.employee_rows[0]["public_holiday_calendar"] == "NSW"
+    # manager_name/manager_email are the Reports To identity, not the
+    # Client Manager - blank here since no supervisorEId was mocked.
+    assert sync_input.employee_rows[0]["manager_email"] == ""
 
 
 def test_build_sync_input_photo_and_phone(db_session):

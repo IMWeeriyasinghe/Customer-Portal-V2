@@ -57,26 +57,72 @@ No BambooHR write/PUT/POST-mutating endpoint is ever called.
 | Status | `387` |
 | Preferred name | `1358` |
 | Client name (legacy flattened field, superseded - see below) | `4561` |
-| Public holiday calendar | `4562` |
-| Manager name | `4589` |
-| Manager email | `4590` |
-| Work pattern | `4591` |
 
-## Client Details table field aliases (per-row, table alias `customWorkPattern`)
+**Corrected (UAT BambooHR mapping fix)**: `4562`, `4588`, `4589`, `4590`,
+`4591` were previously listed here and requested via the "Portal Employee
+Sync" custom report - this was wrong. Those ids are **Client Details
+TABLE column ids** (from `GET /v1/meta/tables` for the `customWorkPattern`
+table), not valid custom-report field ids, confirmed against this
+tenant's own live `GET /v1/meta/tables` response and the legacy sync's
+own proven mapping (`bamboo-leave-balance-parity-py-project-dev/docs/
+BambooHR_Client_Details_API_Discovery.md`). Requesting them via the
+custom report silently returned nothing, which is exactly why
+`employees.manager_name`/`manager_email`/`work_pattern`/
+`public_holiday_calendar` were **always empty for all 489 real employees**
+(confirmed by direct query against `data/dev-live.db` before this fix).
+See the Client Details table below for where these ids actually apply,
+and `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` for the full correction.
 
-| Field | Alias | Notes |
-|---|---|---|
-| Row id | `id` | Used to build the idempotent assignment source key |
-| Client name | `customClientName` | Rejects the row if blank |
-| Manager email | `customManagerEmail` | Informational only - see Authorization boundary below |
-| Work pattern / hours | `customAustralianWorkingDaysandHours` | Table-specific field id namespace, distinct from the employee-profile field IDs above |
+## Client Details table field ids/aliases (per-row, table alias `customWorkPattern`)
+
+Live-verified against this tenant's own `GET /v1/meta/tables` response
+(source: legacy `BambooHR_Client_Details_API_Discovery.md`):
+
+| Field | Bamboo field id | Alias | Notes |
+|---|---|---|---|
+| Row id | - | `id` | Used to build the idempotent assignment source key |
+| Client name | `4561` | `customClientName` | Rejects the row if blank |
+| Client Manager name | `4562` | `customAustralianWorkingDaysandHours` | Confirmed tenant-side alias/label mismatch (the alias name is misleading - this field is genuinely the Client Manager's name, not work-pattern data) - ported as-is from the proven legacy mapping, not a bug in this codebase |
+| Client Manager phone | `4588` | `customManagerPhoneNumber` | |
+| Client Manager email | `4589` | `customManagerEmail` | Per-client-engagement - see Authorization boundary below |
+| Work pattern | `4590` | `customWorkPattern1` | Per-client-engagement, stored on `employee_client_assignments`, mirrored onto `employees.work_pattern` from the employee's primary assignment for display convenience |
+| Public holiday calendar | `4591` | `customPublicHolidayCalendar` | Same as above |
 
 This table is the **current, authoritative** client source (supersedes the
 older flattened-report `4561` field, which missed employees whose
 Department was "Internal Bench" but who had a real Client Details row -
 the "Frozen IT" gap in the legacy system). A multi-client employee
 naturally contributes one row per client; an employee with zero rows
-contributes none.
+contributes none. **Client Manager identity is per-client-engagement, not
+employee-level** - a single employee with two current clients can (and,
+per legacy-verified evidence, does) have two different Client Managers,
+one per assignment row.
+
+## Reports To / Diji BP identity (per-employee, two-step resolution)
+
+Confirmed live against this tenant (legacy `app/sync_employees.py`'s own
+proven investigation): the bulk `/employees/directory` and per-employee
+Client Details/jobInfo endpoints only ever return the supervisor's
+display **name** as free text - never a stable id. A stable numeric
+supervisor id is only returned by the single-employee endpoint when
+explicitly requested:
+
+```
+GET /employees/{id}?fields=supervisorEId          -> {"supervisorEId": "437", ...}
+GET /employees/{supervisorEId}?fields=displayName,workEmail
+                                                    -> {"displayName": "...", "workEmail": "..."}
+```
+
+This is now implemented (`app/integrations/bamboo/source.py`'s
+`_safe_fetch_supervisor_eid`/`_safe_fetch_supervisor_identity`, bounded
+concurrency, one extra pair of per-employee calls) and populates
+`employees.manager_bamboo_id`/`manager_name`/`manager_email` - these
+columns are the Reports To / Diji BP identity, **never** the Client
+Details Client Manager (a different, per-client-engagement concept - see
+above). A missing `supervisorEId` or a supervisor with no resolvable
+work email leaves these fields blank, never guessed, and never
+overwrites a previously-resolved value with a blank one on a later run
+where the lookup transiently fails.
 
 ## Leave balance field groups (parallel, structurally identical groups)
 
@@ -146,21 +192,32 @@ source this run never erases a previously-synced valid value.
   (`apps/api/app/services/sync/stages.py`). It never touches
   `user_client_assignments`, `manager_employee_assignments`,
   `employee_bp_assignments`, `portal_preassignments`, or `users.is_portal_admin`.
-- Manager name/email from the Client Details table are stored as plain
-  informational fields on the `employees` row (`manager_name`,
-  `manager_email` - added by migration `d6af09e342e6`). This is data, not
-  a grant: it creates no `UserClientAssignment` and confers no Client
-  Manager access on anyone. An admin must still explicitly grant that
-  relationship through the existing Gate 5 admin flow.
-- `supervisorEId` (a per-employee, extra-API-call lookup) is **not**
-  fetched by this run - the legacy system itself never wired it into its
-  bulk sync either (kept dry-run/test-only there, for the same API-load
-  reason). No "Diji BP candidate" record is created by this sync.
-  Recorded as a deferred gap below, matching the legacy system's own
-  current scope rather than expanding it.
+- Client Manager name/email/phone (from the Client Details table, per
+  client engagement) are stored as plain informational fields on
+  `employee_client_assignments` (added by the UAT BambooHR mapping
+  correction migration). This is data, not a grant: it creates no
+  `UserClientAssignment` and confers no Client Manager access on anyone.
+  An admin must still explicitly grant that relationship through the
+  existing Gate 5 admin flow.
+- `supervisorEId` **is now fetched** (corrected this pass - see "Reports
+  To / Diji BP identity" above) and resolves to `employees.manager_name`/
+  `manager_email`/`manager_bamboo_id`. This is still data only, exactly
+  like Client Manager above: it creates no `EmployeeBPAssignment` and
+  confers no Diji BP access on anyone by itself. Whether a resolved
+  Reports To identity should ever automatically become a live BP grant
+  (vs. requiring an explicit admin-approved preassignment, matching the
+  legacy system's own `requires_admin_approval: True` proposal design) is
+  a genuine open question - see
+  `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md`'s open questions. This
+  pass deliberately does **not** wire an automatic grant into
+  `compute_scope()` - `FLOW.md:178`'s explicit rule ("must not silently
+  grant access") is treated as still governing until the business owner
+  confirms otherwise.
 
 ## Deferred / known gaps
 
-- `supervisorEId`-derived Diji BP candidate proposals: not implemented this run (see above).
+- Live wiring of a resolved Reports To identity into an automatic BP
+  grant (vs. admin-approved proposal only) - see above, genuinely a
+  business decision, not a technical gap.
 - Leave (US) balance field group (parent `4608`): not synced - no evidence this tenant uses it.
 - BambooHR API rate-limit (429) handling beyond generic retry: the client retries 429/5xx with exponential backoff (same policy as any other transient failure), but there is no separate `Retry-After`-aware pacing for a very large tenant - acceptable at this tenant's current employee count, worth revisiting if the org grows substantially.

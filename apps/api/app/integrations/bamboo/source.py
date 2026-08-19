@@ -12,18 +12,48 @@ control. See docs/BAMBOO_MAPPING.md for the sanitized field-by-field
 mapping record. Only BAMBOO_COMPANY_DOMAIN and BAMBOO_API_KEY
 (apps/api/.env, gitignored) are credentials.
 """
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.integrations.bamboo.client import BambooHRClient
+from app.integrations.bamboo.client import BambooHRClient, BambooHRError
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
 from app.services.employee_status import is_active_status, normalize_employee_status
 from app.services.sync.orchestrator import SyncInput
+
+# Bounded concurrency for the Reports To two-step resolution - each call
+# is a single-employee GET, not a bulk endpoint, so this is deliberately
+# capped low (mirrors the legacy sync's own proven
+# BAMBOO_SUPERVISOR_EID_MAX_WORKERS default).
+REPORTS_TO_MAX_WORKERS = 5
+
+
+def _safe_fetch_supervisor_eid(client: BambooHRClient, employee_id: str) -> str:
+    """Returns "" on any failure - a transient error must never block the rest of the sync or guess a value."""
+    try:
+        data = client.get_employee_fields(employee_id=employee_id, fields=["supervisorEId"])
+    except BambooHRError:
+        return ""
+    return clean_text(data.get("supervisorEId")) if isinstance(data, dict) else ""
+
+
+def _safe_fetch_supervisor_identity(client: BambooHRClient, supervisor_bamboo_id: str) -> tuple[str, str] | None:
+    """Resolves a supervisor's own bamboo id to (display_name, work_email); None on failure or a blank email."""
+    try:
+        data = client.get_employee_fields(employee_id=supervisor_bamboo_id, fields=["displayName", "workEmail"])
+    except BambooHRError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    email = clean_text(data.get("workEmail"))
+    if not email:
+        return None
+    return clean_text(data.get("displayName")), email
 
 # --- Employee profile custom-report field IDs -------------------------------
 EMPLOYEE_ID_FIELD = "id"
@@ -39,11 +69,19 @@ LOCATION_FIELD = "18"
 STATUS_FIELD = "387"
 PREFERRED_NAME_FIELD = "1358"
 CLIENT_NAME_FIELD = "4561"
-PUBLIC_HOLIDAY_CALENDAR_FIELD = "4562"
-MANAGER_NAME_FIELD = "4589"
-MANAGER_EMAIL_FIELD = "4590"
-WORK_PATTERN_FIELD = "4591"
 
+# UAT correction (docs/BAMBOO_MAPPING.md, "Field-mapping investigation"):
+# 4562/4589/4590/4591 are Client Details TABLE column ids (from GET
+# /v1/meta/tables for the customWorkPattern table), never valid fields for
+# the "Portal Employee Sync" custom report - they were previously included
+# in EMPLOYEE_REPORT_FIELDS by mistake, which is exactly why
+# employees.manager_name/manager_email/work_pattern/public_holiday_calendar
+# were always empty (confirmed: 0/489 real employees had any value in any
+# of the four columns). CLIENT_NAME_FIELD (4561) happened to be harmless
+# in the same list only because the real client-name value is separately,
+# correctly read from each Client Details row directly (see the per-row
+# loop below) - it is kept here for backward compatibility but is not
+# actually relied on via the custom report path.
 EMPLOYEE_REPORT_FIELDS = [
     EMPLOYEE_ID_FIELD,
     FIRST_NAME_FIELD,
@@ -58,14 +96,27 @@ EMPLOYEE_REPORT_FIELDS = [
     STATUS_FIELD,
     PREFERRED_NAME_FIELD,
     CLIENT_NAME_FIELD,
-    PUBLIC_HOLIDAY_CALENDAR_FIELD,
-    MANAGER_NAME_FIELD,
-    MANAGER_EMAIL_FIELD,
-    WORK_PATTERN_FIELD,
 ]
 
 # --- Client Details table (per-employee, alias "customWorkPattern") ---------
 CLIENT_DETAILS_TABLE_ALIAS = "customWorkPattern"
+# Per-CLIENT-ENGAGEMENT fields living on each Client Details row (live-
+# verified against this tenant's own GET /v1/meta/tables response for the
+# customWorkPattern table - see docs/BAMBOO_MAPPING.md). Note the alias
+# "customAustralianWorkingDaysandHours" is a confirmed Bamboo tenant
+# label/alias mismatch for what is actually the Client Manager NAME field
+# - not a mistake in this codebase, an artifact of the tenant's own field
+# configuration, ported as-is from the proven legacy mapping.
+CLIENT_MANAGER_NAME_FIELD = "4562"
+CLIENT_MANAGER_NAME_ALIAS = "customAustralianWorkingDaysandHours"
+CLIENT_MANAGER_PHONE_FIELD = "4588"
+CLIENT_MANAGER_PHONE_ALIAS = "customManagerPhoneNumber"
+CLIENT_MANAGER_EMAIL_FIELD = "4589"
+CLIENT_MANAGER_EMAIL_ALIAS = "customManagerEmail"
+CLIENT_WORK_PATTERN_FIELD = "4590"
+CLIENT_WORK_PATTERN_ALIAS = "customWorkPattern1"
+CLIENT_PUBLIC_HOLIDAY_FIELD = "4591"
+CLIENT_PUBLIC_HOLIDAY_ALIAS = "customPublicHolidayCalendar"
 # BENCH_DEFAULT_CLIENT_NAME is the shared constant from upsert_rules.py -
 # app/repositories/clients.py uses the same constant to automatically flag
 # this client row as Client.is_internal_bench on upsert.
@@ -198,8 +249,6 @@ def build_sync_input(
         else:
             report.inactive_employees += 1
 
-        manager_email = clean_text(bamboo_get_value(rep_row, MANAGER_EMAIL_FIELD, "managerEmail"))
-
         first_name = clean_text(bamboo_get_value(rep_row, FIRST_NAME_FIELD, "firstName")) or clean_text(
             list_row.get("firstName")
         )
@@ -231,14 +280,71 @@ def build_sync_input(
                 "photo_url": photo_url,
                 "date_of_birth": _parse_date(bamboo_get_value(rep_row, DOB_FIELD, "dateOfBirth")),
                 "hire_date": _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate")),
-                "work_pattern": clean_text(bamboo_get_value(rep_row, WORK_PATTERN_FIELD, "workPattern")),
-                "public_holiday_calendar": clean_text(bamboo_get_value(rep_row, PUBLIC_HOLIDAY_CALENDAR_FIELD)),
-                "manager_name": clean_text(bamboo_get_value(rep_row, MANAGER_NAME_FIELD, "managerName")),
-                "manager_email": manager_email,
+                # work_pattern/public_holiday_calendar are populated below,
+                # after Client Details rows are fetched (they are
+                # genuinely per-client-engagement fields - see the
+                # CLIENT_WORK_PATTERN_FIELD/CLIENT_PUBLIC_HOLIDAY_FIELD
+                # comment above). manager_name/manager_email/
+                # manager_bamboo_id are populated below too, via the
+                # Reports To two-step resolution - never from this
+                # custom-report response, which never carried them
+                # correctly (see EMPLOYEE_REPORT_FIELDS's comment).
+                "work_pattern": "",
+                "public_holiday_calendar": "",
+                "manager_bamboo_id": "",
+                "manager_name": "",
+                "manager_email": "",
             }
         )
 
     report.employees_found = len(employee_rows)
+
+    # --- Reports To / Diji BP identity (UAT mapping fix) ------------------
+    # Two-step per-employee resolution, proven live against this tenant
+    # (docs/BAMBOO_MAPPING.md): GET /employees/{id}?fields=supervisorEId
+    # returns a stable numeric supervisor id (the bulk directory/jobInfo
+    # endpoints only ever return the supervisor's display NAME as free
+    # text, never a stable id) - then GET /employees/{supervisor_id}
+    # ?fields=displayName,workEmail resolves that id to a real name/email.
+    # Bounded concurrency mirrors the legacy sync's own proven pattern
+    # (fetch_bamboo_supervisor_eids_bulk) - each distinct id is fetched at
+    # most once, a transient failure leaves the field blank (never guesses,
+    # never carries over a stale value from a previous run incorrectly).
+    employee_by_id = {row["bamboo_employee_id"]: row for row in employee_rows}
+    supervisor_ids: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=REPORTS_TO_MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(_safe_fetch_supervisor_eid, client, emp_id): emp_id
+            for emp_id in sorted(active_employee_ids)
+        }
+        for future in as_completed(futures):
+            emp_id = futures[future]
+            supervisor_id = future.result()
+            if supervisor_id:
+                supervisor_ids[emp_id] = supervisor_id
+
+    distinct_supervisor_ids = sorted(set(supervisor_ids.values()))
+    supervisor_identity_by_id: dict[str, tuple[str, str]] = {}
+    with ThreadPoolExecutor(max_workers=REPORTS_TO_MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(_safe_fetch_supervisor_identity, client, sup_id): sup_id
+            for sup_id in distinct_supervisor_ids
+        }
+        for future in as_completed(futures):
+            sup_id = futures[future]
+            identity = future.result()
+            if identity:
+                supervisor_identity_by_id[sup_id] = identity
+
+    for emp_id, supervisor_id in supervisor_ids.items():
+        identity = supervisor_identity_by_id.get(supervisor_id)
+        if not identity:
+            continue
+        name, email = identity
+        row = employee_by_id[emp_id]
+        row["manager_bamboo_id"] = supervisor_id
+        row["manager_name"] = name
+        row["manager_email"] = email
 
     # --- Clients + employee-client assignments: Client Details table (authoritative, multi-client) ---
     known_client_names_normalized = load_known_client_names_normalized(db)
@@ -305,6 +411,27 @@ def build_sync_input(
                     "client_source_key": client_source_key,
                     "source_key": source_key,
                     "start_date": None,
+                    # Per-CLIENT-ENGAGEMENT Client Manager identity, read
+                    # directly from this same Client Details row (never
+                    # from the employee custom report - see
+                    # EMPLOYEE_REPORT_FIELDS's comment above). A missing
+                    # value is stored as "" (never guessed/defaulted) -
+                    # see docs/BAMBOO_MAPPING.md.
+                    "client_manager_name": clean_text(
+                        raw.get(CLIENT_MANAGER_NAME_ALIAS) or raw.get(CLIENT_MANAGER_NAME_FIELD)
+                    ),
+                    "client_manager_email": clean_text(
+                        raw.get(CLIENT_MANAGER_EMAIL_ALIAS) or raw.get(CLIENT_MANAGER_EMAIL_FIELD)
+                    ),
+                    "client_manager_phone": clean_text(
+                        raw.get(CLIENT_MANAGER_PHONE_ALIAS) or raw.get(CLIENT_MANAGER_PHONE_FIELD)
+                    ),
+                    "work_pattern": clean_text(
+                        raw.get(CLIENT_WORK_PATTERN_ALIAS) or raw.get(CLIENT_WORK_PATTERN_FIELD)
+                    ),
+                    "public_holiday_calendar": clean_text(
+                        raw.get(CLIENT_PUBLIC_HOLIDAY_ALIAS) or raw.get(CLIENT_PUBLIC_HOLIDAY_FIELD)
+                    ),
                 }
             )
             rows_used += 1
@@ -342,6 +469,23 @@ def build_sync_input(
     report.clients_found = len(client_rows_by_key)
     report.employee_client_assignments_found = len(assignment_rows)
     report.unmatched_client_values = sorted(set(report.unmatched_client_values))
+
+    # Employee-level work_pattern/public_holiday_calendar convenience
+    # mirror (see Employee model's own comment) - takes the PRIMARY
+    # (first-processed) current Client Details row's values for a
+    # multi-client employee, the same "reuse one representative value"
+    # simplification the legacy sync used for job title across multiple
+    # concurrent clients. The authoritative per-client values remain on
+    # each assignment row regardless.
+    first_assignment_per_employee: dict[str, dict[str, Any]] = {}
+    for a_row in assignment_rows:
+        first_assignment_per_employee.setdefault(a_row["employee_bamboo_id"], a_row)
+    for emp_id, a_row in first_assignment_per_employee.items():
+        emp_row = employee_by_id.get(emp_id)
+        if emp_row is None:
+            continue
+        emp_row["work_pattern"] = a_row.get("work_pattern", "")
+        emp_row["public_holiday_calendar"] = a_row.get("public_holiday_calendar", "")
 
     # --- Leave types ---
     leave_type_rows: list[dict[str, Any]] = []

@@ -154,6 +154,22 @@ class BambooHRClient:
             return data["rows"]
         return []
 
+    def get_employee_fields(self, *, employee_id: str, fields: list[str]) -> dict:
+        """
+        Single-employee read: GET /employees/{id}?fields=... — the only
+        endpoint that returns a stable numeric supervisor id
+        (`supervisorEId`); the bulk directory/jobInfo endpoints only ever
+        return the supervisor's display name as free text (confirmed
+        against the legacy sync's own live investigation - see
+        docs/BAMBOO_MAPPING.md's Reports To / Diji BP section). Used one
+        employee at a time, same cost class as get_employee_table().
+        """
+        response = self._request_with_retry(
+            "GET", f"{self._base_url}/employees/{employee_id}", params={"fields": ",".join(fields)}
+        )
+        data = response.json()
+        return data if isinstance(data, dict) else {}
+
     def get_time_off_types(self) -> list[dict]:
         """GET /meta/time_off/types — tolerant of the several wrapper-key shapes BambooHR tenants return."""
         response = self._request_with_retry("GET", f"{self._base_url}/meta/time_off/types")

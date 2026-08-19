@@ -24,11 +24,24 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     photo_url: Mapped[str] = mapped_column(String(1024), default="")
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Employee-level convenience mirror of the PRIMARY (first) current
+    # client assignment's work_pattern/public_holiday_calendar - these
+    # fields are genuinely per-client-engagement in BambooHR's own data
+    # model (see EmployeeClientAssignment below, the authoritative
+    # per-assignment values), kept here too only so existing single-client
+    # display surfaces don't need to change; a multi-client employee's
+    # per-client values may differ and are only fully correct on the
+    # assignment row.
     work_pattern: Mapped[str] = mapped_column(String(256), default="")
     public_holiday_calendar: Mapped[str] = mapped_column(String(256), default="")
-    # Informational only (Client Details table on the Bamboo side) - never
-    # used to grant Client Manager access or any relationship on its own;
-    # an admin must explicitly create a UserClientAssignment for that.
+    # Reports To / Diji BP identity (BambooHR Job Information "Reports To"
+    # / supervisorEId - NOT the Client Details "Manager" fields, which are
+    # per-client-engagement and live on EmployeeClientAssignment instead;
+    # see docs/BAMBOO_MAPPING.md's Reports To / Diji BP section and
+    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Never used to grant access
+    # on its own - an admin-approved relationship (portal or a future
+    # authorized BambooHR-derived preassignment) is still required.
+    manager_bamboo_id: Mapped[str] = mapped_column(String(32), default="")
     manager_name: Mapped[str] = mapped_column(String(256), default="")
     manager_email: Mapped[str] = mapped_column(String(320), default="")
 
@@ -49,3 +62,16 @@ class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), default="CURRENT")  # CURRENT | CLOSED
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Per-CLIENT-ENGAGEMENT Client Manager identity (BambooHR Client
+    # Details table, one set of values per row/assignment - confirmed by
+    # legacy mapping evidence that this is assignment-level, not
+    # employee-level: the same employee can have a different Client
+    # Manager at each concurrent client). Never used to grant Client
+    # Manager access on its own - see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md.
+    client_manager_name: Mapped[str] = mapped_column(String(256), default="")
+    client_manager_email: Mapped[str] = mapped_column(String(320), default="")
+    client_manager_phone: Mapped[str] = mapped_column(String(64), default="")
+    # Also per-client-engagement in BambooHR's own data model (Client
+    # Details table columns), not employee-level - see docs/BAMBOO_MAPPING.md.
+    work_pattern: Mapped[str] = mapped_column(String(256), default="")
+    public_holiday_calendar: Mapped[str] = mapped_column(String(256), default="")

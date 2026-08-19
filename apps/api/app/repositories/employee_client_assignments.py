@@ -13,12 +13,30 @@ def upsert_employee_client_assignment(
     client_id: uuid.UUID,
     source_key: str,
     start_date: date | None = None,
+    client_manager_name: str = "",
+    client_manager_email: str = "",
+    client_manager_phone: str = "",
+    work_pattern: str = "",
+    public_holiday_calendar: str = "",
 ) -> tuple[EmployeeClientAssignment, bool]:
-    """Idempotent upsert by source_key (FLOW.md §6: 'idempotent source key')."""
+    """
+    Idempotent upsert by source_key (FLOW.md §6: 'idempotent source key').
+    Per-assignment Client Manager/work-pattern/public-holiday fields are
+    refreshed on every sync run (legacy's proven "refresh manager/contact/
+    title fields" behavior for a row that stays current) - an existing
+    row's values are overwritten with the latest source values, never
+    left stale, since these are genuinely the live BambooHR-sourced
+    values for this specific client engagement.
+    """
     existing = db.query(EmployeeClientAssignment).filter(EmployeeClientAssignment.source_key == source_key).first()
     if existing:
         existing.status = "CURRENT"
         existing.end_date = None
+        existing.client_manager_name = client_manager_name
+        existing.client_manager_email = client_manager_email
+        existing.client_manager_phone = client_manager_phone
+        existing.work_pattern = work_pattern
+        existing.public_holiday_calendar = public_holiday_calendar
         db.flush()
         return existing, False
 
@@ -28,6 +46,11 @@ def upsert_employee_client_assignment(
         source_key=source_key,
         status="CURRENT",
         start_date=start_date,
+        client_manager_name=client_manager_name,
+        client_manager_email=client_manager_email,
+        client_manager_phone=client_manager_phone,
+        work_pattern=work_pattern,
+        public_holiday_calendar=public_holiday_calendar,
     )
     db.add(assignment)
     db.flush()

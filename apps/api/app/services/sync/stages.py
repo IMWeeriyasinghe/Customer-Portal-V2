@@ -252,6 +252,11 @@ def sync_employee_client_assignments_stage(
                 client_id=client.id,
                 source_key=row["source_key"],
                 start_date=row.get("start_date"),
+                client_manager_name=row.get("client_manager_name", ""),
+                client_manager_email=row.get("client_manager_email", ""),
+                client_manager_phone=row.get("client_manager_phone", ""),
+                work_pattern=row.get("work_pattern", ""),
+                public_holiday_calendar=row.get("public_holiday_calendar", ""),
             )
             created += int(was_created)
             updated += int(not was_created)
