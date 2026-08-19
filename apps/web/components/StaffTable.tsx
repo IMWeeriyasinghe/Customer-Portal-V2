@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type StaffDetail, type StaffListItem } from "@/lib/api";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
+import { Avatar } from "./ui/Avatar";
+import { BenchBadge, LeaveStatusBadge, StatusBadge } from "./ui/Badge";
+import { EmptyState, ErrorState } from "./ui/EmptyState";
+import { Pagination } from "./ui/Pagination";
+import { SkeletonBlock, SkeletonTableRows } from "./ui/Skeleton";
 
 type SortBy = "" | "name" | "role" | "client";
 type SortDir = "asc" | "desc";
@@ -18,6 +24,7 @@ export function StaffTable() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [term, setTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -34,6 +41,7 @@ export function StaffTable() {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const isAdmin = me?.is_portal_admin ?? false;
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     if (authLoading) return;
@@ -50,6 +58,8 @@ export function StaffTable() {
     }
 
     setLoading(true);
+    setError(null);
+    setAuthError(null);
     Promise.all([api.getMe(headers), api.listStaff(headers)])
       .then(([meResult, staffResult]) => {
         if (cancelled) return;
@@ -72,19 +82,17 @@ export function StaffTable() {
     return () => {
       cancelled = true;
     };
-  }, [headers, authLoading]);
+  }, [headers, authLoading, reloadKey]);
 
   const roles = useMemo(() => Array.from(new Set(rows.map((r) => r.job_title || "-"))).sort(), [rows]);
-  const clients = useMemo(
-    () => Array.from(new Set(rows.map((r) => r.client_name || "-"))).sort(),
-    [rows]
-  );
+  const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name || "-"))).sort(), [rows]);
 
   // A client selector/column is shown whenever the caller's own visible
   // data actually spans more than one client - not just for admins. A
   // Diji CS or Portal Admin with several client relationships needs the
   // same "which client is this" context a single-client user doesn't.
   const showClientContext = isAdmin || clients.length > 1;
+  const hasActiveFilters = Boolean(term || roleFilter || clientFilter);
 
   const filtered = useMemo(() => {
     const q = term.trim().toLowerCase();
@@ -125,6 +133,13 @@ export function StaffTable() {
     setPage(1);
   }
 
+  function resetFilters() {
+    setTerm("");
+    setRoleFilter("");
+    setClientFilter("");
+    setPage(1);
+  }
+
   function openDetail(employeeId: string) {
     setSelectedId(employeeId);
     setDetail(null);
@@ -146,8 +161,8 @@ export function StaffTable() {
       .catch((err) => setDetailError(err instanceof ApiError ? err.message : "Could not load employee details"));
   }
 
-  if (authLoading || loading) {
-    return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading assigned staff…</div>;
+  if (authLoading) {
+    return <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6" />;
   }
 
   if (authError) {
@@ -163,76 +178,170 @@ export function StaffTable() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-6xl px-6 py-10">
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+        <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
       </div>
     );
   }
 
+  const columnCount = showClientContext ? 4 : 3;
+
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Assigned Staff
       </h1>
+      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Team directory and contact details for everyone assigned to your account.
+      </p>
 
-      <div className="mt-4 flex flex-wrap gap-3">
-        <input
-          type="search"
-          placeholder="Search…"
-          aria-label="Search assigned staff"
-          value={term}
-          onChange={(e) => {
-            setTerm(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-md border px-3 py-2 text-sm"
-          style={{ borderColor: "var(--dt-border-medium)" }}
-        />
-        <select
-          aria-label="Filter by role"
-          value={roleFilter}
-          onChange={(e) => {
-            setRoleFilter(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-md border px-3 py-2 text-sm"
-          style={{ borderColor: "var(--dt-border-medium)" }}
-        >
-          <option value="">All roles</option>
-          {roles.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-        {showClientContext && (
-          <select
-            aria-label="Filter by client"
-            value={clientFilter}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <div>
+          <label htmlFor="staff-search" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Search
+          </label>
+          <input
+            id="staff-search"
+            type="search"
+            placeholder="Name or job title…"
+            aria-label="Search assigned staff"
+            value={term}
             onChange={(e) => {
-              setClientFilter(e.target.value);
+              setTerm(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-md border px-3 py-2 text-sm"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </div>
+        <div>
+          <label htmlFor="staff-role-filter" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Role
+          </label>
+          <select
+            id="staff-role-filter"
+            aria-label="Filter by role"
+            value={roleFilter}
+            onChange={(e) => {
+              setRoleFilter(e.target.value);
               setPage(1);
             }}
             className="rounded-md border px-3 py-2 text-sm"
             style={{ borderColor: "var(--dt-border-medium)" }}
           >
-            <option value="">All clients</option>
-            {clients.map((c) => (
-              <option key={c} value={c}>
-                {c}
+            <option value="">All roles</option>
+            {roles.map((r) => (
+              <option key={r} value={r}>
+                {r}
               </option>
             ))}
           </select>
+        </div>
+        {showClientContext && (
+          <div>
+            <label htmlFor="staff-client-filter" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Client
+            </label>
+            <select
+              id="staff-client-filter"
+              aria-label="Filter by client"
+              value={clientFilter}
+              onChange={(e) => {
+                setClientFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-md border px-3 py-2 text-sm"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            >
+              <option value="">All clients</option>
+              {clients.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="rounded-md border px-3 py-2 text-sm font-medium"
+            style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+          >
+            Reset filters
+          </button>
         )}
       </div>
 
-      {sorted.length === 0 ? (
-        <div
-          className="mt-6 rounded-lg border border-dashed p-8 text-center text-sm"
-          style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}
-        >
-          No staff match the current filters.
+      {hasActiveFilters && !loading && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          <span>
+            {sorted.length} result{sorted.length === 1 ? "" : "s"}
+          </span>
+          {term && <FilterChip label={`Search: "${term}"`} onClear={() => setTerm("")} />}
+          {roleFilter && <FilterChip label={`Role: ${roleFilter}`} onClear={() => setRoleFilter("")} />}
+          {clientFilter && <FilterChip label={`Client: ${clientFilter}`} onClear={() => setClientFilter("")} />}
         </div>
+      )}
+
+      {loading ? (
+        <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <table className="w-full text-left text-sm">
+            <tbody>
+              <SkeletonTableRows columns={columnCount} />
+            </tbody>
+          </table>
+        </div>
+      ) : sorted.length === 0 ? (
+        <div className="mt-6">
+          <EmptyState
+            title="No staff match the current filters."
+            subtitle={hasActiveFilters ? "Try clearing a filter or search term." : undefined}
+          />
+        </div>
+      ) : isMobile ? (
+        <>
+          {/* Mobile card list */}
+          <ul className="mt-4 space-y-3">
+            {pageRows.map((row) => (
+              <li key={row.employee_id}>
+                <button
+                  type="button"
+                  onClick={() => openDetail(row.employee_id)}
+                  className="dt-card flex w-full items-center gap-3 p-3 text-left"
+                >
+                  <Avatar name={row.display_name} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                      {row.display_name}
+                    </p>
+                    <p className="truncate text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                      {row.job_title || "—"}
+                      {showClientContext && row.client_name ? ` · ${row.client_name}` : ""}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <StatusBadge status={row.status} />
+                      {row.is_internal_bench && <BenchBadge />}
+                    </div>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <MobilePaginationFooter
+            page={clampedPage}
+            pageSize={pageSize}
+            totalPages={totalPages}
+            totalCount={sorted.length}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        </>
       ) : (
         <>
           <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
@@ -244,6 +353,9 @@ export function StaffTable() {
                   {showClientContext && (
                     <SortableTh label="Client" column="client" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   )}
+                  <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
+                    Status
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -251,14 +363,23 @@ export function StaffTable() {
                   <tr
                     key={row.employee_id}
                     onClick={() => openDetail(row.employee_id)}
-                    className="cursor-pointer border-t hover:bg-slate-50"
+                    className="cursor-pointer border-t hover:bg-orange-50"
                     style={{ borderColor: "var(--dt-border-base)" }}
                     tabIndex={0}
+                    role="button"
+                    aria-label={`View details for ${row.display_name}`}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") openDetail(row.employee_id);
                     }}
                   >
-                    <td className="px-4 py-3">{row.display_name}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <Avatar name={row.display_name} size="sm" />
+                        <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                          {row.display_name}
+                        </span>
+                      </div>
+                    </td>
                     <td className="px-4 py-3">{row.job_title || "—"}</td>
                     {showClientContext && (
                       <td className="px-4 py-3">
@@ -266,18 +387,21 @@ export function StaffTable() {
                         {row.is_internal_bench && <BenchBadge />}
                       </td>
                     )}
+                    <td className="px-4 py-3">
+                      <StatusBadge status={row.status} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
               Showing {(clampedPage - 1) * pageSize + 1}–{Math.min(clampedPage * pageSize, sorted.length)} of{" "}
               {sorted.length}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <select
                 aria-label="Page size"
                 value={pageSize}
@@ -285,7 +409,7 @@ export function StaffTable() {
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="rounded-md border px-2 py-1"
+                className="rounded-md border px-2 py-1 text-sm"
                 style={{ borderColor: "var(--dt-border-medium)" }}
               >
                 {PAGE_SIZE_OPTIONS.map((size) => (
@@ -294,27 +418,7 @@ export function StaffTable() {
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                disabled={clampedPage <= 1}
-                onClick={() => setPage(clampedPage - 1)}
-                className="rounded-md border px-3 py-1 disabled:opacity-40"
-                style={{ borderColor: "var(--dt-border-medium)" }}
-              >
-                Prev
-              </button>
-              <span>
-                Page {clampedPage} of {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={clampedPage >= totalPages}
-                onClick={() => setPage(clampedPage + 1)}
-                className="rounded-md border px-3 py-1 disabled:opacity-40"
-                style={{ borderColor: "var(--dt-border-medium)" }}
-              >
-                Next
-              </button>
+              <Pagination page={clampedPage} totalPages={totalPages} onChange={setPage} windowSize={7} />
             </div>
           </div>
         </>
@@ -330,6 +434,60 @@ export function StaffTable() {
         />
       )}
     </div>
+  );
+}
+
+function MobilePaginationFooter({
+  page,
+  pageSize,
+  totalPages,
+  totalCount,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  totalCount: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}) {
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      <div className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalCount)} of {totalCount}
+      </div>
+      <div className="flex items-center gap-3">
+        <select
+          aria-label="Page size"
+          value={pageSize}
+          onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          className="rounded-md border px-2 py-1 text-sm"
+          style={{ borderColor: "var(--dt-border-medium)" }}
+        >
+          {PAGE_SIZE_OPTIONS.map((size) => (
+            <option key={size} value={size}>
+              {size} / page
+            </option>
+          ))}
+        </select>
+        <Pagination page={page} totalPages={totalPages} onChange={onPageChange} windowSize={5} />
+      </div>
+    </div>
+  );
+}
+
+function FilterChip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1"
+      style={{ background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }}
+    >
+      {label}
+      <button type="button" onClick={onClear} aria-label={`Clear ${label}`} className="font-bold leading-none">
+        ×
+      </button>
+    </span>
   );
 }
 
@@ -361,18 +519,6 @@ function SortableTh({
   );
 }
 
-/** Explicit "Internal Bench" label - always driven by the server's is_internal_bench flag, never by matching a client name. */
-function BenchBadge() {
-  return (
-    <span
-      className="ml-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium"
-      style={{ background: "var(--dt-surface-100, #f3f4f6)", color: "var(--dt-text-secondary)" }}
-    >
-      Internal Bench
-    </span>
-  );
-}
-
 function StaffDetailPanel({
   detail,
   balances,
@@ -386,86 +532,182 @@ function StaffDetailPanel({
   error: string | null;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" role="dialog" aria-modal="true">
-      <div className="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/30"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Employee details"
+      onClick={onClose}
+    >
+      <div
+        className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b px-6 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
           <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Employee details
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-xl leading-none">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded-full p-1 text-xl leading-none hover:bg-(--dt-surface-100)"
+          >
             ×
           </button>
         </div>
 
-        {error && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+        <div className="flex-1 px-6 py-4">
+          {error && <ErrorState message={error} />}
 
-        {!detail && !error && <div className="mt-4 text-sm text-slate-500">Loading…</div>}
-
-        {detail && (
-          <div className="mt-4 space-y-4 text-sm">
-            <div>
-              <div className="text-lg font-semibold">{detail.display_name}</div>
-              <div style={{ color: "var(--dt-text-muted)" }}>{detail.job_title || "—"}</div>
+          {!detail && !error && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <SkeletonBlock className="h-16 w-16 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <SkeletonBlock className="h-5 w-2/3" />
+                  <SkeletonBlock className="h-4 w-1/3" />
+                </div>
+              </div>
+              <SkeletonBlock className="h-24 w-full" />
+              <SkeletonBlock className="h-24 w-full" />
             </div>
-            <dl className="grid grid-cols-2 gap-2">
-              <dt className="text-slate-500">Email</dt>
-              <dd>{detail.work_email || "—"}</dd>
-              <dt className="text-slate-500">Client</dt>
-              <dd>
-                {detail.client_relationships.length > 1 ? (
-                  detail.client_relationships.map((r, i) => (
-                    <span key={r.client_id}>
-                      {i > 0 && ", "}
-                      {r.client_name}
-                      {r.is_internal_bench && <BenchBadge />}
-                    </span>
-                  ))
+          )}
+
+          {detail && (
+            <div className="space-y-6 text-sm">
+              <div className="flex items-center gap-4">
+                <Avatar name={detail.display_name} size="lg" />
+                <div>
+                  <div className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                    {detail.display_name}
+                  </div>
+                  <div style={{ color: "var(--dt-text-muted)" }}>{detail.job_title || "—"}</div>
+                  <div className="mt-1">
+                    <StatusBadge status={detail.status} />
+                  </div>
+                </div>
+              </div>
+
+              <DetailSection title="Contact">
+                <DetailRow label="Email" value={detail.work_email || "—"} />
+              </DetailSection>
+
+              <DetailSection title="Client relationship(s)">
+                {detail.client_relationships.length === 0 ? (
+                  <p style={{ color: "var(--dt-text-muted)" }}>No authorized client relationship.</p>
                 ) : (
-                  <>
-                    {detail.client_name || "—"}
-                    {detail.is_internal_bench && <BenchBadge />}
-                  </>
+                  <ul className="space-y-2">
+                    {detail.client_relationships.map((r) => (
+                      <li key={r.client_id} className="flex items-center justify-between">
+                        <span>{r.client_name}</span>
+                        {r.is_internal_bench && <BenchBadge />}
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </dd>
-              <dt className="text-slate-500">Work pattern</dt>
-              <dd>{detail.work_pattern || "—"}</dd>
-              <dt className="text-slate-500">Public holiday calendar</dt>
-              <dd>{detail.public_holiday_calendar || "—"}</dd>
-            </dl>
+                {detail.client_relationships.length > 1 && (
+                  <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                    This employee is assigned to multiple clients you&apos;re authorized to view.
+                  </p>
+                )}
+              </DetailSection>
 
-            <div>
-              <h3 className="font-semibold">Leave balances</h3>
-              {balances.length === 0 ? (
-                <p className="mt-1 text-slate-500">No leave balance data.</p>
-              ) : (
-                <ul className="mt-1 space-y-1">
-                  {balances.map((b, i) => (
-                    <li key={i}>
-                      {b.leave_type_name}: {b.balance} {b.units} (used {b.used_year_to_date} YTD)
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+              <DetailSection title="Work details">
+                <DetailRow label="Work pattern" value={detail.work_pattern || "—"} />
+                <DetailRow label="Public holiday calendar" value={detail.public_holiday_calendar || "—"} />
+              </DetailSection>
 
-            <div>
-              <h3 className="font-semibold">Leave requests</h3>
-              {requests.length === 0 ? (
-                <p className="mt-1 text-slate-500">No leave requests.</p>
-              ) : (
-                <ul className="mt-1 space-y-1">
-                  {requests.map((r) => (
-                    <li key={r.bamboo_request_id}>
-                      {r.leave_type_name}: {r.start_date} – {r.end_date} ({r.amount} {r.units}, {r.status})
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <DetailSection title="Leave balances">
+                {balances.length === 0 ? (
+                  <p style={{ color: "var(--dt-text-muted)" }}>No leave balance data.</p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {balances.map((b, i) => (
+                      <div
+                        key={i}
+                        className="rounded-lg border p-3"
+                        style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+                      >
+                        <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                          {b.leave_type_name}
+                        </p>
+                        <p className="mt-1 text-lg font-bold" style={{ color: "var(--dt-text-primary)" }}>
+                          {b.balance} <span className="text-xs font-normal">{b.units}</span>
+                        </p>
+                        <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          Used {b.used_year_to_date} {b.units} YTD · as of {formatDate(b.as_of_date)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </DetailSection>
+
+              <DetailSection title="Leave request history">
+                {requests.length === 0 ? (
+                  <p style={{ color: "var(--dt-text-muted)" }}>No leave requests.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {requests.map((r) => (
+                      <li
+                        key={r.bamboo_request_id}
+                        className="flex items-center justify-between rounded-lg border p-2.5"
+                        style={{ borderColor: "var(--dt-border-base)" }}
+                      >
+                        <div>
+                          <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                            {r.leave_type_name}
+                          </p>
+                          <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                            {formatDate(r.start_date)} – {formatDate(r.end_date)} · {r.amount} {r.units}
+                          </p>
+                        </div>
+                        <LeaveStatusBadge status={r.status} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </DetailSection>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
+}
+
+function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+        {title}
+      </h3>
+      <div className="mt-2">{children}</div>
+    </div>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between border-b py-1.5 last:border-b-0" style={{ borderColor: "var(--dt-border-base)" }}>
+      <span style={{ color: "var(--dt-text-muted)" }}>{label}</span>
+      <span style={{ color: "var(--dt-text-primary)" }}>{value}</span>
+    </div>
+  );
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }

@@ -123,7 +123,7 @@ describe("StaffTable", () => {
     expect(api.getLeaveBalances).toHaveBeenCalledWith(fakeAuthHeaders, "1");
 
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText(/40 hours/)).toBeInTheDocument();
+    expect(within(dialog).getByText((_, el) => el?.textContent === "40 hours")).toBeInTheDocument();
   });
 
   it("shows every authorized client relationship when an employee has more than one", async () => {
