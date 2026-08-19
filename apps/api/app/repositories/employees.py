@@ -4,8 +4,10 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
+from app.models.assignment import STATUS_ACTIVE, EmployeeBPAssignment
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
+from app.models.user import User
 from app.services.scope import Scope
 
 
@@ -144,3 +146,14 @@ def get_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID) -> E
     if not scope.can_see_employee(employee_id):
         return None
     return db.query(Employee).filter(Employee.id == employee_id).first()
+
+
+def business_partner_name_for_employee(db: Session, employee_id: uuid.UUID) -> str | None:
+    """The active Diji BP user's display name for this employee, if any (docs/CORE_UI_PARITY.md)."""
+    row = (
+        db.query(User.display_name)
+        .join(EmployeeBPAssignment, EmployeeBPAssignment.user_id == User.id)
+        .filter(EmployeeBPAssignment.employee_id == employee_id, EmployeeBPAssignment.status == STATUS_ACTIVE)
+        .first()
+    )
+    return row[0] if row else None

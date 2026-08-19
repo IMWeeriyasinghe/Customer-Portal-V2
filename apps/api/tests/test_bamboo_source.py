@@ -19,15 +19,20 @@ class _FakeBambooClient:
         employee_tables=None,
         time_off_types=None,
         time_off_requests=None,
+        directory=None,
     ):
         self._list_employees = list_employees or []
         self._custom_reports = custom_reports or {}
         self._employee_tables = employee_tables or {}
         self._time_off_types = time_off_types or []
         self._time_off_requests = time_off_requests or []
+        self._directory = directory or []
 
     def list_employees(self):
         return self._list_employees
+
+    def get_directory(self):
+        return self._directory
 
     def get_custom_report(self, *, title, fields):
         return self._custom_reports.get(title, [])
@@ -77,6 +82,35 @@ def test_build_sync_input_resolves_client_from_client_details_table(db_session):
     assert sync_input.client_rows[0]["name"] == "Acme Corp"
     assert sync_input.assignment_rows[0]["employee_bamboo_id"] == "1001"
     assert sync_input.employee_rows[0]["manager_email"] == "manager@example.com"
+
+
+def test_build_sync_input_photo_and_phone(db_session):
+    """photoUrl: list-employees wins, directory is the fallback (matches the legacy sync's merge order)."""
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active", "photoUrl": "https://bamboo.example/photo-list.jpg"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001", **{"13": "+94 71 234 5678"})]},
+        employee_tables={"1001": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        directory=[{"id": "1001", "photoUrl": "https://bamboo.example/photo-directory.jpg"}],
+    )
+
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    row = sync_input.employee_rows[0]
+    assert row["photo_url"] == "https://bamboo.example/photo-list.jpg"
+    assert row["mobile_phone"] == "+94 71 234 5678"
+
+
+def test_build_sync_input_photo_falls_back_to_directory(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+        employee_tables={"1001": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        directory=[{"id": "1001", "photoUrl": "https://bamboo.example/photo-directory.jpg"}],
+    )
+
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    assert sync_input.employee_rows[0]["photo_url"] == "https://bamboo.example/photo-directory.jpg"
 
 
 def test_build_sync_input_bench_department_with_no_client_details_rows(db_session):

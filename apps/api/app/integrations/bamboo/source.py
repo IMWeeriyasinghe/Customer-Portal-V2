@@ -151,15 +151,28 @@ def build_sync_input(
     as_of = as_of or datetime.now(UTC).date()
     report = ReconciliationReport()
 
-    # --- Employees: List Employees (trusted status) + custom report (detail fields) ---
+    # --- Employees: List Employees (trusted status) + custom report (detail fields) + directory (photo) ---
     list_rows = client.list_employees()
     report_rows = client.get_custom_report(title="Portal Employee Sync", fields=EMPLOYEE_REPORT_FIELDS)
+    # Directory is the confirmed source of a real employee photo URL (a
+    # BambooHR-hosted image link, not a protected binary endpoint - see
+    # docs/CORE_UI_PARITY.md "Assigned Team" photo investigation). Never
+    # logged; stored as-is, served to the browser only through our own
+    # authenticated photo proxy (GET /api/v1/staff/{id}/photo), never
+    # exposed as a raw URL in any API response.
+    directory_rows = client.get_directory()
 
     list_by_id: dict[str, dict] = {}
     for row in list_rows:
         emp_id = clean_text(row.get("id") or row.get("employeeId"))
         if emp_id:
             list_by_id[emp_id] = row
+
+    directory_by_id: dict[str, dict] = {}
+    for row in directory_rows:
+        emp_id = clean_text(row.get("id") or row.get("employeeId"))
+        if emp_id:
+            directory_by_id[emp_id] = row
 
     report_by_id: dict[str, dict] = {}
     for row in report_rows:
@@ -197,6 +210,10 @@ def build_sync_input(
         work_email = clean_text(bamboo_get_value(rep_row, WORK_EMAIL_FIELD, "workEmail")) or clean_text(
             list_row.get("workEmail")
         )
+        dir_row = directory_by_id.get(emp_id, {})
+        # List-employees wins if it ever carries a photo, directory is the
+        # fallback (matches the legacy sync's own merge order).
+        photo_url = clean_text(list_row.get("photoUrl")) or clean_text(dir_row.get("photoUrl"))
 
         employee_rows.append(
             {
@@ -205,8 +222,10 @@ def build_sync_input(
                 "last_name": last_name,
                 "display_name": clean_text(list_row.get("displayName")),
                 "work_email": work_email,
+                "mobile_phone": clean_text(bamboo_get_value(rep_row, MOBILE_PHONE_FIELD, "mobilePhone")),
                 "job_title": clean_text(bamboo_get_value(rep_row, JOB_TITLE_FIELD, "jobTitle")),
                 "status": "Active" if is_active else (status or "Inactive"),
+                "photo_url": photo_url,
                 "date_of_birth": _parse_date(bamboo_get_value(rep_row, DOB_FIELD, "dateOfBirth")),
                 "hire_date": _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate")),
                 "work_pattern": clean_text(bamboo_get_value(rep_row, WORK_PATTERN_FIELD, "workPattern")),

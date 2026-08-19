@@ -1,11 +1,13 @@
 import uuid
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_scope
 from app.core.db import get_db
 from app.repositories.employees import (
+    business_partner_name_for_employee,
     current_client_for_employee,
     get_visible_employee,
     list_visible_employees,
@@ -29,6 +31,9 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
         client_id=client_id,
         client_name=client_name,
         is_internal_bench=is_bench,
+        mobile_phone=employee.mobile_phone,
+        date_of_birth=employee.date_of_birth,
+        has_photo=bool(employee.photo_url),
     )
 
 
@@ -101,13 +106,17 @@ def get_staff_detail(
         client_id=primary.client_id if primary else None,
         client_name=primary.client_name if primary else None,
         is_internal_bench=primary.is_internal_bench if primary else False,
+        mobile_phone=employee.mobile_phone,
+        date_of_birth=employee.date_of_birth,
+        has_photo=bool(employee.photo_url),
         client_relationships=relationships,
         first_name=employee.first_name,
         last_name=employee.last_name,
         work_email=employee.work_email,
-        photo_url=employee.photo_url,
+        hire_date=employee.hire_date,
         work_pattern=employee.work_pattern,
         public_holiday_calendar=employee.public_holiday_calendar,
+        business_partner_name=business_partner_name_for_employee(db, employee.id),
     )
 
 
@@ -116,6 +125,75 @@ def _require_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID)
     if not employee:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     return employee
+
+
+# BambooHR photoUrl values seen in practice are simple https:// image
+# links (never something requiring our API key - see
+# docs/CORE_UI_PARITY.md "Assigned Team" photo investigation). This proxy
+# exists so the browser never fetches a third-party URL directly (no
+# referrer/URL leakage of who's looking at whom) and so photo visibility
+# gets the exact same scope check as every other employee field - the
+# same 404-for-both-"missing"-and-"out-of-scope" treatment used
+# everywhere else in this router (FLOW.md §13 case 12), so a client
+# cannot learn anything about another client's employee by trying ids.
+_ALLOWED_PHOTO_CONTENT_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+def _sniff_image_content_type(body: bytes) -> str | None:
+    """
+    BambooHR's photo CDN serves real photos as generic
+    application/octet-stream (confirmed against the live tenant during
+    this pass) - the upstream Content-Type header cannot be trusted, so
+    the actual bytes are sniffed via each format's magic number instead.
+    Returns None if the body isn't a recognized image at all.
+    """
+    if body.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if body.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if body.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if body.startswith(b"RIFF") and body[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@router.get("/{employee_id}/photo")
+def get_staff_photo(
+    employee_id: uuid.UUID,
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
+) -> Response:
+    employee = _require_visible_employee(db, scope, employee_id)
+    if not employee.photo_url:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No photo available")
+
+    try:
+        upstream = httpx.get(employee.photo_url, timeout=10.0, follow_redirects=True)
+        upstream.raise_for_status()
+    except httpx.HTTPError:
+        # A dead/expired upstream link is not "an error" the caller needs
+        # to see - the frontend already falls back to initials on any
+        # non-200 (same as a missing photo_url).
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable") from None
+
+    header_content_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+    content_type = (
+        header_content_type
+        if header_content_type in _ALLOWED_PHOTO_CONTENT_TYPES
+        else _sniff_image_content_type(upstream.content)
+    )
+    if content_type is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")
+
+    return Response(
+        content=upstream.content,
+        media_type=content_type,
+        # Cached per-employee for a day - avoids re-fetching the same
+        # photo from BambooHR on every render without needing a separate
+        # server-side cache layer.
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/{employee_id}/leave-balances", response_model=list[LeaveBalanceOut])

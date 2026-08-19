@@ -18,6 +18,7 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     last_name: Mapped[str] = mapped_column(String(128), default="")
     display_name: Mapped[str] = mapped_column(String(256), default="")
     work_email: Mapped[str] = mapped_column(String(320), default="")
+    mobile_phone: Mapped[str] = mapped_column(String(64), default="")
     job_title: Mapped[str] = mapped_column(String(256), default="")
     status: Mapped[str] = mapped_column(String(32), default="Active")
     photo_url: Mapped[str] = mapped_column(String(1024), default="")
