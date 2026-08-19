@@ -22,7 +22,7 @@ export function Pagination({
   const buttons = buildPageButtons(page, totalPages, windowSize);
 
   return (
-    <nav aria-label="Pagination" className="flex items-center gap-1">
+    <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
       <button
         type="button"
         disabled={page <= 1}

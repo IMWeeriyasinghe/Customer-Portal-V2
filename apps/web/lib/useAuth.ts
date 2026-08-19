@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type AuthHeaders, type PublicConfig } from "./api";
 import { isEntraConfigured } from "./config";
 import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
@@ -69,15 +69,25 @@ export function useAuth() {
   const devAuthAvailable = publicConfig?.dev_auth_enabled ?? false;
   const entraConfigured = isEntraConfigured();
 
-  let headers: AuthHeaders = null;
+  // Stable object identity across renders unless the actual auth value
+  // changes - a fresh object literal every render (the previous shape of
+  // this hook) makes every effect keyed on `headers` re-fire on every
+  // unrelated re-render, which shows up as redundant refetches
+  // everywhere headers is a dependency (e.g. the employee photo proxy -
+  // see docs/CORE_UI_PARITY.md "avoid repeated upstream requests").
+  const headers = useMemo((): AuthHeaders => {
+    if (loading) return null;
+    if (token) return { Authorization: `Bearer ${token}` };
+    if (devAuthAvailable && devEmail) return { "X-Dev-User-Email": devEmail };
+    return null;
+  }, [loading, token, devAuthAvailable, devEmail]);
+
   let mode: AuthMode = "loading";
 
   if (!loading) {
     if (token) {
-      headers = { Authorization: `Bearer ${token}` };
       mode = "msal";
     } else if (devAuthAvailable && devEmail) {
-      headers = { "X-Dev-User-Email": devEmail };
       mode = "dev";
     } else if (tokenStatus === "interactive-redirect-started") {
       mode = "redirecting";

@@ -18,9 +18,9 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
-  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
-  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false },
+  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
+  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, mobile_phone: "", date_of_birth: null, has_photo: false },
 ];
 
 const mockDetail = {
@@ -31,12 +31,18 @@ const mockDetail = {
   client_id: "c1",
   client_name: "Acme Corp",
   is_internal_bench: false,
+  mobile_phone: "+94 71 111 1111",
+  date_of_birth: "1990-01-01",
+  has_photo: false,
   first_name: "Nadia",
   last_name: "Silva",
   work_email: "nadia@example.com",
-  photo_url: "",
+  hire_date: "2020-01-01",
   work_pattern: "Standard",
   public_holiday_calendar: "Sri Lanka",
+  manager_name: "",
+  manager_email: "",
+  business_partner_name: null,
   client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false }],
 };
 

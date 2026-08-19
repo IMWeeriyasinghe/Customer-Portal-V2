@@ -146,6 +146,11 @@ export interface StaffListItem {
   // Explicit flag from Client.is_internal_bench - always label Bench from
   // this field, never by matching the client name string client-side.
   is_internal_bench: boolean;
+  mobile_phone: string;
+  date_of_birth: string | null;
+  // Never a raw photo URL - true means GET /staff/{id}/photo (authenticated,
+  // scope-checked) will return an image; false means show initials.
+  has_photo: boolean;
 }
 
 export interface StaffClientRelationship {
@@ -158,9 +163,14 @@ export interface StaffDetail extends StaffListItem {
   first_name: string;
   last_name: string;
   work_email: string;
-  photo_url: string;
+  hire_date: string | null;
   work_pattern: string;
   public_holiday_calendar: string;
+  manager_name: string;
+  manager_email: string;
+  // Portal-native equivalent of legacy's BambooHR-synced "Business Partner"
+  // field - the Diji BP user explicitly assigned to this employee, if any.
+  business_partner_name: string | null;
   // Every CURRENT client relationship for this employee the caller is
   // authorized to see - an employee legitimately assigned to more than
   // one client (e.g. a Diji CS or Portal Admin viewing them) shows all of
@@ -184,6 +194,38 @@ export interface LeaveRequestItem {
   end_date: string;
   amount: number;
   units: string;
+}
+
+export interface TeamLeaveTypeBalance {
+  leave_type_name: string;
+  balance: number;
+  used_year_to_date: number;
+  units: string;
+}
+
+export interface TeamBalanceRow {
+  employee_id: string;
+  employee_name: string;
+  client_id: string | null;
+  client_name: string | null;
+  is_internal_bench: boolean;
+  balances: TeamLeaveTypeBalance[];
+}
+
+export interface RecentRequestRow {
+  employee_id: string;
+  employee_name: string;
+  client_id: string | null;
+  client_name: string | null;
+  is_internal_bench: boolean;
+  leave_type_name: string;
+  bamboo_request_id: string;
+  status: string;
+  start_date: string;
+  end_date: string;
+  amount: number;
+  units: string;
+  duration_days: number;
 }
 
 export interface AdminUser {
@@ -326,6 +368,8 @@ export const api = {
     apiFetch<LeaveBalance[]>(`/api/v1/staff/${employeeId}/leave-balances`, auth),
   getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>
     apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, auth),
+  getTeamBalances: (auth: AuthHeaders) => apiFetch<TeamBalanceRow[]>("/api/v1/leave/team-balances", auth),
+  getRecentRequests: (auth: AuthHeaders) => apiFetch<RecentRequestRow[]>("/api/v1/leave/recent-requests", auth),
 
   listAdminUsers: (auth: AuthHeaders, q?: string) =>
     apiFetch<AdminUser[]>(`/api/v1/admin/users${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),

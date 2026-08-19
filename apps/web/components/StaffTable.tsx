@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type StaffDetail, type StaffListItem } from "@/lib/api";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
-import { Avatar } from "./ui/Avatar";
+import { EmployeeAvatar } from "./ui/EmployeeAvatar";
 import { BenchBadge, LeaveStatusBadge, StatusBadge } from "./ui/Badge";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
@@ -14,7 +14,11 @@ import { SkeletonBlock, SkeletonTableRows } from "./ui/Skeleton";
 type SortBy = "" | "name" | "role" | "client";
 type SortDir = "asc" | "desc";
 
-const PAGE_SIZE_OPTIONS = [10, 25, 50];
+// Exact legacy option set (dt.assignedstaff.js #dtStaffPageSize).
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
 
 export function StaffTable() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
@@ -39,6 +43,7 @@ export function StaffTable() {
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
   const [requests, setRequests] = useState<LeaveRequestItem[]>([]);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   const isAdmin = me?.is_portal_admin ?? false;
   const isMobile = useIsMobile();
@@ -140,7 +145,8 @@ export function StaffTable() {
     setPage(1);
   }
 
-  function openDetail(employeeId: string) {
+  function openDetail(employeeId: string, trigger: HTMLElement | null) {
+    lastTriggerRef.current = trigger;
     setSelectedId(employeeId);
     setDetail(null);
     setBalances([]);
@@ -159,6 +165,11 @@ export function StaffTable() {
         setRequests(r);
       })
       .catch((err) => setDetailError(err instanceof ApiError ? err.message : "Could not load employee details"));
+  }
+
+  function closeDetail() {
+    setSelectedId(null);
+    lastTriggerRef.current?.focus();
   }
 
   if (authLoading) {
@@ -184,12 +195,12 @@ export function StaffTable() {
     );
   }
 
-  const columnCount = showClientContext ? 4 : 3;
+  const columnCount = (showClientContext ? 6 : 5);
 
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Assigned Staff
+        Assigned Team
       </h1>
       <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
         Team directory and contact details for everyone assigned to your account.
@@ -203,14 +214,14 @@ export function StaffTable() {
           <input
             id="staff-search"
             type="search"
-            placeholder="Name or job title…"
+            placeholder={showClientContext ? "Search name, role or client…" : "Search name or role…"}
             aria-label="Search assigned staff"
             value={term}
             onChange={(e) => {
               setTerm(e.target.value);
               setPage(1);
             }}
-            className="rounded-md border px-3 py-2 text-sm"
+            className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </div>
@@ -226,7 +237,7 @@ export function StaffTable() {
               setRoleFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-md border px-3 py-2 text-sm"
+            className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
             style={{ borderColor: "var(--dt-border-medium)" }}
           >
             <option value="">All roles</option>
@@ -250,7 +261,7 @@ export function StaffTable() {
                 setClientFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-md border px-3 py-2 text-sm"
+              className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
               style={{ borderColor: "var(--dt-border-medium)" }}
             >
               <option value="">All clients</option>
@@ -296,7 +307,7 @@ export function StaffTable() {
       ) : sorted.length === 0 ? (
         <div className="mt-6">
           <EmptyState
-            title="No staff match the current filters."
+            title="No Active staff records found."
             subtitle={hasActiveFilters ? "Try clearing a filter or search term." : undefined}
           />
         </div>
@@ -308,10 +319,10 @@ export function StaffTable() {
               <li key={row.employee_id}>
                 <button
                   type="button"
-                  onClick={() => openDetail(row.employee_id)}
+                  onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
                   className="dt-card flex w-full items-center gap-3 p-3 text-left"
                 >
-                  <Avatar name={row.display_name} size="md" />
+                  <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="md" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>
                       {row.display_name}
@@ -354,6 +365,12 @@ export function StaffTable() {
                     <SortableTh label="Client" column="client" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   )}
                   <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
+                    Phone
+                  </th>
+                  <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
+                    DOB
+                  </th>
+                  <th className="px-4 py-3 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>
                     Status
                   </th>
                 </tr>
@@ -362,19 +379,19 @@ export function StaffTable() {
                 {pageRows.map((row) => (
                   <tr
                     key={row.employee_id}
-                    onClick={() => openDetail(row.employee_id)}
+                    onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
                     className="cursor-pointer border-t hover:bg-orange-50"
                     style={{ borderColor: "var(--dt-border-base)" }}
                     tabIndex={0}
                     role="button"
                     aria-label={`View details for ${row.display_name}`}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") openDetail(row.employee_id);
+                      if (e.key === "Enter") openDetail(row.employee_id, e.currentTarget);
                     }}
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <Avatar name={row.display_name} size="sm" />
+                        <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="sm" />
                         <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                           {row.display_name}
                         </span>
@@ -387,6 +404,8 @@ export function StaffTable() {
                         {row.is_internal_bench && <BenchBadge />}
                       </td>
                     )}
+                    <td className="px-4 py-3">{row.mobile_phone || "—"}</td>
+                    <td className="px-4 py-3">{row.date_of_birth ? formatDate(row.date_of_birth) : "—"}</td>
                     <td className="px-4 py-3">
                       <StatusBadge status={row.status} />
                     </td>
@@ -401,7 +420,7 @@ export function StaffTable() {
               Showing {(clampedPage - 1) * pageSize + 1}–{Math.min(clampedPage * pageSize, sorted.length)} of{" "}
               {sorted.length}
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <select
                 aria-label="Page size"
                 value={pageSize}
@@ -430,7 +449,7 @@ export function StaffTable() {
           balances={balances}
           requests={requests}
           error={detailError}
-          onClose={() => setSelectedId(null)}
+          onClose={closeDetail}
         />
       )}
     </div>
@@ -457,7 +476,7 @@ function MobilePaginationFooter({
       <div className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
         Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalCount)} of {totalCount}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <select
           aria-label="Page size"
           value={pageSize}
@@ -532,9 +551,34 @@ function StaffDetailPanel({
   error: string | null;
   onClose: () => void;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeButtonRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.offsetParent !== null
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -549,6 +593,7 @@ function StaffDetailPanel({
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -557,6 +602,7 @@ function StaffDetailPanel({
             Employee details
           </h2>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Close"
@@ -586,7 +632,7 @@ function StaffDetailPanel({
           {detail && (
             <div className="space-y-6 text-sm">
               <div className="flex items-center gap-4">
-                <Avatar name={detail.display_name} size="lg" />
+                <EmployeeAvatar employeeId={detail.employee_id} hasPhoto={detail.has_photo} name={detail.display_name} size="lg" />
                 <div>
                   <div className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
                     {detail.display_name}
@@ -600,7 +646,26 @@ function StaffDetailPanel({
 
               <DetailSection title="Contact">
                 <DetailRow label="Email" value={detail.work_email || "—"} />
+                <DetailRow label="Phone" value={detail.mobile_phone || "—"} />
               </DetailSection>
+
+              <DetailSection title="Personal">
+                <DetailRow label="Date of birth" value={detail.date_of_birth ? formatDate(detail.date_of_birth) : "—"} />
+                <DetailRow label="Hire date" value={detail.hire_date ? formatDate(detail.hire_date) : "—"} />
+              </DetailSection>
+
+              {detail.business_partner_name && (
+                <DetailSection title="Business Partner">
+                  <DetailRow label="Name" value={detail.business_partner_name} />
+                </DetailSection>
+              )}
+
+              {(detail.manager_name || detail.manager_email) && (
+                <DetailSection title="Client Manager">
+                  <DetailRow label="Name" value={detail.manager_name || "—"} />
+                  <DetailRow label="Email" value={detail.manager_email || "—"} />
+                </DetailSection>
+              )}
 
               <DetailSection title="Client relationship(s)">
                 {detail.client_relationships.length === 0 ? (
