@@ -53,6 +53,20 @@ def test_preassignment_create_and_approve_lifecycle(client_factory, seeded):
     assert rejected_invalid.status_code == 400
 
 
+def test_preassignment_rejects_diji_bp_role(client_factory):
+    """
+    DIJI_BP is deliberately excluded from preassignment intended_role - a
+    preassignment can only carry a client_id_hint, never an employee_id,
+    so a DIJI_BP preassignment could never actually activate (a real bug
+    found by the role/relationship investigation, not a business choice).
+    """
+    admin = client_factory("admin")
+    resp = admin.post(
+        "/api/v1/admin/preassignments", json={"email": "future.bp@example.com", "intended_role": "DIJI_BP"}
+    )
+    assert resp.status_code == 400
+
+
 def test_preassignment_endpoints_require_admin(client_factory):
     non_admin = client_factory("client_user_a")
     assert non_admin.get("/api/v1/admin/preassignments").status_code == 403
@@ -144,7 +158,7 @@ def test_staff_search_never_widens_non_admin_scope(client_factory):
 def test_rejected_status_constant_is_a_valid_patch_value(client_factory, seeded):
     admin = client_factory("admin")
     created = admin.post(
-        "/api/v1/admin/preassignments", json={"email": "reject.me@example.com", "intended_role": "DIJI_BP"}
+        "/api/v1/admin/preassignments", json={"email": "reject.me@example.com", "intended_role": "CLIENT_USER"}
     )
     preassignment_id = created.json()["id"]
     rejected = admin.patch(f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": STATUS_REJECTED})

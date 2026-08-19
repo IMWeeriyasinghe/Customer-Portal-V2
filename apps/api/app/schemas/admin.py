@@ -34,6 +34,9 @@ class AdminUserRelationshipOut(BaseModel):
     manager_scope: str | None
     status: str
     revoked_at: datetime | None
+    # Role/relationship/source separation (docs/ROLE_RELATIONSHIP_ARCHITECTURE.md).
+    # "PORTAL" for every row today (BambooHR sync never writes this table).
+    source: str = "PORTAL"
 
 
 class AdminUserBPAssignmentOut(BaseModel):
@@ -41,6 +44,7 @@ class AdminUserBPAssignmentOut(BaseModel):
     employee_id: uuid.UUID
     employee_display_name: str
     status: str
+    source: str = "PORTAL"
 
 
 class AdminUserDetailOut(AdminUserOut):
@@ -83,6 +87,7 @@ class RelationshipOut(BaseModel):
     manager_scope: str | None
     status: str
     revoked_at: datetime | None
+    source: str = "PORTAL"
 
 
 class GrantUserClientAssignmentRequest(BaseModel):
@@ -99,6 +104,7 @@ class UserClientAssignmentOut(BaseModel):
     assignment_type: str
     manager_scope: str | None
     status: str
+    source: str = "PORTAL"
 
 
 class PatchUserClientAssignmentRequest(BaseModel):
@@ -115,6 +121,7 @@ class ManagerEmployeeAssignmentOut(BaseModel):
     user_client_assignment_id: uuid.UUID
     employee_id: uuid.UUID
     status: str
+    source: str = "PORTAL"
 
 
 class GrantBPAssignmentRequest(BaseModel):
@@ -127,6 +134,7 @@ class EmployeeBPAssignmentOut(BaseModel):
     user_id: uuid.UUID
     employee_id: uuid.UUID
     status: str
+    source: str = "PORTAL"
 
 
 class AuditEventOut(BaseModel):

@@ -29,6 +29,7 @@ import {
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox } from "./ui/Combobox";
+import { SourceBadge } from "./ui/Badge";
 
 /**
  * Admin information architecture (UAT remediation round 2, item 7):
@@ -101,7 +102,13 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
 
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
-const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS", "DIJI_BP"];
+// DIJI_BP intentionally excluded - a preassignment can only carry a
+// client_id_hint, but a Diji BP relationship targets an employee, so it
+// could never actually activate on first login (see admin.py's
+// _VALID_PREASSIGNMENT_ROLES for the full explanation). Use the
+// Employee Support Relationships (BP assignment) form for an
+// already-provisioned user instead.
+const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
@@ -671,12 +678,13 @@ export function AdminView() {
                                 ) : (
                                   <ul className="mt-1 list-inside list-disc">
                                     {userDetail.relationships.map((r) => (
-                                      <li key={r.id}>
+                                      <li key={r.id} className="flex flex-wrap items-center gap-1.5">
                                         {r.client_name} — {r.assignment_type}
                                         {r.manager_scope ? ` (${r.manager_scope})` : ""} —{" "}
                                         {r.status === "REVOKED" && r.revoked_at
                                           ? `REVOKED ${new Date(r.revoked_at).toLocaleDateString()}`
                                           : r.status}
+                                        <SourceBadge source={r.source} />
                                       </li>
                                     ))}
                                   </ul>
@@ -689,8 +697,9 @@ export function AdminView() {
                                 ) : (
                                   <ul className="mt-1 list-inside list-disc">
                                     {userDetail.bp_assignments.map((bp) => (
-                                      <li key={bp.id}>
+                                      <li key={bp.id} className="flex flex-wrap items-center gap-1.5">
                                         {bp.employee_display_name} — {bp.status}
+                                        <SourceBadge source={bp.source} />
                                       </li>
                                     ))}
                                   </ul>
@@ -780,12 +789,13 @@ export function AdminView() {
         </form>
 
         <Table
-          headers={["User", "Client", "Type", "Scope", "Status", ""]}
+          headers={["User", "Client", "Type", "Scope", "Source", "Status", ""]}
           rows={relationships.map((r) => [
             r.user_email,
             r.client_name,
             r.assignment_type,
             r.manager_scope ?? "—",
+            <SourceBadge key="source" source={r.source} />,
             r.status === "REVOKED" && r.revoked_at
               ? `REVOKED ${new Date(r.revoked_at).toLocaleDateString()}`
               : r.status,

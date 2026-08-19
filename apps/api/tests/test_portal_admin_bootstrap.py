@@ -10,7 +10,9 @@ first login"):
 import sys
 from pathlib import Path
 
-from app.models.preassignment import STATUS_CONVERTED, STATUS_PENDING, PortalPreassignment
+from app.models.assignment import CLIENT_USER
+from app.models.client import Client
+from app.models.preassignment import STATUS_APPROVED, STATUS_CONVERTED, STATUS_PENDING, PortalPreassignment
 from app.models.user import User
 from app.services.provisioning import PORTAL_ADMIN_ROLE, get_or_provision_user
 
@@ -55,6 +57,82 @@ def test_no_preassignment_never_grants_admin(db_session):
         display_name="Regular User",
     )
     assert user.is_portal_admin is False
+
+
+def test_approved_client_preassignment_activates_on_first_login(db_session):
+    """
+    Regression test: an admin-reviewed preassignment (PENDING -> APPROVED
+    via PATCH /admin/preassignments/{id}) must still activate on first
+    login. Before this fix, activation only ever matched STATUS_PENDING,
+    so "Approve" silently made the grant permanently unreachable.
+    """
+    client = Client(name="Acme Corp", name_normalized="acmecorp", source_key="acme-approved-test")
+    db_session.add(client)
+    db_session.flush()
+    db_session.add(
+        PortalPreassignment(
+            email="approved.user@acme.example",
+            email_normalized="approved.user@acme.example",
+            intended_role=CLIENT_USER,
+            client_id_hint=str(client.id),
+            status=STATUS_APPROVED,
+        )
+    )
+    db_session.commit()
+
+    user = get_or_provision_user(
+        db_session,
+        entra_object_id="approved-user-oid",
+        email="approved.user@acme.example",
+        display_name="Approved User",
+    )
+
+    from app.models.assignment import UserClientAssignment
+
+    assignment = (
+        db_session.query(UserClientAssignment)
+        .filter(UserClientAssignment.user_id == user.id, UserClientAssignment.client_id == client.id)
+        .first()
+    )
+    assert assignment is not None
+    assert assignment.assignment_type == CLIENT_USER
+    assert assignment.source == "PORTAL"
+
+    preassignment = (
+        db_session.query(PortalPreassignment)
+        .filter(PortalPreassignment.email_normalized == "approved.user@acme.example")
+        .first()
+    )
+    assert preassignment.status == STATUS_CONVERTED
+
+
+def test_duplicate_normalized_email_across_two_identities_is_audited_not_blocked(db_session):
+    """
+    A second Entra object id with the same normalized email must still be
+    able to sign in (entra_object_id, not email, is the trusted identity) -
+    but the collision must be recorded for admin review, not silently
+    ignored.
+    """
+    from app.models.audit import AuditEvent
+
+    first = get_or_provision_user(
+        db_session, entra_object_id="first-oid", email="shared@example.com", display_name="First"
+    )
+    second = get_or_provision_user(
+        db_session, entra_object_id="second-oid", email="Shared@Example.com  ", display_name="Second"
+    )
+
+    assert first.id != second.id
+    assert second.is_active is True  # never blocked
+
+    events = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "identity.duplicate_email_detected")
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].actor_user_id == second.id
+    assert events[0].target_id == str(first.id)
 
 
 def test_promote_script_refuses_to_fabricate_a_user(db_session, monkeypatch, capsys):

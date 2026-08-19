@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import Date, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -19,6 +19,21 @@ TEAM_SCOPED = "TEAM_SCOPED"
 
 STATUS_ACTIVE = "ACTIVE"
 STATUS_REVOKED = "REVOKED"
+
+# Relationship source (role/relationship/source separation - see
+# docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repo investigation:
+# every portal-relationship table (UserClientAssignment,
+# ManagerEmployeeAssignment, EmployeeBPAssignment) is 100% portal-created
+# today - BambooHR sync never writes to any of them (docs/BAMBOO_MAPPING.md's
+# authorization-boundary statement). SOURCE_BAMBOO_HR exists so a future,
+# separately-authorized import path (see the "open questions" in
+# docs/ROLE_RELATIONSHIP_ARCHITECTURE.md) has somewhere real to write to -
+# it is not produced by any code path yet.
+SOURCE_BAMBOO_HR = "BAMBOO_HR"
+SOURCE_PORTAL = "PORTAL"
+SOURCE_SYSTEM = "SYSTEM"
+SOURCE_LEGACY_MIGRATION = "LEGACY_MIGRATION"
+RELATIONSHIP_SOURCES = (SOURCE_BAMBOO_HR, SOURCE_PORTAL, SOURCE_SYSTEM, SOURCE_LEGACY_MIGRATION)
 
 
 class UserClientAssignment(UUIDPKMixin, TimestampMixin, Base):
@@ -42,6 +57,19 @@ class UserClientAssignment(UUIDPKMixin, TimestampMixin, Base):
     granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Role/relationship/source separation - see
+    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md. Every row today is
+    # SOURCE_PORTAL (confirmed by investigation - BambooHR sync never
+    # writes here); this column exists so that fact is an explicit,
+    # queryable record rather than only true "by convention".
+    source: Mapped[str] = mapped_column(String(32), default=SOURCE_PORTAL, nullable=False)
+    # Optional effective-dating, independent of status/revoked_at - lets a
+    # grant be scheduled for a future start or a known end without an
+    # admin having to remember to revoke it manually. Both nullable/unset
+    # by default (an assignment with no dates is simply "active until
+    # revoked", today's existing behavior, unchanged).
+    effective_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_end: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class ManagerEmployeeAssignment(UUIDPKMixin, TimestampMixin, Base):
@@ -55,10 +83,25 @@ class ManagerEmployeeAssignment(UUIDPKMixin, TimestampMixin, Base):
     employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("employees.id"), index=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_ACTIVE)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default=SOURCE_PORTAL, nullable=False)
+    effective_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Previously absent (confirmed by investigation) - every other
+    # relationship table has at least revoked_at; this one had no actor
+    # attribution at all beyond the out-of-band audit_events log.
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class EmployeeBPAssignment(UUIDPKMixin, TimestampMixin, Base):
-    """Diji BP-to-employee relationship. Launch default: one active BP per employee (FLOW.md §17)."""
+    """
+    Diji BP-to-employee relationship. Whether one employee may have more
+    than one simultaneously active Diji BP is an explicitly open business
+    decision (FLOW.md §17/§604) - nothing in this model enforces
+    single-BP-per-employee, and this pass does not add that enforcement
+    (it would be inventing a business rule the repo itself documents as
+    undecided).
+    """
 
     __tablename__ = "employee_bp_assignments"
 
@@ -66,3 +109,8 @@ class EmployeeBPAssignment(UUIDPKMixin, TimestampMixin, Base):
     employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("employees.id"), index=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_ACTIVE)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default=SOURCE_PORTAL, nullable=False)
+    effective_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

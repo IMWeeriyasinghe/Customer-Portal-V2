@@ -85,6 +85,19 @@ test.describe("Other pages - one representative breakpoint each", () => {
     await page.screenshot({ path: "test-results/screenshots/admin-overview-1440x900.png", fullPage: true });
   });
 
+  test("admin access & relationships @ 1440x900 (relationship source badges)", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await selectDevIdentity(page, "admin@dijitalteam.example");
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Admin" }).click();
+    await page.getByRole("tab", { name: "Access & Relationships" }).click();
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: "test-results/screenshots/admin-access-relationships-1440x900.png",
+      fullPage: true,
+    });
+  });
+
   test("dashboard mobile 390w with News editorial layout", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await selectDevIdentity(page, "admin@dijitalteam.example");

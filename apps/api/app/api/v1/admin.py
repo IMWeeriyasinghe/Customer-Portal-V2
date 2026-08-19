@@ -308,13 +308,14 @@ def get_user_detail(
         relationships=[
             AdminUserRelationshipOut(
                 id=a.id, client_id=a.client_id, client_name=client_name, assignment_type=a.assignment_type,
-                manager_scope=a.manager_scope, status=a.status, revoked_at=a.revoked_at,
+                manager_scope=a.manager_scope, status=a.status, revoked_at=a.revoked_at, source=a.source,
             )
             for a, client_name in relationship_rows
         ],
         bp_assignments=[
             AdminUserBPAssignmentOut(
                 id=bp.id, employee_id=bp.employee_id, employee_display_name=employee_name, status=bp.status,
+                source=bp.source,
             )
             for bp, employee_name in bp_rows
         ],
@@ -438,6 +439,7 @@ def list_relationships(
             manager_scope=assignment.manager_scope,
             status=assignment.status,
             revoked_at=assignment.revoked_at,
+            source=assignment.source,
         )
         for assignment, user_email, client_name in rows
     ]
@@ -477,6 +479,7 @@ def create_user_client_assignment(
         assignment_type=assignment.assignment_type,
         manager_scope=assignment.manager_scope,
         status=assignment.status,
+        source=assignment.source,
     )
 
 
@@ -512,6 +515,7 @@ def patch_user_client_assignment(
         assignment_type=assignment.assignment_type,
         manager_scope=assignment.manager_scope,
         status=assignment.status,
+        source=assignment.source,
     )
 
 
@@ -546,7 +550,7 @@ def create_manager_employee_assignment(
         )
     return ManagerEmployeeAssignmentOut(
         id=row.id, user_client_assignment_id=row.user_client_assignment_id,
-        employee_id=row.employee_id, status=row.status,
+        employee_id=row.employee_id, status=row.status, source=row.source,
     )
 
 
@@ -577,7 +581,7 @@ def patch_manager_employee_assignment(
     )
     return ManagerEmployeeAssignmentOut(
         id=row.id, user_client_assignment_id=row.user_client_assignment_id,
-        employee_id=row.employee_id, status=row.status,
+        employee_id=row.employee_id, status=row.status, source=row.source,
     )
 
 
@@ -600,7 +604,9 @@ def create_employee_bp_assignment(
             target_type="employee_bp_assignment",
             target_id=str(row.id),
         )
-    return EmployeeBPAssignmentOut(id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status)
+    return EmployeeBPAssignmentOut(
+        id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status, source=row.source
+    )
 
 
 @router.patch("/employee-bp-assignments/{assignment_id}", response_model=EmployeeBPAssignmentOut)
@@ -628,7 +634,9 @@ def patch_employee_bp_assignment(
         target_type="employee_bp_assignment",
         target_id=str(row.id),
     )
-    return EmployeeBPAssignmentOut(id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status)
+    return EmployeeBPAssignmentOut(
+        id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status, source=row.source
+    )
 
 
 @router.get("/audit-events", response_model=list[AuditEventOut])
@@ -674,7 +682,16 @@ def list_preassignments_endpoint(
     return [_preassignment_out(r) for r in rows]
 
 
-_VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, "DIJI_BP", PORTAL_ADMIN_ROLE)
+# DIJI_BP is deliberately excluded (confirmed by role/relationship
+# investigation - docs/ROLE_RELATIONSHIP_ARCHITECTURE.md): a Diji BP
+# relationship targets an employee_id, which PortalPreassignment has no
+# field for (only client_id_hint). Before this fix, offering DIJI_BP here
+# silently created a preassignment that could never activate on first
+# login (_activate_preassignment's own explicit no-op for any role
+# outside _ACTIVATABLE_CLIENT_ROLES) - a real bug, not a business choice.
+# A Diji BP relationship for an already-provisioned user is created
+# directly via POST /admin/employee-bp-assignments instead.
+_VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, PORTAL_ADMIN_ROLE)
 
 
 @router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)

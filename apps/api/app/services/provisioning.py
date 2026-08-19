@@ -18,6 +18,8 @@ to. Rules:
   requires "authenticated user with no active relationship" to be a normal,
   fail-closed state, not a login failure.
 """
+import uuid
+
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
@@ -30,11 +32,13 @@ from app.models.assignment import (
 )
 from app.models.client import Client
 from app.models.preassignment import (
+    STATUS_APPROVED,
     STATUS_CONVERTED,
     STATUS_PENDING,
     PortalPreassignment,
 )
 from app.models.user import User
+from app.services.audit import record_audit_event
 
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
@@ -91,7 +95,20 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
     if not preassignment.client_id_hint:
         return
 
-    client = db.query(Client).filter(Client.id == preassignment.client_id_hint, Client.is_active.is_(True)).first()
+    # client_id_hint is a plain, unconstrained String(64) (not an FK - see
+    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md), so a malformed value is a
+    # real possibility, not just a defensive formality. Real bug fixed
+    # here: comparing a plain string against the Uuid-typed Client.id
+    # column crashed unconditionally (SQLAlchemy's native Uuid type
+    # requires an actual uuid.UUID for the bind parameter) - this path
+    # had never been exercised by a test that actually resolved a real
+    # client, so it went undetected until now.
+    try:
+        hint_id = uuid.UUID(preassignment.client_id_hint)
+    except (ValueError, AttributeError):
+        return
+
+    client = db.query(Client).filter(Client.id == hint_id, Client.is_active.is_(True)).first()
     if not client:
         # An unresolvable/inactive client hint must never silently grant a
         # broader relationship than what was approved — leave unconverted
@@ -158,11 +175,40 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
     db.add(user)
     db.flush()
 
+    # email_normalized is not a hard-unique DB constraint (a second Entra
+    # object id legitimately can carry the same email after e.g. an oid
+    # rotation - entra_object_id, not email, is the trusted identity per
+    # this module's own design, so a blocking constraint here would risk
+    # turning a legitimate re-provisioning into a failed login). Detect
+    # and audit the collision instead of silently ignoring it, so an
+    # admin reviewing audit_events can investigate - never block sign-in.
+    duplicate = (
+        db.query(User)
+        .filter(User.email_normalized == normalized, User.id != user.id, User.entra_object_id.isnot(None))
+        .first()
+    )
+    if duplicate:
+        record_audit_event(
+            db,
+            actor_user_id=user.id,
+            action="identity.duplicate_email_detected",
+            correlation_id=str(user.id),
+            target_type="user",
+            target_id=str(duplicate.id),
+            details={"email_normalized": normalized},
+        )
+
+    # A preassignment moves PENDING -> APPROVED via admin review
+    # (PATCH /admin/preassignments/{id}) before a person's first login -
+    # activation must recognize both, or "Approve" silently becomes a
+    # permanent access denial (a real bug found by investigation: the
+    # admin-only status transition target, APPROVED, was never matched
+    # here, so an approved preassignment could never actually activate).
     preassignment = (
         db.query(PortalPreassignment)
         .filter(
             PortalPreassignment.email_normalized == normalized,
-            PortalPreassignment.status == STATUS_PENDING,
+            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
         )
         .first()
     )

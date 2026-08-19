@@ -30,6 +30,31 @@ export function NeedsReviewBadge() {
   );
 }
 
+/**
+ * Relationship source (UAT roles/relationships architecture pass) -
+ * distinguishes a BambooHR-imported relationship (read-only, refreshed
+ * by sync) from a Portal-managed one (editable by an admin). Every
+ * relationship today is "PORTAL" - BambooHR sync does not yet write to
+ * any relationship table (see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md) -
+ * this badge exists so that fact is visible, not just true by convention.
+ */
+export function SourceBadge({ source }: { source: string }) {
+  const isBamboo = source === "BAMBOO_HR";
+  return (
+    <span
+      className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+      style={
+        isBamboo
+          ? { background: "#e7f1ff", color: "#0a58ca", border: "1px solid #b6d4fe" }
+          : { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)", border: "1px solid var(--dt-border-base)" }
+      }
+      title={isBamboo ? "Imported from BambooHR - changes normally happen there, refreshed by sync" : "Created and managed in the portal"}
+    >
+      {isBamboo ? "BambooHR" : "Portal"}
+    </span>
+  );
+}
+
 /** Employment status (Active/Inactive/Terminated/...) - see docs/CORE_UI_DATA_ISSUES.md #1 for why this exists. */
 export function StatusBadge({ status }: { status: string }) {
   const isActive = status.trim().toLowerCase() === "active";

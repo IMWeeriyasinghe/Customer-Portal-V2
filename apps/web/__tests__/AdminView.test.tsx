@@ -87,6 +87,23 @@ describe("AdminView", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
+  it("shows a Portal source badge for every relationship in the table", async () => {
+    vi.mocked(api.listRelationships).mockResolvedValue([
+      {
+        id: "r1", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp",
+        assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL",
+      },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+
+    await waitFor(() => expect(screen.getByText("Acme Corp")).toBeInTheDocument());
+    expect(screen.getByText("Portal")).toBeInTheDocument();
+  });
+
   it("search filters the user list by email or name", async () => {
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
@@ -109,7 +126,7 @@ describe("AdminView", () => {
     vi.mocked(api.getAdminUserDetail).mockResolvedValue({
       id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true,
       entra_object_id: "cs-oid",
-      relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null }],
+      relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" }],
       bp_assignments: [],
     });
 

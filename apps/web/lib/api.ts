@@ -300,6 +300,9 @@ export interface AdminUserRelationship {
   manager_scope: string | null;
   status: string;
   revoked_at: string | null;
+  // Role/relationship/source separation - "PORTAL" for every relationship
+  // today (BambooHR sync never writes to this table).
+  source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
 export interface AdminUserBPAssignment {
@@ -307,6 +310,7 @@ export interface AdminUserBPAssignment {
   employee_id: string;
   employee_display_name: string;
   status: string;
+  source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
 export interface AdminUserDetail extends AdminUser {
@@ -345,6 +349,7 @@ export interface Relationship {
   manager_scope: string | null;
   status: string;
   revoked_at: string | null;
+  source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
 export interface AuditEvent {
