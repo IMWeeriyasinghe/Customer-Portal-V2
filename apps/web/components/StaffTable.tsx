@@ -80,18 +80,24 @@ export function StaffTable() {
     [rows]
   );
 
+  // A client selector/column is shown whenever the caller's own visible
+  // data actually spans more than one client - not just for admins. A
+  // Diji CS or Portal Admin with several client relationships needs the
+  // same "which client is this" context a single-client user doesn't.
+  const showClientContext = isAdmin || clients.length > 1;
+
   const filtered = useMemo(() => {
     const q = term.trim().toLowerCase();
     return rows.filter((r) => {
       if (roleFilter && (r.job_title || "-") !== roleFilter) return false;
-      if (isAdmin && clientFilter && (r.client_name || "-") !== clientFilter) return false;
+      if (showClientContext && clientFilter && (r.client_name || "-") !== clientFilter) return false;
       if (!q) return true;
-      const haystack = isAdmin
+      const haystack = showClientContext
         ? `${r.display_name} ${r.job_title} ${r.client_name ?? ""}`.toLowerCase()
         : `${r.display_name} ${r.job_title}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [rows, term, roleFilter, clientFilter, isAdmin]);
+  }, [rows, term, roleFilter, clientFilter, showClientContext]);
 
   const sorted = useMemo(() => {
     const by = sortBy || "name";
@@ -199,7 +205,7 @@ export function StaffTable() {
             </option>
           ))}
         </select>
-        {isAdmin && (
+        {showClientContext && (
           <select
             aria-label="Filter by client"
             value={clientFilter}
@@ -235,7 +241,7 @@ export function StaffTable() {
                 <tr>
                   <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <SortableTh label="Role" column="role" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                  {isAdmin && (
+                  {showClientContext && (
                     <SortableTh label="Client" column="client" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   )}
                 </tr>
@@ -254,7 +260,12 @@ export function StaffTable() {
                   >
                     <td className="px-4 py-3">{row.display_name}</td>
                     <td className="px-4 py-3">{row.job_title || "—"}</td>
-                    {isAdmin && <td className="px-4 py-3">{row.client_name || "—"}</td>}
+                    {showClientContext && (
+                      <td className="px-4 py-3">
+                        {row.client_name || "—"}
+                        {row.is_internal_bench && <BenchBadge />}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -350,6 +361,18 @@ function SortableTh({
   );
 }
 
+/** Explicit "Internal Bench" label - always driven by the server's is_internal_bench flag, never by matching a client name. */
+function BenchBadge() {
+  return (
+    <span
+      className="ml-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium"
+      style={{ background: "var(--dt-surface-100, #f3f4f6)", color: "var(--dt-text-secondary)" }}
+    >
+      Internal Bench
+    </span>
+  );
+}
+
 function StaffDetailPanel({
   detail,
   balances,
@@ -390,9 +413,20 @@ function StaffDetailPanel({
               <dd>{detail.work_email || "—"}</dd>
               <dt className="text-slate-500">Client</dt>
               <dd>
-                {detail.client_relationships.length > 1
-                  ? detail.client_relationships.map((r) => r.client_name).join(", ")
-                  : detail.client_name || "—"}
+                {detail.client_relationships.length > 1 ? (
+                  detail.client_relationships.map((r, i) => (
+                    <span key={r.client_id}>
+                      {i > 0 && ", "}
+                      {r.client_name}
+                      {r.is_internal_bench && <BenchBadge />}
+                    </span>
+                  ))
+                ) : (
+                  <>
+                    {detail.client_name || "—"}
+                    {detail.is_internal_bench && <BenchBadge />}
+                  </>
+                )}
               </dd>
               <dt className="text-slate-500">Work pattern</dt>
               <dd>{detail.work_pattern || "—"}</dd>

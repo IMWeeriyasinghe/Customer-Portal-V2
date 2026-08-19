@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
-import { api, ApiError, type Dashboard } from "@/lib/api";
+import { api, ApiError, type Dashboard, type Me } from "@/lib/api";
 import { AuthErrorState } from "./AuthErrorState";
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,11 +29,11 @@ export function DashboardView() {
     }
 
     setLoading(true);
-    api
-      .getDashboard(headers)
-      .then((data) => {
+    Promise.all([api.getDashboard(headers), api.getMe(headers)])
+      .then(([dashboardData, meData]) => {
         if (cancelled) return;
-        setDashboard(data);
+        setDashboard(dashboardData);
+        setMe(meData);
         setError(null);
       })
       .catch((err) => {
@@ -104,6 +105,27 @@ export function DashboardView() {
           </div>
         )}
       </div>
+
+      {me && (
+        <section className="mt-6 grid grid-cols-1 gap-3 sm:mt-8 sm:grid-cols-2" aria-label="Your access summary">
+          <div className="rounded-lg border p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <p className="text-2xl font-bold" style={{ color: "var(--dt-text-primary)" }}>
+              {me.visible_client_count}
+            </p>
+            <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+              {me.is_portal_admin ? "Total clients" : "Client(s) you have access to"}
+            </p>
+          </div>
+          <div className="rounded-lg border p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <p className="text-2xl font-bold" style={{ color: "var(--dt-text-primary)" }}>
+              {me.visible_employee_count}
+            </p>
+            <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+              {me.is_portal_admin ? "Total employees" : "Employee(s) visible to you"}
+            </p>
+          </div>
+        </section>
+      )}
 
       <section className="mt-6 sm:mt-8" aria-label="News and updates">
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>

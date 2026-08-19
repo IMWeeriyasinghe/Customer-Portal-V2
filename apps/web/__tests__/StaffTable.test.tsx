@@ -141,7 +141,64 @@ describe("StaffTable", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("Nadia Silva"));
 
-    await waitFor(() => expect(screen.getByText("Acme Corp, Beta Logistics")).toBeInTheDocument());
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText(/Acme Corp/)).toBeInTheDocument());
+    expect(within(dialog).getByText(/Beta Logistics/)).toBeInTheDocument();
+  });
+
+  it("shows a client selector for a non-admin user whose visible data spans multiple clients", async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u2",
+      email: "cs@example.com",
+      display_name: "CS Person",
+      is_portal_admin: false,
+      client_relationships: [
+        { client_id: "c1", assignment_type: "DIJI_CS", manager_scope: null },
+        { client_id: "c2", assignment_type: "DIJI_CS", manager_scope: null },
+      ],
+      visible_client_count: 2,
+      visible_employee_count: 3,
+    });
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    expect(screen.getByLabelText("Filter by client")).toBeInTheDocument();
+  });
+
+  it("does not show a client selector for a single-client user", async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u2",
+      email: "cu@example.com",
+      display_name: "Client User",
+      is_portal_admin: false,
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
+      visible_client_count: 1,
+      visible_employee_count: 2,
+    });
+    vi.mocked(api.listStaff).mockResolvedValue(mockStaff.filter((r) => r.client_id === "c1"));
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    expect(screen.queryByLabelText("Filter by client")).not.toBeInTheDocument();
+  });
+
+  it("labels an Internal Bench relationship explicitly, from the server flag", async () => {
+    vi.mocked(api.getStaffDetail).mockResolvedValue({
+      ...mockDetail,
+      client_name: "Dijital Team",
+      is_internal_bench: true,
+      client_relationships: [{ client_id: "bench", client_name: "Dijital Team", is_internal_bench: true }],
+    });
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Nadia Silva"));
+
+    await waitFor(() => expect(screen.getByText("Internal Bench")).toBeInTheDocument());
   });
 
   it("shows a session-expired state (not a generic error) on a 401", async () => {

@@ -139,6 +139,19 @@ def test_rejected_status_constant_is_a_valid_patch_value(client_factory, seeded)
     assert rejected.json()["status"] == STATUS_REJECTED
 
 
+def test_admin_dashboard_totals_reflect_every_client_and_employee_not_an_empty_scope_set(client_factory, seeded):
+    """
+    compute_scope() deliberately leaves visible_client_ids/
+    visible_employee_ids empty for Portal Admin (unbounded access) - the
+    dashboard totals must not literally report 0/0 for an admin.
+    """
+    admin = client_factory("admin")
+    me = admin.get("/api/v1/me").json()
+
+    assert me["visible_client_count"] == len(seeded["clients"])
+    assert me["visible_employee_count"] == len(seeded["employees"])
+
+
 # --- User search / detail / activate-deactivate --------------------------
 
 

@@ -24,6 +24,7 @@ vi.mock("@/lib/api", () => ({
   },
   api: {
     getDashboard: vi.fn(),
+    getMe: vi.fn(),
   },
 }));
 
@@ -33,6 +34,16 @@ import { DashboardView } from "@/components/DashboardView";
 describe("DashboardView", () => {
   beforeEach(() => {
     vi.mocked(api.getDashboard).mockReset();
+    vi.mocked(api.getMe).mockReset();
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1",
+      email: "user@example.com",
+      display_name: "Test User",
+      is_portal_admin: false,
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
+      visible_client_count: 1,
+      visible_employee_count: 4,
+    });
   });
 
   it("renders the hero announcement and news items when present", async () => {
@@ -46,6 +57,31 @@ describe("DashboardView", () => {
     await waitFor(() => expect(screen.getByText("Welcome Back")).toBeInTheDocument());
     expect(screen.getByText("Great to see you")).toBeInTheDocument();
     expect(screen.getByText("New feature")).toBeInTheDocument();
+  });
+
+  it("shows real, scoped totals from /api/v1/me - not a generic/placeholder count", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Client(s) you have access to")).toBeInTheDocument());
+    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText("Employee(s) visible to you")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+  });
+
+  it("labels totals as 'Total clients'/'Total employees' for a Portal Admin", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
+      client_relationships: [], visible_client_count: 5, visible_employee_count: 42,
+    });
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Total clients")).toBeInTheDocument());
+    expect(screen.getByText("Total employees")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
   });
 
   it("shows the empty-news state when there are no active news items", async () => {
