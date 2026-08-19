@@ -60,14 +60,14 @@ class Settings(BaseSettings):
     # Feature flags
     enable_bamboo_sync_writes: bool = False
 
-    # Calendar: public-holiday ICS feed URL. Legacy hardcoded a live Power
-    # Automate invoke URL (with an embedded SAS signature) directly in
-    # client-side JS - shipped to every browser (docs/CALENDAR_PARITY.md).
-    # V2 fixes that: the URL (if configured) lives only in server config
-    # and is fetched server-side; the browser never sees it. Empty by
-    # default (not configured in dev) - the endpoint reports this honestly
-    # rather than fabricating holiday data.
-    public_holiday_ics_url: str = ""
+    # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
+    # (https://www.officeholidays.com/ics/sri-lanka) through a Power
+    # Automate URL with a hardcoded live SAS signature - a secret shipped
+    # to every browser (docs/CALENDAR_PARITY.md). V2 fetches the same
+    # public feed directly, server-side; no secret is involved (plain
+    # unauthenticated GET), and the URL lives in settings only so it can
+    # be swapped/disabled without a code change.
+    public_holiday_ics_url: str = "https://www.officeholidays.com/ics/sri-lanka"
 
     @property
     def allowed_origins_list(self) -> list[str]:

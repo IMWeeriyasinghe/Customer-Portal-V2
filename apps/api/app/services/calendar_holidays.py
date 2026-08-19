@@ -3,16 +3,19 @@ Sri Lanka public-holiday calendar (docs/CALENDAR_PARITY.md).
 
 Legacy (dt.calendar.js) fetched a raw ICS document directly from the
 browser, via a Power Automate HTTP-trigger URL with a live SAS signature
-hardcoded in client JS. V2 fixes that anti-pattern: the URL - if
-configured at all - lives only in server settings
-(PUBLIC_HOLIDAY_ICS_URL) and is fetched here, server-side. The browser
-only ever sees the parsed, filtered JSON below.
+hardcoded in client JS, proxying https://www.officeholidays.com/ics/sri-lanka
+(confirmed by the webtemplate's own HTML comment and, independently, by
+the real feed's content). V2 fixes the secret-in-client-code anti-pattern
+by fetching the same public officeholidays.com feed directly, server-side
+- there is no secret in this feed (plain GET, no auth), so no proxy layer
+is needed; the URL still lives only in server settings
+(PUBLIC_HOLIDAY_ICS_URL) purely so it can be swapped/disabled without a
+code change, not because it's sensitive.
 
 ICS parsing and the "mandated public holiday" keyword filter are ported
 from dt.calendar.js's parseICS()/isMandatedPublicHoliday()/categorize(),
-simplified to the categories that keyword-match real Sri Lankan public
-holidays rather than reproducing every edge case in the 838-line original
-(documented as a deliberate simplification, not a silent gap).
+with the keyword lists verified against the real feed's actual holiday
+names (fetched during this pass) rather than guessed.
 """
 from __future__ import annotations
 
@@ -35,8 +38,15 @@ _CATEGORY_KEYWORDS: list[tuple[str, list[str]]] = [
             "hajj",
             "ramazan",
             "ramadan",
+            "id-ul-fitr",
+            "idul fitr",
+            "id-ul-adha",
+            "idul adha",
+            "eid",
             "deepavali",
             "diwali",
+            "sivarathri",
+            "sivaratri",
             "shivrathri",
             "shivratri",
             "good friday",
@@ -77,6 +87,15 @@ _MANDATED_KEYWORDS = [
     "deepavali",
     "diwali",
     "good friday",
+    "id-ul-fitr",
+    "idul fitr",
+    "id-ul-adha",
+    "idul adha",
+    "eid",
+    "sivarathri",
+    "sivaratri",
+    "shivrathri",
+    "shivratri",
 ]
 
 
@@ -96,8 +115,11 @@ _DTSTART_RE = re.compile(r"^DTSTART[^:]*:(\d{4})(\d{2})(\d{2})")
 _SUMMARY_RE = re.compile(r"^SUMMARY[^:]*:(.*)$")
 
 
+_COUNTRY_PREFIX_RE = re.compile(r"^Sri Lanka:\s*", re.IGNORECASE)
+
+
 def _unescape_ics_text(value: str) -> str:
-    return (
+    unescaped = (
         value.replace("\\n", " ")
         .replace("\\N", " ")
         .replace("\\,", ",")
@@ -105,6 +127,9 @@ def _unescape_ics_text(value: str) -> str:
         .replace("\\\\", "\\")
         .strip()
     )
+    # The real officeholidays.com feed prefixes every SUMMARY with
+    # "Sri Lanka: " - redundant given the page's own "Sri Lanka" heading.
+    return _COUNTRY_PREFIX_RE.sub("", unescaped)
 
 
 def _unfold_ics_lines(text: str) -> list[str]:
@@ -174,14 +199,9 @@ class CalendarFetchError(Exception):
 
 
 def fetch_holidays(ics_url: str, year: int, timeout_seconds: float = 10.0) -> list[Holiday]:
-    """Fetches and parses the configured ICS feed. Raises CalendarFetchError on failure."""
+    """Fetches and parses the configured ICS feed (a plain public GET). Raises CalendarFetchError on failure."""
     try:
-        response = httpx.post(
-            ics_url,
-            json={"year": year, "forceRefresh": False},
-            headers={"Content-Type": "application/json"},
-            timeout=timeout_seconds,
-        )
+        response = httpx.get(ics_url, timeout=timeout_seconds, follow_redirects=True)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise CalendarFetchError(f"Could not reach the holiday calendar feed: {exc}") from exc

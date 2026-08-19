@@ -72,3 +72,53 @@ def test_categorize_matches_expected_buckets():
 def test_is_mandated_public_holiday_rejects_non_holidays():
     assert is_mandated_public_holiday("Vesak Full Moon Poya Day") is True
     assert is_mandated_public_holiday("Valentine's Day") is False
+
+
+def test_strips_the_feed_s_redundant_country_prefix():
+    ics = (
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20260204\n"
+        "SUMMARY;LANGUAGE=en-us:Sri Lanka: National Day\nEND:VEVENT\nEND:VCALENDAR\n"
+    )
+    holidays = parse_ics(ics)
+    assert holidays[0].name == "National Day"
+
+
+# Every holiday name actually observed in the real
+# https://www.officeholidays.com/ics/sri-lanka feed at the time this pass
+# was built (captured 2026-08-19), after the "Sri Lanka: " prefix is
+# stripped - a regression guard so the keyword lists never silently drop
+# a real holiday the feed currently returns.
+REAL_FEED_HOLIDAY_NAMES = [
+    "Duruthu Full Moon Poya",
+    "Tamil Thai Pongal Day",
+    "Navam Full Moon Poya",
+    "National Day",
+    "Mahasivarathri Day",
+    "Madin Full Moon Poya",
+    "Id-Ul-Fitr",
+    "Bak Full Moon Poya",
+    "Good Friday",
+    "Sinhala and Tamil New Year Eve",
+    "Sinhala and Tamil New Year",
+    "Labour Day",
+    "Idul Adha",
+    "Vesak Full Moon Poya (in lieu)",
+    "Vesak Full Moon Poya Holiday",
+    "Vesak Full Moon Poya",
+    "Poson Full Moon Poya",
+    "Esala Full Moon Poya",
+    "Milad-Un-Nabi",
+    "Nikini Full Moon Poya",
+    "Binara Full Moon Poya",
+    "Vap Full Moon Poya",
+    "Deepavali Festival Day",
+    "Ill Full Moon Poya",
+    "Unduvap Full Moon Poya",
+    "Christmas Day",
+]
+
+
+def test_every_real_feed_holiday_name_is_recognized_as_mandated():
+    for name in REAL_FEED_HOLIDAY_NAMES:
+        assert is_mandated_public_holiday(name) is True, f"{name!r} was not recognized as a mandated holiday"
+        assert categorize(name) != "other", f"{name!r} fell through to the 'other' category"
