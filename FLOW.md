@@ -664,3 +664,55 @@ The implementing agent’s final response must report evidence, not only “done
 - Build once and promote the same release.
 - Enhance the interface where it improves the experience, but keep the existing portal recognizable.
 - The legacy system stays intact until the replacement is reconciled, accepted, and cut over safely.
+
+## 22. Confirmed implementation decisions (post-build addendum)
+
+Decisions made during implementation that clarify or extend this spec,
+recorded here rather than left implicit in commit history. See
+`docs/DELIVERY_STATUS.md` for current pass/fail status of each.
+
+**Entra token validation must accept multiple real claim shapes for one
+tenant, never by weakening validation.** A real Microsoft v2 access token
+for an API with an Application ID URI can carry either `api://<guid>` or
+the bare client-id GUID as `aud`, and either the v1 (`sts.windows.net`) or
+v2 (`login.microsoftonline.com`) issuer, depending on how Entra minted the
+token. §9's "audience" and "issuer" are each now an explicit,
+tenant-scoped **allow-list** (`ENTRA_ACCEPTED_AUDIENCES`,
+`ENTRA_ALLOWED_ISSUERS`), not a single string — confirmed necessary by a
+real 401 against a real signed-in user, not a hypothetical.
+
+**§5's "one user, one employee, one client record" governs canonical
+identity, not visibility.** An employee legitimately assigned to more
+than one client is still one `employees` row (never duplicated) and is
+made visible **once per authorized client relationship** the caller
+actually has, via `employee_client_assignments` (already a many-to-many
+table — no schema change was needed for this). A caller authorized for
+only one of an employee's clients must never learn about the others, even
+incidentally while viewing that same employee.
+
+**Internal Bench is a client-level flag, not a naming convention.**
+`clients.is_internal_bench` (one boolean column — the minimum schema
+change that made it an enforceable authorization boundary rather than an
+accident of "nobody happened to grant that relationship"). External roles
+(Client User, Client-wide Manager, Team-scoped Manager) can never see a
+bench-flagged client's employees, even via a stray relationship grant;
+internal roles (Diji CS, Portal Admin) can, matching §5's role model
+where only Diji CS/BP/Admin are Dijital-Team-internal.
+
+**§4's UI preservation mandate is read as "preserve branding, navigation,
+and workflow," not "preserve every prior access restriction literally."**
+The client filter/selector in Assigned Staff was originally built
+admin-only, matching one legacy Gate 0 finding. Once Diji CS's real
+multi-client model was fully exercised, restricting the selector to
+admins only was narrower than the actual authorization model requires —
+it now appears for any caller whose own visible data spans more than one
+client. This is recorded as a deliberate, explained deviation, not a
+silent drift.
+
+**Dev-only role testing needs its own end-to-end layer, not just unit
+tests.** `apps/web/e2e/role_visibility.spec.ts` (Playwright, real
+browser, real running servers) uses the dev identity selector
+(§14's fail-closed local bypass) specifically because no automated test
+runner can complete a real interactive Entra login against a real IdP —
+this is the same reasoning that justified the dev bypass's existence in
+the first place, extended to the browser layer.

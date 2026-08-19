@@ -66,7 +66,57 @@ cd apps/api
 python -m alembic upgrade head
 ```
 
-Back up UAT/Production before any migration that isn't purely additive. Current migration history: single revision `d85362a3e05a` ("initial lean launch schema"), verified upgrade/downgrade round-trip locally against SQLite (see `docs/DATA_MIGRATION_RECONCILIATION.md`).
+Back up UAT/Production before any migration that isn't purely additive. Current migration history (all additive, all verified upgrade/downgrade/upgrade locally against a fresh disposable SQLite database): `d85362a3e05a` ("initial lean launch schema") → `d6af09e342e6` ("add employee manager_name and manager_email") → `ba3939136e14` ("add clients.is_internal_bench") — see `docs/DATA_MIGRATION_RECONCILIATION.md`.
+
+## Local Dev testing (this repo's current actual state — read this before the sections above)
+
+Everything above describes the eventual UAT/Prod deployment path, which has not started (see `docs/DELIVERY_STATUS.md`'s Blockers). What actually runs today is two local processes against one of **two** SQLite databases in `apps/api/`:
+
+- **`dev.db`** (default `DATABASE_URL`) — the synthetic seed database (`database/seed/seed_dev.py`, idempotent), used for role-matrix and Playwright e2e testing. See `docs/DELIVERY_STATUS.md`'s "Test accounts" table for the 9 seeded identities.
+- **`data/dev-live.db`** — real BambooHR-sourced data (`scripts/live_bamboo_sync.py`), used to verify against real employee/client data with a real signed-in Portal Admin.
+
+Switch between them by setting `DATABASE_URL` for the one backend process — `apps/api/.env` itself is left untouched either way:
+
+```bash
+# Synthetic (role-matrix / Playwright testing):
+cd apps/api && .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+
+# Real BambooHR-sourced data:
+cd apps/api && DATABASE_URL="sqlite:///./data/dev-live.db" .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+Frontend (either backend target — it just talks to whichever one is running on :8010, per `apps/web/.env.local`'s `NEXT_PUBLIC_API_BASE_URL`):
+
+```bash
+cd apps/web && npm run dev
+```
+
+### Running the test suites locally
+
+```bash
+# Backend
+cd apps/api && .venv/Scripts/python.exe -m pytest -q && .venv/Scripts/python.exe -m ruff check app
+
+# Frontend unit tests
+cd apps/web && npm run lint && npm run typecheck && npm test -- --run && npm run build
+
+# Frontend end-to-end (real browser, real running servers) - run the
+# synthetic-DB backend first (above), then in another terminal:
+cd apps/web && npm run test:e2e
+```
+
+The Playwright suite (`apps/web/e2e/role_visibility.spec.ts`) assumes both servers are already running (it does not start them) and targets `http://localhost:3000` by default — override with `E2E_BASE_URL` if needed. It uses the dev identity selector, so it only works against the **synthetic** database — running it against `dev-live.db` will fail (no seeded dev users exist there beyond a real signed-in Portal Admin).
+
+### Manually triggering a live BambooHR sync
+
+```bash
+cd apps/api
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --check      # connectivity only
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --dry-run    # no writes
+.venv/Scripts/python.exe scripts/live_bamboo_sync.py --live       # writes to dev-live.db
+```
+
+Or from the admin UI (`/admin` → "BambooHR synchronization" → "Run sync now"), which calls `POST /api/v1/admin/sync-runs` against whichever database the backend is currently pointed at.
 
 ## Smoke tests after deploy
 
