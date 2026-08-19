@@ -39,8 +39,11 @@ export function DevIdentitySelector({
 
       {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
 
-      <label className="mt-3 block text-xs text-amber-900">Sign in as a seeded test identity</label>
+      <label htmlFor="dev-identity-select" className="mt-3 block text-xs text-amber-900">
+        Sign in as a seeded test identity
+      </label>
       <select
+        id="dev-identity-select"
         value={devEmail ?? ""}
         onChange={(e) => onSelect(e.target.value || null)}
         className="mt-1 w-full max-w-md rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"

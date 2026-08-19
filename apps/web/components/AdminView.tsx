@@ -81,19 +81,32 @@ export function AdminView() {
   function refresh() {
     if (!headers) return;
     setLoading(true);
-    Promise.all([
-      api.getMe(headers),
-      api.listAdminUsers(headers),
-      api.listAdminClients(headers),
-      api.listAdminEmployees(headers),
-      api.listRelationships(headers),
-      api.listPreassignments(headers),
-      api.listAnnouncementsAdmin(headers),
-      api.listAuditEvents(headers),
-      api.listSyncRuns(headers),
-    ])
-      .then(([meResult, u, c, emp, r, pre, ann, a, s]) => {
+    // getMe() first, on its own: every other call below is admin-only and
+    // 403s for a non-admin, and Promise.all rejects on the FIRST
+    // rejection - fetching them all together would surface a raw 403
+    // error message instead of the clean "Access denied" screen below.
+    api
+      .getMe(headers)
+      .then((meResult) => {
         setMe(meResult);
+        if (!meResult.is_portal_admin) {
+          setError(null);
+          return null;
+        }
+        return Promise.all([
+          api.listAdminUsers(headers),
+          api.listAdminClients(headers),
+          api.listAdminEmployees(headers),
+          api.listRelationships(headers),
+          api.listPreassignments(headers),
+          api.listAnnouncementsAdmin(headers),
+          api.listAuditEvents(headers),
+          api.listSyncRuns(headers),
+        ]);
+      })
+      .then((rest) => {
+        if (!rest) return;
+        const [u, c, emp, r, pre, ann, a, s] = rest;
         setUsers(u);
         setClients(c);
         setEmployees(emp);
