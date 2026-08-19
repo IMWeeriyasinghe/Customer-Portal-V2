@@ -35,3 +35,6 @@ Thumbs.db
 build/
 coverage/
 .claude/
+
+# Local dev server logs
+*.log
