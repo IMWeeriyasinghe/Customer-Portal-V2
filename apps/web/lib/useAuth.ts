@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type AuthHeaders, type PublicConfig } from "./api";
 import { isEntraConfigured } from "./config";
 import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
-import { startInteractiveSignIn } from "./msal";
+import { signOutRedirect, startInteractiveSignIn } from "./msal";
 import { useAccessToken } from "./useAccessToken";
 
 export type AuthMode =
@@ -90,6 +90,15 @@ export function useAuth() {
     }
   }
 
+  /** Signs out of whichever identity is currently active - dev selector or real MSAL account. */
+  function signOut() {
+    if (mode === "dev") {
+      selectDevIdentity(null);
+    } else {
+      void signOutRedirect();
+    }
+  }
+
   return {
     headers,
     loading,
@@ -100,5 +109,6 @@ export function useAuth() {
     selectDevIdentity,
     entraConfigured,
     retrySignIn,
+    signOut,
   };
 }

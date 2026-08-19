@@ -132,6 +132,13 @@ export async function startInteractiveSignIn(): Promise<void> {
   }
 }
 
+/** Signs out of the active MSAL account and redirects to the post-logout page (defaults to this origin). */
+export async function signOutRedirect(): Promise<void> {
+  if (!msalInstance) return;
+  const account = msalInstance.getActiveAccount() ?? undefined;
+  await msalInstance.logoutRedirect({ account });
+}
+
 export type TokenResult =
   | { status: "ok"; token: string }
   | { status: "unauthenticated" }

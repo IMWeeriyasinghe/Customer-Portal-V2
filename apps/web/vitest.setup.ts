@@ -16,3 +16,21 @@ if (typeof window !== "undefined" && !window.matchMedia) {
     dispatchEvent: () => false,
   }) as unknown as MediaQueryList;
 }
+
+// jsdom does not implement IntersectionObserver either (used by the Admin
+// section-nav scroll-spy) - a no-op stub is enough for components that
+// only need it to exist and be observe/disconnect-able.
+if (typeof window !== "undefined" && !window.IntersectionObserver) {
+  class NoOpIntersectionObserver implements IntersectionObserver {
+    readonly root: Element | Document | null = null;
+    readonly rootMargin: string = "";
+    readonly thresholds: ReadonlyArray<number> = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  window.IntersectionObserver = NoOpIntersectionObserver as unknown as typeof IntersectionObserver;
+}

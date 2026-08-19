@@ -1,0 +1,31 @@
+export interface NavItem {
+  href: string;
+  label: string;
+  /** Plain emoji, matching legacy's nav icon convention (docs/CORE_UI_PARITY.md "Application shell"). */
+  icon: string;
+  adminOnly?: boolean;
+}
+
+/**
+ * Legacy live nav order/labels (Home.en-US.webpage.custom_javascript.js
+ * `tabs` array, docs/CORE_UI_PARITY.md): Dashboard, "Assigned Team", Leave,
+ * Calendar, then an admin-only divider + Admin. The visible label is
+ * "Assigned Team" in legacy even though the route/section id is
+ * "AssignedStaff" - V2 keeps its own established route (/staff) and page
+ * heading ("Assigned Staff", a deliberate prior-pass choice) but follows
+ * the legacy nav *label* here per this pass's explicit instruction to use
+ * the terminology confirmed from legacy evidence.
+ */
+export const NAV_ITEMS: NavItem[] = [
+  { href: "/", label: "Dashboard", icon: "🏠" },
+  { href: "/staff", label: "Assigned Team", icon: "👥" },
+  { href: "/leave", label: "Leave", icon: "🏖️" },
+  { href: "/calendar", label: "Calendar", icon: "📆" },
+  { href: "/admin", label: "Admin", icon: "⚙️", adminOnly: true },
+];
+
+export function isNavItemActive(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
