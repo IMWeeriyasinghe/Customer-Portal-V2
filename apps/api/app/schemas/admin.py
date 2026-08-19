@@ -12,10 +12,38 @@ class AdminUserOut(BaseModel):
     is_active: bool
 
 
+class AdminUserRelationshipOut(BaseModel):
+    id: uuid.UUID
+    client_id: uuid.UUID
+    client_name: str
+    assignment_type: str
+    manager_scope: str | None
+    status: str
+    revoked_at: datetime | None
+
+
+class AdminUserBPAssignmentOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_display_name: str
+    status: str
+
+
+class AdminUserDetailOut(AdminUserOut):
+    entra_object_id: str
+    relationships: list[AdminUserRelationshipOut]
+    bp_assignments: list[AdminUserBPAssignmentOut]
+
+
+class PatchUserActiveRequest(BaseModel):
+    is_active: bool
+
+
 class AdminClientOut(BaseModel):
     id: uuid.UUID
     name: str
     is_active: bool
+    is_internal_bench: bool = False
 
 
 class AdminEmployeeOut(BaseModel):
@@ -26,6 +54,7 @@ class AdminEmployeeOut(BaseModel):
     status: str
     client_id: uuid.UUID | None
     client_name: str | None
+    is_internal_bench: bool = False
 
 
 class RelationshipOut(BaseModel):

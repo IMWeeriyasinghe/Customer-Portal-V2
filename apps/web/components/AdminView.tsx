@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import {
   api,
@@ -8,6 +8,7 @@ import {
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
+  type AdminUserDetail,
   type AuditEvent,
   type Me,
   type PortalAnnouncementAdmin,
@@ -66,6 +67,17 @@ export function AdminView() {
   const [viewAsReason, setViewAsReason] = useState("");
   const [activeViewAsSessionId, setActiveViewAsSessionId] = useState<string | null>(null);
 
+  // User search / detail
+  const [userSearch, setUserSearch] = useState("");
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
+  const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
+  const [userDetailLoading, setUserDetailLoading] = useState(false);
+
+  // Manual sync trigger
+  const [syncDryRun, setSyncDryRun] = useState(true);
+  const [syncRunning, setSyncRunning] = useState(false);
+  const [lastSyncResult, setLastSyncResult] = useState<SyncRun | null>(null);
+
   function refresh() {
     if (!headers) return;
     setLoading(true);
@@ -117,6 +129,46 @@ export function AdminView() {
     }
   }
 
+  /** Safe confirmation prompt before a destructive/consequential action - never fires the action silently. */
+  function confirmedAction(message: string, action: () => Promise<unknown>) {
+    if (!window.confirm(message)) return;
+    runAction(action);
+  }
+
+  function toggleUserExpand(userId: string) {
+    if (expandedUserId === userId) {
+      setExpandedUserId(null);
+      setUserDetail(null);
+      return;
+    }
+    setExpandedUserId(userId);
+    setUserDetail(null);
+    setUserDetailLoading(true);
+    api
+      .getAdminUserDetail(headers, userId)
+      .then(setUserDetail)
+      .catch((err) => setActionError(err instanceof ApiError ? err.message : "Could not load user detail"))
+      .finally(() => setUserDetailLoading(false));
+  }
+
+  function runSync() {
+    setActionError(null);
+    setSyncRunning(true);
+    setLastSyncResult(null);
+    api
+      .triggerSync(headers, syncDryRun)
+      .then((result) => {
+        setLastSyncResult(result);
+        refresh();
+      })
+      .catch((err) => setActionError(err instanceof ApiError ? err.message : "Sync failed"))
+      .finally(() => setSyncRunning(false));
+  }
+
+  const filteredUsers = userSearch.trim()
+    ? users.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(userSearch.trim().toLowerCase()))
+    : users;
+
   const teamScopedRelationships = relationships.filter(
     (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
   );
@@ -166,6 +218,124 @@ export function AdminView() {
       {actionError && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
       )}
+
+      {/* ---------------- Users ---------------- */}
+      <section>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Users
+        </h2>
+
+        <input
+          type="search"
+          value={userSearch}
+          onChange={(e) => setUserSearch(e.target.value)}
+          placeholder="Search by email or name…"
+          aria-label="Search users"
+          className="mt-3 w-72 rounded-md border px-2 py-1 text-sm"
+          style={{ borderColor: "var(--dt-border-medium)" }}
+        />
+
+        <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <table className="w-full text-left text-sm">
+            <thead style={{ background: "var(--dt-surface-50)" }}>
+              <tr>
+                {["Email", "Name", "Portal Admin", "Active", ""].map((h) => (
+                  <th key={h} className="px-4 py-2 whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                    No users match.
+                  </td>
+                </tr>
+              ) : (
+                filteredUsers.map((u) => (
+                  <Fragment key={u.id}>
+                    <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      <td className="px-4 py-2">
+                        <button type="button" onClick={() => toggleUserExpand(u.id)} className="underline">
+                          {u.email}
+                        </button>
+                      </td>
+                      <td className="px-4 py-2">{u.display_name || "—"}</td>
+                      <td className="px-4 py-2">{u.is_portal_admin ? "Yes" : "No"}</td>
+                      <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
+                      <td className="px-4 py-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            confirmedAction(
+                              u.is_active
+                                ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
+                                : `Reactivate ${u.email}?`,
+                              () => api.patchUserActive(headers, u.id, !u.is_active)
+                            )
+                          }
+                          className={u.is_active ? "text-red-700 underline" : "text-emerald-700 underline"}
+                        >
+                          {u.is_active ? "Deactivate" : "Activate"}
+                        </button>
+                      </td>
+                    </tr>
+                    {expandedUserId === u.id && (
+                      <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                          {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
+                          {userDetail && userDetail.id === u.id && (
+                            <div className="space-y-2 text-sm">
+                              <div>
+                                <span className="text-slate-500">Entra object id: </span>
+                                <span className="font-mono text-xs">{userDetail.entra_object_id}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Client relationships: </span>
+                                {userDetail.relationships.length === 0 ? (
+                                  "None"
+                                ) : (
+                                  <ul className="mt-1 list-inside list-disc">
+                                    {userDetail.relationships.map((r) => (
+                                      <li key={r.id}>
+                                        {r.client_name} — {r.assignment_type}
+                                        {r.manager_scope ? ` (${r.manager_scope})` : ""} —{" "}
+                                        {r.status === "REVOKED" && r.revoked_at
+                                          ? `REVOKED ${new Date(r.revoked_at).toLocaleDateString()}`
+                                          : r.status}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Diji BP assignments: </span>
+                                {userDetail.bp_assignments.length === 0 ? (
+                                  "None"
+                                ) : (
+                                  <ul className="mt-1 list-inside list-disc">
+                                    {userDetail.bp_assignments.map((bp) => (
+                                      <li key={bp.id}>
+                                        {bp.employee_display_name} — {bp.status}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* ---------------- Relationships ---------------- */}
       <section>
@@ -241,12 +411,19 @@ export function AdminView() {
             r.client_name,
             r.assignment_type,
             r.manager_scope ?? "—",
-            r.status,
+            r.status === "REVOKED" && r.revoked_at
+              ? `REVOKED ${new Date(r.revoked_at).toLocaleDateString()}`
+              : r.status,
             r.status === "ACTIVE" ? (
               <button
                 key="revoke"
                 type="button"
-                onClick={() => runAction(() => api.revokeRelationship(headers, r.id))}
+                onClick={() =>
+                  confirmedAction(
+                    `Revoke ${r.user_email}'s ${r.assignment_type} relationship with ${r.client_name}?`,
+                    () => api.revokeRelationship(headers, r.id)
+                  )
+                }
                 className="text-red-700 underline"
               >
                 Revoke
@@ -417,7 +594,11 @@ export function AdminView() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => runAction(() => api.patchPreassignment(headers, p.id, "REJECTED"))}
+                  onClick={() =>
+                    confirmedAction(`Reject the preassignment for ${p.email}?`, () =>
+                      api.patchPreassignment(headers, p.id, "REJECTED")
+                    )
+                  }
                   className="text-red-700 underline"
                 >
                   Reject
@@ -492,7 +673,11 @@ export function AdminView() {
               </button>
               <button
                 type="button"
-                onClick={() => runAction(() => api.deleteAnnouncement(headers, a.id))}
+                onClick={() =>
+                  confirmedAction(`Delete the announcement "${a.title}"? This cannot be undone.`, () =>
+                    api.deleteAnnouncement(headers, a.id)
+                  )
+                }
                 className="text-red-700 underline"
               >
                 Delete
@@ -565,8 +750,60 @@ export function AdminView() {
       {/* ---------------- Sync runs ---------------- */}
       <section>
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Sync runs
+          BambooHR synchronization
         </h2>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Read-only against BambooHR. Dry run reports counts without writing. A live run is idempotent - re-running
+          it never creates duplicates.
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={syncDryRun} onChange={(e) => setSyncDryRun(e.target.checked)} />
+            Dry run (no writes)
+          </label>
+          <button
+            type="button"
+            disabled={syncRunning}
+            onClick={() => {
+              const message = syncDryRun
+                ? "Run a read-only BambooHR dry-run sync now?"
+                : "Run a LIVE BambooHR sync now? This will create/update records in the portal database.";
+              if (window.confirm(message)) runSync();
+            }}
+            className={primaryBtnCls}
+          >
+            {syncRunning ? "Running…" : "Run sync now"}
+          </button>
+        </div>
+
+        {lastSyncResult && (
+          <div
+            className="mt-3 rounded-lg border p-4 text-sm"
+            style={{
+              borderColor: lastSyncResult.status === "SUCCESS" ? "var(--dt-border-base)" : "#fca5a5",
+              background: lastSyncResult.status === "SUCCESS" ? "var(--dt-surface-50)" : "#fef2f2",
+            }}
+          >
+            <div className="font-medium">
+              {lastSyncResult.mode} sync {lastSyncResult.status === "SUCCESS" ? "succeeded" : "failed"}
+            </div>
+            {lastSyncResult.status !== "SUCCESS" && lastSyncResult.sanitized_error && (
+              <div className="mt-1 text-red-800">{lastSyncResult.sanitized_error}</div>
+            )}
+            {Object.keys(lastSyncResult.step_results ?? {}).length > 0 && (
+              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+                {Object.entries(lastSyncResult.step_results).map(([stage, counts]) => (
+                  <div key={stage}>
+                    <dt className="text-xs text-slate-500">{stage}</dt>
+                    <dd className="font-mono text-xs">{JSON.stringify(counts)}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+        )}
+
         <Table
           headers={["Started", "Mode", "Status", "Correlation ID"]}
           rows={syncRuns.map((run) => [

@@ -18,9 +18,9 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp" },
-  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp" },
-  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics" },
+  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
+  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
+  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false },
 ];
 
 const mockDetail = {
@@ -30,13 +30,14 @@ const mockDetail = {
   status: "Active",
   client_id: "c1",
   client_name: "Acme Corp",
+  is_internal_bench: false,
   first_name: "Nadia",
   last_name: "Silva",
   work_email: "nadia@example.com",
   photo_url: "",
   work_pattern: "Standard",
   public_holiday_calendar: "Sri Lanka",
-  client_relationships: [{ client_id: "c1", client_name: "Acme Corp" }],
+  client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false }],
 };
 
 vi.mock("@/lib/api", () => ({
@@ -129,8 +130,8 @@ describe("StaffTable", () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
       client_relationships: [
-        { client_id: "c1", client_name: "Acme Corp" },
-        { client_id: "c2", client_name: "Beta Logistics" },
+        { client_id: "c1", client_name: "Acme Corp", is_internal_bench: false },
+        { client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false },
       ],
     });
 

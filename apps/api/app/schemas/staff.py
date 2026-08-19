@@ -10,11 +10,16 @@ class StaffListItem(BaseModel):
     status: str
     client_id: uuid.UUID | None = None
     client_name: str | None = None
+    # Explicit flag (Client.is_internal_bench), never inferred from the
+    # client name client-side - the frontend must label Internal Bench
+    # from this field, not by string-matching "Dijital Team".
+    is_internal_bench: bool = False
 
 
 class ClientRelationshipOut(BaseModel):
     client_id: uuid.UUID
     client_name: str
+    is_internal_bench: bool = False
 
 
 class StaffDetail(StaffListItem):

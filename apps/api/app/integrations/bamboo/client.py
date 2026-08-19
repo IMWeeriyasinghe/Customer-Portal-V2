@@ -21,6 +21,13 @@ class BambooHRError(Exception):
     pass
 
 
+def sanitize_bamboo_error(text: str, *, api_key: str) -> str:
+    """Scrubs the configured API key out of error text before it reaches a log line, audit event, or response."""
+    if api_key and api_key in text:
+        text = text.replace(api_key, "[REDACTED]")
+    return text
+
+
 class BambooHRClient:
     def __init__(
         self,

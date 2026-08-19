@@ -33,20 +33,21 @@ def upsert_employee(db: Session, *, bamboo_employee_id: str, **fields: Any) -> t
 
 def visible_client_relationships_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
-) -> list[tuple[uuid.UUID, str]]:
+) -> list[tuple[uuid.UUID, str, bool]]:
     """
-    The distinct (client_id, client_name) pairs for this employee's
-    CURRENT assignments that are within the caller's own scope (every
-    current client if Portal Admin) — never a client the caller isn't
-    authorized for (a Client A-only user must never learn Anna's Client B
-    relationship, even when fetching Anna's own record because she's also
-    visible to them via Client A). One row per client even if duplicate
-    CURRENT assignment rows exist for the same (employee, client) pair
-    (DISTINCT on client_id+name collapses those to a single authoritative
-    relationship). Ordered by client name for a stable "primary" pick.
+    The distinct (client_id, client_name, is_internal_bench) triples for
+    this employee's CURRENT assignments that are within the caller's own
+    scope (every current client if Portal Admin) — never a client the
+    caller isn't authorized for (a Client A-only user must never learn
+    Anna's Client B relationship, even when fetching Anna's own record
+    because she's also visible to them via Client A). One row per client
+    even if duplicate CURRENT assignment rows exist for the same
+    (employee, client) pair (DISTINCT collapses those to a single
+    authoritative relationship). Ordered by client name for a stable
+    "primary" pick.
     """
     query = (
-        db.query(EmployeeClientAssignment.client_id, Client.name)
+        db.query(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench)
         .join(Client, Client.id == EmployeeClientAssignment.client_id)
         .filter(EmployeeClientAssignment.employee_id == employee_id, EmployeeClientAssignment.status == "CURRENT")
     )
@@ -56,16 +57,16 @@ def visible_client_relationships_for_employee(
         query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
 
     rows = query.distinct().order_by(Client.name).all()
-    return [(row[0], row[1]) for row in rows]
+    return [(row[0], row[1], row[2]) for row in rows]
 
 
 def current_client_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
-) -> tuple[uuid.UUID, str] | tuple[None, None]:
+) -> tuple[uuid.UUID, str, bool] | tuple[None, None, bool]:
     """The deterministic 'primary' relationship for list/summary display - see the plural helper above."""
     relationships = visible_client_relationships_for_employee(db, scope, employee_id)
     if not relationships:
-        return None, None
+        return None, None, False
     return relationships[0]
 
 

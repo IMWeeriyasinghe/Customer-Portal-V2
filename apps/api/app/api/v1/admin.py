@@ -1,13 +1,23 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_portal_admin
+from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS, STATUS_REVOKED, UserClientAssignment
+from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
+from app.integrations.bamboo.source import build_sync_input
+from app.models.assignment import (
+    CLIENT_MANAGER,
+    CLIENT_USER,
+    DIJI_CS,
+    STATUS_REVOKED,
+    EmployeeBPAssignment,
+    UserClientAssignment,
+)
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee
@@ -38,7 +48,10 @@ from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
     AdminEmployeeOut,
+    AdminUserBPAssignmentOut,
+    AdminUserDetailOut,
     AdminUserOut,
+    AdminUserRelationshipOut,
     AnnouncementAdminOut,
     AuditEventOut,
     CreateAnnouncementRequest,
@@ -48,6 +61,7 @@ from app.schemas.admin import (
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
     PatchPreassignmentRequest,
+    PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
     PreassignmentOut,
     RelationshipOut,
@@ -58,6 +72,7 @@ from app.schemas.admin import (
 from app.services.audit import record_audit_event
 from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.services.scope import Scope
+from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -163,10 +178,17 @@ def end_view_as(
 
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
+    q: str | None = Query(default=None, description="Search over email and display name"),
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
-    users = db.query(User).order_by(User.email).all()
+    query = db.query(User)
+    if q:
+        from sqlalchemy import func, or_
+
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
+    users = query.order_by(User.email).all()
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
@@ -176,13 +198,106 @@ def list_users(
     ]
 
 
+@router.get("/users/{user_id}", response_model=AdminUserDetailOut)
+def get_user_detail(
+    user_id: uuid.UUID,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> AdminUserDetailOut:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    relationship_rows = (
+        db.query(UserClientAssignment, Client.name)
+        .join(Client, Client.id == UserClientAssignment.client_id)
+        .filter(UserClientAssignment.user_id == user.id)
+        .order_by(UserClientAssignment.status, Client.name)
+        .all()
+    )
+    bp_rows = (
+        db.query(EmployeeBPAssignment, Employee.display_name)
+        .join(Employee, Employee.id == EmployeeBPAssignment.employee_id)
+        .filter(EmployeeBPAssignment.user_id == user.id)
+        .order_by(EmployeeBPAssignment.status)
+        .all()
+    )
+
+    return AdminUserDetailOut(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        is_portal_admin=user.is_portal_admin,
+        is_active=user.is_active,
+        entra_object_id=user.entra_object_id,
+        relationships=[
+            AdminUserRelationshipOut(
+                id=a.id, client_id=a.client_id, client_name=client_name, assignment_type=a.assignment_type,
+                manager_scope=a.manager_scope, status=a.status, revoked_at=a.revoked_at,
+            )
+            for a, client_name in relationship_rows
+        ],
+        bp_assignments=[
+            AdminUserBPAssignmentOut(
+                id=bp.id, employee_id=bp.employee_id, employee_display_name=employee_name, status=bp.status,
+            )
+            for bp, employee_name in bp_rows
+        ],
+    )
+
+
+@router.patch("/users/{user_id}/active", response_model=AdminUserOut)
+def patch_user_active(
+    user_id: uuid.UUID,
+    payload: PatchUserActiveRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> AdminUserOut:
+    """
+    Activate/deactivate a portal user. A deactivated user is rejected at
+    authentication time (app/api/deps.py: account_deactivated) regardless
+    of any relationship they still hold - this never deletes the user or
+    their relationship history (FLOW.md §10: revoke/deactivate, not
+    delete).
+    """
+    if user_id == admin.id and not payload.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot deactivate your own account"
+        )
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    if user.is_active != payload.is_active:
+        user.is_active = payload.is_active
+        db.commit()
+        db.refresh(user)
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="user.activate" if payload.is_active else "user.deactivate",
+            correlation_id=str(user.id),
+            target_type="user",
+            target_id=str(user.id),
+        )
+
+    return AdminUserOut(
+        id=user.id, email=user.email, display_name=user.display_name,
+        is_portal_admin=user.is_portal_admin, is_active=user.is_active,
+    )
+
+
 @router.get("/clients", response_model=list[AdminClientOut])
 def list_clients(
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
 ) -> list[AdminClientOut]:
     clients = db.query(Client).order_by(Client.name).all()
-    return [AdminClientOut(id=c.id, name=c.name, is_active=c.is_active) for c in clients]
+    return [
+        AdminClientOut(id=c.id, name=c.name, is_active=c.is_active, is_internal_bench=c.is_internal_bench)
+        for c in clients
+    ]
 
 
 @router.get("/employees", response_model=list[AdminEmployeeOut])
@@ -195,11 +310,12 @@ def list_employees(
     employees = db.query(Employee).order_by(Employee.display_name).all()
     out = []
     for e in employees:
-        client_id, client_name = current_client_for_employee(db, admin_scope, e.id)
+        client_id, client_name, is_bench = current_client_for_employee(db, admin_scope, e.id)
         out.append(
             AdminEmployeeOut(
                 id=e.id, display_name=e.display_name, bamboo_employee_id=e.bamboo_employee_id,
                 job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
+                is_internal_bench=is_bench,
             )
         )
     return out
@@ -598,6 +714,72 @@ def delete_announcement_endpoint(
         correlation_id=str(announcement_id),
         target_type="portal_announcement",
         target_id=str(announcement_id),
+    )
+
+
+class TriggerSyncRequest(BaseModel):
+    dry_run: bool = False
+
+
+@router.post("/sync-runs", response_model=SyncRunOut, status_code=status.HTTP_201_CREATED)
+def trigger_sync_run(
+    payload: TriggerSyncRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SyncRunOut:
+    """
+    Manual BambooHR synchronization, triggered from the admin UI.
+    Read-only against BambooHR throughout; writes (when dry_run=False) go
+    through the same idempotent orchestrator scripts/live_bamboo_sync.py
+    uses - created/updated/unchanged counts per stage are in step_results,
+    duplicate-safe by construction (source_key/natural-key upserts).
+    Any BambooHR error is sanitized (the configured API key scrubbed)
+    before it reaches the SyncRun row, the audit log, or this response -
+    never the raw exception text.
+    """
+    if not settings.bamboo_company_domain or not settings.bamboo_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="BambooHR is not configured on this server (BAMBOO_COMPANY_DOMAIN/BAMBOO_API_KEY)",
+        )
+
+    client = BambooHRClient(company_domain=settings.bamboo_company_domain, api_key=settings.bamboo_api_key)
+    try:
+        try:
+            sync_input, _report = build_sync_input(client, db)
+        except BambooHRError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=sanitize_bamboo_error(str(exc), api_key=settings.bamboo_api_key),
+            ) from exc
+
+        mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
+        result = run_full_sync(db, sync_input, mode=mode)
+    finally:
+        client.close()
+
+    sanitized_error = sanitize_bamboo_error(result.sanitized_error or "", api_key=settings.bamboo_api_key)
+
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="sync_run.trigger",
+        correlation_id=result.correlation_id,
+        target_type="sync_run",
+        target_id=str(result.id) if result.id else result.correlation_id,
+        details={"mode": mode, "status": result.status},
+    )
+
+    return SyncRunOut(
+        id=result.id or uuid.uuid4(),
+        correlation_id=result.correlation_id,
+        status=result.status,
+        mode=result.mode,
+        started_at=result.started_at,
+        completed_at=result.completed_at,
+        step_results=result.step_results or {},
+        sanitized_error=sanitized_error,
     )
 
 

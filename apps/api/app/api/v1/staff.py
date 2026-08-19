@@ -20,7 +20,7 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 
 def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
-    client_id, client_name = current_client_for_employee(db, scope, employee.id)
+    client_id, client_name, is_bench = current_client_for_employee(db, scope, employee.id)
     return StaffListItem(
         employee_id=employee.id,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
@@ -28,6 +28,7 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
         status=employee.status,
         client_id=client_id,
         client_name=client_name,
+        is_internal_bench=is_bench,
     )
 
 
@@ -76,8 +77,8 @@ def get_staff_detail(
     # Client A). Duplicate CURRENT rows for the same client collapse to
     # one authoritative relationship (visible_client_relationships_for_employee).
     relationships = [
-        ClientRelationshipOut(client_id=cid, client_name=name)
-        for cid, name in visible_client_relationships_for_employee(db, scope, employee.id)
+        ClientRelationshipOut(client_id=cid, client_name=name, is_internal_bench=is_bench)
+        for cid, name, is_bench in visible_client_relationships_for_employee(db, scope, employee.id)
     ]
 
     if client_id is not None:
@@ -99,6 +100,7 @@ def get_staff_detail(
         status=employee.status,
         client_id=primary.client_id if primary else None,
         client_name=primary.client_name if primary else None,
+        is_internal_bench=primary.is_internal_bench if primary else False,
         client_relationships=relationships,
         first_name=employee.first_name,
         last_name=employee.last_name,

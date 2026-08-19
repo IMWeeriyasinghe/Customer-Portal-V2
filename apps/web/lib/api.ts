@@ -130,11 +130,15 @@ export interface StaffListItem {
   status: string;
   client_id: string | null;
   client_name: string | null;
+  // Explicit flag from Client.is_internal_bench - always label Bench from
+  // this field, never by matching the client name string client-side.
+  is_internal_bench: boolean;
 }
 
 export interface StaffClientRelationship {
   client_id: string;
   client_name: string;
+  is_internal_bench: boolean;
 }
 
 export interface StaffDetail extends StaffListItem {
@@ -177,10 +181,34 @@ export interface AdminUser {
   is_active: boolean;
 }
 
+export interface AdminUserRelationship {
+  id: string;
+  client_id: string;
+  client_name: string;
+  assignment_type: string;
+  manager_scope: string | null;
+  status: string;
+  revoked_at: string | null;
+}
+
+export interface AdminUserBPAssignment {
+  id: string;
+  employee_id: string;
+  employee_display_name: string;
+  status: string;
+}
+
+export interface AdminUserDetail extends AdminUser {
+  entra_object_id: string;
+  relationships: AdminUserRelationship[];
+  bp_assignments: AdminUserBPAssignment[];
+}
+
 export interface AdminClient {
   id: string;
   name: string;
   is_active: boolean;
+  is_internal_bench: boolean;
 }
 
 export interface AdminEmployee {
@@ -191,6 +219,7 @@ export interface AdminEmployee {
   status: string;
   client_id: string | null;
   client_name: string | null;
+  is_internal_bench: boolean;
 }
 
 export interface Relationship {
@@ -283,7 +312,15 @@ export const api = {
   getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>
     apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, auth),
 
-  listAdminUsers: (auth: AuthHeaders) => apiFetch<AdminUser[]>("/api/v1/admin/users", auth),
+  listAdminUsers: (auth: AuthHeaders, q?: string) =>
+    apiFetch<AdminUser[]>(`/api/v1/admin/users${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),
+  getAdminUserDetail: (auth: AuthHeaders, userId: string) =>
+    apiFetch<AdminUserDetail>(`/api/v1/admin/users/${userId}`, auth),
+  patchUserActive: (auth: AuthHeaders, userId: string, isActive: boolean) =>
+    apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/active`, auth, {
+      method: "PATCH",
+      body: { is_active: isActive },
+    }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
@@ -343,6 +380,8 @@ export const api = {
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
+  triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
+    apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),
   startViewAs: (auth: AuthHeaders, targetUserId: string, reason: string) =>
     apiFetch<{ id: string }>("/api/v1/admin/view-as", auth, {
       method: "POST",

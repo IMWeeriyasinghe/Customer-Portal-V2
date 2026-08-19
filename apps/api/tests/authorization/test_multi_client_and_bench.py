@@ -249,6 +249,14 @@ def test_scenario_5_internal_bench_employee_visible_and_labeled_for_authorized_i
     assert resp.status_code == 200
     body = resp.json()
     assert body["client_name"] == "Dijital Team"
+    # The frontend must label Bench from this explicit flag, never by
+    # matching the client name string.
+    assert body["is_internal_bench"] is True
+    assert body["client_relationships"][0]["is_internal_bench"] is True
+
+    list_resp = bench_client_factory("diji_cs_bench").get("/api/v1/staff?limit=500")
+    ben_row = next(row for row in list_resp.json() if row["display_name"] == "Ben Perera")
+    assert ben_row["is_internal_bench"] is True
 
 
 def test_scenario_6_internal_bench_employee_never_appears_to_external_client_user(bench_client_factory, bench_seeded):

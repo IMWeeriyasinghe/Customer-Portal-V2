@@ -137,3 +137,156 @@ def test_rejected_status_constant_is_a_valid_patch_value(client_factory, seeded)
     rejected = admin.patch(f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": STATUS_REJECTED})
     assert rejected.status_code == 200
     assert rejected.json()["status"] == STATUS_REJECTED
+
+
+# --- User search / detail / activate-deactivate --------------------------
+
+
+def test_user_search_requires_admin_and_filters_by_email_or_name(client_factory):
+    non_admin = client_factory("client_user_a")
+    assert non_admin.get("/api/v1/admin/users?q=cs").status_code == 403
+
+    admin = client_factory("admin")
+    response = admin.get("/api/v1/admin/users?q=cs.ab")
+    assert response.status_code == 200
+    emails = {u["email"] for u in response.json()}
+    assert emails == {"cs.ab@example.com"}
+
+    by_name = admin.get("/api/v1/admin/users?q=nonexistent-name-xyz")
+    assert by_name.json() == []
+
+
+def test_user_detail_shows_relationships_and_bp_assignments(client_factory, seeded):
+    admin = client_factory("admin")
+    diji_cs_ab_id = str(seeded["users"]["diji_cs_ab"].id)
+
+    response = admin.get(f"/api/v1/admin/users/{diji_cs_ab_id}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "cs.ab@example.com"
+    assert body["entra_object_id"] == "cs-ab-oid"
+    client_names = {r["client_name"] for r in body["relationships"]}
+    assert client_names == {"Acme Corp", "Beta Logistics"}
+
+    diji_bp_id = str(seeded["users"]["diji_bp"].id)
+    bp_response = admin.get(f"/api/v1/admin/users/{diji_bp_id}")
+    assert len(bp_response.json()["bp_assignments"]) == 1
+
+    missing = admin.get("/api/v1/admin/users/00000000-0000-0000-0000-000000000000")
+    assert missing.status_code == 404
+
+    non_admin = client_factory("client_user_a")
+    assert non_admin.get(f"/api/v1/admin/users/{diji_cs_ab_id}").status_code == 403
+
+
+def test_activate_deactivate_user_is_audited_and_enforced_at_login(client_factory, seeded):
+    admin = client_factory("admin")
+    target_id = str(seeded["users"]["client_user_a"].id)
+
+    deactivated = admin.patch(f"/api/v1/admin/users/{target_id}/active", json={"is_active": False})
+    assert deactivated.status_code == 200
+    assert deactivated.json()["is_active"] is False
+
+    # Reflected in the user list/detail (real authentication-time
+    # enforcement of is_active is proven directly against get_current_user
+    # in tests/test_get_current_user.py::test_revoked_inactive_user_is_rejected_...
+    # - this authorization-matrix harness overrides get_current_user
+    # entirely, so it cannot re-exercise that check here).
+    detail = admin.get(f"/api/v1/admin/users/{target_id}").json()
+    assert detail["is_active"] is False
+
+    audit = admin.get("/api/v1/admin/audit-events").json()
+    assert any(e["action"] == "user.deactivate" and e["target_id"] == target_id for e in audit)
+
+    reactivated = admin.patch(f"/api/v1/admin/users/{target_id}/active", json={"is_active": True})
+    assert reactivated.status_code == 200
+    assert reactivated.json()["is_active"] is True
+    audit_after = admin.get("/api/v1/admin/audit-events").json()
+    assert any(e["action"] == "user.activate" and e["target_id"] == target_id for e in audit_after)
+
+
+def test_admin_cannot_deactivate_their_own_account(client_factory, seeded):
+    admin = client_factory("admin")
+    own_id = str(seeded["users"]["admin"].id)
+
+    response = admin.patch(f"/api/v1/admin/users/{own_id}/active", json={"is_active": False})
+    assert response.status_code == 400
+
+
+def test_non_admin_cannot_activate_or_deactivate_a_user(client_factory, seeded):
+    non_admin = client_factory("client_user_a")
+    target_id = str(seeded["users"]["manager_wide_a"].id)
+
+    response = non_admin.patch(f"/api/v1/admin/users/{target_id}/active", json={"is_active": False})
+    assert response.status_code == 403
+
+
+# --- Manual BambooHR sync trigger -----------------------------------------
+
+
+def test_trigger_sync_requires_admin_and_bamboo_config(client_factory, monkeypatch):
+    import app.api.v1.admin as admin_module
+    from app.core.config import Settings
+    from app.main import app
+
+    # bamboo_company_domain/bamboo_api_key must be passed explicitly as
+    # blank here - pydantic-settings otherwise still reads the real
+    # apps/api/.env for any field not given explicitly, which would
+    # silently inherit real credentials and trigger a real BambooHR call.
+    unconfigured = Settings(
+        environment="test", database_url="sqlite:///:memory:", bamboo_company_domain="", bamboo_api_key=""
+    )
+    app.dependency_overrides[admin_module.get_settings] = lambda: unconfigured
+
+    admin = client_factory("admin")
+    response = admin.post("/api/v1/admin/sync-runs", json={"dry_run": True})
+    assert response.status_code == 400
+    assert "BAMBOO" in response.json()["detail"]
+
+    non_admin = client_factory("client_user_a")
+    assert non_admin.post("/api/v1/admin/sync-runs", json={"dry_run": True}).status_code == 403
+
+
+def test_trigger_sync_runs_and_is_audited_never_leaking_the_api_key(client_factory, monkeypatch, seeded):
+    import app.api.v1.admin as admin_module
+    from app.core.config import Settings
+    from app.main import app
+    from app.services.sync.orchestrator import SyncInput
+
+    real_key = "super-secret-bamboo-key"
+    configured = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_company_domain="test-tenant", bamboo_api_key=real_key,
+    )
+    app.dependency_overrides[admin_module.get_settings] = lambda: configured
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(admin_module, "BambooHRClient", _FakeClient)
+    monkeypatch.setattr(
+        admin_module,
+        "build_sync_input",
+        lambda client, db: (
+            SyncInput(client_rows=[{"name": "Brand New Client", "source_key": "brand-new-client"}]),
+            object(),
+        ),
+    )
+
+    admin = client_factory("admin")
+    response = admin.post("/api/v1/admin/sync-runs", json={"dry_run": False})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["status"] == "SUCCESS"
+    assert body["mode"] == "LIVE"
+    assert body["step_results"]["clients"]["created"] == 1
+    assert real_key not in response.text
+
+    audit = admin.get("/api/v1/admin/audit-events").json()
+    trigger_event = next(e for e in audit if e["action"] == "sync_run.trigger")
+    assert real_key not in str(trigger_event)
