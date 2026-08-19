@@ -123,6 +123,19 @@ export interface Dashboard {
   news: Announcement[];
 }
 
+export interface Holiday {
+  date: string;
+  name: string;
+  category: string;
+}
+
+export interface CalendarHolidays {
+  year: number;
+  configured: boolean;
+  holidays: Holiday[];
+  error: string | null;
+}
+
 export interface StaffListItem {
   employee_id: string;
   display_name: string;
@@ -296,6 +309,8 @@ export const api = {
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
   getDashboard: (auth: AuthHeaders) => apiFetch<Dashboard>("/api/v1/dashboard", auth),
+  getCalendarHolidays: (auth: AuthHeaders, year: number) =>
+    apiFetch<CalendarHolidays>(`/api/v1/calendar/holidays?year=${year}`, auth),
   listStaff: (auth: AuthHeaders, params?: { clientId?: string; q?: string; limit?: number; offset?: number }) => {
     const query = new URLSearchParams();
     if (params?.clientId) query.set("client_id", params.clientId);

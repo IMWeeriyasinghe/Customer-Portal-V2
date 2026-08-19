@@ -1,0 +1,193 @@
+"""
+Sri Lanka public-holiday calendar (docs/CALENDAR_PARITY.md).
+
+Legacy (dt.calendar.js) fetched a raw ICS document directly from the
+browser, via a Power Automate HTTP-trigger URL with a live SAS signature
+hardcoded in client JS. V2 fixes that anti-pattern: the URL - if
+configured at all - lives only in server settings
+(PUBLIC_HOLIDAY_ICS_URL) and is fetched here, server-side. The browser
+only ever sees the parsed, filtered JSON below.
+
+ICS parsing and the "mandated public holiday" keyword filter are ported
+from dt.calendar.js's parseICS()/isMandatedPublicHoliday()/categorize(),
+simplified to the categories that keyword-match real Sri Lankan public
+holidays rather than reproducing every edge case in the 838-line original
+(documented as a deliberate simplification, not a silent gap).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+
+import httpx
+
+# Category keyword lists, ported from dt.calendar.js's categorize(). Order
+# matters - first match wins, same as legacy.
+_CATEGORY_KEYWORDS: list[tuple[str, list[str]]] = [
+    ("poya", ["poya", "vesak", "vesakha"]),
+    ("independence", ["independence", "national day"]),
+    ("newyear", ["sinhala", "tamil new year", "new year"]),
+    (
+        "religious",
+        [
+            "milad",
+            "hajj",
+            "ramazan",
+            "ramadan",
+            "deepavali",
+            "diwali",
+            "shivrathri",
+            "shivratri",
+            "good friday",
+            "easter",
+        ],
+    ),
+    ("cultural", ["thai pongal", "pongal", "may day", "labour day", "labor day"]),
+    ("christmas", ["christmas"]),
+]
+
+
+def categorize(name: str) -> str:
+    normalized = name.lower()
+    for category, keywords in _CATEGORY_KEYWORDS:
+        if any(k in normalized for k in keywords):
+            return category
+    return "other"
+
+
+# Keyword allow-list for "is this actually a mandated public holiday", a
+# simplified port of legacy's isMandatedPublicHoliday(). Poya days are
+# always included (legacy: unconditionally, any weekday).
+_MANDATED_KEYWORDS = [
+    "poya",
+    "vesak",
+    "independence",
+    "national day",
+    "sinhala",
+    "tamil new year",
+    "new year",
+    "may day",
+    "labour day",
+    "labor day",
+    "milad",
+    "christmas",
+    "thai pongal",
+    "pongal",
+    "deepavali",
+    "diwali",
+    "good friday",
+]
+
+
+def is_mandated_public_holiday(name: str) -> bool:
+    normalized = name.lower()
+    return any(k in normalized for k in _MANDATED_KEYWORDS)
+
+
+@dataclass
+class Holiday:
+    holiday_date: date
+    name: str
+    category: str
+
+
+_DTSTART_RE = re.compile(r"^DTSTART[^:]*:(\d{4})(\d{2})(\d{2})")
+_SUMMARY_RE = re.compile(r"^SUMMARY[^:]*:(.*)$")
+
+
+def _unescape_ics_text(value: str) -> str:
+    return (
+        value.replace("\\n", " ")
+        .replace("\\N", " ")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+        .strip()
+    )
+
+
+def _unfold_ics_lines(text: str) -> list[str]:
+    """RFC5545 line unfolding: a line starting with a space/tab continues the previous line."""
+    raw_lines = text.replace("\r\n", "\n").split("\n")
+    unfolded: list[str] = []
+    for line in raw_lines:
+        if line.startswith((" ", "\t")) and unfolded:
+            unfolded[-1] += line[1:]
+        else:
+            unfolded.append(line)
+    return unfolded
+
+
+def parse_ics(text: str) -> list[Holiday]:
+    """Extracts (date, name) pairs from VEVENT blocks, filtered to mandated holidays, deduped by date+name."""
+    lines = _unfold_ics_lines(text)
+    events: list[Holiday] = []
+    in_event = False
+    current_date: date | None = None
+    current_name: str | None = None
+
+    for line in lines:
+        if line.startswith("BEGIN:VEVENT"):
+            in_event = True
+            current_date = None
+            current_name = None
+            continue
+        if line.startswith("END:VEVENT"):
+            if in_event and current_date and current_name and is_mandated_public_holiday(current_name):
+                events.append(
+                    Holiday(holiday_date=current_date, name=current_name, category=categorize(current_name))
+                )
+            in_event = False
+            continue
+        if not in_event:
+            continue
+
+        dt_match = _DTSTART_RE.match(line)
+        if dt_match:
+            year, month, day = (int(g) for g in dt_match.groups())
+            try:
+                current_date = date(year, month, day)
+            except ValueError:
+                current_date = None
+            continue
+
+        summary_match = _SUMMARY_RE.match(line)
+        if summary_match:
+            current_name = _unescape_ics_text(summary_match.group(1))
+
+    # Dedupe by (date, name), then sort chronologically - matches legacy.
+    seen: set[tuple[date, str]] = set()
+    deduped: list[Holiday] = []
+    for holiday in events:
+        key = (holiday.holiday_date, holiday.name)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(holiday)
+    deduped.sort(key=lambda h: h.holiday_date)
+    return deduped
+
+
+class CalendarFetchError(Exception):
+    pass
+
+
+def fetch_holidays(ics_url: str, year: int, timeout_seconds: float = 10.0) -> list[Holiday]:
+    """Fetches and parses the configured ICS feed. Raises CalendarFetchError on failure."""
+    try:
+        response = httpx.post(
+            ics_url,
+            json={"year": year, "forceRefresh": False},
+            headers={"Content-Type": "application/json"},
+            timeout=timeout_seconds,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise CalendarFetchError(f"Could not reach the holiday calendar feed: {exc}") from exc
+
+    text = response.text
+    if not text.strip().startswith("BEGIN:VCALENDAR"):
+        raise CalendarFetchError("Holiday calendar feed returned an unexpected response")
+
+    return [h for h in parse_ics(text) if h.holiday_date.year == year]

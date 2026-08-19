@@ -1,0 +1,421 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuthContext } from "@/lib/AuthContext";
+import { api, ApiError, type Holiday } from "@/lib/api";
+import { AuthErrorState } from "./AuthErrorState";
+import { EmptyState, ErrorState } from "./ui/EmptyState";
+import { SkeletonBlock } from "./ui/Skeleton";
+
+/**
+ * Sri Lanka public-holiday calendar (docs/CALENDAR_PARITY.md). Legacy
+ * (dt.calendar.js) fetched a raw ICS feed directly from the browser via a
+ * Power Automate URL with a hardcoded live SAS signature - a secret
+ * shipped to every visitor. V2 moves that fetch server-side
+ * (GET /api/v1/calendar/holidays); the browser only ever sees parsed,
+ * filtered JSON. Month-grid view, legend, prev/next/today navigation,
+ * an "Upcoming" list with bidirectional cross-highlighting, and a
+ * client-side ICS export all reproduce legacy's real UI/workflow from
+ * data already loaded for the displayed year - no donut charts or
+ * cross-team aggregation exist in legacy's Calendar tab (that's Leave's
+ * MI dashboard, a separate module), so none are added here either.
+ */
+
+const CATEGORY_COLORS: Record<string, { bg: string; border: string; dot: string }> = {
+  poya: { bg: "#fef3c7", border: "#f59e0b", dot: "#f59e0b" },
+  independence: { bg: "#dbeafe", border: "#2563eb", dot: "#2563eb" },
+  religious: { bg: "#e9d5ff", border: "#9333ea", dot: "#9333ea" },
+  newyear: { bg: "#d1fae5", border: "#059669", dot: "#059669" },
+  cultural: { bg: "#fed7aa", border: "#ea580c", dot: "#ea580c" },
+  christmas: { bg: "#fecaca", border: "#dc2626", dot: "#dc2626" },
+  other: { bg: "#e5e7eb", border: "#6b7280", dot: "#6b7280" },
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  poya: "Poya / Vesak",
+  independence: "National",
+  religious: "Religious",
+  newyear: "New Year",
+  cultural: "Cultural",
+  christmas: "Christmas",
+  other: "Other",
+};
+
+const DOW_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function toDateKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatLongDate(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+
+function isWeekend(d: Date): boolean {
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/** Builds a Monday-first 6-week grid (42 cells) covering the given month, matching legacy's grid math. */
+function buildMonthGrid(year: number, month: number): Date[] {
+  const firstOfMonth = new Date(year, month, 1);
+  const firstWeekday = (firstOfMonth.getDay() + 6) % 7; // Mon=0..Sun=6
+  const start = new Date(year, month, 1 - firstWeekday);
+  return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+}
+
+function buildIcsExport(holidays: Holiday[]): string {
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Diji Customer Portal//Calendar//EN"];
+  for (const h of holidays) {
+    const dateCompact = h.date.replaceAll("-", "");
+    const uid = `dt-holiday-${dateCompact}-${h.name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`;
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${uid}`,
+      `DTSTART;VALUE=DATE:${dateCompact}`,
+      `SUMMARY:${h.name.replaceAll(",", "\\,")}`,
+      "END:VEVENT"
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n");
+}
+
+export function CalendarView() {
+  const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
+
+  const today = useMemo(() => new Date(), []);
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(today.getMonth());
+
+  const [holidays, setHolidays] = useState<Holiday[] | null>(null);
+  const [configured, setConfigured] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<ApiError | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  const listRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    if (authLoading || !headers) return;
+    let cancelled = false;
+    setLoading(true);
+    setFetchError(null);
+    setAuthError(null);
+    api
+      .getCalendarHolidays(headers, viewYear)
+      .then((result) => {
+        if (cancelled) return;
+        setConfigured(result.configured);
+        setHolidays(result.holidays);
+        setFetchError(result.error);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthError(err);
+        } else {
+          setFetchError(err instanceof ApiError ? err.message : "Could not load the holiday calendar");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, authLoading, viewYear, reloadKey]);
+
+  const byDate = useMemo(() => {
+    const map = new Map<string, Holiday[]>();
+    for (const h of holidays ?? []) {
+      const list = map.get(h.date) ?? [];
+      list.push(h);
+      map.set(h.date, list);
+    }
+    return map;
+  }, [holidays]);
+
+  const grid = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
+  const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const todayKey = toDateKey(today);
+
+  function changeMonth(delta: number) {
+    let m = viewMonth + delta;
+    let y = viewYear;
+    if (m < 0) {
+      m = 11;
+      y -= 1;
+    } else if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+    setViewMonth(m);
+    setViewYear(y);
+  }
+
+  function goToday() {
+    setViewYear(today.getFullYear());
+    setViewMonth(today.getMonth());
+  }
+
+  function highlightAndScroll(key: string, refs: React.RefObject<Record<string, HTMLElement | null>>) {
+    setHighlightKey(key);
+    refs.current[key]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    window.setTimeout(() => setHighlightKey((cur) => (cur === key ? null : cur)), 1200);
+  }
+
+  function onCellClick(date: Date, dayHolidays: Holiday[]) {
+    if (dayHolidays.length === 0) return;
+    const key = toDateKey(date);
+    highlightAndScroll(key, listRefs as unknown as React.RefObject<Record<string, HTMLElement | null>>);
+  }
+
+  function onListItemClick(h: Holiday) {
+    const d = new Date(`${h.date}T00:00:00`);
+    setViewYear(d.getFullYear());
+    setViewMonth(d.getMonth());
+    highlightAndScroll(h.date, cellRefs as unknown as React.RefObject<Record<string, HTMLElement | null>>);
+  }
+
+  function onExport() {
+    const yearHolidays = (holidays ?? []).filter((h) => h.date.startsWith(String(viewYear)));
+    if (yearHolidays.length === 0) {
+      window.alert(`No mandated public holidays found for ${viewYear}`);
+      return;
+    }
+    const ics = buildIcsExport(yearHolidays);
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `SriLankaMandatedPublicHolidays_${viewYear}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  if (authLoading) {
+    return <div className="mx-auto max-w-[1600px] px-4 py-10 sm:px-6" />;
+  }
+
+  if (authError) {
+    return (
+      <AuthErrorState
+        errorCode={authError.errorCode}
+        message={authError.message}
+        mode={mode}
+        onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined}
+      />
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Calendar
+      </h1>
+      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Sri Lanka mandated public holiday calendar.
+      </p>
+
+      {loading ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <SkeletonBlock className="h-96 w-full" />
+          </div>
+          <SkeletonBlock className="h-64 w-full" />
+        </div>
+      ) : fetchError ? (
+        <div className="mt-4">
+          <ErrorState message={fetchError} onRetry={() => setReloadKey((k) => k + 1)} />
+        </div>
+      ) : !configured ? (
+        <div className="mt-6">
+          <EmptyState
+            title="Public holiday calendar is not configured in this environment."
+            subtitle="An administrator needs to set the holiday feed URL in the server configuration."
+          />
+        </div>
+      ) : (
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="dt-card p-4 lg:col-span-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b pb-3 text-xs" style={{ borderColor: "var(--dt-border-base)" }}>
+              {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                <span key={key} className="flex items-center gap-1.5" style={{ color: "var(--dt-text-muted)" }}>
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ background: CATEGORY_COLORS[key].dot }}
+                  />
+                  {label}
+                </span>
+              ))}
+              <span className="flex items-center gap-1.5" style={{ color: "var(--dt-text-muted)" }}>
+                <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: "#be123c" }} />
+                Weekend
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                {monthLabel}
+              </h2>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => changeMonth(-1)}
+                  className={navBtnCls}
+                  style={{ borderColor: "var(--dt-border-medium)" }}
+                  aria-label="Previous month"
+                >
+                  ← Prev
+                </button>
+                <button type="button" onClick={goToday} className={primaryBtnCls}>
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeMonth(1)}
+                  className={navBtnCls}
+                  style={{ borderColor: "var(--dt-border-medium)" }}
+                  aria-label="Next month"
+                >
+                  Next →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((k) => k + 1)}
+                  className={linkBtnCls}
+                  style={{ color: "var(--dt-text-secondary)" }}
+                >
+                  ↻ Refresh
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs font-semibold" style={{ color: "var(--dt-text-muted)" }}>
+              {DOW_LABELS.map((d) => (
+                <div key={d} className="py-1">
+                  {d}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {grid.map((date) => {
+                const key = toDateKey(date);
+                const dayHolidays = byDate.get(key) ?? [];
+                const inMonth = date.getMonth() === viewMonth;
+                const isToday = key === todayKey;
+                const weekend = isWeekend(date);
+                const primary = dayHolidays[0];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    ref={(el) => {
+                      cellRefs.current[key] = el;
+                    }}
+                    onClick={() => onCellClick(date, dayHolidays)}
+                    disabled={dayHolidays.length === 0}
+                    title={dayHolidays.map((h) => h.name).join(", ") || undefined}
+                    className="relative flex aspect-square flex-col items-center justify-start rounded-md border p-1 text-xs transition-colors disabled:cursor-default"
+                    style={{
+                      borderColor: isToday ? "#2563eb" : "var(--dt-border-base)",
+                      background: highlightKey === key ? "#fef9c3" : primary ? CATEGORY_COLORS[primary.category]?.bg : weekend ? "#fff1f2" : "white",
+                      opacity: inMonth ? 1 : 0.4,
+                    }}
+                  >
+                    <span className="font-medium" style={{ color: isToday ? "#2563eb" : "var(--dt-text-primary)" }}>
+                      {date.getDate()}
+                    </span>
+                    {dayHolidays.length > 1 && (
+                      <span className="absolute right-1 top-1 text-[10px]" style={{ color: "var(--dt-text-muted)" }}>
+                        +{dayHolidays.length - 1}
+                      </span>
+                    )}
+                    {dayHolidays.length > 0 && (
+                      <span className="mt-auto flex gap-0.5 pb-0.5">
+                        {dayHolidays.slice(0, 4).map((h, i) => (
+                          <span
+                            key={i}
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ background: CATEGORY_COLORS[h.category]?.dot ?? CATEGORY_COLORS.other.dot }}
+                          />
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="dt-card p-4">
+              <h2 className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                Upcoming mandated public holidays
+              </h2>
+              {(holidays ?? []).length === 0 ? (
+                <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                  No mandated public holidays found for {viewYear}.
+                </p>
+              ) : (
+                <ul className="mt-2 max-h-96 space-y-1.5 overflow-y-auto">
+                  {(holidays ?? []).map((h) => (
+                    <li
+                      key={`${h.date}-${h.name}`}
+                      ref={(el) => {
+                        listRefs.current[h.date] = el;
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onListItemClick(h)}
+                        className="w-full rounded-md border-l-4 px-3 py-2 text-left text-sm transition-colors"
+                        style={{
+                          borderLeftColor: CATEGORY_COLORS[h.category]?.border ?? CATEGORY_COLORS.other.border,
+                          background: highlightKey === h.date ? "#fef9c3" : CATEGORY_COLORS[h.category]?.bg ?? "var(--dt-surface-50)",
+                        }}
+                      >
+                        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                          {h.name}
+                        </p>
+                        <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          {formatLongDate(h.date)}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="dt-card p-4">
+              <h2 className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                Export
+              </h2>
+              <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                Download {viewYear}&apos;s mandated public holidays as an ICS file.
+              </p>
+              <button type="button" onClick={onExport} className={`${primaryBtnCls} mt-3 w-full`}>
+                📅 Download ICS
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const navBtnCls =
+  "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--dt-surface-50)]";
+const primaryBtnCls = "rounded-md px-3 py-1.5 text-sm font-medium text-white bg-[var(--dt-brand-red)]";
+const linkBtnCls = "px-2 py-1.5 text-sm underline";
