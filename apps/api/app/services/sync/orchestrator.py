@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models.sync import SyncRun
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.sync.stages import (
     purge_confirmed_inactive_employees_stage,
     reconcile_missing_employees_stage,
@@ -78,6 +79,22 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
 
     step_results: dict[str, Any] = {}
 
+    # Active-employees-only platform database
+    # (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the intended contract is
+    # that sync_input.employee_rows only ever carries confirmed-Active
+    # rows (enforced at the source in app/integrations/bamboo/source.py),
+    # but "who counts as seen/active this run" for reconciliation and
+    # assignment-closure is derived here defensively by status too - the
+    # same defense-in-depth sync_employees_stage itself applies - so a
+    # caller that (mistakenly, or in a hand-built test SyncInput) leaves
+    # a non-Active row in employee_rows can never be misread as "this
+    # employee is still active" by either downstream stage.
+    active_employee_bamboo_ids = {
+        row["bamboo_employee_id"]
+        for row in sync_input.employee_rows
+        if row.get("status") == ACTIVE_STATUS_CANONICAL
+    }
+
     try:
         step_results["leave_types"] = sync_leave_types_stage(db, sync_input.leave_type_rows)
         step_results["clients"] = sync_clients_stage(db, sync_input.client_rows)
@@ -102,7 +119,7 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
         else:
             step_results["reconciliation"] = reconcile_missing_employees_stage(
                 db,
-                seen_bamboo_ids={row["bamboo_employee_id"] for row in sync_input.employee_rows},
+                seen_bamboo_ids=active_employee_bamboo_ids,
                 pagination_confirmed=sync_input.pagination_confirmed,
                 as_of=sync_input.as_of,
             )
@@ -117,7 +134,7 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
             db,
             sync_input.assignment_rows,
             fetch_failed_employee_bamboo_ids=sync_input.fetch_failed_employee_bamboo_ids,
-            active_employee_bamboo_ids={row["bamboo_employee_id"] for row in sync_input.employee_rows},
+            active_employee_bamboo_ids=active_employee_bamboo_ids,
             as_of=sync_input.as_of,
         )
         step_results["client_active_status"] = sync_client_active_status_stage(

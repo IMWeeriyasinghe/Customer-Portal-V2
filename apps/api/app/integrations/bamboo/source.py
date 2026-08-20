@@ -23,7 +23,7 @@ from app.integrations.bamboo.client import BambooHRClient, BambooHRError
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
-from app.services.employee_status import is_active_status, normalize_employee_status
+from app.services.employee_status import is_active_status, is_confirmed_inactive, normalize_employee_status
 from app.services.sync.orchestrator import SyncInput
 
 # Bounded concurrency for the Reports To two-step resolution - each call
@@ -162,6 +162,7 @@ class ReconciliationReport:
     employees_found: int = 0
     active_employees: int = 0
     inactive_employees: int = 0
+    unknown_status_employees: int = 0
     clients_found: int = 0
     employee_client_assignments_found: int = 0
     internal_bench_count: int = 0
@@ -180,6 +181,7 @@ class ReconciliationReport:
             "employees_found": self.employees_found,
             "active_employees": self.active_employees,
             "inactive_employees": self.inactive_employees,
+            "unknown_status_employees": self.unknown_status_employees,
             "clients_found": self.clients_found,
             "employee_client_assignments_found": self.employee_client_assignments_found,
             "internal_bench_count": self.internal_bench_count,
@@ -256,8 +258,10 @@ def build_sync_input(
         if is_active:
             active_employee_ids.add(emp_id)
             report.active_employees += 1
-        else:
+        elif is_confirmed_inactive(status):
             report.inactive_employees += 1
+        else:
+            report.unknown_status_employees += 1
 
         first_name = clean_text(bamboo_get_value(rep_row, FIRST_NAME_FIELD, "firstName")) or clean_text(
             list_row.get("firstName")
@@ -282,11 +286,13 @@ def build_sync_input(
                 "work_email": work_email,
                 "mobile_phone": clean_text(bamboo_get_value(rep_row, MOBILE_PHONE_FIELD, "mobilePhone")),
                 "job_title": clean_text(bamboo_get_value(rep_row, JOB_TITLE_FIELD, "jobTitle")),
-                # Canonicalized once here so the DB only ever holds a
-                # normalized status value; every read-side active/inactive
-                # check goes through the same predicate (app/services/
-                # employee_status.py), never a raw-string comparison.
-                "status": "Active" if is_active else (normalize_employee_status(status) if status else "Inactive"),
+                # Canonicalized once here so this row's status always
+                # agrees with the is_active/is_confirmed_inactive/
+                # unknown-status partition just computed above (no
+                # separate "blank means Inactive" special case - a blank
+                # status is Unknown, exactly like normalize_employee_status
+                # says, never silently treated as a confirmed inactive).
+                "status": normalize_employee_status(status),
                 "photo_url": photo_url,
                 "date_of_birth": _parse_date(bamboo_get_value(rep_row, DOB_FIELD, "dateOfBirth")),
                 "hire_date": _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate")),
@@ -600,10 +606,26 @@ def build_sync_input(
         )
     report.leave_requests_found = len(leave_request_rows)
 
+    # Active-employees-only platform database
+    # (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the full population above
+    # (employee_rows) is fetched and built in memory for reconciliation,
+    # the Reports To identity index, and reporting - but only confirmed-
+    # Active rows are ever handed to sync_employees_stage. An explicitly
+    # inactive or unknown-status employee is never inserted, and an
+    # existing employee is never updated from a non-Active source row -
+    # both are reachable only through reconcile_missing_employees_stage +
+    # purge_confirmed_inactive_employees_stage (app/services/sync/stages.py),
+    # which the orchestrator derives from this now-Active-only
+    # employee_rows list ("who is confirmed active this run" - anyone
+    # currently Active in the DB but absent from this list, including an
+    # explicitly-inactive-but-still-listed employee, is soft-deactivated
+    # then purged).
+    active_only_employee_rows = [row for row in employee_rows if row["bamboo_employee_id"] in active_employee_ids]
+
     sync_input = SyncInput(
         leave_type_rows=leave_type_rows,
         client_rows=list(client_rows_by_key.values()),
-        employee_rows=employee_rows,
+        employee_rows=active_only_employee_rows,
         assignment_rows=assignment_rows,
         fetch_failed_employee_bamboo_ids=fetch_failed_ids,
         leave_balance_rows=leave_balance_rows,

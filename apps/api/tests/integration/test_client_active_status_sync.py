@@ -122,7 +122,19 @@ def test_client_stays_active_while_at_least_one_of_its_assignments_remains(db_se
 
 
 def test_an_inactive_employees_assignment_alone_does_not_keep_a_client_active(db_session):
-    """The employee holding the Client Details row must themselves be Active."""
+    """
+    The employee holding the Client Details row must themselves be
+    Active. e1's row is deliberately still present with status
+    "Inactive" (rather than simply omitted) to exercise the
+    orchestrator's own defense-in-depth: active_employee_bamboo_ids is
+    derived by actual status, never by mere presence in employee_rows
+    (see run_full_sync's active_employee_bamboo_ids computation) - a
+    non-Active row can never be misread as "still active" even if a
+    caller leaves it in the list. A second, unrelated active employee
+    (e2) keeps this run's confirmed-active population non-empty, so
+    RECONCILE_GUARD_RATIO's "suspiciously empty response" safety guard
+    doesn't itself suppress reconciliation.
+    """
     run_full_sync(db_session, _assignment_input(employee_id="e1"), mode=MODE_LIVE)
 
     # e1 becomes Inactive but BambooHR still reports the old Client
@@ -130,11 +142,18 @@ def test_an_inactive_employees_assignment_alone_does_not_keep_a_client_active(db
     # active on the strength of an inactive employee's assignment.
     inactive_employee_input = SyncInput(
         client_rows=[{"name": "Acme", "source_key": "acme"}],
-        employee_rows=[{"bamboo_employee_id": "e1", "display_name": "Employee", "status": "Inactive"}],
+        employee_rows=[
+            {"bamboo_employee_id": "e1", "display_name": "Employee", "status": "Inactive"},
+            {"bamboo_employee_id": "e2", "display_name": "Other Employee", "status": "Active"},
+        ],
         assignment_rows=[{"employee_bamboo_id": "e1", "client_source_key": "acme", "source_key": "cd:e1:acme"}],
         as_of=date(2026, 8, 20),
     )
     sync_run = run_full_sync(db_session, inactive_employee_input, mode=MODE_LIVE)
+
+    assert sync_run.step_results["reconciliation"]["status"] == "applied"
+    e1 = db_session.query(Employee).filter_by(bamboo_employee_id="e1").one()
+    assert e1.status == "Inactive"
 
     client = db_session.query(Client).filter_by(source_key="acme").one()
     assert client.is_active is False

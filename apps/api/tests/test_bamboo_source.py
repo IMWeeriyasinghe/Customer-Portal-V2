@@ -235,7 +235,17 @@ def test_build_sync_input_leave_balances_and_requests(db_session):
     assert sync_input.leave_request_rows[0]["amount"] == 24.0
 
 
-def test_build_sync_input_inactive_employee_excluded_from_assignments_and_leave(db_session):
+def test_build_sync_input_inactive_employee_excluded_from_persistence_entirely(db_session):
+    """
+    Active-employees-only platform database
+    (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): a confirmed-inactive
+    employee is counted in the reconciliation report (for transparency)
+    but never appears in sync_input.employee_rows at all - not even
+    with their real Inactive/Terminated status - since that list feeds
+    sync_employees_stage directly and only Active rows may ever reach
+    it. Their non-existent Client Details/leave data is correctly
+    excluded too (unchanged from before this correction).
+    """
     client = _FakeBambooClient(
         list_employees=[{"id": "6006", "status": "Terminated"}],
         custom_reports={"Portal Employee Sync": [_employee_detail_row("6006", **{"387": "Terminated"})]},
@@ -245,5 +255,5 @@ def test_build_sync_input_inactive_employee_excluded_from_assignments_and_leave(
 
     assert report.inactive_employees == 1
     assert report.active_employees == 0
-    assert sync_input.employee_rows[0]["status"] == "Terminated"
+    assert sync_input.employee_rows == []
     assert sync_input.assignment_rows == []

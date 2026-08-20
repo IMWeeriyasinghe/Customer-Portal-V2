@@ -1,10 +1,21 @@
 """
 Physical purge as the real, default behavior of a verified-complete sync
-(UAT remediation round 2, item 2 correction): once roster reconciliation
-applies (guards passed), every confirmed-inactive (Inactive/Terminated)
-employee is physically removed in the same transaction - never an
-Unknown-status employee, and never when disabled/no-actor/reconciliation
-didn't apply.
+(UAT remediation round 2, item 2; corrected by the active-employees-only
+requirement - docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md). Once roster
+reconciliation applies (guards passed), every confirmed-inactive
+(Inactive/Terminated) employee is physically removed in the same
+transaction - never an Unknown-status employee, and never when
+disabled/no-actor/reconciliation didn't apply.
+
+A non-Active row can no longer appear in SyncInput.employee_rows at all
+(sync_employees_stage now hard-skips anything that isn't the canonical
+Active status - see test_active_only_employee_insertion.py for that
+contract directly). So the only way an employee becomes confirmed-
+inactive here is the same as "vanished from BambooHR": seed them as
+Active in one run, then simply omit them from the next run's
+employee_rows - reconcile_missing_employees_stage soft-deactivates them,
+and purge_confirmed_inactive_employees_stage (this file's actual
+subject) then runs against that real Inactive row.
 """
 from datetime import date
 
@@ -61,12 +72,30 @@ def _four_employee_rows(statuses: dict[str, str] | None = None) -> list[dict]:
     return [_employee_row(bid, name, statuses.get(bid, "Active")) for bid, name in names.items()]
 
 
+def _seed_active_roster_then_1004_vanishes(
+    db_session, *, actor_user_id, physical_purge_enabled: bool
+) -> SyncInput:
+    """
+    Run 1 seeds all four employees as Active. Returns the run-2 SyncInput
+    with 1004 simply omitted from employee_rows - the only way a
+    confirmed-inactive employee can arise under the active-employees-only
+    contract (never by including a non-Active row directly).
+    """
+    run_1 = _input_with_employees(_four_employee_rows(), actor_user_id=actor_user_id)
+    run_full_sync(db_session, run_1, mode=MODE_LIVE)
+    remaining = [row for row in _four_employee_rows() if row["bamboo_employee_id"] != "1004"]
+    return _input_with_employees(
+        remaining, actor_user_id=actor_user_id, physical_purge_enabled=physical_purge_enabled
+    )
+
+
 def test_confirmed_inactive_employee_is_physically_purged_in_this_run(db_session):
     admin = _make_admin(db_session)
     db_session.commit()
 
-    rows = _four_employee_rows({"1004": "Terminated"})
-    input_ = _input_with_employees(rows, actor_user_id=admin.id, physical_purge_enabled=True)
+    input_ = _seed_active_roster_then_1004_vanishes(
+        db_session, actor_user_id=admin.id, physical_purge_enabled=True
+    )
     result = run_full_sync(db_session, input_, mode=MODE_LIVE)
 
     assert result.step_results["purge"]["status"] == "applied"
@@ -77,26 +106,44 @@ def test_confirmed_inactive_employee_is_physically_purged_in_this_run(db_session
 
 
 def test_unknown_status_employee_is_hidden_but_never_purged(db_session):
+    """
+    An Unknown-status Employee row can no longer arise through a sync at
+    all (sync_employees_stage only ever inserts/updates confirmed-Active
+    rows) - so this seeds one directly, simulating a row that predates
+    this correction or was hand-created for investigation. Purge must
+    still never touch it: is_unknown_status is deliberately never
+    purge-eligible (app/services/employee_status.py) - an ambiguous
+    status is a reason to keep the row for review, not a reason to guess
+    it's safe to delete.
+    """
     admin = _make_admin(db_session)
+    unknown_emp = Employee(
+        bamboo_employee_id="9999",
+        first_name="Unknown",
+        last_name="Status",
+        status="SomeGarbageValue",
+    )
+    db_session.add(unknown_emp)
     db_session.commit()
 
-    rows = _four_employee_rows({"1004": "SomeGarbageValue"})
+    rows = _four_employee_rows()
     input_ = _input_with_employees(rows, actor_user_id=admin.id, physical_purge_enabled=True)
     result = run_full_sync(db_session, input_, mode=MODE_LIVE)
 
     assert result.step_results["purge"]["purged"] == 0
     assert result.step_results["purge"]["unknown_status_count"] == 1
-    unknown_emp = db_session.query(Employee).filter_by(bamboo_employee_id="1004").first()
-    assert unknown_emp is not None  # retained for investigation, not deleted
-    assert is_unknown_status(unknown_emp.status)
+    still_there = db_session.query(Employee).filter_by(bamboo_employee_id="9999").first()
+    assert still_there is not None  # retained for investigation, not deleted
+    assert is_unknown_status(still_there.status)
 
 
 def test_purge_skipped_when_disabled_by_config(db_session):
     admin = _make_admin(db_session)
     db_session.commit()
 
-    rows = _four_employee_rows({"1004": "Terminated"})
-    input_ = _input_with_employees(rows, actor_user_id=admin.id, physical_purge_enabled=False)
+    input_ = _seed_active_roster_then_1004_vanishes(
+        db_session, actor_user_id=admin.id, physical_purge_enabled=False
+    )
     result = run_full_sync(db_session, input_, mode=MODE_LIVE)
 
     assert result.step_results["purge"]["status"] == "skipped_disabled_by_config"
@@ -104,8 +151,13 @@ def test_purge_skipped_when_disabled_by_config(db_session):
 
 
 def test_purge_skipped_when_no_actor_available(db_session):
-    rows = _four_employee_rows({"1004": "Terminated"})
-    input_ = _input_with_employees(rows, actor_user_id=None, physical_purge_enabled=True)
+    admin = _make_admin(db_session)
+    db_session.commit()
+
+    input_ = _seed_active_roster_then_1004_vanishes(
+        db_session, actor_user_id=admin.id, physical_purge_enabled=True
+    )
+    input_.actor_user_id = None
     result = run_full_sync(db_session, input_, mode=MODE_LIVE)
 
     assert result.step_results["purge"]["status"] == "skipped_no_actor"

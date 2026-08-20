@@ -53,30 +53,35 @@ rather than silently completing a "successful" sync that can't purge.
 `--dry-run`/`--check`/`--migrate-only` are unaffected (dry-run already
 explicitly skips purge; no writes happen either way).
 
-No change was needed to the underlying pipeline order or the
-`purge_confirmed_inactive_employees_stage` gating logic — both already
-implemented the correct policy:
+No change was needed to `purge_confirmed_inactive_employees_stage`'s own
+gating logic. The pipeline order **was** corrected in a second pass on
+this same requirement (below, "Never insert or update from a non-Active
+row"):
 
-1. `sync_employees_stage` upserts every fetched employee, including
-   ones BambooHR itself now reports Inactive/Terminated (their status
-   flips immediately).
+1. `sync_employees_stage` upserts **only** confirmed-Active rows.
+   Corrected: it previously upserted every fetched employee, including
+   ones BambooHR reported Inactive/Terminated, relying on purge to
+   remove them afterward — a real (if brief, same-transaction) window
+   where a non-Active employee existed as a platform row. See "Never
+   insert or update from a non-Active row" below.
 2. `reconcile_missing_employees_stage` soft-deactivates any employee
-   entirely absent from a fully-fetched, pagination-confirmed response
-   (genuinely removed from BambooHR, not merely reported inactive),
-   guarded against partial pagination, an empty/garbage response, and a
-   >50% roster-shrink safety threshold (`RECONCILE_GUARD_RATIO`).
+   currently Active in the DB but absent from this run's confirmed-
+   active id set — this now uniformly covers both a genuinely-vanished
+   employee AND one BambooHR still lists but reports Inactive/Terminated
+   (both simply never appear in that set any more - see below), guarded
+   against partial pagination, an empty/garbage response, and a >50%
+   roster-shrink safety threshold (`RECONCILE_GUARD_RATIO`).
 3. `purge_confirmed_inactive_employees_stage` — same run, immediately
    after — physically deletes every currently-confirmed-inactive
-   employee (both origins: (1) and (2) above) and its dependents
-   (`leave_requests`, `leave_balance_snapshots`,
-   `manager_employee_assignments`, `employee_bp_assignments`,
-   `employee_client_assignments`, in that FK-safe order), recording one
-   `AuditEvent` per employee carrying only the `bamboo_employee_id` —
-   never name, email, or DOB. Gated on `reconciliation_status ==
-   "applied"` (i.e. this run's employee fetch was itself verified
-   complete and sane) and a resolvable actor — deliberately still
-   conservative: physical deletion never runs off an unverified or
-   partial fetch.
+   employee and its dependents (`leave_requests`,
+   `leave_balance_snapshots`, `manager_employee_assignments`,
+   `employee_bp_assignments`, `employee_client_assignments`, in that
+   FK-safe order), recording one `AuditEvent` per employee carrying only
+   the `bamboo_employee_id` — never name, email, or DOB. Gated on
+   `reconciliation_status == "applied"` (i.e. this run's employee fetch
+   was itself verified complete and sane) and a resolvable actor —
+   deliberately still conservative: physical deletion never runs off an
+   unverified or partial fetch.
 
 An "Unknown"-status employee (blank/unrecognized BambooHR status text)
 is still deliberately never purge-eligible (`is_unknown_status`,
@@ -86,6 +91,112 @@ sync to resolve. This is the one narrow, pre-existing, still-deliberate
 exception to the invariant above; it is reported via
 `count_unknown_status_employees`, never silently dropped or silently
 treated as purge-eligible.
+
+## Correction pass 2: never insert or update from a non-Active row
+
+The first pass (above) fixed *reachability* of physical deletion but
+left a real gap the owner's follow-up correction called out directly:
+`sync_employees_stage` still upserted every fetched employee regardless
+of status, meaning a brand-new Inactive/Terminated BambooHR employee
+(one the platform DB had never seen before) would briefly become a real
+`employees` row before the same run's purge stage removed them again —
+a create-then-purge round trip, not "never persisted at all." It also
+meant an *existing* employee whose status flipped could have their other
+fields (name, job title, etc.) overwritten by a non-Active source row
+before removal.
+
+**Fix**, `app/integrations/bamboo/source.py`'s `build_sync_input`:
+
+- The full BambooHR population is still fetched and partitioned in
+  memory into three buckets via `is_active_status` /
+  `is_confirmed_inactive` / (neither) — Active, confirmed Inactive/
+  Terminated, and Unknown/unrecognized — each counted separately in
+  `ReconciliationReport` (`active_employees`, `inactive_employees`, new
+  `unknown_status_employees`).
+- `SyncInput.employee_rows` (the list `sync_employees_stage` consumes)
+  is filtered to the Active bucket only, right before `SyncInput` is
+  constructed — every other computation upstream (Reports To
+  resolution, Client Details fetch, leave balances/requests) already
+  only ever iterated the active population, so this is the one place
+  that needed the filter.
+- A row's `status` field is now always `normalize_employee_status(status)`
+  directly (previously a blank status was hand-mapped to `"Inactive"`
+  instead of the correct `"Unknown"` — a real, if minor, pre-existing
+  inconsistency with the three-way partition, fixed as part of this
+  pass).
+
+**Defense in depth, `app/services/sync/stages.py`'s `sync_employees_stage`**:
+now hard-skips any row whose `status` isn't the canonical Active value,
+regardless of what the caller passed — never trusts `build_sync_input`'s
+filtering alone for something this consequential. Returns a new
+`skipped_not_active` count.
+
+**Defense in depth, `app/services/sync/orchestrator.py`**: the
+`active_employee_bamboo_ids` set used to drive both
+`reconcile_missing_employees_stage`'s `seen_bamboo_ids` and
+`sync_employee_client_assignments_stage`'s closure logic is now derived
+by actual status (`row["status"] == ACTIVE_STATUS_CANONICAL`), not by
+mere presence in `employee_rows`. This closed a genuine second gap found
+while writing this pass's tests: a hand-built `SyncInput` (or a future
+caller) that left a non-Active row present in `employee_rows` would
+otherwise have been read as "still active this run" by the orchestrator
+even though `sync_employees_stage` itself correctly skipped inserting/
+updating it — the employee's stale Active DB status would never get
+corrected and their Client Details assignment would incorrectly stay
+counted toward `client_active_status`.
+
+Net effect: an inactive-in-BambooHR employee **the platform has never
+seen before** now never creates a row at all, in any transaction, ever.
+An **existing** Active employee whose BambooHR status has changed is
+still reachable only through soft-deactivate-then-purge (steps 2–3
+above) — never through a direct upsert with their now-inactive data.
+
+**New/updated tests**:
+- `tests/integration/test_active_only_employee_insertion.py` (new, 4
+  tests) — a never-before-seen inactive employee is never inserted, even
+  temporarily; same for an Unknown-status employee; `sync_employees_stage`
+  defensively skips a non-Active row even if a caller includes one; an
+  existing Active employee's fields are never overwritten by a stray
+  non-Active source row.
+- `tests/test_bamboo_source.py::test_build_sync_input_inactive_employee_excluded_from_persistence_entirely`
+  (renamed/updated) — `sync_input.employee_rows` is empty, not
+  containing the inactive employee with their real status.
+- `tests/integration/test_sync_purge.py` — the four tests that
+  previously simulated "an explicitly Inactive/Terminated row" by
+  constructing a `SyncInput` with that status directly (impossible
+  under the new contract) now seed an Active roster in one run and omit
+  the employee from the next, matching how a real confirmed-inactive
+  employee can now only ever arise.
+- `tests/integration/test_client_active_status_sync.py` — the "an
+  inactive employee's assignment alone doesn't keep a client active"
+  test now deliberately keeps a non-Active row present in `employee_rows`
+  (rather than omitting it) specifically to exercise the orchestrator's
+  new defense-in-depth status derivation, with a second genuinely-active
+  employee added so `RECONCILE_GUARD_RATIO`'s empty-response guard
+  doesn't itself suppress the run.
+
+## Open question — not yet resolved: Unknown-status employees
+
+A follow-up correction from the owner began: *"The document currently
+permits unknown-status employees to remain as a 'narrow exception.'
+This contradicts: `Every persisted employee row represents a confirmed
+Active BambooHR employee.`"* — but the message was cut off before
+specifying what should actually happen to an Unknown-status row (delete
+it too? keep reporting it but never delete? something else?).
+
+**Deliberately not changed yet**, pending that clarification: an
+Unknown-status employee is still never purge-eligible
+(`is_unknown_status`, `app/services/employee_status.py`). This pass
+already ensures a *new* Unknown-status employee is never inserted in
+the first place (see above), which is the safe, unambiguous part of the
+correction. What remains open is only whether an Unknown-status row that
+somehow already exists (e.g. a genuinely garbled transient BambooHR API
+response for someone who is actually still Active) should now also be
+physically removed. Treating "ambiguous" the same as "confirmed
+inactive" would be a real, deliberate policy change — worth getting
+exactly right rather than guessed, since it's an irreversible action
+that could delete a real active employee on nothing more than a bad API
+response.
 
 ## Test changes
 

@@ -65,13 +65,36 @@ def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[s
 
 
 def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> dict[str, int]:
-    created = updated = 0
+    """
+    Active-employees-only platform database (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md):
+    the caller (app/integrations/bamboo/source.py's build_sync_input) is
+    responsible for only ever including confirmed-Active rows here - a
+    non-Active BambooHR employee must never enter platform persistence at
+    all, not even temporarily via a create-then-purge round trip. This
+    stage still enforces that itself as defense in depth (never trusts a
+    caller's filtering alone for something this consequential): any row
+    whose status isn't the canonical Active value is skipped entirely -
+    never inserted, never used to update an existing row's other fields.
+    An existing employee who has genuinely gone inactive is handled
+    exclusively through the controlled soft-deactivate-then-purge path
+    (reconcile_missing_employees_stage + purge_confirmed_inactive_employees_stage
+    below), never through this upsert.
+    """
+    created = updated = skipped_not_active = 0
     for row in employee_rows:
+        if row.get("status") != ACTIVE_STATUS_CANONICAL:
+            skipped_not_active += 1
+            continue
         fields = {k: v for k, v in row.items() if k != "bamboo_employee_id"}
         _, was_created = upsert_employee(db, bamboo_employee_id=row["bamboo_employee_id"], **fields)
         created += int(was_created)
         updated += int(not was_created)
-    return {"created": created, "updated": updated, "total": len(employee_rows)}
+    return {
+        "created": created,
+        "updated": updated,
+        "total": len(employee_rows),
+        "skipped_not_active": skipped_not_active,
+    }
 
 
 def reconcile_missing_employees_stage(
