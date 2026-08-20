@@ -19,8 +19,13 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
-from app.models.employee import Employee
+from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveType
+from app.repositories.client_managers import (
+    link_assignment_manager,
+    mark_assignment_managers_not_current,
+    upsert_client_manager,
+)
 from app.repositories.clients import load_known_client_names_normalized, upsert_client
 from app.repositories.employee_client_assignments import (
     close_stale_assignments_for_employee,
@@ -42,13 +47,21 @@ from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 RECONCILE_GUARD_RATIO = 0.5
 
 
-def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[str, int]:
+def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[str, Any]:
     created = updated = 0
+    created_source_keys: list[str] = []
     for row in client_rows:
         _, was_created = upsert_client(db, name=row["name"], source_key=row["source_key"])
         created += int(was_created)
         updated += int(not was_created)
-    return {"created": created, "updated": updated, "total": len(client_rows)}
+        if was_created:
+            created_source_keys.append(row["source_key"])
+    return {
+        "created": created,
+        "updated": updated,
+        "total": len(client_rows),
+        "created_source_keys": created_source_keys,
+    }
 
 
 def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -246,20 +259,52 @@ def sync_employee_client_assignments_stage(
             if not client:
                 continue
             keep_source_keys.add(row["source_key"])
-            _, was_created = upsert_employee_client_assignment(
+            manager_name = row.get("client_manager_name", "")
+            manager_email = row.get("client_manager_email", "")
+            manager_phone = row.get("client_manager_phone", "")
+            assignment, was_created = upsert_employee_client_assignment(
                 db,
                 employee_id=employee.id,
                 client_id=client.id,
                 source_key=row["source_key"],
                 start_date=row.get("start_date"),
-                client_manager_name=row.get("client_manager_name", ""),
-                client_manager_email=row.get("client_manager_email", ""),
-                client_manager_phone=row.get("client_manager_phone", ""),
+                client_manager_name=manager_name,
+                client_manager_email=manager_email,
+                client_manager_phone=manager_phone,
                 work_pattern=row.get("work_pattern", ""),
                 public_holiday_calendar=row.get("public_holiday_calendar", ""),
             )
             created += int(was_created)
             updated += int(not was_created)
+
+            # Normalized Client Manager relationship (correction pass -
+            # see docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Only
+            # created when this row actually carries a manager name/email
+            # - a row with neither never produces a ClientManager/junction
+            # row (never guessed/fabricated).
+            if manager_name or manager_email:
+                manager = upsert_client_manager(
+                    db,
+                    client_id=client.id,
+                    manager_name=manager_name,
+                    manager_email=manager_email,
+                    manager_phone=manager_phone,
+                    source="BAMBOO_HR",
+                    client_details_row_id=row.get("client_details_row_id", row["source_key"]),
+                )
+                link_assignment_manager(
+                    db,
+                    employee_client_assignment_id=assignment.id,
+                    client_manager_id=manager.id,
+                    source="BAMBOO_HR",
+                )
+                mark_assignment_managers_not_current(
+                    db, employee_client_assignment_id=assignment.id, keep_client_manager_ids={manager.id}
+                )
+            else:
+                mark_assignment_managers_not_current(
+                    db, employee_client_assignment_id=assignment.id, keep_client_manager_ids=set()
+                )
 
         if employee_bamboo_id not in fetch_failed:
             closed += close_stale_assignments_for_employee(
@@ -267,6 +312,85 @@ def sync_employee_client_assignments_stage(
             )
 
     return {"created": created, "updated": updated, "closed": closed}
+
+
+def sync_client_active_status_stage(
+    db: Session,
+    *,
+    newly_created_client_source_keys: set[str] | None = None,
+    fetch_failed_employee_bamboo_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Derives Client.is_active (UAT correction - see
+    docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). BambooHR has no direct
+    client-status field (confirmed - legacy's Dataverse ds_status is
+    write-only-active, and its only "inactive" mechanism is a disabled-
+    by-default physical delete this project deliberately does not
+    replicate). The rule, stated by the business owner: a client is
+    active when at least one ACTIVE employee has a CURRENT Client Details
+    assignment to it. A client is never physically deleted here - only
+    is_active flips, so history/reporting is always preserved.
+
+    Safety: if any employee's Client Details fetch failed this run
+    (fetch_failed_employee_bamboo_ids non-empty), that employee's
+    assignments may be incomplete/stale for reasons unrelated to the
+    client itself, so DEACTIVATION is suppressed entirely this run - a
+    partial/failed sync must never falsely mark a client inactive.
+    Activation/reactivation is always safe to apply (it only ever adds
+    evidence, never removes it) and is never suppressed.
+    """
+    qualifying_client_ids = {
+        row[0]
+        for row in db.query(EmployeeClientAssignment.client_id)
+        .join(Employee, EmployeeClientAssignment.employee_id == Employee.id)
+        .filter(
+            EmployeeClientAssignment.status == "CURRENT",
+            Employee.status == ACTIVE_STATUS_CANONICAL,
+        )
+        .distinct()
+        .all()
+    }
+
+    created_keys = newly_created_client_source_keys or set()
+    run_was_complete = not (fetch_failed_employee_bamboo_ids or set())
+
+    active = newly_discovered = reactivated = newly_inactive = unchanged = unresolved = 0
+
+    for client in db.query(Client).all():
+        qualifies = client.id in qualifying_client_ids
+
+        if qualifies:
+            if client.source_key in created_keys:
+                newly_discovered += 1
+            elif not client.is_active:
+                reactivated += 1
+            else:
+                unchanged += 1
+            client.is_active = True
+            active += 1
+        elif not client.is_active:
+            unchanged += 1
+        elif run_was_complete:
+            client.is_active = False
+            newly_inactive += 1
+        else:
+            # Would deactivate, but this run's employee data is
+            # incomplete (a fetch failure elsewhere) - leave the client
+            # exactly as-is and flag it for a future complete run rather
+            # than guessing.
+            unresolved += 1
+
+    db.flush()
+
+    return {
+        "status": "applied" if run_was_complete else "applied_deactivation_suppressed",
+        "active": active,
+        "newly_discovered": newly_discovered,
+        "reactivated": reactivated,
+        "newly_inactive": newly_inactive,
+        "unchanged": unchanged,
+        "unresolved": unresolved,
+    }
 
 
 def sync_leave_types_stage(db: Session, leave_type_rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -343,6 +467,7 @@ __all__ = [
     "load_known_client_names_normalized",
     "purge_confirmed_inactive_employees_stage",
     "reconcile_missing_employees_stage",
+    "sync_client_active_status_stage",
     "sync_clients_stage",
     "sync_employee_client_assignments_stage",
     "sync_employees_stage",

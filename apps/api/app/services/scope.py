@@ -28,6 +28,7 @@ from app.models.assignment import (
     UserClientAssignment,
 )
 from app.models.client import Client
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.employee import EmployeeClientAssignment
 from app.models.user import User
 
@@ -102,12 +103,29 @@ def compute_scope(db: Session, user: User) -> Scope:
                 scope.visible_client_ids.add(assignment.client_id)
                 scope.visible_employee_ids |= _current_employee_ids_for_client(db, assignment.client_id)
             else:
-                # TEAM_SCOPED: only explicit team members. A manager with
-                # zero ManagerEmployeeAssignment rows correctly ends up with
-                # zero employees here — never falls back to the whole
-                # client (FLOW.md §13 case 7).
+                # TEAM_SCOPED: explicit team members, from two sources -
+                # portal-curated ManagerEmployeeAssignment rows (admin
+                # picked them by hand) UNION the BambooHR-sourced Client
+                # Manager relationship for this exact client, matched by
+                # the caller's own verified normalized login email (see
+                # _bamboo_client_manager_employee_ids). This is NOT an
+                # auto-grant of the Client Manager relationship itself -
+                # a UserClientAssignment for this client must already
+                # exist and be admin-approved to reach this branch at
+                # all (see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md and
+                # docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md §6, which
+                # this narrows rather than overrides: BambooHR data is
+                # still never sufficient on its own to create a
+                # relationship, only to compute *which employees, at a
+                # client the caller is already approved to manage,* they
+                # can see). A manager with zero rows from either source
+                # correctly ends up with zero employees — never falls
+                # back to the whole client (FLOW.md §13 case 7).
                 scope.visible_client_ids.add(assignment.client_id)
                 scope.visible_employee_ids |= _team_scoped_employee_ids(db, assignment.id)
+                scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
+                    db, email_normalized=user.email_normalized, client_id=assignment.client_id
+                )
 
     scope.visible_employee_ids |= _bp_employee_ids(db, user.id)
 
@@ -138,6 +156,41 @@ def _team_scoped_employee_ids(db: Session, user_client_assignment_id: uuid.UUID)
         .filter(
             ManagerEmployeeAssignment.user_client_assignment_id == user_client_assignment_id,
             ManagerEmployeeAssignment.status == STATUS_ACTIVE,
+        )
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def _bamboo_client_manager_employee_ids(
+    db: Session, *, email_normalized: str, client_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """
+    Employee ids reachable via the normalized-email-matched BambooHR
+    Client Manager relationship (app/models/client_manager.py), scoped
+    strictly to this one client_id and to currently-linked assignments
+    only. Never crosses into another client's roster and never touches
+    Diji BP (app/models/assignment.py's EmployeeBPAssignment is a wholly
+    separate table with its own separate resolution — see
+    _bp_employee_ids) — a Client Manager relationship can never grant BP
+    visibility and vice versa, per the explicit requirement.
+    """
+    if not email_normalized:
+        return set()
+
+    rows = (
+        db.query(EmployeeClientAssignment.employee_id)
+        .join(
+            EmployeeClientAssignmentManager,
+            EmployeeClientAssignmentManager.employee_client_assignment_id == EmployeeClientAssignment.id,
+        )
+        .join(ClientManager, ClientManager.id == EmployeeClientAssignmentManager.client_manager_id)
+        .filter(
+            ClientManager.client_id == client_id,
+            ClientManager.manager_email_normalized == email_normalized,
+            ClientManager.is_active.is_(True),
+            EmployeeClientAssignmentManager.is_current.is_(True),
+            EmployeeClientAssignment.status == "CURRENT",
         )
         .all()
     )

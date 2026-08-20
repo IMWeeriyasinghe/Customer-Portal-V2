@@ -22,6 +22,7 @@ from app.models.sync import SyncRun
 from app.services.sync.stages import (
     purge_confirmed_inactive_employees_stage,
     reconcile_missing_employees_stage,
+    sync_client_active_status_stage,
     sync_clients_stage,
     sync_employee_client_assignments_stage,
     sync_employees_stage,
@@ -118,6 +119,11 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
             fetch_failed_employee_bamboo_ids=sync_input.fetch_failed_employee_bamboo_ids,
             active_employee_bamboo_ids={row["bamboo_employee_id"] for row in sync_input.employee_rows},
             as_of=sync_input.as_of,
+        )
+        step_results["client_active_status"] = sync_client_active_status_stage(
+            db,
+            newly_created_client_source_keys=set(step_results["clients"].get("created_source_keys", [])),
+            fetch_failed_employee_bamboo_ids=sync_input.fetch_failed_employee_bamboo_ids,
         )
         step_results["leave_balances"] = sync_leave_balances_stage(db, sync_input.leave_balance_rows)
         step_results["leave_requests"] = sync_leave_requests_stage(db, sync_input.leave_request_rows)

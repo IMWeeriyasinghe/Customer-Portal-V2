@@ -43,7 +43,15 @@ def _safe_fetch_supervisor_eid(client: BambooHRClient, employee_id: str) -> str:
 
 
 def _safe_fetch_supervisor_identity(client: BambooHRClient, supervisor_bamboo_id: str) -> tuple[str, str] | None:
-    """Resolves a supervisor's own bamboo id to (display_name, work_email); None on failure or a blank email."""
+    """
+    Resolves a supervisor's own bamboo id to (display_name, work_email).
+    None only on a genuine fetch failure (the supervisor id itself could
+    not be resolved at all) - a supervisor who resolves but has no
+    visible/set work email still returns (name, "") so the manager id and
+    name are preserved rather than discarded entirely (this API key may
+    not have visibility into every employee's email - that is not the
+    same as the supervisor not existing).
+    """
     try:
         data = client.get_employee_fields(employee_id=supervisor_bamboo_id, fields=["displayName", "workEmail"])
     except BambooHRError:
@@ -51,9 +59,11 @@ def _safe_fetch_supervisor_identity(client: BambooHRClient, supervisor_bamboo_id
     if not isinstance(data, dict):
         return None
     email = clean_text(data.get("workEmail"))
-    if not email:
+    name = clean_text(data.get("displayName"))
+    if not name and not email:
         return None
-    return clean_text(data.get("displayName")), email
+    return name, email
+
 
 # --- Employee profile custom-report field IDs -------------------------------
 EMPLOYEE_ID_FIELD = "id"
@@ -300,17 +310,31 @@ def build_sync_input(
     report.employees_found = len(employee_rows)
 
     # --- Reports To / Diji BP identity (UAT mapping fix) ------------------
-    # Two-step per-employee resolution, proven live against this tenant
-    # (docs/BAMBOO_MAPPING.md): GET /employees/{id}?fields=supervisorEId
-    # returns a stable numeric supervisor id (the bulk directory/jobInfo
-    # endpoints only ever return the supervisor's display NAME as free
-    # text, never a stable id) - then GET /employees/{supervisor_id}
-    # ?fields=displayName,workEmail resolves that id to a real name/email.
-    # Bounded concurrency mirrors the legacy sync's own proven pattern
-    # (fetch_bamboo_supervisor_eids_bulk) - each distinct id is fetched at
-    # most once, a transient failure leaves the field blank (never guesses,
-    # never carries over a stale value from a previous run incorrectly).
+    # supervisorEId is only ever returned by the single-employee endpoint
+    # (GET /employees/{id}?fields=supervisorEId) - the bulk directory/
+    # jobInfo endpoints only ever return the supervisor's display NAME as
+    # free text, never a stable id (docs/BAMBOO_MAPPING.md). Once we have
+    # a supervisor id, resolve it to a name/email via an in-memory index
+    # built from the employee population THIS RUN ALREADY FETCHED, rather
+    # than a second per-supervisor API call - a supervisor is almost
+    # always also an active employee already present in employee_rows.
+    # Only a supervisor absent from that index (e.g. inactive/terminated,
+    # or otherwise outside this run's active population) triggers one
+    # extra live lookup. Bounded concurrency mirrors the legacy sync's own
+    # proven pattern (fetch_bamboo_supervisor_eids_bulk) - each distinct
+    # id is fetched at most once, a transient failure leaves the field
+    # blank (never guesses, never carries over a stale value incorrectly).
     employee_by_id = {row["bamboo_employee_id"]: row for row in employee_rows}
+
+    def _composed_name(row: dict[str, Any]) -> str:
+        return row.get("display_name") or f"{row.get('first_name', '')} {row.get('last_name', '')}".strip()
+
+    employee_identity_index: dict[str, tuple[str, str]] = {
+        emp_id: (_composed_name(row), row["work_email"])
+        for emp_id, row in employee_by_id.items()
+        if row.get("work_email")
+    }
+
     supervisor_ids: dict[str, str] = {}
     with ThreadPoolExecutor(max_workers=REPORTS_TO_MAX_WORKERS) as pool:
         futures = {
@@ -325,10 +349,16 @@ def build_sync_input(
 
     distinct_supervisor_ids = sorted(set(supervisor_ids.values()))
     supervisor_identity_by_id: dict[str, tuple[str, str]] = {}
+    supervisor_ids_needing_live_fetch = [
+        sup_id for sup_id in distinct_supervisor_ids if sup_id not in employee_identity_index
+    ]
+    for sup_id in distinct_supervisor_ids:
+        if sup_id in employee_identity_index:
+            supervisor_identity_by_id[sup_id] = employee_identity_index[sup_id]
     with ThreadPoolExecutor(max_workers=REPORTS_TO_MAX_WORKERS) as pool:
         futures = {
             pool.submit(_safe_fetch_supervisor_identity, client, sup_id): sup_id
-            for sup_id in distinct_supervisor_ids
+            for sup_id in supervisor_ids_needing_live_fetch
         }
         for future in as_completed(futures):
             sup_id = futures[future]
@@ -410,6 +440,7 @@ def build_sync_input(
                     "employee_bamboo_id": emp_id,
                     "client_source_key": client_source_key,
                     "source_key": source_key,
+                    "client_details_row_id": row_id or source_key,
                     "start_date": None,
                     # Per-CLIENT-ENGAGEMENT Client Manager identity, read
                     # directly from this same Client Details row (never

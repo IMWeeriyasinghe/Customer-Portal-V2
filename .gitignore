@@ -23,6 +23,7 @@ dist/
 
 # Database
 *.db
+*.db.bak_*
 *.sqlite3
 
 # Locally-stored Content Management uploads (dev/UAT only - production
