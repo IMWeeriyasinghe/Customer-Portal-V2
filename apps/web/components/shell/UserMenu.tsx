@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
+import { useMsalProfilePhoto } from "@/lib/useMsalProfilePhoto";
 import { Avatar } from "../ui/Avatar";
 import { ChevronDownIcon, SignOutIcon } from "./icons";
 
@@ -23,8 +24,16 @@ function roleLabel(me: ReturnType<typeof useMe>["me"]): string | null {
 }
 
 export function UserMenu() {
-  const { signOut } = useAuthContext();
+  const { signOut, mode } = useAuthContext();
   const { me } = useMe();
+  // Never fetch/show the real signed-in admin's own M365 photo while an
+  // Admin View-As session is active - the name shown at that point is
+  // the effective viewed-as user's, and there is no way to source THAT
+  // person's photo, so showing the admin's own photo next to it would
+  // misleadingly imply the photo belongs to them. Also never attempted
+  // outside real MSAL sign-in (the dev identity selector has no Graph
+  // account to fetch from).
+  const photoUrl = useMsalProfilePhoto(mode === "msal" && !me?.viewing_as);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -62,7 +71,7 @@ export function UserMenu() {
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-black/5 focus-visible:outline-2"
       >
-        <Avatar name={name || "?"} size="sm" />
+        <Avatar name={name || "?"} photoUrl={photoUrl} size="sm" />
         <span className="hidden text-left sm:block">
           <span className="block text-sm font-medium leading-tight" style={{ color: "var(--dt-text-primary)" }}>
             {name}

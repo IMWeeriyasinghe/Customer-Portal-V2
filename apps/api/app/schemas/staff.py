@@ -46,6 +46,27 @@ class ClientRelationshipOut(BaseModel):
     classification: str = "external"
 
 
+class ClientManagerOut(BaseModel):
+    """
+    A genuine, admin-approved Client Manager relationship (UserClientAssignment,
+    assignment_type=CLIENT_MANAGER) that actually covers this employee -
+    never inferred from the employee's Reports-To (manager_name/manager_email)
+    fields, and never a raw BambooHR Client Details manager contact shown as
+    if it were an approved portal relationship. See
+    app/repositories/employees.py's client_managers_for_employee.
+    """
+
+    user_id: uuid.UUID
+    name: str
+    email: str
+    client_id: uuid.UUID
+    client_name: str
+    # "CLIENT_WIDE" | "TEAM_SCOPED" - shown to distinguish a manager who
+    # covers every employee at the client from one who covers only an
+    # explicit team.
+    scope: str
+
+
 class StaffDetail(StaffListItem):
     first_name: str
     last_name: str
@@ -74,8 +95,10 @@ class StaffDetail(StaffListItem):
     manager_bamboo_id: str = ""
     # The portal-native equivalent of legacy's BambooHR-synced "Business
     # Partner" field (docs/CORE_UI_PARITY.md) - the Diji BP user
-    # explicitly assigned to this employee in Admin, if any.
+    # explicitly assigned to this employee in Admin, if any. Distinct from
+    # Client Manager below - never populate one from the other.
     business_partner_name: str | None = None
+    business_partner_email: str | None = None
     # Every CURRENT client relationship for this employee that the caller
     # is authorized to see (never includes a client outside the caller's
     # own scope, even for an employee who also has other, invisible-to-
@@ -83,3 +106,9 @@ class StaffDetail(StaffListItem):
     # deterministic "primary" pick from this same list, for callers that
     # only render a single client column.
     client_relationships: list[ClientRelationshipOut] = []
+    # Every genuine, admin-approved Client Manager relationship that
+    # covers this employee (may be zero, one, or several - a client can
+    # have multiple concurrent managers, and an employee's several client
+    # relationships can each carry their own). Never fabricated/inferred
+    # from manager_name/manager_email above.
+    client_managers: list[ClientManagerOut] = []

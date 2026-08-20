@@ -5,14 +5,10 @@ from app.api.deps import get_scope
 from app.core.db import get_db
 from app.repositories.leave_reads import list_current_team_balances, list_scoped_leave_requests
 from app.schemas.leave import RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
+from app.services.display_name import resolve_display_name
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/leave", tags=["leave"])
-
-
-def _display_name(display_name: str, first_name: str, last_name: str) -> str:
-    """Same fallback as staff.py's _to_list_item - display_name can be blank in real Bamboo data."""
-    return display_name or f"{first_name} {last_name}".strip()
 
 
 @router.get("/team-balances", response_model=list[TeamBalanceRow])
@@ -31,13 +27,13 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     grouped: dict = {}
     order: list = []
     for row in rows:
-        emp_id, employee_number, display_name, first_name, last_name, photo_url = row[0:6]
-        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[6:]
+        emp_id, employee_number, display_name, first_name, last_name, work_email, photo_url = row[0:7]
+        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[7:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
                 employee_number=employee_number,
-                employee_name=_display_name(display_name, first_name, last_name),
+                employee_name=resolve_display_name(display_name, first_name, last_name, work_email),
                 has_photo=bool(photo_url),
                 client_id=client_id,
                 client_name=client_name,
@@ -73,7 +69,7 @@ def get_recent_requests(
         RecentRequestRow(
             employee_id=emp_id,
             employee_number=employee_number,
-            employee_name=_display_name(display_name, first_name, last_name),
+            employee_name=resolve_display_name(display_name, first_name, last_name, work_email),
             has_photo=bool(photo_url),
             client_id=client_id,
             client_name=client_name,
@@ -94,6 +90,7 @@ def get_recent_requests(
             display_name,
             first_name,
             last_name,
+            work_email,
             photo_url,
             client_id,
             client_name,

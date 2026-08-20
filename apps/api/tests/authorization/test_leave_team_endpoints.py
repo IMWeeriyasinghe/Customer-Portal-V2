@@ -35,6 +35,49 @@ def test_falls_back_to_first_last_name_when_display_name_is_blank(client_factory
     assert req_row["employee_name"] == "Nadia Silva"
 
 
+def test_falls_back_to_email_when_display_name_and_names_are_all_blank(client_factory, seeded):
+    """Third tier of the shared fallback (app/services/display_name.py) -
+    never 'None None' or a bare space when only an email is available."""
+    db = seeded["db"]
+    emp_a1 = seeded["employees"]["a1"]
+    emp_a1.display_name = ""
+    emp_a1.first_name = ""
+    emp_a1.last_name = ""
+    emp_a1.work_email = "nadia.silva@example.com"
+    db.commit()
+
+    client = client_factory("client_user_a")
+
+    balances_body = client.get("/api/v1/leave/team-balances").json()
+    row = next(r for r in balances_body if r["employee_id"] == str(emp_a1.id))
+    assert row["employee_name"] == "nadia.silva@example.com"
+
+    requests_body = client.get("/api/v1/leave/recent-requests").json()
+    req_row = next(r for r in requests_body if r["employee_id"] == str(emp_a1.id))
+    assert req_row["employee_name"] == "nadia.silva@example.com"
+
+
+def test_falls_back_to_unnamed_employee_when_nothing_is_available(client_factory, seeded):
+    """Final defensive tier - never blank, never 'None None', never a bare space."""
+    db = seeded["db"]
+    emp_a1 = seeded["employees"]["a1"]
+    emp_a1.display_name = ""
+    emp_a1.first_name = ""
+    emp_a1.last_name = ""
+    emp_a1.work_email = ""
+    db.commit()
+
+    client = client_factory("client_user_a")
+
+    balances_body = client.get("/api/v1/leave/team-balances").json()
+    row = next(r for r in balances_body if r["employee_id"] == str(emp_a1.id))
+    assert row["employee_name"] == "Unnamed employee"
+
+    requests_body = client.get("/api/v1/leave/recent-requests").json()
+    req_row = next(r for r in requests_body if r["employee_id"] == str(emp_a1.id))
+    assert req_row["employee_name"] == "Unnamed employee"
+
+
 def test_has_photo_reflects_employee_photo_url(client_factory, seeded):
     """Leave's avatars must wire up to the same has_photo signal StaffTable
     uses, not a hard-coded False (UAT remediation Gate 3 item 3)."""

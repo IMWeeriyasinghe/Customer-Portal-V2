@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_scope
 from app.core.db import get_db
 from app.repositories.employees import (
+    business_partner_email_for_employee,
     business_partner_name_for_employee,
+    client_managers_for_employee,
     current_client_for_employee,
     get_visible_employee,
     list_visible_employees,
@@ -15,7 +17,8 @@ from app.repositories.employees import (
 )
 from app.repositories.leave_reads import list_leave_balances_for_employee, list_leave_requests_for_employee
 from app.schemas.leave import LeaveBalanceOut, LeaveRequestOut
-from app.schemas.staff import ClientRelationshipOut, StaffDetail, StaffListItem
+from app.schemas.staff import ClientManagerOut, ClientRelationshipOut, StaffDetail, StaffListItem
+from app.services.display_name import resolve_display_name
 from app.services.image_sniff import ALLOWED_IMAGE_CONTENT_TYPES, sniff_image_content_type
 from app.services.scope import Scope
 
@@ -27,7 +30,9 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
     return StaffListItem(
         employee_id=employee.id,
         employee_number=employee.employee_number,
-        display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
+        display_name=resolve_display_name(
+            employee.display_name, employee.first_name, employee.last_name, employee.work_email
+        ),
         job_title=employee.job_title,
         status=employee.status,
         client_id=client_id,
@@ -110,7 +115,9 @@ def get_staff_detail(
     return StaffDetail(
         employee_id=employee.id,
         employee_number=employee.employee_number,
-        display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
+        display_name=resolve_display_name(
+            employee.display_name, employee.first_name, employee.last_name, employee.work_email
+        ),
         job_title=employee.job_title,
         status=employee.status,
         client_id=primary.client_id if primary else None,
@@ -133,6 +140,13 @@ def get_staff_detail(
         bamboo_employee_id=employee.bamboo_employee_id,
         manager_bamboo_id=employee.manager_bamboo_id,
         business_partner_name=business_partner_name_for_employee(db, employee.id),
+        business_partner_email=business_partner_email_for_employee(db, employee.id),
+        client_managers=[
+            ClientManagerOut(**row)
+            for row in client_managers_for_employee(
+                db, employee.id, visible_client_ids=[r.client_id for r in relationships]
+            )
+        ],
     )
 
 

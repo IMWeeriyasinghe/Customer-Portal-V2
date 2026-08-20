@@ -196,6 +196,23 @@ def test_user_search_requires_admin_and_filters_by_email_or_name(client_factory)
     assert by_name.json() == []
 
 
+def test_user_search_is_case_insensitive_and_whitespace_tolerant(client_factory):
+    admin = client_factory("admin")
+
+    upper = admin.get("/api/v1/admin/users?q=CS.AB")
+    assert {u["email"] for u in upper.json()} == {"cs.ab@example.com"}
+
+    padded = admin.get("/api/v1/admin/users?q=  cs.ab  ")
+    assert {u["email"] for u in padded.json()} == {"cs.ab@example.com"}
+
+
+def test_user_search_respects_a_safe_limit(client_factory):
+    admin = client_factory("admin")
+    response = admin.get("/api/v1/admin/users?limit=1")
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
 def test_user_detail_shows_relationships_and_bp_assignments(client_factory, seeded):
     admin = client_factory("admin")
     diji_cs_ab_id = str(seeded["users"]["diji_cs_ab"].id)

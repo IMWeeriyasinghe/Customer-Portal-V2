@@ -118,7 +118,9 @@ describe("LeaveView (Leave Management Dashboard)", () => {
   it("shows the dashboard heading, summary strip, team balances and recent requests immediately - no employee selection required", async () => {
     render(<LeaveView />);
 
-    await waitFor(() => expect(screen.getByText("Leave Management Dashboard")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Leave Management Dashboard" })).toBeInTheDocument()
+    );
     expect(screen.queryByLabelText("Select employee")).not.toBeInTheDocument();
 
     expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0);
@@ -176,7 +178,9 @@ describe("LeaveView (Leave Management Dashboard)", () => {
   it("shows an empty state when there is no team balance data at all", async () => {
     vi.mocked(api.getTeamBalances).mockResolvedValue([]);
     render(<LeaveView />);
-    await waitFor(() => expect(screen.getByText("Leave Management Dashboard")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Leave Management Dashboard" })).toBeInTheDocument()
+    );
     expect(screen.getAllByText("No rows.").length).toBeGreaterThan(0);
   });
 

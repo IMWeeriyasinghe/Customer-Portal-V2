@@ -43,6 +43,82 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const DOW_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+// Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
+// StaffTable's scoped style constants). Deliberately does NOT touch the
+// month grid, the highlightKey cross-highlight timing, or any cell's
+// data/aria content - only a one-time entrance on mount, hover/focus
+// polish, and a restrained "today" indicator ring, none of which alter
+// reading of the holiday data itself.
+const CALENDAR_UI_STYLES = `
+  .calendar-alive { position: relative; }
+
+  .calendar-alive .cal-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 1.1rem 1.4rem;
+    border: 1px solid rgba(249, 115, 22, .16);
+    border-radius: 1.1rem;
+    background:
+      radial-gradient(circle at 92% 12%, rgba(251, 191, 36, .18), transparent 16rem),
+      linear-gradient(120deg, rgba(255,255,255,.97), rgba(255,247,237,.92));
+  }
+  .calendar-alive .cal-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    color: #c2410c;
+    font-size: .66rem;
+    font-weight: 800;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+  }
+  .calendar-alive .cal-kicker-dot {
+    width: .42rem;
+    height: .42rem;
+    border-radius: 999px;
+    background: #f97316;
+    box-shadow: 0 0 0 0 rgba(249,115,22,.35);
+    animation: cal-pulse 2.6s ease-out infinite;
+  }
+
+  .calendar-alive .dt-card { animation: cal-rise 500ms both; }
+  .calendar-alive .cal-nav-btn { transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease; }
+  .calendar-alive .cal-nav-btn:hover { transform: translateY(-2px); }
+
+  .calendar-alive .cal-cell { transition: transform 140ms ease, box-shadow 140ms ease; }
+  .calendar-alive .cal-cell:not(:disabled):hover { box-shadow: 0 4px 12px rgba(88,40,14,.12); }
+  .calendar-alive .cal-cell:focus-visible {
+    outline: 2px solid #f97316;
+    outline-offset: 1px;
+  }
+  .calendar-alive .cal-today-ring {
+    position: absolute;
+    inset: -2px;
+    border-radius: .5rem;
+    border: 1.5px solid #2563eb;
+    pointer-events: none;
+    animation: cal-today-pulse 2.4s ease-in-out infinite;
+  }
+
+  .calendar-alive .cal-list-item { transition: transform 140ms ease, box-shadow 140ms ease; }
+  .calendar-alive .cal-list-item:hover { transform: translateX(2px); }
+
+  @keyframes cal-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(249,115,22,0); } }
+  @keyframes cal-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes cal-today-pulse {
+    0%, 100% { opacity: .55; }
+    50% { opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .calendar-alive *, .calendar-alive *::before, .calendar-alive *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+`;
+
 function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -224,18 +300,24 @@ export function CalendarView() {
   }
 
   return (
-    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Sri Lanka Public Holiday Calendar
-      </h1>
-      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Showing public holidays configured for the portal&apos;s private-sector working calendar.
-      </p>
-      {fetchedAt && !loading && !fetchError && (
-        <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Loaded from the configured public holiday feed · {formatFetchedAt(fetchedAt)}
+    <div className="calendar-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <style>{CALENDAR_UI_STYLES}</style>
+      <div className="cal-hero">
+        <p className="cal-kicker">
+          <span className="cal-kicker-dot" aria-hidden="true" /> Working calendar
         </p>
-      )}
+        <h1 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Sri Lanka Public Holiday Calendar
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Showing public holidays configured for the portal&apos;s private-sector working calendar.
+        </p>
+        {fetchedAt && !loading && !fetchError && (
+          <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Loaded from the configured public holiday feed · {formatFetchedAt(fetchedAt)}
+          </p>
+        )}
+      </div>
 
       {loading ? (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -344,13 +426,14 @@ export function CalendarView() {
                             .join(", ")}`
                         : formatLongDate(key)
                     }
-                    className="relative flex h-14 flex-col items-center justify-start rounded-md border p-1 text-xs transition-colors disabled:cursor-default sm:h-16"
+                    className="cal-cell relative flex h-14 flex-col items-center justify-start rounded-md border p-1 text-xs transition-colors disabled:cursor-default sm:h-16"
                     style={{
                       borderColor: isToday ? "#2563eb" : "var(--dt-border-base)",
                       background: highlightKey === key ? "#fef9c3" : primary ? CATEGORY_COLORS[primary.category]?.bg : weekend ? "#fff1f2" : "white",
                       opacity: inMonth ? 1 : 0.4,
                     }}
                   >
+                    {isToday && <span className="cal-today-ring" aria-hidden="true" />}
                     <span className="font-medium" style={{ color: isToday ? "#2563eb" : "var(--dt-text-primary)" }}>
                       {date.getDate()}
                     </span>
@@ -398,7 +481,7 @@ export function CalendarView() {
                       <button
                         type="button"
                         onClick={() => onListItemClick(h)}
-                        className="w-full rounded-md border-l-4 px-3 py-2 text-left text-sm transition-colors"
+                        className="cal-list-item w-full rounded-md border-l-4 px-3 py-2 text-left text-sm transition-colors"
                         style={{
                           borderLeftColor: CATEGORY_COLORS[h.category]?.border ?? CATEGORY_COLORS.other.border,
                           background: highlightKey === h.date ? "#fef9c3" : CATEGORY_COLORS[h.category]?.bg ?? "var(--dt-surface-50)",
@@ -436,6 +519,6 @@ export function CalendarView() {
 }
 
 const navBtnCls =
-  "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--dt-surface-50)]";
-const primaryBtnCls = "rounded-md px-3 py-1.5 text-sm font-medium text-white bg-[var(--dt-brand-red)]";
+  "cal-nav-btn rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--dt-surface-50)]";
+const primaryBtnCls = "cal-nav-btn rounded-md px-3 py-1.5 text-sm font-medium text-white bg-[var(--dt-brand-red)]";
 const linkBtnCls = "px-2 py-1.5 text-sm underline";

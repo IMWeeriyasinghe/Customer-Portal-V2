@@ -22,13 +22,14 @@ import {
   AccessIcon,
   AuditIcon,
   ContentIcon,
+  ImpersonationIcon,
   OverviewIcon,
   SyncIcon,
   TeamAssignmentsIcon,
 } from "./adminIcons";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
-import { Combobox } from "./ui/Combobox";
+import { Combobox, type ComboboxOption } from "./ui/Combobox";
 import { SourceBadge } from "./ui/Badge";
 
 /**
@@ -46,7 +47,10 @@ import { SourceBadge } from "./ui/Badge";
  *   Team Assignments    - admin-team, admin-bp, admin-preassignments
  *   Dashboard Content   - admin-announcements
  *   Data Synchronization - admin-sync
- *   Audit & Diagnostics - admin-viewas, admin-audit
+ *   Impersonation       - admin-viewas (its own category - promoted out
+ *                          of Audit & Diagnostics so it's discoverable
+ *                          on its own, not buried under an audit-log tab)
+ *   Audit Log           - admin-audit
  */
 const ADMIN_CATEGORIES = [
   { id: "overview", label: "Overview", description: "A quick status summary of this portal." },
@@ -71,9 +75,15 @@ const ADMIN_CATEGORIES = [
     description: "Trigger and review BambooHR synchronization runs.",
   },
   {
+    id: "impersonation",
+    label: "Impersonation",
+    description:
+      "See the portal exactly as another user would - Client User, Client Manager, Diji CS, Diji BP, or any other role. Read-only, time-limited, and fully audited.",
+  },
+  {
     id: "audit",
-    label: "Audit & Diagnostics",
-    description: "Audited view-as sessions and the portal's audit event history.",
+    label: "Audit Log",
+    description: "The portal's full audit event history.",
   },
 ] as const;
 
@@ -85,6 +95,7 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   team: TeamAssignmentsIcon,
   content: ContentIcon,
   sync: SyncIcon,
+  impersonation: ImpersonationIcon,
   audit: AuditIcon,
 };
 
@@ -95,10 +106,120 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-bp": "team",
   "admin-preassignments": "team",
   "admin-announcements": "content",
-  "admin-viewas": "audit",
+  "admin-viewas": "impersonation",
   "admin-sync": "sync",
   "admin-audit": "audit",
 };
+
+// Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
+// StaffTable/CalendarView's scoped style constants). A single wrapper +
+// broad, structural CSS selectors (dt-card, section > h2, the shared
+// primaryBtnCls/selectCls button/input classes, the tablist) uplift
+// every one of this file's ~15 sections consistently without touching
+// each section's own markup individually - every rule is presentation
+// only (borders, shadows, transforms, opacity, gradients); no selector
+// here changes which elements exist, their text, or their handlers.
+const ADMIN_UI_STYLES = `
+  .admin-alive { position: relative; }
+
+  .admin-alive .admin-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 1.1rem 1.4rem;
+    border: 1px solid rgba(249, 115, 22, .16);
+    border-radius: 1.1rem;
+    background:
+      radial-gradient(circle at 90% 15%, rgba(251, 191, 36, .18), transparent 16rem),
+      linear-gradient(120deg, rgba(255,255,255,.97), rgba(255,247,237,.92));
+  }
+  .admin-alive .admin-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    color: #c2410c;
+    font-size: .66rem;
+    font-weight: 800;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+  }
+  .admin-alive .admin-kicker-dot {
+    width: .42rem;
+    height: .42rem;
+    border-radius: 999px;
+    background: #f97316;
+    box-shadow: 0 0 0 0 rgba(249,115,22,.35);
+    animation: admin-pulse 2.6s ease-out infinite;
+  }
+
+  .admin-alive [role="tablist"] { border-radius: .1rem; }
+  .admin-alive [role="tab"] { transition: transform 160ms ease, box-shadow 160ms ease; }
+  .admin-alive [role="tab"]:hover { transform: translateY(-1px); }
+  .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(234, 88, 12, .18); }
+
+  .admin-alive section h2 {
+    position: relative;
+    padding-left: .6rem;
+  }
+  .admin-alive section h2::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: .1rem;
+    bottom: .1rem;
+    width: 3px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #f97316, #fbbf24);
+  }
+
+  .admin-alive .dt-card {
+    border-radius: .85rem;
+    transition: box-shadow 200ms ease, border-color 200ms ease, transform 200ms ease;
+  }
+  .admin-alive button.dt-card:hover, .admin-alive a.dt-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px rgba(88, 40, 14, .09);
+  }
+
+  .admin-alive section .rounded-lg.border,
+  .admin-alive section .rounded-md.border {
+    transition: border-color 200ms ease, box-shadow 200ms ease;
+  }
+
+  .admin-alive input:focus, .admin-alive select:focus, .admin-alive textarea:focus {
+    outline: none;
+    border-color: rgba(249, 115, 22, .6) !important;
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, .12);
+  }
+
+  .admin-alive .admin-primary-btn {
+    background: linear-gradient(100deg, #c2410c, #f97316 60%, #e7a80c) !important;
+    box-shadow: 0 8px 20px rgba(234, 88, 12, .18);
+    transition: transform 160ms ease, box-shadow 160ms ease;
+  }
+  .admin-alive .admin-primary-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(234, 88, 12, .25);
+  }
+
+  .admin-alive tbody tr { transition: background 150ms ease; }
+  .admin-alive tbody tr:hover { background: rgba(255, 247, 237, .8); }
+
+  .admin-alive .admin-metric-grid > * { animation: admin-rise 480ms both; }
+  .admin-alive .admin-metric-grid > *:nth-child(2) { animation-delay: 40ms; }
+  .admin-alive .admin-metric-grid > *:nth-child(3) { animation-delay: 80ms; }
+  .admin-alive .admin-metric-grid > *:nth-child(4) { animation-delay: 120ms; }
+
+  @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(249,115,22,0); } }
+  @keyframes admin-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .admin-alive *, .admin-alive *::before, .admin-alive *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+`;
 
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
@@ -462,10 +583,16 @@ export function AdminView() {
   const pendingPreassignmentCount = preassignments.filter((p) => p.status === "PENDING").length;
 
   return (
-    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Admin
-      </h1>
+    <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <style>{ADMIN_UI_STYLES}</style>
+      <div className="admin-hero">
+        <p className="admin-kicker">
+          <span className="admin-kicker-dot" aria-hidden="true" /> Portal administration
+        </p>
+        <h1 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Admin
+        </h1>
+      </div>
 
       <div
         role="tablist"
@@ -481,7 +608,12 @@ export function AdminView() {
           {ADMIN_CATEGORIES.map((c, index) => {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
-            const badgeCount = c.id === "team" ? pendingPreassignmentCount : null;
+            const badgeCount: number | string | null =
+              c.id === "team"
+                ? pendingPreassignmentCount
+                : c.id === "impersonation" && activeViewAsSession
+                  ? "LIVE"
+                  : null;
             return (
               <button
                 key={c.id}
@@ -548,7 +680,7 @@ export function AdminView() {
           <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Overview
           </h2>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="admin-metric-grid mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="dt-card p-4">
               <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
                 Signed in as
@@ -590,6 +722,117 @@ export function AdminView() {
                 View Team Assignments →
               </p>
             </button>
+          </div>
+
+          {/* Real, authorized aggregate counts - every number below is
+              derived from data this admin already fetched via its own
+              authorized endpoint (users/clients/employees/relationships/
+              audit) elsewhere on this page, never fabricated/hardcoded
+              and never computed from anything the admin isn't already
+              authorized to see in full. */}
+          <div className="admin-metric-grid mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <button type="button" onClick={() => setActiveCategory("access")} className="dt-card p-4 text-left">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                Active users
+              </p>
+              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                {users.filter((u) => u.is_active).length}
+              </p>
+            </button>
+            <div className="dt-card p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                Active clients
+              </p>
+              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                {clients.filter((c) => c.is_active).length}
+              </p>
+            </div>
+            <div className="dt-card p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                Active employees
+              </p>
+              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                {employees.filter((e) => e.status === "Active").length}
+              </p>
+            </div>
+            <button type="button" onClick={() => setActiveCategory("impersonation")} className="dt-card p-4 text-left">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                View-As session
+              </p>
+              <p className="mt-1 font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {activeViewAsSession ? `Active — ${activeViewAsSession.target_email}` : "None active"}
+              </p>
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div className="dt-card p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                Active relationships by role
+              </p>
+              {(() => {
+                const active = relationships.filter((r) => r.status === "ACTIVE");
+                const counts: Record<string, number> = {};
+                for (const r of active) {
+                  const key = r.assignment_type === "CLIENT_MANAGER" && r.manager_scope
+                    ? `Client Manager (${r.manager_scope === "TEAM_SCOPED" ? "team-scoped" : "client-wide"})`
+                    : r.assignment_type === "DIJI_CS"
+                      ? "Diji CS"
+                      : r.assignment_type === "CLIENT_USER"
+                        ? "Client User"
+                        : r.assignment_type;
+                  counts[key] = (counts[key] ?? 0) + 1;
+                }
+                const entries = Object.entries(counts);
+                if (entries.length === 0) {
+                  return (
+                    <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                      No active relationships yet.
+                    </p>
+                  );
+                }
+                return (
+                  <ul className="mt-2 space-y-1.5 text-sm">
+                    {entries.map(([label, count]) => (
+                      <li key={label} className="flex items-center justify-between">
+                        <span style={{ color: "var(--dt-text-secondary)" }}>{label}</span>
+                        <span className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                );
+              })()}
+            </div>
+
+            <div className="dt-card p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                Recent admin activity
+              </p>
+              {auditEvents.length === 0 ? (
+                <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                  No audit events yet.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-1.5 text-sm">
+                  {auditEvents.slice(0, 5).map((event) => (
+                    <li key={event.id} className="flex items-center justify-between gap-2">
+                      <span className="truncate" style={{ color: "var(--dt-text-secondary)" }}>{event.action}</span>
+                      <span className="shrink-0 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                        {new Date(event.created_at).toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveCategory("audit")}
+                className="mt-2 text-xs underline"
+                style={{ color: "var(--dt-text-muted)" }}
+              >
+                View Audit Log →
+              </button>
+            </div>
           </div>
         </section>
 
@@ -750,8 +993,9 @@ export function AdminView() {
               label="Grant relationship: user"
               value={grantUserId}
               onChange={setGrantUserId}
-              options={[{ value: "", label: "Select…" }, ...users.map((u) => ({ value: u.id, label: u.email }))]}
+              options={[{ value: "", label: "Select…" }, ...userPickerOptions(users)]}
               placeholder="Select…"
+              menuWidth={320}
             />
           </Field>
           <Field label="Client">
@@ -849,9 +1093,19 @@ export function AdminView() {
               onChange={setTeamAssignmentId}
               options={[
                 { value: "", label: "Select…" },
-                ...teamScopedRelationships.map((r) => ({ value: r.id, label: `${r.user_email} — ${r.client_name}` })),
+                ...teamScopedRelationships.map((r) => {
+                  const managerName = users.find((u) => u.id === r.user_id)?.display_name;
+                  const hasName = Boolean(managerName && managerName.trim() && managerName !== r.user_email);
+                  return {
+                    value: r.id,
+                    label: hasName ? `${managerName} — ${r.client_name}` : `${r.user_email} — ${r.client_name}`,
+                    sublabel: hasName ? r.user_email : undefined,
+                    searchText: `${managerName ?? ""} ${r.user_email} ${r.client_name}`,
+                  };
+                }),
               ]}
               placeholder="Select…"
+              menuWidth={320}
             />
           </Field>
           <Field label="Employee">
@@ -863,10 +1117,13 @@ export function AdminView() {
                 { value: "", label: "Select…" },
                 ...employees.map((emp) => ({
                   value: emp.id,
-                  label: `${emp.display_name}${emp.employee_number ? ` #${emp.employee_number}` : ""} (${emp.client_name ?? "no client"})`,
+                  label: emp.display_name,
+                  sublabel: emp.client_name ?? "No client",
+                  searchText: `${emp.display_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
                 })),
               ]}
               placeholder="Select…"
+              menuWidth={320}
             />
           </Field>
           <button type="submit" disabled={!teamAssignmentId || !teamEmployeeId} className={primaryBtnCls}>
@@ -900,8 +1157,9 @@ export function AdminView() {
               label="BP assignment: user"
               value={bpUserId}
               onChange={setBpUserId}
-              options={[{ value: "", label: "Select…" }, ...users.map((u) => ({ value: u.id, label: u.email }))]}
+              options={[{ value: "", label: "Select…" }, ...userPickerOptions(users)]}
               placeholder="Select…"
+              menuWidth={320}
             />
           </Field>
           <Field label="Employee">
@@ -913,10 +1171,13 @@ export function AdminView() {
                 { value: "", label: "Select…" },
                 ...employees.map((emp) => ({
                   value: emp.id,
-                  label: emp.employee_number ? `${emp.display_name} #${emp.employee_number}` : emp.display_name,
+                  label: emp.display_name,
+                  sublabel: emp.client_name ?? undefined,
+                  searchText: `${emp.display_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
                 })),
               ]}
               placeholder="Select…"
+              menuWidth={320}
             />
           </Field>
           <button type="submit" disabled={!bpUserId || !bpEmployeeId} className={primaryBtnCls}>
@@ -1342,16 +1603,24 @@ export function AdminView() {
         />
       </section>
 
-      {/* ---------------- Audited view-as ---------------- */}
+      {/* ---------------- Impersonation (audited view-as) ---------------- */}
       <section
         id="admin-viewas"
         hidden={activeCategory !== SECTION_CATEGORY["admin-viewas"]}
         role="tabpanel"
-        aria-labelledby="admin-tab-audit"
+        aria-labelledby="admin-tab-impersonation"
       >
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Audited view-as
+          Impersonate a user
         </h2>
+        <p className="mt-1 max-w-2xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Pick any portal user below to see the portal exactly as they would - Client User, Client
+          Manager, Diji CS, Diji BP, or any other role, computed by the same authorization rules
+          that apply to them. This is entirely read-only (write actions are blocked while active),
+          time-limited, and every session is recorded in the Audit Log. Each option shows that
+          user&apos;s current client relationship(s), if any; Diji BP assignments are managed on the
+          Team Assignments tab and aren&apos;t shown inline here.
+        </p>
 
         {activeViewAsSession ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
@@ -1396,8 +1665,12 @@ export function AdminView() {
                 label="View-As: target user"
                 value={viewAsUserId}
                 onChange={setViewAsUserId}
-                options={[{ value: "", label: "Select…" }, ...users.map((u) => ({ value: u.id, label: u.email }))]}
+                options={[
+                  { value: "", label: "Select…" },
+                  ...userPickerOptions(users, (userId) => roleSummaryForUser(userId, relationships)),
+                ]}
                 placeholder="Select…"
+                menuWidth={360}
               />
             </Field>
             <Field label="Reason (mandatory)">
@@ -1519,7 +1792,7 @@ export function AdminView() {
 
 const selectCls = "rounded-md border px-2 py-1 text-sm";
 const primaryBtnCls =
-  "rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+  "admin-primary-btn rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
 
 /**
  * Derived display status (Scheduled/Live/Expired/Inactive) - never
@@ -1532,6 +1805,58 @@ const primaryBtnCls =
  * see docs/DELIVERY_STATUS.md); an admin creates an announcement already
  * either active or inactive.
  */
+/**
+ * Short, human-readable summary of a user's current ACTIVE client
+ * relationship(s) - used to annotate the Impersonation target picker so
+ * an admin can deliberately choose "a Client Manager", "a Diji CS
+ * user", etc. rather than guessing from an email address alone. Never
+ * a source of truth for anything - purely a display label built from
+ * the same `relationships` list already rendered elsewhere on this
+ * page; the actual effective scope is always computed server-side when
+ * the view-as session starts. Diji BP assignments live in a separate
+ * per-employee table not bulk-loaded on this page, so they're
+ * deliberately not summarized here (see the section's own description).
+ */
+/**
+ * The single shared option-builder for every admin user picker (grant
+ * relationship, BP assignment, Impersonation target, and any future
+ * one) - UAT §7: display name as the primary line, email as a muted
+ * secondary line (never email-only when a real display name exists),
+ * and searchable by both name and email, case-insensitive/whitespace-
+ * tolerant (Combobox's own filtering already lowercases and trims).
+ * `extra`, when supplied, appends a short role/relationship context
+ * string onto the sublabel line (e.g. Impersonation's role summary)
+ * without overcrowding the primary line.
+ */
+function userPickerOptions(users: AdminUser[], extra?: (userId: string) => string): ComboboxOption[] {
+  return users.map((u) => {
+    const hasName = Boolean(u.display_name && u.display_name.trim() && u.display_name !== u.email);
+    const context = extra?.(u.id);
+    const sublabel = [hasName ? u.email : null, context].filter(Boolean).join(" · ");
+    return {
+      value: u.id,
+      label: hasName ? u.display_name : u.email,
+      sublabel: sublabel || undefined,
+      searchText: `${u.display_name} ${u.email}`,
+    };
+  });
+}
+
+function roleSummaryForUser(userId: string, relationships: Relationship[]): string {
+  const active = relationships.filter((r) => r.user_id === userId && r.status === "ACTIVE");
+  if (active.length === 0) return "No active client relationship";
+  const labels = active.map((r) => {
+    if (r.assignment_type === "CLIENT_MANAGER") {
+      const scope = r.manager_scope === "TEAM_SCOPED" ? "team-scoped" : "client-wide";
+      return `Client Manager (${scope}) at ${r.client_name}`;
+    }
+    if (r.assignment_type === "DIJI_CS") return `Diji CS at ${r.client_name}`;
+    if (r.assignment_type === "CLIENT_USER") return `Client User at ${r.client_name}`;
+    return `${r.assignment_type} at ${r.client_name}`;
+  });
+  return labels.length > 2 ? `${labels.slice(0, 2).join(", ")} +${labels.length - 2} more` : labels.join(", ");
+}
+
 function announcementStatus(a: PortalAnnouncementAdmin): "Scheduled" | "Live" | "Expired" | "Inactive" {
   if (!a.is_active) return "Inactive";
   const today = new Date().toISOString().slice(0, 10);

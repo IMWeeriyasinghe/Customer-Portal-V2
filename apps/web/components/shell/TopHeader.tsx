@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useAuthContext } from "@/lib/AuthContext";
 import { MenuIcon } from "./icons";
 import { UserMenu } from "./UserMenu";
@@ -16,14 +17,21 @@ export function TopHeader({
 
   return (
     <header
-      className="sticky top-0 border-b"
+      className="sticky top-0"
       style={{
-        borderColor: "var(--dt-border-base)",
-        background: "var(--dt-surface-white)",
+        // Predominantly white (preserves contrast for logo/wording/nav/
+        // user photo, per UAT §5), with a soft warm wash anchored at the
+        // logo that fades out well before the user menu - a restrained
+        // accent that fills the header's own visual weight without
+        // competing with the content sitting on top of it. A shadow
+        // (not a flat border) gives the header a touch of depth so it
+        // reads as a distinct surface, not just "more white space".
+        background: "linear-gradient(90deg, color-mix(in srgb, var(--dt-brand-orange) 6%, white) 0%, var(--dt-surface-white) 46%)",
+        boxShadow: "0 1px 0 var(--dt-border-base), 0 6px 16px -12px rgba(88, 40, 14, .35)",
         zIndex: "var(--dt-z-header)",
       }}
     >
-      <div className="h-1 w-full" style={{ background: "var(--dt-gradient-brand)" }} />
+      <div className="h-0.75 w-full" style={{ background: "var(--dt-gradient-brand)" }} />
       <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
         {authenticated && (
           <button
@@ -37,19 +45,21 @@ export function TopHeader({
           </button>
         )}
 
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <Image
+            src="/logo.webp"
+            alt="Dijital Team"
+            width={139}
+            height={35}
+            className="h-7 w-auto shrink-0 sm:h-8"
+            priority
+          />
+          <span aria-hidden="true" className="hidden h-5 w-px shrink-0 sm:block" style={{ background: "var(--dt-border-medium)" }} />
           <span
-            aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
-            style={{ background: "var(--dt-gradient-brand)" }}
+            className="hidden truncate whitespace-nowrap text-[0.95rem] font-semibold tracking-wide sm:inline"
+            style={{ color: "var(--dt-brand-orange)", fontFamily: "var(--font-quicksand)" }}
           >
-            DT
-          </span>
-          <span
-            className="truncate whitespace-nowrap text-base font-semibold leading-tight sm:text-lg"
-            style={{ color: "var(--dt-text-primary)" }}
-          >
-            Dijital Team <span className="hidden sm:inline" style={{ color: "var(--dt-brand-orange)" }}>Customer Portal</span>
+            Customer Portal
           </span>
         </div>
 

@@ -89,3 +89,13 @@ export function AuditIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Impersonation - a read-only "view as" eye glyph. */
+export function ImpersonationIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}

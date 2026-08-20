@@ -7,7 +7,7 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
 import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge, StatusBadge } from "./ui/Badge";
-import { Combobox } from "./ui/Combobox";
+import { Combobox, CONTROL_HEIGHT_CLS } from "./ui/Combobox";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock, SkeletonTableRows } from "./ui/Skeleton";
@@ -20,6 +20,189 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
+
+// Presentation-only "alive" treatment (Dynamic 555 design behaviour,
+// Diji's own light/orange identity - see LeaveView.tsx's LEAVE_UI_STYLES
+// for the sibling implementation this mirrors). Every rule here is
+// purely visual: no selector changes existing markup structure, data
+// flow, filtering, sorting, pagination or accessibility semantics -
+// only borders, backgrounds, shadows, transforms and opacity.
+const STAFF_UI_STYLES = `
+  .staff-alive {
+    --staff-orange: #f97316;
+    --staff-orange-deep: #c2410c;
+    --staff-amber: #fbbf24;
+    --staff-coral: #fb7185;
+    position: relative;
+  }
+
+  .staff-alive .staff-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 1.4rem;
+    border: 1px solid rgba(249, 115, 22, .16);
+    border-radius: 1.25rem;
+    background:
+      radial-gradient(circle at 88% 18%, rgba(251, 191, 36, .20), transparent 18rem),
+      linear-gradient(120deg, rgba(255,255,255,.96), rgba(255,247,237,.92));
+    box-shadow: 0 22px 60px rgba(124, 45, 18, .075);
+  }
+
+  .staff-alive .staff-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 20%, rgba(255,255,255,.75) 42%, transparent 62%);
+    transform: translateX(-120%);
+    animation: staff-sheen 12s ease-in-out infinite;
+  }
+
+  .staff-alive .staff-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    margin-bottom: .45rem;
+    color: var(--staff-orange-deep);
+    font-size: .68rem;
+    font-weight: 800;
+    letter-spacing: .15em;
+    text-transform: uppercase;
+  }
+
+  .staff-alive .staff-live-dot {
+    width: .48rem;
+    height: .48rem;
+    border-radius: 999px;
+    background: var(--staff-orange);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, .34);
+    animation: staff-pulse 2.6s ease-out infinite;
+  }
+
+  .staff-alive .staff-hero-title {
+    font-size: clamp(1.4rem, 2.2vw, 1.95rem);
+    letter-spacing: -.03em;
+  }
+
+  .staff-alive .staff-hero-title span {
+    background: linear-gradient(95deg, var(--staff-orange-deep), var(--staff-orange) 55%, #d29b00);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .staff-alive .staff-controls-card {
+    position: relative;
+    border-radius: 1rem;
+    border: 1px solid rgba(124, 45, 18, .10);
+    background: linear-gradient(150deg, rgba(255,255,255,.98), rgba(255,250,245,.9));
+    box-shadow: 0 12px 32px rgba(124, 45, 18, .05);
+    animation: staff-rise 520ms both;
+  }
+
+  .staff-alive input, .staff-alive select {
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .staff-alive input:focus, .staff-alive select:focus {
+    outline: none;
+    border-color: rgba(249, 115, 22, .65) !important;
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, .12);
+  }
+  .staff-alive button:focus-visible,
+  .staff-alive [role="button"]:focus-visible,
+  .staff-alive a:focus-visible {
+    outline: 2px solid var(--staff-orange);
+    outline-offset: 2px;
+  }
+
+  .staff-alive .staff-table-card {
+    border-radius: 1rem !important;
+    border-color: rgba(124, 45, 18, .11) !important;
+    box-shadow: 0 14px 40px rgba(88, 40, 14, .05);
+    animation: staff-rise 560ms both;
+    animation-delay: 60ms;
+  }
+
+  .staff-alive tbody tr { transition: background 150ms ease, box-shadow 150ms ease; }
+  .staff-alive tbody tr:hover { background: rgba(255, 247, 237, .85); }
+  .staff-alive tbody tr:focus-visible {
+    outline: 2px solid var(--staff-orange);
+    outline-offset: -2px;
+  }
+  .staff-alive tbody tr.staff-row-selected {
+    background: linear-gradient(90deg, rgba(249,115,22,.09), rgba(251,191,36,.05)) !important;
+    box-shadow: inset 3px 0 0 var(--staff-orange);
+  }
+
+  .staff-alive .staff-card-item {
+    transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+  }
+  .staff-alive .staff-card-item:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(88, 40, 14, .08); }
+  .staff-alive .staff-card-item.staff-row-selected {
+    border-color: rgba(249, 115, 22, .45) !important;
+    background: linear-gradient(150deg, rgba(255,247,237,.9), #fff) !important;
+  }
+
+  .staff-alive .staff-panel {
+    animation: staff-panel-in 420ms cubic-bezier(.2,.8,.2,1) both;
+  }
+  .staff-alive .staff-panel-avatar-wrap {
+    position: relative;
+    border-radius: 999px;
+  }
+  .staff-alive .staff-panel-avatar-wrap::before {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    background: conic-gradient(from 0deg, var(--staff-orange), var(--staff-amber), var(--staff-coral), var(--staff-orange));
+    opacity: .16;
+    animation: staff-spin 18s linear infinite;
+  }
+
+  .staff-alive .staff-section-title {
+    position: relative;
+    padding-left: .6rem;
+  }
+  .staff-alive .staff-section-title::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: .1rem;
+    bottom: .1rem;
+    width: 3px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--staff-orange), var(--staff-amber));
+  }
+
+  .staff-alive .staff-balance-card {
+    transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+  }
+  .staff-alive .staff-balance-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px rgba(88, 40, 14, .08);
+    border-color: rgba(249, 115, 22, .3) !important;
+  }
+
+  @keyframes staff-pulse { 70%, 100% { box-shadow: 0 0 0 9px rgba(249,115,22,0); } }
+  @keyframes staff-sheen { 0%, 72% { transform: translateX(-120%); } 90%, 100% { transform: translateX(120%); } }
+  @keyframes staff-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  @keyframes staff-panel-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+  @keyframes staff-spin { to { transform: rotate(360deg); } }
+
+  @media (max-width: 640px) {
+    .staff-alive .staff-hero { padding: 1.1rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .staff-alive *, .staff-alive *::before, .staff-alive *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: .01ms !important;
+    }
+  }
+`;
 
 export function StaffTable() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
@@ -222,16 +405,22 @@ export function StaffTable() {
   const columnCount = (showClientContext ? 5 : 4);
 
   return (
-    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Assigned Team
-      </h1>
-      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Team directory and contact details for everyone assigned to your account.
-      </p>
+    <div className="staff-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <style>{STAFF_UI_STYLES}</style>
+      <div className="staff-hero">
+        <p className="staff-kicker">
+          <span className="staff-live-dot" aria-hidden="true" /> Team directory
+        </p>
+        <h1 className="staff-hero-title font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Assigned <span>Team</span>
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Team directory and contact details for everyone assigned to your account.
+        </p>
+      </div>
 
       <div ref={controlsRegionRef}>
-      <div className="mt-4 flex flex-wrap items-end gap-3">
+      <div className="staff-controls-card mt-4 flex flex-wrap items-end gap-3 p-3">
         <div>
           <label htmlFor="staff-search" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
             Search
@@ -246,7 +435,7 @@ export function StaffTable() {
               setTerm(e.target.value);
               setPage(1);
             }}
-            className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
+            className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </div>
@@ -286,7 +475,7 @@ export function StaffTable() {
           <button
             type="button"
             onClick={resetFilters}
-            className="rounded-md border px-3 py-2 text-sm font-medium"
+            className={`${CONTROL_HEIGHT_CLS} rounded-md border px-3 text-sm font-medium`}
             style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
           >
             Reset filters
@@ -331,17 +520,15 @@ export function StaffTable() {
                 <button
                   type="button"
                   onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
-                  className="dt-card flex w-full items-center gap-3 p-3 text-left"
+                  className={`dt-card staff-card-item flex w-full items-center gap-3 p-3 text-left${
+                    selectedId === row.employee_id ? " staff-row-selected" : ""
+                  }`}
+                  aria-current={selectedId === row.employee_id ? "true" : undefined}
                 >
                   <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="md" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>
                       {row.display_name}
-                      {row.employee_number && (
-                        <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
-                          #{row.employee_number}
-                        </span>
-                      )}
                     </p>
                     <p className="truncate text-sm" style={{ color: "var(--dt-text-muted)" }}>
                       {row.job_title || "—"}
@@ -371,7 +558,7 @@ export function StaffTable() {
         </>
       ) : (
         <>
-          <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <div className="staff-table-card mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
             <table className="w-full text-left text-sm">
               <thead style={{ background: "var(--dt-surface-50)" }}>
                 <tr>
@@ -391,11 +578,14 @@ export function StaffTable() {
                   <tr
                     key={row.employee_id}
                     onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
-                    className="cursor-pointer border-t hover:bg-orange-50"
+                    className={`cursor-pointer border-t hover:bg-orange-50${
+                      selectedId === row.employee_id ? " staff-row-selected" : ""
+                    }`}
                     style={{ borderColor: "var(--dt-border-base)" }}
                     tabIndex={0}
                     role="button"
                     aria-label={`View details for ${row.display_name}`}
+                    aria-current={selectedId === row.employee_id ? "true" : undefined}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") openDetail(row.employee_id, e.currentTarget);
                     }}
@@ -405,11 +595,6 @@ export function StaffTable() {
                         <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="sm" />
                         <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                           {row.display_name}
-                          {row.employee_number && (
-                            <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
-                              #{row.employee_number}
-                            </span>
-                          )}
                         </span>
                       </div>
                     </td>
@@ -659,8 +844,8 @@ function StaffDetailPanel({
       ref={panelRef}
       className={
         modal
-          ? "flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
-          : "flex h-full w-full max-w-md flex-col overflow-y-auto rounded-lg border bg-white shadow-lg"
+          ? "staff-panel flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl"
+          : "staff-panel flex h-full w-full max-w-md flex-col overflow-y-auto rounded-lg border bg-white shadow-lg"
       }
       style={modal ? undefined : { borderColor: "var(--dt-border-base)" }}
       onClick={(e) => e.stopPropagation()}
@@ -700,7 +885,9 @@ function StaffDetailPanel({
           {detail && (
             <div className="space-y-6 text-sm">
               <div className="flex items-center gap-4">
-                <EmployeeAvatar employeeId={detail.employee_id} hasPhoto={detail.has_photo} name={detail.display_name} size="xl" />
+                <span className="staff-panel-avatar-wrap" aria-hidden="true">
+                  <EmployeeAvatar employeeId={detail.employee_id} hasPhoto={detail.has_photo} name={detail.display_name} size="xl" />
+                </span>
                 <div>
                   <div className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
                     {detail.display_name}
@@ -726,23 +913,61 @@ function StaffDetailPanel({
                 <DetailRow label="Hire date" value={detail.hire_date ? formatDate(detail.hire_date) : "—"} />
               </DetailSection>
 
-              {detail.business_partner_name && (
-                <DetailSection title="Business Partner">
-                  <DetailRow label="Name" value={detail.business_partner_name} />
-                </DetailSection>
-              )}
-
-              {/* Reporting Manager / Supervisor (BambooHR Reports To) -
-                  a distinct relationship from Client Manager (per-client
-                  engagement, sourced from Client Details). Never label
-                  this section "Client Manager". */}
+              {/* Reporting Manager / Supervisor (BambooHR Reports To) - a
+                  distinct relationship from both Business Partner and
+                  Client Manager below. Never labelled "Client Manager",
+                  and never shows the manager's own Employee ID (that
+                  identifier belongs to the manager's own record, not this
+                  employee's). */}
               {(detail.manager_name || detail.manager_email) && (
                 <DetailSection title="Reporting Manager">
                   <DetailRow label="Name" value={detail.manager_name || "—"} />
                   <DetailRow label="Email" value={detail.manager_email || "—"} />
-                  <DetailRow label="Employee ID" value={detail.manager_employee_number || "—"} />
                 </DetailSection>
               )}
+
+              {/* Business Partner - the Diji BP user explicitly assigned
+                  to this employee in Admin. A genuinely separate concept
+                  from Client Manager below - never populated from
+                  Reports-To/manager fields. */}
+              <DetailSection title="Business Partner">
+                {detail.business_partner_name ? (
+                  <>
+                    <DetailRow label="Name" value={detail.business_partner_name} />
+                    <DetailRow label="Email" value={detail.business_partner_email || "—"} />
+                  </>
+                ) : (
+                  <p style={{ color: "var(--dt-text-muted)" }}>No business partner assigned.</p>
+                )}
+              </DetailSection>
+
+              {/* Client Manager - every genuine, admin-approved Client
+                  Manager relationship (UserClientAssignment) that
+                  actually covers this employee, client-wide or via their
+                  specific team. Never inferred from Reports-To fields;
+                  supports real multiplicity (a client can have more than
+                  one concurrent manager). */}
+              <DetailSection title="Client Manager">
+                {detail.client_managers.length === 0 ? (
+                  <p style={{ color: "var(--dt-text-muted)" }}>No client manager assigned.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {detail.client_managers.map((m) => (
+                      <li key={`${m.user_id}-${m.client_id}`} className="border-b pb-2 last:border-b-0" style={{ borderColor: "var(--dt-border-base)" }}>
+                        <div className="flex items-center justify-between">
+                          <span style={{ color: "var(--dt-text-primary)" }}>{m.name}</span>
+                          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                            {m.scope === "CLIENT_WIDE" ? "Client-wide" : "Team-scoped"}
+                          </span>
+                        </div>
+                        <div className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          {m.email || "—"} · {m.client_name}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </DetailSection>
 
               <DetailSection title="Client relationship(s)">
                 {detail.client_relationships.length === 0 ? (
@@ -778,7 +1003,7 @@ function StaffDetailPanel({
                     {balances.map((b, i) => (
                       <div
                         key={i}
-                        className="rounded-lg border p-3"
+                        className="staff-balance-card rounded-lg border p-3"
                         style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
                       >
                         <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
@@ -859,7 +1084,10 @@ function StaffDetailPanel({
 function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+      <h3
+        className="staff-section-title text-xs font-bold uppercase tracking-wide"
+        style={{ color: "var(--dt-text-muted)" }}
+      >
         {title}
       </h3>
       <div className="mt-2">{children}</div>

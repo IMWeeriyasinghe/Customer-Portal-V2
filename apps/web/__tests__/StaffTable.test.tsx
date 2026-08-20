@@ -47,7 +47,9 @@ const mockDetail = {
   bamboo_employee_id: "366",
   manager_bamboo_id: "",
   business_partner_name: null,
+  business_partner_email: null,
   client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const }],
+  client_managers: [],
 };
 
 vi.mock("@/lib/api", () => ({

@@ -253,7 +253,8 @@ def get_active_view_as(
 
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
-    q: str | None = Query(default=None, description="Search over email and display name"),
+    q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
+    limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
     admin: User = Depends(require_portal_admin),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
@@ -261,9 +262,13 @@ def list_users(
     if q:
         from sqlalchemy import func, or_
 
-        like = f"%{q.strip().lower()}%"
+        # Whitespace-tolerant, case-insensitive over both email and
+        # display name (UAT §7.2/§7.5) - collapsing internal whitespace
+        # in the search term so "  nadia   silva " still matches.
+        normalized = " ".join(q.strip().lower().split())
+        like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
-    users = query.order_by(User.email).all()
+    users = query.order_by(User.email).limit(limit).all()
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,

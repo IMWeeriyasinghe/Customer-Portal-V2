@@ -25,7 +25,7 @@ import {
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
 import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge } from "./ui/Badge";
-import { Combobox } from "./ui/Combobox";
+import { Combobox, CONTROL_HEIGHT_CLS } from "./ui/Combobox";
 import { AnalyticsIcon, RequestsIcon, TeamMemberIcon } from "./leaveIcons";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
@@ -36,6 +36,203 @@ type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "duration" | "st
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+
+const LEAVE_UI_STYLES = `
+  .leave-alive {
+    --leave-orange: #f97316;
+    --leave-orange-deep: #c2410c;
+    --leave-amber: #fbbf24;
+    --leave-coral: #fb7185;
+    --leave-teal: #14b8a6;
+    --leave-blue: #3b82f6;
+    position: relative;
+  }
+
+  .leave-alive .leave-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 1.4rem;
+    border: 1px solid rgba(249, 115, 22, .16);
+    border-radius: 1.25rem;
+    background:
+      radial-gradient(circle at 88% 18%, rgba(251, 191, 36, .20), transparent 18rem),
+      linear-gradient(120deg, rgba(255,255,255,.96), rgba(255,247,237,.92));
+    box-shadow: 0 22px 60px rgba(124, 45, 18, .075);
+  }
+
+  .leave-alive .leave-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 20%, rgba(255,255,255,.75) 42%, transparent 62%);
+    transform: translateX(-120%);
+    animation: leave-sheen 10s ease-in-out infinite;
+  }
+
+  .leave-alive .leave-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    margin-bottom: .45rem;
+    color: var(--leave-orange-deep);
+    font-size: .68rem;
+    font-weight: 800;
+    letter-spacing: .15em;
+    text-transform: uppercase;
+  }
+
+  .leave-alive .leave-live-dot {
+    width: .48rem;
+    height: .48rem;
+    border-radius: 999px;
+    background: var(--leave-orange);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, .34);
+    animation: leave-pulse 2.4s ease-out infinite;
+  }
+
+  .leave-alive .leave-hero-title {
+    font-size: clamp(1.45rem, 2.4vw, 2.15rem);
+    letter-spacing: -.035em;
+  }
+
+  .leave-alive .leave-hero-title span {
+    background: linear-gradient(95deg, var(--leave-orange-deep), var(--leave-orange) 50%, #d29b00);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .leave-alive .leave-actions { position: relative; z-index: 2; }
+  .leave-alive .leave-action {
+    min-height: 2.45rem;
+    border-radius: .78rem;
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  }
+  .leave-alive .leave-action:hover:not(:disabled) { transform: translateY(-2px); }
+  .leave-alive .leave-action-primary {
+    background: linear-gradient(100deg, var(--leave-orange-deep), var(--leave-orange) 60%, #e7a80c) !important;
+    box-shadow: 0 10px 24px rgba(234, 88, 12, .19);
+  }
+  .leave-alive .leave-action-primary:hover:not(:disabled) { box-shadow: 0 14px 30px rgba(234, 88, 12, .26); }
+
+  .leave-alive .leave-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .75rem;
+  }
+
+  .leave-alive .leave-summary-chip {
+    position: relative;
+    overflow: hidden;
+    min-height: 4.4rem;
+    border-radius: 1rem;
+    background: linear-gradient(145deg, rgba(255,255,255,.98), rgba(255,250,245,.92));
+    box-shadow: 0 12px 35px rgba(124, 45, 18, .055);
+    transition: transform 180ms ease, box-shadow 180ms ease;
+    animation: leave-rise 560ms both;
+    animation-delay: var(--leave-delay, 0ms);
+  }
+  .leave-alive .leave-summary-chip::after {
+    content: "";
+    position: absolute;
+    right: -1.25rem;
+    bottom: -1.5rem;
+    width: 4rem;
+    height: 4rem;
+    border: 1px solid color-mix(in srgb, var(--chip-accent, var(--leave-orange)) 35%, transparent);
+    border-radius: 999px;
+  }
+  .leave-alive .leave-summary-chip:hover { transform: translateY(-3px); box-shadow: 0 17px 42px rgba(124, 45, 18, .09); }
+
+  .leave-alive .leave-section-title { margin-bottom: .2rem; letter-spacing: -.02em; }
+  .leave-alive .leave-section-line {
+    width: 3.2rem;
+    height: .18rem;
+    margin-top: .55rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--leave-orange), var(--leave-amber), transparent);
+  }
+
+  .leave-alive .dt-card {
+    border-color: rgba(124, 45, 18, .11);
+    border-radius: 1rem;
+    box-shadow: 0 14px 40px rgba(88, 40, 14, .055);
+    transition: box-shadow 220ms ease, border-color 220ms ease;
+  }
+  .leave-alive .dt-card:hover { border-color: rgba(249, 115, 22, .20); box-shadow: 0 18px 46px rgba(88, 40, 14, .075); }
+
+  .leave-alive input, .leave-alive select { transition: border-color 160ms ease, box-shadow 160ms ease; }
+  .leave-alive input:focus, .leave-alive select:focus {
+    outline: none;
+    border-color: rgba(249, 115, 22, .65) !important;
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, .12);
+  }
+
+  .leave-alive tbody tr { transition: background 150ms ease, transform 150ms ease; }
+  .leave-alive tbody tr:hover { background: rgba(255, 247, 237, .82); }
+
+  .leave-alive .leave-donut {
+    box-shadow: 0 0 0 7px rgba(249,115,22,.035), 0 9px 22px rgba(124,45,18,.08);
+    animation: leave-donut-in 800ms cubic-bezier(.2,.8,.2,1) both;
+  }
+  .leave-alive .leave-donut-card { background: linear-gradient(145deg, #fff, #fffaf5); transition: transform 180ms ease; }
+  .leave-alive .leave-donut-card:hover { transform: translateY(-3px); }
+
+  .leave-alive .leave-analytics-grid > * { animation: leave-rise 620ms both; }
+  .leave-alive .leave-analytics-grid > *:nth-child(2) { animation-delay: 70ms; }
+  .leave-alive .leave-analytics-grid > *:nth-child(3) { animation-delay: 140ms; }
+  .leave-alive .leave-analytics-grid > *:nth-child(4) { animation-delay: 210ms; }
+  .leave-alive .leave-analytics-grid > *:nth-child(5) { animation-delay: 280ms; }
+  .leave-alive .leave-analytics-grid > *:nth-child(6) { animation-delay: 350ms; }
+
+  .leave-alive .leave-bar-track { background: linear-gradient(90deg, rgba(249,115,22,.06), rgba(251,191,36,.09)); }
+  .leave-alive .leave-bar-fill {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--bar-color) 82%, #fff), var(--bar-color)) !important;
+    transform-origin: left;
+    animation: leave-grow-x 850ms cubic-bezier(.2,.8,.2,1) both;
+  }
+  .leave-alive .leave-bar-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+    transform: translateX(-110%);
+    animation: leave-bar-shimmer 4.8s ease-in-out infinite;
+  }
+
+  .leave-alive .leave-capacity-bar, .leave-alive .leave-trend-bar {
+    transform-origin: bottom;
+    animation: leave-grow-y 720ms cubic-bezier(.2,.8,.2,1) both;
+    transition: filter 160ms ease, transform 160ms ease;
+  }
+  .leave-alive .leave-capacity-bar:hover, .leave-alive .leave-trend-bar:hover { filter: saturate(1.18) brightness(1.03); transform: scaleY(1.04); }
+
+  @keyframes leave-pulse { 70%, 100% { box-shadow: 0 0 0 9px rgba(249,115,22,0); } }
+  @keyframes leave-sheen { 0%, 70% { transform: translateX(-120%); } 88%, 100% { transform: translateX(120%); } }
+  @keyframes leave-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  @keyframes leave-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes leave-grow-y { from { opacity: .35; transform: scaleY(.08); } to { opacity: 1; transform: scaleY(1); } }
+  @keyframes leave-donut-in { from { opacity: .2; transform: rotate(-45deg) scale(.88); } to { opacity: 1; transform: none; } }
+  @keyframes leave-bar-shimmer { 0%, 62% { transform: translateX(-110%); } 90%, 100% { transform: translateX(110%); } }
+
+  @media (max-width: 1024px) { .leave-alive .leave-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) {
+    .leave-alive .leave-hero { padding: 1.1rem; }
+    .leave-alive .leave-summary { grid-template-columns: 1fr; }
+    .leave-alive .leave-summary-chip { min-height: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .leave-alive *, .leave-alive *::before, .leave-alive *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: .01ms !important;
+    }
+  }
+`;
 
 /**
  * The real Leave Management Dashboard (docs/CORE_UI_PARITY.md "Leave"),
@@ -110,21 +307,23 @@ export function LeaveView() {
   }
 
   return (
-    <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="leave-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <style>{LEAVE_UI_STYLES}</style>
+      <div className="leave-hero flex flex-wrap items-center justify-between gap-5">
         <div>
-          <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-            Leave Management Dashboard
+          <p className="leave-kicker"><span className="leave-live-dot" aria-hidden="true" /> Workforce visibility</p>
+          <h1 className="leave-hero-title font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            Leave Management <span>Dashboard</span>
           </h1>
           <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
             Leave balances and request history for the team assigned to you. Read-only.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="leave-actions flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setReloadKey((k) => k + 1)}
-            className="rounded-md border px-3 py-1.5 text-sm font-medium"
+            className="leave-action rounded-md border px-3 py-1.5 text-sm font-medium"
             style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
           >
             ↻ Refresh
@@ -133,7 +332,7 @@ export function LeaveView() {
             type="button"
             disabled={requests.length === 0}
             onClick={() => downloadCsv(`leave_mi_dashboard_${new Date().toISOString().slice(0, 10)}.csv`, requestsToCsv(requests))}
-            className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
+            className="leave-action leave-action-primary rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
             style={{ background: "var(--dt-brand-red)" }}
           >
             ⬇ Export Report
@@ -186,12 +385,16 @@ function CompactSummaryStrip({ kpis }: { kpis: ReturnType<typeof computeKpis> })
     { value: kpis.avgDuration, label: "Avg duration (d)" },
   ];
   return (
-    <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="Leave summary">
-      {chips.map((c) => (
+    <div className="leave-summary mt-6" role="group" aria-label="Leave summary">
+      {chips.map((c, index) => (
         <div
           key={c.label}
-          className="dt-card flex items-center gap-2 px-3 py-2"
-          style={c.accent ? { borderLeft: `3px solid ${c.accent}` } : undefined}
+          className="dt-card leave-summary-chip flex items-center gap-3 px-4 py-3"
+          style={{
+            borderLeft: `3px solid ${c.accent ?? "var(--leave-orange)"}`,
+            "--chip-accent": c.accent ?? "var(--leave-orange)",
+            "--leave-delay": `${index * 45}ms`,
+          } as React.CSSProperties}
         >
           <span className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             {c.value}
@@ -262,10 +465,13 @@ function TeamBalancesSection({
 
   return (
     <section className="mt-8" aria-label="Leave balances by team member">
-      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        <TeamMemberIcon />
-        Leave Balances by Team Member
-      </h2>
+      <div>
+        <h2 className="leave-section-title flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          <TeamMemberIcon />
+          Leave Balances by Team Member
+        </h2>
+        <div className="leave-section-line" aria-hidden="true" />
+      </div>
 
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="dt-card p-4 lg:col-span-7">
@@ -284,7 +490,7 @@ function TeamBalancesSection({
                   setPage(1);
                 }}
                 placeholder="Name…"
-                className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
+                className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
                 style={{ borderColor: "var(--dt-border-medium)" }}
               />
             </div>
@@ -313,7 +519,7 @@ function TeamBalancesSection({
                   setClientFilter("");
                   setPage(1);
                 }}
-                className="rounded-md border px-3 py-2 text-sm font-medium"
+                className={`${CONTROL_HEIGHT_CLS} rounded-md border px-3 text-sm font-medium`}
                 style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
               >
                 Clear
@@ -323,7 +529,7 @@ function TeamBalancesSection({
               type="button"
               disabled={sorted.length === 0}
               onClick={() => downloadCsv(`employee_leave_balances_${new Date().toISOString().slice(0, 10)}.csv`, teamBalancesToCsv(sorted))}
-              className="ml-auto rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-40"
+              className={`${CONTROL_HEIGHT_CLS} ml-auto rounded-md border px-3 text-sm font-medium disabled:opacity-40`}
               style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
             >
               Export Leave Balances
@@ -368,11 +574,6 @@ function TeamBalancesSection({
                           <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.employee_name} size="sm" />
                           <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                             {row.employee_name || "—"}
-                            {row.employee_number && (
-                              <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
-                                #{row.employee_number}
-                              </span>
-                            )}
                           </span>
                         </div>
                       </td>
@@ -530,9 +731,9 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
 
       <div className="mt-4 grid grid-cols-2 gap-3">
         {donuts.map((d) => (
-          <div key={d.typeName} className="flex flex-col items-center rounded-lg border p-3 text-center" style={{ borderColor: "var(--dt-border-base)" }}>
+          <div key={d.typeName} className="leave-donut-card flex flex-col items-center rounded-lg border p-3 text-center" style={{ borderColor: "var(--dt-border-base)" }}>
             <div
-              className="relative flex h-20 w-20 items-center justify-center rounded-full"
+              className="leave-donut relative flex h-20 w-20 items-center justify-center rounded-full"
               style={{
                 background: `conic-gradient(${d.color} calc(${d.percent} * 1%), rgba(0,0,0,.08) 0)`,
               }}
@@ -676,10 +877,13 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
 
   return (
     <section className="mt-8" aria-label="Recent leave requests">
-      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        <RequestsIcon />
-        Recent Requests
-      </h2>
+      <div>
+        <h2 className="leave-section-title flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          <RequestsIcon />
+          Recent Requests
+        </h2>
+        <div className="leave-section-line" aria-hidden="true" />
+      </div>
 
       <div className="dt-card mt-3 p-4">
         <div className="flex flex-wrap items-end gap-3">
@@ -697,7 +901,7 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
                 setPage(1);
               }}
               placeholder="Name…"
-              className="w-full min-w-0 max-w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
+              className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
               style={{ borderColor: "var(--dt-border-medium)" }}
             />
           </div>
@@ -755,7 +959,7 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
             <button
               type="button"
               onClick={resetFilters}
-              className="rounded-md border px-3 py-2 text-sm font-medium"
+              className={`${CONTROL_HEIGHT_CLS} rounded-md border px-3 text-sm font-medium`}
               style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
             >
               Clear
@@ -784,14 +988,7 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
               <tbody>
                 {pageRows.map((r) => (
                   <tr key={r.bamboo_request_id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                    <td className="px-3 py-2">
-                      {r.employee_name || "—"}
-                      {r.employee_number && (
-                        <span className="ml-1.5" style={{ color: "var(--dt-text-muted)" }}>
-                          #{r.employee_number}
-                        </span>
-                      )}
-                    </td>
+                    <td className="px-3 py-2">{r.employee_name || "—"}</td>
                     {showClientContext && (
                       <td className="px-3 py-2">
                         {r.client_name || "—"}
@@ -883,11 +1080,14 @@ function AnalyticsSection({ teamRows, requests }: { teamRows: TeamBalanceRow[]; 
 
   return (
     <section className="mt-8" aria-label="Leave analytics">
-      <h2 className="flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        <AnalyticsIcon />
-        Analytics
-      </h2>
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div>
+        <h2 className="leave-section-title flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          <AnalyticsIcon />
+          Analytics
+        </h2>
+        <div className="leave-section-line" aria-hidden="true" />
+      </div>
+      <div className="leave-analytics-grid mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <AnalyticsCard title="Balance Summary by Leave Type" empty={balanceByType.length === 0}>
           <BarList
             items={balanceByType.map((t) => ({
@@ -996,10 +1196,13 @@ function BarList({ items }: { items: { label: string; value: number; color: stri
             </span>
             <span style={{ color: "var(--dt-text-muted)" }}>{item.formatted}</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--dt-surface-100)" }}>
+          <div className="leave-bar-track h-2.5 w-full overflow-hidden rounded-full">
             <div
-              className="h-full rounded-full"
-              style={{ width: `${Math.min(100, (Math.abs(item.value) / max) * 100)}%`, background: item.color }}
+              className="leave-bar-fill h-full rounded-full"
+              style={{
+                width: `${Math.min(100, (Math.abs(item.value) / max) * 100)}%`,
+                "--bar-color": item.color,
+              } as React.CSSProperties}
             />
           </div>
         </li>
@@ -1016,10 +1219,10 @@ function CapacityStrip({ days }: { days: { date: string; count: number }[] }) {
         <div
           key={d.date}
           title={`${formatDate(d.date)}: ${d.count} on approved leave`}
-          className="flex-1 rounded-t"
+          className="leave-capacity-bar flex-1 rounded-t-md"
           style={{
             height: `${Math.max(4, (d.count / max) * 100)}%`,
-            background: d.count > 0 ? "var(--dt-brand-orange, #f97316)" : "var(--dt-surface-100)",
+            background: d.count > 0 ? "linear-gradient(180deg, #fbbf24, #f97316)" : "var(--dt-surface-100)",
           }}
         />
       ))}
@@ -1034,10 +1237,10 @@ function TrendBars({ points }: { points: { month: string; count: number }[] }) {
       {points.map((p) => (
         <div key={p.month} className="flex flex-1 flex-col items-center gap-1" title={`${p.month}: ${p.count} requests`}>
           <div
-            className="w-full rounded-t"
+            className="leave-trend-bar w-full rounded-t-md"
             style={{
               height: `${Math.max(4, (p.count / max) * 80)}px`,
-              background: "var(--dt-brand-orange, #f97316)",
+              background: "linear-gradient(180deg, #fb7185 0%, #f97316 54%, #c2410c 100%)",
             }}
           />
           <span className="text-[10px]" style={{ color: "var(--dt-text-muted)" }}>

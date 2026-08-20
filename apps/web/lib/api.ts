@@ -238,12 +238,27 @@ export interface StaffDetail extends StaffListItem {
   manager_bamboo_id: string;
   // Portal-native equivalent of legacy's BambooHR-synced "Business Partner"
   // field - the Diji BP user explicitly assigned to this employee, if any.
+  // Distinct from client_managers below - never populate one from the other.
   business_partner_name: string | null;
+  business_partner_email: string | null;
   // Every CURRENT client relationship for this employee the caller is
   // authorized to see - an employee legitimately assigned to more than
   // one client (e.g. a Diji CS or Portal Admin viewing them) shows all of
   // them here; client_id/client_name above are just the first/primary one.
   client_relationships: StaffClientRelationship[];
+  // Every genuine, admin-approved Client Manager relationship that covers
+  // this employee - zero, one, or several. Never fabricated/inferred from
+  // manager_name/manager_email above.
+  client_managers: StaffClientManager[];
+}
+
+export interface StaffClientManager {
+  user_id: string;
+  name: string;
+  email: string;
+  client_id: string;
+  client_name: string;
+  scope: "CLIENT_WIDE" | "TEAM_SCOPED";
 }
 
 export interface LeaveBalance {

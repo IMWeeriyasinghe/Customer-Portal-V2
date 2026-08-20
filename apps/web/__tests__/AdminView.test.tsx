@@ -87,6 +87,31 @@ describe("AdminView", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
+  it("Overview shows real, already-authorized aggregate counts, never fabricated numbers", async () => {
+    vi.mocked(api.listAdminClients).mockResolvedValue([
+      { id: "c1", name: "Acme Corp", is_active: true, is_internal_bench: false, classification: "external" },
+      { id: "c2", name: "Old Client", is_active: false, is_internal_bench: false, classification: "external" },
+    ]);
+    vi.mocked(api.listAdminEmployees).mockResolvedValue([
+      { id: "e1", display_name: "Nadia Silva", employee_number: "1", bamboo_employee_id: "1", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" },
+    ]);
+    vi.mocked(api.listRelationships).mockResolvedValue([
+      { id: "r1", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" },
+      { id: "r2", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "REVOKED", revoked_at: "2026-01-01", source: "PORTAL" },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+
+    // 2 active users from mockUsers, 1 active client (Old Client is inactive), 1 active employee.
+    await waitFor(() => expect(screen.getByText("Active users")).toBeInTheDocument());
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Active clients")).toBeInTheDocument();
+    expect(screen.getByText("Active employees")).toBeInTheDocument();
+    // Only the ACTIVE DIJI_CS relationship counts, the REVOKED one doesn't.
+    expect(screen.getByText("Diji CS")).toBeInTheDocument();
+  });
+
   it("shows a Portal source badge for every relationship in the table", async () => {
     vi.mocked(api.listRelationships).mockResolvedValue([
       {
@@ -271,9 +296,9 @@ describe("AdminView", () => {
     expect(accessTab).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(accessTab, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Audit & Diagnostics" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit & Diagnostics" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit Log" }), { key: "Home" });
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
