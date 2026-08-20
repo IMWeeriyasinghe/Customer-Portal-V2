@@ -87,11 +87,22 @@ def reconcile_missing_employees_stage(
     /employees response at all (genuinely removed from BambooHR - an
     employee merely reported as Inactive/Terminated by Bamboo is already
     handled by the normal upsert in sync_employees_stage above, since they
-    ARE present in employee_rows with that status). Never a hard delete:
-    employees has 5 dependent FK tables (leave_requests,
-    leave_balance_snapshots, employee_client_assignments,
+    ARE present in employee_rows with that status). This function itself
+    never hard-deletes - employees has 5 dependent FK tables
+    (leave_requests, leave_balance_snapshots, employee_client_assignments,
     manager_employee_assignments, employee_bp_assignments) with no
-    ondelete=CASCADE, and leave history must be retained regardless.
+    ondelete=CASCADE, so a delete needs the ordered cleanup in
+    app/services/employee_cleanup.py, not an ad-hoc one here.
+
+    That physical deletion is NOT skipped forever, though: the platform
+    database is active-employees-only (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md
+    supersedes an earlier "retain inactive employees for history"
+    assumption - BambooHR itself remains the system of record for
+    history). purge_confirmed_inactive_employees_stage below runs in the
+    same orchestrator call, immediately after this stage, and physically
+    removes every employee this stage (or the ordinary status upsert)
+    just marked Inactive/Terminated, provided the run has a resolvable
+    actor for the mandatory AuditEvent FK.
 
     Only runs when pagination_confirmed is True - the caller must only
     pass True when every expected BambooHR /employees page was actually

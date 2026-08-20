@@ -18,8 +18,19 @@ Usage (from apps/api, using its venv):
     # No SQL writes (the whole transaction is rolled back at the end).
     .venv/Scripts/python.exe scripts/live_bamboo_sync.py --dry-run
 
-    # Live run: writes to the separate dev-live.db only.
+    # Live run: writes to the separate dev-live.db only. Requires a
+    # resolvable actor (see --actor-email below) - a "successful" live
+    # sync must be able to physically purge confirmed-inactive employees
+    # (app/services/employee_cleanup.py; AuditEvent.actor_user_id is a
+    # mandatory FK), so this script refuses to run --live without one
+    # rather than silently completing a sync that leaves inactive
+    # employees behind.
     .venv/Scripts/python.exe scripts/live_bamboo_sync.py --live
+
+    # --live with an explicit actor (required when the target database
+    # has zero or more than one Portal Admin user, since this script
+    # never guesses which one to attribute the purge to):
+    .venv/Scripts/python.exe scripts/live_bamboo_sync.py --live --actor-email admin@example.com
 
 BAMBOO_COMPANY_DOMAIN and BAMBOO_API_KEY are read from apps/api/.env
 (gitignored). This script never prints, logs, or writes either value -
@@ -58,6 +69,44 @@ def _sanitize(text: str, *, api_key: str) -> str:
     return text
 
 
+def _resolve_actor(db, *, actor_email: str | None):
+    """
+    Required for --live: a resolvable portal User to attribute the
+    inactive-employee purge to (AuditEvent.actor_user_id is a mandatory
+    FK - see app/services/employee_cleanup.py). Never guesses: an
+    explicit --actor-email must match exactly one user, and the
+    zero-argument fallback only succeeds when there is exactly one
+    Portal Admin in the target database. Any other case exits rather
+    than silently running a "successful" sync that can't purge (which
+    would leave confirmed-inactive employees behind, violating the
+    active-employees-only invariant).
+    """
+    from app.models.user import User
+
+    if actor_email:
+        normalized = actor_email.strip().lower()
+        user = db.query(User).filter(User.email_normalized == normalized).first()
+        if not user:
+            print(f"--actor-email {actor_email!r} does not match any user in the target database.")
+            sys.exit(1)
+        return user.id
+
+    admins = db.query(User).filter(User.is_portal_admin.is_(True)).all()
+    if len(admins) == 1:
+        return admins[0].id
+    if not admins:
+        print(
+            "No Portal Admin user exists in the target database, and no --actor-email was "
+            "given - refusing to run --live without a resolvable actor for the purge audit trail."
+        )
+    else:
+        print(
+            f"{len(admins)} Portal Admin users exist in the target database - ambiguous. "
+            "Pass --actor-email to pick one explicitly."
+        )
+    sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db-path", default=str(DEFAULT_DB_PATH))
@@ -65,6 +114,15 @@ def main() -> None:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--actor-email",
+        default=None,
+        help=(
+            "Portal user to attribute a --live run's inactive-employee purge to. "
+            "If omitted, the script uses the sole Portal Admin user in the target "
+            "database if there is exactly one; otherwise --live fails rather than guessing."
+        ),
+    )
     args = parser.parse_args()
 
     db_path = Path(args.db_path).resolve()
@@ -110,6 +168,10 @@ def main() -> None:
 
         db = SessionLocal()
         try:
+            actor_user_id = None
+            if args.live:
+                actor_user_id = _resolve_actor(db, actor_email=args.actor_email)
+
             sync_input, report = build_sync_input(client, db)
 
             print("\nReconciliation report (safe aggregates only - no personal data):")
@@ -117,6 +179,7 @@ def main() -> None:
                 print(f"  {key}: {value}")
 
             mode = MODE_LIVE if args.live else MODE_DRY_RUN
+            sync_input.actor_user_id = actor_user_id
             result = run_full_sync(db, sync_input, mode=mode)
 
             print(f"\nSync run status: {result.status} (mode={result.mode})")
