@@ -230,7 +230,9 @@ function TeamBalancesSection({
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (clientFilter && r.client_name !== clientFilter) return false;
-      if (q && !r.employee_name.toLowerCase().includes(q)) return false;
+      if (q && !r.employee_name.toLowerCase().includes(q) && !r.employee_number.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
   }, [rows, search, clientFilter]);
@@ -366,6 +368,11 @@ function TeamBalancesSection({
                           <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.employee_name} size="sm" />
                           <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                             {row.employee_name || "—"}
+                            {row.employee_number && (
+                              <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
+                                #{row.employee_number}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </td>
@@ -512,6 +519,7 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
             {row.employee_name || "—"}
           </p>
           <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            {row.employee_number && <>Employee ID: {row.employee_number} · </>}
             Client: {row.client_name || "—"} · Types: {row.balances.length}
           </p>
         </div>
@@ -604,7 +612,9 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
       if (clientFilter && r.client_name !== clientFilter) return false;
       if (typeFilter && r.leave_type_name !== typeFilter) return false;
       if (statusFilter && r.status.toLowerCase() !== statusFilter) return false;
-      if (q && !r.employee_name.toLowerCase().includes(q)) return false;
+      if (q && !r.employee_name.toLowerCase().includes(q) && !r.employee_number.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
   }, [rows, search, clientFilter, typeFilter, statusFilter]);
@@ -774,7 +784,14 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
               <tbody>
                 {pageRows.map((r) => (
                   <tr key={r.bamboo_request_id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                    <td className="px-3 py-2">{r.employee_name || "—"}</td>
+                    <td className="px-3 py-2">
+                      {r.employee_name || "—"}
+                      {r.employee_number && (
+                        <span className="ml-1.5" style={{ color: "var(--dt-text-muted)" }}>
+                          #{r.employee_number}
+                        </span>
+                      )}
+                    </td>
                     {showClientContext && (
                       <td className="px-3 py-2">
                         {r.client_name || "—"}

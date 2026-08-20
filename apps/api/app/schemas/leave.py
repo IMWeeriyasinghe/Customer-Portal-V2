@@ -31,6 +31,7 @@ class TeamLeaveTypeBalance(BaseModel):
 
 class TeamBalanceRow(BaseModel):
     employee_id: uuid.UUID
+    employee_number: str = ""
     employee_name: str
     has_photo: bool = False
     client_id: uuid.UUID | None = None
@@ -42,6 +43,7 @@ class TeamBalanceRow(BaseModel):
 
 class RecentRequestRow(BaseModel):
     employee_id: uuid.UUID
+    employee_number: str = ""
     employee_name: str
     has_photo: bool = False
     client_id: uuid.UUID | None = None

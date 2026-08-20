@@ -408,7 +408,8 @@ def list_employees(
         client_id, client_name, is_bench, classification = current_client_for_employee(db, admin_scope, e.id)
         out.append(
             AdminEmployeeOut(
-                id=e.id, display_name=e.display_name, bamboo_employee_id=e.bamboo_employee_id,
+                id=e.id, display_name=e.display_name, employee_number=e.employee_number,
+                bamboo_employee_id=e.bamboo_employee_id,
                 job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
                 is_internal_bench=is_bench, classification=classification,
             )

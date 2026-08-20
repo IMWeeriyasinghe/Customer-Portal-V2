@@ -863,7 +863,7 @@ export function AdminView() {
                 { value: "", label: "Select…" },
                 ...employees.map((emp) => ({
                   value: emp.id,
-                  label: `${emp.display_name} (${emp.client_name ?? "no client"})`,
+                  label: `${emp.display_name}${emp.employee_number ? ` #${emp.employee_number}` : ""} (${emp.client_name ?? "no client"})`,
                 })),
               ]}
               placeholder="Select…"
@@ -911,7 +911,10 @@ export function AdminView() {
               onChange={setBpEmployeeId}
               options={[
                 { value: "", label: "Select…" },
-                ...employees.map((emp) => ({ value: emp.id, label: emp.display_name })),
+                ...employees.map((emp) => ({
+                  value: emp.id,
+                  label: emp.employee_number ? `${emp.display_name} #${emp.employee_number}` : emp.display_name,
+                })),
               ]}
               placeholder="Select…"
             />

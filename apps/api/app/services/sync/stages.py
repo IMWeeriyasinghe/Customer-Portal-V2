@@ -106,12 +106,16 @@ def reconcile_missing_employees_stage(
 ) -> dict[str, Any]:
     """
     Soft-deactivates any employee the DB currently marks Active whose
-    bamboo_employee_id did not appear anywhere in this run's fetched
-    /employees response at all (genuinely removed from BambooHR - an
-    employee merely reported as Inactive/Terminated by Bamboo is already
-    handled by the normal upsert in sync_employees_stage above, since they
-    ARE present in employee_rows with that status). This function itself
-    never hard-deletes - employees has 5 dependent FK tables
+    bamboo_employee_id is absent from seen_bamboo_ids - which, since the
+    active-employees-only correction (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
+    the orchestrator derives from confirmed-Active rows only. This
+    therefore now uniformly covers BOTH an employee genuinely removed
+    from BambooHR entirely AND one BambooHR still lists but reports
+    Inactive/Terminated - neither case is ever "handled by the normal
+    upsert in sync_employees_stage" any more, since that stage now
+    hard-skips any non-Active row rather than upserting it. This
+    function itself never hard-deletes - employees has 5 dependent FK
+    tables
     (leave_requests, leave_balance_snapshots, employee_client_assignments,
     manager_employee_assignments, employee_bp_assignments) with no
     ondelete=CASCADE, so a delete needs the ordered cleanup in
@@ -439,11 +443,29 @@ def sync_leave_types_stage(db: Session, leave_type_rows: list[dict[str, Any]]) -
 
 
 def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -> dict[str, int]:
-    created = updated = skipped = 0
+    """
+    Resolves each row by Employee Number (BambooHR "employeeNumber" -
+    the leave balance/parity custom report's own key, docs/BAMBOO_MAPPING.md),
+    never by bamboo_employee_id and never falling back to it. A blank
+    employee_number, or one that doesn't resolve to exactly one Employee
+    row (zero matches, or - defensively - more than one, though
+    build_sync_input already de-duplicates upstream), is reported as
+    unresolved and the row is skipped rather than guessed.
+    """
+    created = updated = skipped = unresolved_employee_number = 0
     for row in balance_rows:
-        employee = db.query(Employee).filter(Employee.bamboo_employee_id == row["employee_bamboo_id"]).first()
+        employee_number = row.get("employee_number", "")
+        employee = None
+        if employee_number:
+            matches = db.query(Employee).filter(Employee.employee_number == employee_number).all()
+            if len(matches) == 1:
+                employee = matches[0]
+        if not employee:
+            unresolved_employee_number += 1
+            continue
+
         leave_type = db.query(LeaveType).filter(LeaveType.bamboo_type_id == row["bamboo_type_id"]).first()
-        if not employee or not leave_type:
+        if not leave_type:
             skipped += 1
             continue
 
@@ -464,7 +486,12 @@ def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -
         )
         created += int(was_created)
         updated += int(not was_created)
-    return {"created": created, "updated": updated, "skipped": skipped}
+    return {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "unresolved_employee_number": unresolved_employee_number,
+    }
 
 
 def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -> dict[str, int]:

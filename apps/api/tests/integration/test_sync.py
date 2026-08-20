@@ -29,8 +29,22 @@ def _sample_input() -> SyncInput:
             {"name": "Beta Logistics", "source_key": "beta-logistics"},
         ],
         employee_rows=[
-            {"bamboo_employee_id": "1001", "first_name": "Nadia", "last_name": "Silva", "display_name": "Nadia Silva", "status": "Active"},
-            {"bamboo_employee_id": "1002", "first_name": "Tharindu", "last_name": "Perera", "display_name": "Tharindu Perera", "status": "Active"},
+            {
+                "bamboo_employee_id": "1001",
+                "employee_number": "EN1001",
+                "first_name": "Nadia",
+                "last_name": "Silva",
+                "display_name": "Nadia Silva",
+                "status": "Active",
+            },
+            {
+                "bamboo_employee_id": "1002",
+                "employee_number": "EN1002",
+                "first_name": "Tharindu",
+                "last_name": "Perera",
+                "display_name": "Tharindu Perera",
+                "status": "Active",
+            },
         ],
         assignment_rows=[
             {
@@ -48,7 +62,7 @@ def _sample_input() -> SyncInput:
         ],
         leave_balance_rows=[
             {
-                "employee_bamboo_id": "1001",
+                "employee_number": "EN1001",
                 "client_source_key": "acme-corp",
                 "bamboo_type_id": "88",
                 "as_of_date": date(2026, 8, 18),

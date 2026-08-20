@@ -33,6 +33,24 @@ from app.services.sync.orchestrator import SyncInput
 REPORTS_TO_MAX_WORKERS = 5
 
 
+@dataclass(frozen=True)
+class BambooEmployeeIdentity:
+    """
+    A resolved employee identity - used both for the bulk in-memory
+    Reports To index and the live per-supervisor fallback fetch, so both
+    paths produce the exact same shape and neither can drop a field the
+    other preserves. employee_number here is the supervisor's own
+    ordinary Company Employee Number (BambooHR "employeeNumber" on the
+    SUPERVISOR's own record) - there is no separate "manager number"
+    field in BambooHR; a manager is just another employee.
+    """
+
+    bamboo_employee_id: str
+    employee_number: str
+    display_name: str
+    work_email: str
+
+
 def _safe_fetch_supervisor_eid(client: BambooHRClient, employee_id: str) -> str:
     """Returns "" on any failure - a transient error must never block the rest of the sync or guess a value."""
     try:
@@ -42,27 +60,38 @@ def _safe_fetch_supervisor_eid(client: BambooHRClient, employee_id: str) -> str:
     return clean_text(data.get("supervisorEId")) if isinstance(data, dict) else ""
 
 
-def _safe_fetch_supervisor_identity(client: BambooHRClient, supervisor_bamboo_id: str) -> tuple[str, str] | None:
+def _safe_fetch_supervisor_identity(
+    client: BambooHRClient, supervisor_bamboo_id: str
+) -> BambooEmployeeIdentity | None:
     """
-    Resolves a supervisor's own bamboo id to (display_name, work_email).
-    None only on a genuine fetch failure (the supervisor id itself could
-    not be resolved at all) - a supervisor who resolves but has no
-    visible/set work email still returns (name, "") so the manager id and
-    name are preserved rather than discarded entirely (this API key may
-    not have visibility into every employee's email - that is not the
-    same as the supervisor not existing).
+    Resolves a supervisor's own bamboo id to a full BambooEmployeeIdentity
+    (name, email, AND their own employeeNumber - never only name/email).
+    None only on a genuine fetch failure or a response with absolutely no
+    resolvable signal at all - a supervisor who resolves but has no
+    visible/set work email (or employee number) still returns whatever IS
+    available, so the manager id/name/number are preserved rather than
+    discarded entirely just because one field is invisible to this API
+    key (that is not the same as the supervisor not existing).
     """
     try:
-        data = client.get_employee_fields(employee_id=supervisor_bamboo_id, fields=["displayName", "workEmail"])
+        data = client.get_employee_fields(
+            employee_id=supervisor_bamboo_id, fields=["displayName", "workEmail", "employeeNumber"]
+        )
     except BambooHRError:
         return None
     if not isinstance(data, dict):
         return None
     email = clean_text(data.get("workEmail"))
     name = clean_text(data.get("displayName"))
-    if not name and not email:
+    employee_number = clean_text(data.get("employeeNumber"))
+    if not name and not email and not employee_number:
         return None
-    return name, email
+    return BambooEmployeeIdentity(
+        bamboo_employee_id=supervisor_bamboo_id,
+        employee_number=employee_number,
+        display_name=name,
+        work_email=email,
+    )
 
 
 # --- Employee profile custom-report field IDs -------------------------------
@@ -157,7 +186,15 @@ _BALANCE_SUFFIXES = {
 
 
 def _balance_report_fields() -> list[str]:
-    fields = [EMPLOYEE_ID_FIELD, STATUS_FIELD]
+    # The leave balance/parity custom report ("Portal Leave Balance
+    # Sync") is keyed by Employee Number (employeeNumber), not by
+    # BambooHR's internal id (docs/BAMBOO_MAPPING.md, live-verified
+    # against the legacy sync's own proven field usage in
+    # sync_leave_balances.py). EMPLOYEE_ID_FIELD is intentionally NOT
+    # requested here - resolving a balance row must go through
+    # employee_number only, never fall back to a BambooHR id this report
+    # was never keyed by.
+    fields = [EMPLOYEE_NUMBER_FIELD, STATUS_FIELD]
     for group in (LEAVE_FIELD_GROUP, TOIL_FIELD_GROUP):
         fields.extend(f"{group}{suffix}" for suffix in _BALANCE_SUFFIXES.values())
     return fields
@@ -183,6 +220,10 @@ class ReconciliationReport:
     failed_client_detail_fetches: int = 0
     skipped_leave_balance_rows: int = 0
     skipped_leave_request_rows: int = 0
+    # Employee Number data-quality signals (Section 2/8, final identifier
+    # decision) - never guessed/silently resolved, always surfaced.
+    duplicate_employee_numbers: list[str] = field(default_factory=list)
+    unresolved_leave_balance_employee_numbers: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -202,6 +243,8 @@ class ReconciliationReport:
             "failed_client_detail_fetches": self.failed_client_detail_fetches,
             "skipped_leave_balance_rows": self.skipped_leave_balance_rows,
             "skipped_leave_request_rows": self.skipped_leave_request_rows,
+            "duplicate_employee_numbers": self.duplicate_employee_numbers,
+            "unresolved_leave_balance_employee_numbers": self.unresolved_leave_balance_employee_numbers,
         }
 
 
@@ -325,6 +368,7 @@ def build_sync_input(
                 "work_pattern": "",
                 "public_holiday_calendar": "",
                 "manager_bamboo_id": "",
+                "manager_employee_number": "",
                 "manager_name": "",
                 "manager_email": "",
             }
@@ -352,10 +396,27 @@ def build_sync_input(
     def _composed_name(row: dict[str, Any]) -> str:
         return row.get("display_name") or f"{row.get('first_name', '')} {row.get('last_name', '')}".strip()
 
-    employee_identity_index: dict[str, tuple[str, str]] = {
-        emp_id: (_composed_name(row), row["work_email"])
+    # Includes every employee this run fetched who has AT LEAST ONE
+    # resolvable signal (name, email, or employee number) - a supervisor
+    # may still be resolvable from their BambooHR id, Employee Number,
+    # and/or name alone, so work_email is no longer required on its own
+    # (excluding email-less-but-otherwise-populated rows previously
+    # forced an unnecessary live fallback fetch even though the identity
+    # was already fully available in this run's own fetched population).
+    # An employee id merely present in this run (e.g. only via
+    # list_employees, with no custom-report row at all) but with every
+    # field genuinely blank is NOT a usable identity - it must still
+    # trigger the live fallback fetch exactly like an id absent from the
+    # population entirely, never resolve to an empty name/email/number.
+    employee_identity_index: dict[str, BambooEmployeeIdentity] = {
+        emp_id: BambooEmployeeIdentity(
+            bamboo_employee_id=emp_id,
+            employee_number=row.get("employee_number", ""),
+            display_name=_composed_name(row),
+            work_email=row.get("work_email", ""),
+        )
         for emp_id, row in employee_by_id.items()
-        if row.get("work_email")
+        if row.get("employee_number") or _composed_name(row) or row.get("work_email")
     }
 
     supervisor_ids: dict[str, str] = {}
@@ -371,7 +432,7 @@ def build_sync_input(
                 supervisor_ids[emp_id] = supervisor_id
 
     distinct_supervisor_ids = sorted(set(supervisor_ids.values()))
-    supervisor_identity_by_id: dict[str, tuple[str, str]] = {}
+    supervisor_identity_by_id: dict[str, BambooEmployeeIdentity] = {}
     supervisor_ids_needing_live_fetch = [
         sup_id for sup_id in distinct_supervisor_ids if sup_id not in employee_identity_index
     ]
@@ -389,15 +450,18 @@ def build_sync_input(
             if identity:
                 supervisor_identity_by_id[sup_id] = identity
 
+    # supervisorEId (manager_bamboo_id) is a raw BambooHR technical id -
+    # never copied into manager_employee_number, which comes exclusively
+    # from the supervisor's own resolved employeeNumber above.
     for emp_id, supervisor_id in supervisor_ids.items():
         identity = supervisor_identity_by_id.get(supervisor_id)
         if not identity:
             continue
-        name, email = identity
         row = employee_by_id[emp_id]
         row["manager_bamboo_id"] = supervisor_id
-        row["manager_name"] = name
-        row["manager_email"] = email
+        row["manager_employee_number"] = identity.employee_number
+        row["manager_name"] = identity.display_name
+        row["manager_email"] = identity.work_email
 
     # --- Clients + employee-client assignments: Client Details table (authoritative, multi-client) ---
     known_client_names_normalized = load_known_client_names_normalized(db)
@@ -564,9 +628,38 @@ def build_sync_input(
     leave_balance_rows: list[dict[str, Any]] = []
     primary_client_key_by_employee = _primary_client_key_by_employee(assignment_rows)
 
+    # The leave balance report is keyed by Employee Number, never
+    # BambooHR id - resolve employee_number -> bamboo_employee_id only
+    # to look up this employee's active status and primary client
+    # (internal bookkeeping); the persisted row still carries
+    # "employee_number" as its employee-resolution key, per the required
+    # flow: employeeNumber -> Employee.employee_number -> Employee.id.
+    # A blank or duplicate Employee Number can never resolve here - never
+    # falls back to a BambooHR id this report was never keyed by.
+    bamboo_id_by_employee_number: dict[str, str] = {}
+    duplicate_employee_numbers: set[str] = set()
+    for emp_row in employee_rows:
+        number = emp_row.get("employee_number")
+        if not number:
+            continue
+        existing_bamboo_id = bamboo_id_by_employee_number.get(number)
+        if existing_bamboo_id and existing_bamboo_id != emp_row["bamboo_employee_id"]:
+            duplicate_employee_numbers.add(number)
+        else:
+            bamboo_id_by_employee_number[number] = emp_row["bamboo_employee_id"]
+    report.duplicate_employee_numbers = sorted(duplicate_employee_numbers)
+
     for row in balance_report_rows:
-        emp_id = clean_text(bamboo_get_value(row, EMPLOYEE_ID_FIELD, "id"))
-        if emp_id not in active_employee_ids:
+        employee_number = clean_text(bamboo_get_value(row, EMPLOYEE_NUMBER_FIELD, "employeeNumber"))
+        emp_id = bamboo_id_by_employee_number.get(employee_number) if employee_number else None
+        is_duplicate = employee_number in duplicate_employee_numbers
+        unresolved = not employee_number or is_duplicate or emp_id not in active_employee_ids
+        if unresolved:
+            balance_groups = ((LEAVE_TYPE_BAMBOO_ID, LEAVE_FIELD_GROUP), (TOIL_TYPE_BAMBOO_ID, TOIL_FIELD_GROUP))
+            for _type_id, group in balance_groups:
+                current_balance = bamboo_get_value(row, f"{group}{_BALANCE_SUFFIXES['current_balance']}")
+                if clean_text(current_balance):
+                    report.unresolved_leave_balance_employee_numbers += 1
             continue
         for type_id, group in ((LEAVE_TYPE_BAMBOO_ID, LEAVE_FIELD_GROUP), (TOIL_TYPE_BAMBOO_ID, TOIL_FIELD_GROUP)):
             current_balance = bamboo_get_value(row, f"{group}{_BALANCE_SUFFIXES['current_balance']}")
@@ -576,7 +669,7 @@ def build_sync_input(
                 continue
             leave_balance_rows.append(
                 {
-                    "employee_bamboo_id": emp_id,
+                    "employee_number": employee_number,
                     "client_source_key": primary_client_key_by_employee.get(emp_id),
                     "bamboo_type_id": type_id,
                     "as_of_date": as_of,

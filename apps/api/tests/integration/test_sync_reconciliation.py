@@ -39,6 +39,7 @@ def _employee_row(bamboo_id: str, name: str, status: str = "Active") -> dict:
     first, _, last = name.partition(" ")
     return {
         "bamboo_employee_id": bamboo_id,
+        "employee_number": f"EN{bamboo_id}",
         "first_name": first,
         "last_name": last,
         "display_name": name,
@@ -62,7 +63,7 @@ def _input_with_employees(employee_rows: list[dict], **overrides) -> SyncInput:
         ],
         leave_balance_rows=[
             {
-                "employee_bamboo_id": employee_rows[0]["bamboo_employee_id"],
+                "employee_number": employee_rows[0]["employee_number"],
                 "client_source_key": "acme-corp",
                 "bamboo_type_id": "88",
                 "as_of_date": date(2026, 8, 18),

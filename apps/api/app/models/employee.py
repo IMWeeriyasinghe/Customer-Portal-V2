@@ -27,8 +27,10 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # via the BambooHR API). Never used as a lookup/match key anywhere in
     # this codebase - bamboo_employee_id remains the sole identity key.
     # Blank when BambooHR has no employee number configured for a given
-    # employee (never guessed/derived from bamboo_employee_id).
-    employee_number: Mapped[str] = mapped_column(String(32), default="")
+    # employee (never guessed/derived from bamboo_employee_id). Indexed
+    # (non-unique - see the migration's own note on why not a hard
+    # uniqueness constraint yet) for fast employee-number search/lookup.
+    employee_number: Mapped[str] = mapped_column(String(32), default="", index=True)
     first_name: Mapped[str] = mapped_column(String(128), default="")
     last_name: Mapped[str] = mapped_column(String(128), default="")
     display_name: Mapped[str] = mapped_column(String(256), default="")
@@ -57,6 +59,14 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # on its own - an admin-approved relationship (portal or a future
     # authorized BambooHR-derived preassignment) is still required.
     manager_bamboo_id: Mapped[str] = mapped_column(String(32), default="")
+    # The supervisor's own ordinary Company Employee Number (BambooHR
+    # "employeeNumber" on the SUPERVISOR's employee record - never a
+    # special "manager number" field, since none exists; a manager is
+    # just another Dijital Team employee). Resolved the same way as
+    # manager_name/manager_email: via manager_bamboo_id -> the
+    # supervisor's own employee_number, never derived from or equal to
+    # manager_bamboo_id itself. See docs/BAMBOO_MAPPING.md.
+    manager_employee_number: Mapped[str] = mapped_column(String(32), default="")
     manager_name: Mapped[str] = mapped_column(String(256), default="")
     manager_email: Mapped[str] = mapped_column(String(320), default="")
 

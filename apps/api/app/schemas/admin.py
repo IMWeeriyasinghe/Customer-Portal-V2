@@ -68,6 +68,11 @@ class AdminClientOut(BaseModel):
 class AdminEmployeeOut(BaseModel):
     id: uuid.UUID
     display_name: str
+    # Business identifier (BambooHR "employeeNumber") - display this as
+    # "Employee ID" in Admin UI. bamboo_employee_id below is a separate,
+    # technical BambooHR record id and must be labelled "BambooHR ID"
+    # wherever it's shown, never "Employee ID".
+    employee_number: str = ""
     bamboo_employee_id: str
     job_title: str
     status: str

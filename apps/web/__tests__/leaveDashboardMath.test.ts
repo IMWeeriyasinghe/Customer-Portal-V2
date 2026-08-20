@@ -27,6 +27,7 @@ function isoOffset(days: number): string {
 function makeRequest(overrides: Partial<RecentRequestRow>): RecentRequestRow {
   return {
     employee_id: "e1",
+    employee_number: "239",
     employee_name: "Nadia Silva",
     has_photo: false,
     client_id: "c1",
@@ -47,6 +48,7 @@ function makeRequest(overrides: Partial<RecentRequestRow>): RecentRequestRow {
 function makeTeamRow(overrides: Partial<TeamBalanceRow>): TeamBalanceRow {
   return {
     employee_id: "e1",
+    employee_number: "239",
     employee_name: "Nadia Silva",
     has_photo: false,
     client_id: "c1",

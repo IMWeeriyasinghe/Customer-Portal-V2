@@ -18,13 +18,14 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
-  { employee_id: "2", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
-  { employee_id: "3", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "1", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
+  { employee_id: "2", employee_number: "240", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "3", employee_number: "241", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
 ];
 
 const mockDetail = {
   employee_id: "1",
+  employee_number: "239",
   display_name: "Nadia Silva",
   job_title: "Engineer",
   status: "Active",
@@ -42,6 +43,9 @@ const mockDetail = {
   public_holiday_calendar: "Sri Lanka",
   manager_name: "",
   manager_email: "",
+  manager_employee_number: "",
+  bamboo_employee_id: "366",
+  manager_bamboo_id: "",
   business_partner_name: null,
   client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const }],
 };

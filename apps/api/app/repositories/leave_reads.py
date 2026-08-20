@@ -66,7 +66,9 @@ def _scoped_employee_ids(scope: Scope, db: Session) -> set[uuid.UUID] | None:
 def list_current_team_balances(
     db: Session, scope: Scope
 ) -> list[
-    tuple[uuid.UUID, str, str, str, bool, uuid.UUID | None, str | None, bool, str, str, float, float, str]
+    tuple[
+        uuid.UUID, str, str, str, str, bool, uuid.UUID | None, str | None, bool, str, str, float, float, str
+    ]
 ]:
     """
     One row per (employee, leave_type) at each employee's LATEST as_of_date
@@ -74,9 +76,12 @@ def list_current_team_balances(
     Balances table shows current balances, not the full historical
     snapshot series that per-employee leave-requests/-balances keeps).
 
-    Returns (employee_id, display_name, first_name, last_name, has_photo,
-    client_id, client_name, is_internal_bench, classification,
-    leave_type_name, balance, used_year_to_date, units) -
+    Returns (employee_id, employee_number, display_name, first_name,
+    last_name, has_photo, client_id, client_name, is_internal_bench,
+    classification, leave_type_name, balance, used_year_to_date, units) -
+    employee_number is the business Employee Number (BambooHR
+    "employeeNumber") - the user-facing "Employee ID" - never confused
+    with employee_id (the platform UUID, used for routing only).
     display_name/first_name/last_name are returned separately (not
     pre-merged) because display_name is blank for some real employees;
     the caller applies the same fallback staff.py's _to_list_item already
@@ -101,6 +106,7 @@ def list_current_team_balances(
     query = (
         db.query(
             Employee.id,
+            Employee.employee_number,
             Employee.display_name,
             Employee.first_name,
             Employee.last_name,
@@ -144,7 +150,7 @@ def list_current_team_balances(
 def list_scoped_leave_requests(
     db: Session, scope: Scope
 ) -> list[
-    tuple[uuid.UUID, str, str, str, bool, uuid.UUID | None, str | None, bool, str, str, LeaveRequest]
+    tuple[uuid.UUID, str, str, str, str, bool, uuid.UUID | None, str | None, bool, str, str, LeaveRequest]
 ]:
     """
     Every leave request the caller may see, across every employee in
@@ -153,10 +159,11 @@ def list_scoped_leave_requests(
     once, server-side, then aggregates client-side; V2 does the same,
     just via one HTTP round trip instead of Liquid/FetchXML).
 
-    Returns (employee_id, display_name, first_name, last_name, has_photo,
-    client_id, client_name, is_internal_bench, classification,
-    leave_type_name, request) - see list_current_team_balances() for why
-    the name/photo fields are separate.
+    Returns (employee_id, employee_number, display_name, first_name,
+    last_name, has_photo, client_id, client_name, is_internal_bench,
+    classification, leave_type_name, request) - see
+    list_current_team_balances() for why the name/photo/number fields
+    are separate.
     """
     employee_ids = _scoped_employee_ids(scope, db)
     if employee_ids is not None and not employee_ids:
@@ -165,6 +172,7 @@ def list_scoped_leave_requests(
     query = (
         db.query(
             Employee.id,
+            Employee.employee_number,
             Employee.display_name,
             Employee.first_name,
             Employee.last_name,

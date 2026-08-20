@@ -116,8 +116,8 @@ export function StaffTable() {
       if (showClientContext && clientFilter && (r.client_name || "-") !== clientFilter) return false;
       if (!q) return true;
       const haystack = showClientContext
-        ? `${r.display_name} ${r.job_title} ${r.client_name ?? ""}`.toLowerCase()
-        : `${r.display_name} ${r.job_title}`.toLowerCase();
+        ? `${r.display_name} ${r.job_title} ${r.client_name ?? ""} ${r.employee_number}`.toLowerCase()
+        : `${r.display_name} ${r.job_title} ${r.employee_number}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [rows, term, roleFilter, clientFilter, showClientContext]);
@@ -337,6 +337,11 @@ export function StaffTable() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>
                       {row.display_name}
+                      {row.employee_number && (
+                        <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
+                          #{row.employee_number}
+                        </span>
+                      )}
                     </p>
                     <p className="truncate text-sm" style={{ color: "var(--dt-text-muted)" }}>
                       {row.job_title || "—"}
@@ -400,6 +405,11 @@ export function StaffTable() {
                         <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="sm" />
                         <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
                           {row.display_name}
+                          {row.employee_number && (
+                            <span className="ml-1.5 font-normal" style={{ color: "var(--dt-text-muted)" }}>
+                              #{row.employee_number}
+                            </span>
+                          )}
                         </span>
                       </div>
                     </td>
@@ -703,6 +713,7 @@ function StaffDetailPanel({
               </div>
 
               <DetailSection title="Contact">
+                <DetailRow label="Employee ID" value={detail.employee_number || "—"} />
                 <DetailRow label="Email" value={detail.work_email || "—"} />
                 <DetailRow label="Phone" value={detail.mobile_phone || "—"} />
               </DetailSection>
@@ -721,10 +732,15 @@ function StaffDetailPanel({
                 </DetailSection>
               )}
 
+              {/* Reporting Manager / Supervisor (BambooHR Reports To) -
+                  a distinct relationship from Client Manager (per-client
+                  engagement, sourced from Client Details). Never label
+                  this section "Client Manager". */}
               {(detail.manager_name || detail.manager_email) && (
-                <DetailSection title="Client Manager">
+                <DetailSection title="Reporting Manager">
                   <DetailRow label="Name" value={detail.manager_name || "—"} />
                   <DetailRow label="Email" value={detail.manager_email || "—"} />
+                  <DetailRow label="Employee ID" value={detail.manager_employee_number || "—"} />
                 </DetailSection>
               )}
 

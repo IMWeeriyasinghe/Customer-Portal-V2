@@ -31,11 +31,12 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     grouped: dict = {}
     order: list = []
     for row in rows:
-        emp_id, display_name, first_name, last_name, photo_url = row[0], row[1], row[2], row[3], row[4]
-        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[5:]
+        emp_id, employee_number, display_name, first_name, last_name, photo_url = row[0:6]
+        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[6:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
+                employee_number=employee_number,
                 employee_name=_display_name(display_name, first_name, last_name),
                 has_photo=bool(photo_url),
                 client_id=client_id,
@@ -71,6 +72,7 @@ def get_recent_requests(
     return [
         RecentRequestRow(
             employee_id=emp_id,
+            employee_number=employee_number,
             employee_name=_display_name(display_name, first_name, last_name),
             has_photo=bool(photo_url),
             client_id=client_id,
@@ -88,6 +90,7 @@ def get_recent_requests(
         )
         for (
             emp_id,
+            employee_number,
             display_name,
             first_name,
             last_name,

@@ -18,6 +18,7 @@ vi.mock("@/lib/AuthContext", () => ({
 const mockTeamBalances = [
   {
     employee_id: "1",
+    employee_number: "239",
     employee_name: "Nadia Silva",
     has_photo: false,
     client_id: "c1",
@@ -30,6 +31,7 @@ const mockTeamBalances = [
   },
   {
     employee_id: "2",
+    employee_number: "240",
     employee_name: "Tharindu Perera",
     has_photo: false,
     client_id: "c1",
@@ -42,6 +44,7 @@ const mockTeamBalances = [
 const mockRequests = [
   {
     employee_id: "1",
+    employee_number: "239",
     employee_name: "Nadia Silva",
     has_photo: false,
     client_id: "c1",
@@ -58,6 +61,7 @@ const mockRequests = [
   },
   {
     employee_id: "2",
+    employee_number: "240",
     employee_name: "Tharindu Perera",
     has_photo: false,
     client_id: "c1",

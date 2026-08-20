@@ -26,6 +26,7 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
     client_id, client_name, is_bench, classification = current_client_for_employee(db, scope, employee.id)
     return StaffListItem(
         employee_id=employee.id,
+        employee_number=employee.employee_number,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
         job_title=employee.job_title,
         status=employee.status,
@@ -43,7 +44,9 @@ def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
 def list_staff(
     response: Response,
     client_id: uuid.UUID | None = None,
-    q: str | None = Query(default=None, description="Search over name, job title, and work email"),
+    q: str | None = Query(
+        default=None, description="Search over name, job title, work email, and Employee Number"
+    ),
     limit: int | None = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     scope: Scope = Depends(get_scope),
@@ -106,6 +109,7 @@ def get_staff_detail(
 
     return StaffDetail(
         employee_id=employee.id,
+        employee_number=employee.employee_number,
         display_name=employee.display_name or f"{employee.first_name} {employee.last_name}".strip(),
         job_title=employee.job_title,
         status=employee.status,
@@ -123,6 +127,11 @@ def get_staff_detail(
         hire_date=employee.hire_date,
         work_pattern=employee.work_pattern,
         public_holiday_calendar=employee.public_holiday_calendar,
+        manager_name=employee.manager_name,
+        manager_email=employee.manager_email,
+        manager_employee_number=employee.manager_employee_number,
+        bamboo_employee_id=employee.bamboo_employee_id,
+        manager_bamboo_id=employee.manager_bamboo_id,
         business_partner_name=business_partner_name_for_employee(db, employee.id),
     )
 

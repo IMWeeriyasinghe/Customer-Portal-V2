@@ -5,7 +5,17 @@ from pydantic import BaseModel
 
 
 class StaffListItem(BaseModel):
+    # The platform-generated UUID primary key - used for routing
+    # (GET /staff/{employee_id}, etc.) and every internal relationship.
+    # NEVER the business-facing "Employee ID" shown to users - that is
+    # employee_number below (docs/BAMBOO_MAPPING.md's final identifier
+    # decision). Kept as "employee_id" for route-parameter/API-path
+    # backward compatibility only.
     employee_id: uuid.UUID
+    # The company-wide business Employee Number (BambooHR
+    # "employeeNumber") - THIS is what a user-facing "Employee ID" label
+    # must display. Blank when BambooHR has none configured.
+    employee_number: str = ""
     display_name: str
     job_title: str
     status: str
@@ -43,11 +53,25 @@ class StaffDetail(StaffListItem):
     hire_date: date | None = None
     work_pattern: str
     public_holiday_calendar: str
-    # Legacy "Client Manager" drawer field - informational, sourced from
-    # Bamboo's Client Details table, never used to grant access on its
-    # own (see the Employee model's own docstring on these two columns).
+    # Reporting manager / supervisor (BambooHR Reports To -
+    # employee.supervisorEId - NOT the Client Details "Manager" fields;
+    # see the Employee model's own docstring on these columns). UI
+    # wording may say "Reporting Manager" or "Supervisor". Never used to
+    # grant access on its own.
     manager_name: str = ""
     manager_email: str = ""
+    # The reporting manager/supervisor's OWN ordinary Company Employee
+    # Number - a manager is just another Dijital Team employee, there is
+    # no separate "manager number" field in BambooHR. THIS is what a
+    # user-facing "Manager Employee ID"/"Supervisor ID" label must
+    # display - never manager_bamboo_id.
+    manager_employee_number: str = ""
+    # Technical/diagnostic only - BambooHR's own internal record ids.
+    # Never labelled "Employee ID"/"Manager ID" anywhere they're shown;
+    # Admin/diagnostic surfaces may show them explicitly labelled
+    # "BambooHR ID".
+    bamboo_employee_id: str = ""
+    manager_bamboo_id: str = ""
     # The portal-native equivalent of legacy's BambooHR-synced "Business
     # Partner" field (docs/CORE_UI_PARITY.md) - the Diji BP user
     # explicitly assigned to this employee in Admin, if any.

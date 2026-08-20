@@ -190,10 +190,10 @@ def test_build_sync_input_leave_balances_and_requests(db_session):
     client = _FakeBambooClient(
         list_employees=[{"id": "5005", "status": "Active"}],
         custom_reports={
-            "Portal Employee Sync": [_employee_detail_row("5005")],
+            "Portal Employee Sync": [_employee_detail_row("5005", employeeNumber="5555")],
             "Portal Leave Balance Sync": [
                 {
-                    "id": "5005",
+                    "employeeNumber": "5555",
                     "387": "Active",
                     "4535.7": "64.00",
                     "4535.4": "16.00",
@@ -228,6 +228,10 @@ def test_build_sync_input_leave_balances_and_requests(db_session):
     assert balances_by_type["88"]["balance"] == 64.0
     assert balances_by_type["88"]["used_year_to_date"] == 16.0
     assert balances_by_type["88"]["client_source_key"] == "acmecorp"
+    # Resolved by Employee Number, not BambooHR id - the leave balance
+    # report is keyed by employeeNumber (docs/BAMBOO_MAPPING.md).
+    assert balances_by_type["88"]["employee_number"] == "5555"
+    assert "employee_bamboo_id" not in balances_by_type["88"]
 
     assert report.leave_requests_found == 1
     assert sync_input.leave_request_rows[0]["bamboo_request_id"] == "req-1"

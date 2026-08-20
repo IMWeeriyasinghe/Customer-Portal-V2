@@ -184,7 +184,13 @@ export interface CalendarHolidays {
 }
 
 export interface StaffListItem {
+  // Platform UUID - route id / internal identifier ONLY. Never display
+  // this as "Employee ID" - use employee_number below for that.
   employee_id: string;
+  // Company Employee Number (BambooHR "employeeNumber") - the
+  // business-facing "Employee ID" shown to users. May be "" when
+  // BambooHR has none configured.
+  employee_number: string;
   display_name: string;
   job_title: string;
   status: string;
@@ -218,8 +224,18 @@ export interface StaffDetail extends StaffListItem {
   hire_date: string | null;
   work_pattern: string;
   public_holiday_calendar: string;
+  // Reporting manager / supervisor (BambooHR Reports To). UI wording may
+  // say "Reporting Manager" or "Supervisor".
   manager_name: string;
   manager_email: string;
+  // The reporting manager's own ordinary Company Employee Number - show
+  // this (never manager_bamboo_id) if a manager "Employee ID" is shown.
+  manager_employee_number: string;
+  // Technical/diagnostic only - BambooHR's own internal record ids.
+  // Never label these "Employee ID"/"Manager ID" - explicitly label
+  // "BambooHR ID" wherever shown (Admin/diagnostic surfaces only).
+  bamboo_employee_id: string;
+  manager_bamboo_id: string;
   // Portal-native equivalent of legacy's BambooHR-synced "Business Partner"
   // field - the Diji BP user explicitly assigned to this employee, if any.
   business_partner_name: string | null;
@@ -257,6 +273,7 @@ export interface TeamLeaveTypeBalance {
 
 export interface TeamBalanceRow {
   employee_id: string;
+  employee_number: string;
   employee_name: string;
   has_photo: boolean;
   client_id: string | null;
@@ -268,6 +285,7 @@ export interface TeamBalanceRow {
 
 export interface RecentRequestRow {
   employee_id: string;
+  employee_number: string;
   employee_name: string;
   has_photo: boolean;
   client_id: string | null;
@@ -330,6 +348,10 @@ export interface AdminClient {
 export interface AdminEmployee {
   id: string;
   display_name: string;
+  // Business identifier - display as "Employee ID" in Admin UI.
+  employee_number: string;
+  // Technical BambooHR record id - must be labelled "BambooHR ID"
+  // wherever shown, never "Employee ID".
   bamboo_employee_id: string;
   job_title: string;
   status: string;
