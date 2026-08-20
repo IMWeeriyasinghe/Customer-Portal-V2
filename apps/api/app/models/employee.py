@@ -13,7 +13,22 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
 
     __tablename__ = "employees"
 
+    # BambooHR's own internal record id (the "id" field on every BambooHR
+    # endpoint - GET /employees/{id}, custom-report rows, etc.) - the
+    # stable key this platform upserts/looks up employees by. Distinct
+    # from employee_number below: two different BambooHR identifiers
+    # that must never be conflated or used interchangeably (confirmed
+    # concretely, e.g. bamboo_employee_id "366" / employee_number "239"
+    # for the same real person - see docs/BAMBOO_MAPPING.md).
     bamboo_employee_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    # The company-assigned "Employee Number" (BambooHR standard field
+    # "employeeNumber" - a human-facing payroll/HR identifier, NOT a
+    # BambooHR record id and NOT usable to look up or match an employee
+    # via the BambooHR API). Never used as a lookup/match key anywhere in
+    # this codebase - bamboo_employee_id remains the sole identity key.
+    # Blank when BambooHR has no employee number configured for a given
+    # employee (never guessed/derived from bamboo_employee_id).
+    employee_number: Mapped[str] = mapped_column(String(32), default="")
     first_name: Mapped[str] = mapped_column(String(128), default="")
     last_name: Mapped[str] = mapped_column(String(128), default="")
     display_name: Mapped[str] = mapped_column(String(256), default="")

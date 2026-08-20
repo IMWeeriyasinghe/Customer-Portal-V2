@@ -67,6 +67,13 @@ def _safe_fetch_supervisor_identity(client: BambooHRClient, supervisor_bamboo_id
 
 # --- Employee profile custom-report field IDs -------------------------------
 EMPLOYEE_ID_FIELD = "id"
+# BambooHR's standard "employeeNumber" field (a built-in field name, not
+# a numeric custom-field id - same style as workEmail/firstName/lastName
+# below). This is the company-assigned Employee Number, a distinct
+# identifier from EMPLOYEE_ID_FIELD ("id", BambooHR's own internal
+# record id) - the two must never be conflated (see Employee model's
+# own comment and docs/BAMBOO_MAPPING.md).
+EMPLOYEE_NUMBER_FIELD = "employeeNumber"
 FIRST_NAME_FIELD = "1"
 LAST_NAME_FIELD = "2"
 HIRE_DATE_FIELD = "3"
@@ -94,6 +101,7 @@ CLIENT_NAME_FIELD = "4561"
 # actually relied on via the custom report path.
 EMPLOYEE_REPORT_FIELDS = [
     EMPLOYEE_ID_FIELD,
+    EMPLOYEE_NUMBER_FIELD,
     FIRST_NAME_FIELD,
     LAST_NAME_FIELD,
     HIRE_DATE_FIELD,
@@ -277,9 +285,18 @@ def build_sync_input(
         # fallback (matches the legacy sync's own merge order).
         photo_url = clean_text(list_row.get("photoUrl")) or clean_text(dir_row.get("photoUrl"))
 
+        # Company Employee Number (BambooHR "employeeNumber" standard
+        # field) - a distinct human-facing identifier from emp_id
+        # (BambooHR's own internal record id, "id"). Never derived from
+        # or compared against emp_id anywhere - see Employee model's
+        # own comment. Blank when BambooHR reports no employee number,
+        # never guessed.
+        employee_number = clean_text(bamboo_get_value(rep_row, EMPLOYEE_NUMBER_FIELD, "employeeNumber"))
+
         employee_rows.append(
             {
                 "bamboo_employee_id": emp_id,
+                "employee_number": employee_number,
                 "first_name": first_name,
                 "last_name": last_name,
                 "display_name": clean_text(list_row.get("displayName")),

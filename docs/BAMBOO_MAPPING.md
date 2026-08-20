@@ -44,7 +44,8 @@ No BambooHR write/PUT/POST-mutating endpoint is ever called.
 
 | Field | Bamboo field ID |
 |---|---|
-| Employee id | `id` |
+| Employee id (BambooHR's own internal record id) | `id` |
+| Company Employee Number (standard field, not a numeric custom field id) | `employeeNumber` |
 | First name | `1` |
 | Last name | `2` |
 | Hire date | `3` |
@@ -72,6 +73,20 @@ custom report silently returned nothing, which is exactly why
 (confirmed by direct query against `data/dev-live.db` before this fix).
 See the Client Details table below for where these ids actually apply,
 and `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` for the full correction.
+
+**BambooHR internal Employee ID vs Company Employee Number (final
+identifier decision)**: these are two distinct BambooHR identifiers for
+the same person and must never be treated as interchangeable.
+`bamboo_employee_id` (BambooHR's `id`) is the sole identity/lookup/match
+key this platform uses everywhere - upserts, foreign keys, Reports To
+resolution, everything. `employee_number` (BambooHR's `employeeNumber`
+standard field) is a separate, human-facing company/payroll identifier,
+persisted on `Employee.employee_number` purely for display/reference -
+never used to look up, match, or deduplicate an employee anywhere in
+this codebase. Confirmed distinct for a real person: BambooHR Employee
+ID `366`, Employee Number `239`, same individual (Madushanka
+Weeriyasinghe) - cited here only as the concrete evidence that
+motivated this correction, never hard-coded into application logic.
 
 ## Client Details table field ids/aliases (per-row, table alias `customWorkPattern`)
 
