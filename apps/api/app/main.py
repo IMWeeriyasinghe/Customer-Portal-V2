@@ -26,6 +26,32 @@ settings = get_settings()
 
 app = FastAPI(title="Diji Customer Portal API", version="0.1.0")
 
+
+@app.middleware("http")
+async def catch_unhandled_exceptions(request: Request, call_next):
+    """
+    Registering a handler via @app.exception_handler(Exception) looks like
+    the obvious way to do this, but Starlette specifically special-cases a
+    bare `Exception` handler into ServerErrorMiddleware rather than
+    ExceptionMiddleware - and ServerErrorMiddleware sits OUTSIDE every
+    user-added middleware, CORSMiddleware included. A response built there
+    never passes back through CORSMiddleware's header-injecting `send`
+    wrapper, so it carries no Access-Control-Allow-Origin at all (confirmed
+    live against Azure SQL: a genuine backend bug surfaced in the browser
+    as "blocked by CORS policy", not as a 500 - completely hiding the real
+    error). Catching the exception here instead - in a middleware
+    registered BEFORE (i.e. wrapped INSIDE) CORSMiddleware below - means
+    our JSONResponse is a normal return value that CORSMiddleware sees and
+    adds headers to like any other response.
+    """
+    try:
+        return await call_next(request)
+    except Exception:
+        correlation_id = getattr(request.state, "correlation_id", None)
+        logger.exception("Unhandled exception", extra={"correlation_id": correlation_id})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
 app.add_middleware(CorrelationIdMiddleware)
 app.add_middleware(
     CORSMiddleware,
