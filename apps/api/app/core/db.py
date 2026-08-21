@@ -66,7 +66,12 @@ def _make_engine():
     database_url = settings.database_url
     connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
     engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
-    if _is_mssql_url(database_url):
+    # A URL carrying its own username (SQL auth, e.g. "mssql+pyodbc://user:pw@host/db")
+    # authenticates via UID/PWD in the ODBC connection string - attaching an access
+    # token on top of that is what the driver rejects with "Cannot use Access Token
+    # with ... User, Password" (FA005). Only attach the token when there's no
+    # username, i.e. the URL is relying on managed-identity/Entra auth instead.
+    if _is_mssql_url(database_url) and not engine.url.username:
         _attach_azure_sql_token_listener(engine)
     return engine
 
