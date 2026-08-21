@@ -1,4 +1,4 @@
-[project]
+﻿[project]
 name = "diji-customer-portal-api"
 version = "0.1.0"
 description = "Diji Customer Portal API (FastAPI + SQLAlchemy + Azure SQL)"
@@ -13,6 +13,7 @@ dependencies = [
     "python-jose[cryptography]>=3.3",
     "httpx>=0.27",
     "python-dotenv>=1.0",
+    "python-multipart>=0.0.12",
     "pyodbc>=5.1; sys_platform != 'darwin'",
     "azure-identity>=1.19",
     "azure-storage-blob>=12.24",
@@ -46,3 +47,4 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+

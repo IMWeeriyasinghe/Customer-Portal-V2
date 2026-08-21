@@ -11,3 +11,4 @@ pyodbc>=5.1; sys_platform != "darwin"
 azure-identity>=1.19
 azure-storage-blob>=12.24
 gunicorn>=23.0
+python-multipart>=0.0.12
