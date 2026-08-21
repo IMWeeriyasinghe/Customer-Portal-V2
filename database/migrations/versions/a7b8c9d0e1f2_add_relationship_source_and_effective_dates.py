@@ -33,8 +33,8 @@ def upgrade() -> None:
     op.add_column('manager_employee_assignments', sa.Column('source', sa.String(length=32), nullable=False, server_default='PORTAL'))
     op.add_column('manager_employee_assignments', sa.Column('effective_start', sa.Date(), nullable=True))
     op.add_column('manager_employee_assignments', sa.Column('effective_end', sa.Date(), nullable=True))
-    op.add_column('manager_employee_assignments', sa.Column('granted_by_user_id', sa.CHAR(32), nullable=True))
-    op.add_column('manager_employee_assignments', sa.Column('revoked_by_user_id', sa.CHAR(32), nullable=True))
+    op.add_column('manager_employee_assignments', sa.Column('granted_by_user_id', sa.Uuid(), nullable=True))
+    op.add_column('manager_employee_assignments', sa.Column('revoked_by_user_id', sa.Uuid(), nullable=True))
 
     op.add_column('employee_bp_assignments', sa.Column('source', sa.String(length=32), nullable=False, server_default='PORTAL'))
     op.add_column('employee_bp_assignments', sa.Column('effective_start', sa.Date(), nullable=True))

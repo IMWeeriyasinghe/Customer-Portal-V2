@@ -44,7 +44,7 @@ def upgrade() -> None:
     conn = op.get_bind()
     conn.execute(
         clients.update()
-        .where(clients.c.is_internal_bench.is_(True))
+        .where(clients.c.is_internal_bench == sa.true())
         .values(classification='needs_review', is_internal_bench=False)
     )
 

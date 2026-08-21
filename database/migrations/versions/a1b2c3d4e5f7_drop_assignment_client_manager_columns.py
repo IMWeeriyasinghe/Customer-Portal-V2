@@ -37,9 +37,15 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema."""
-    op.drop_column('employee_client_assignments', 'client_manager_phone')
-    op.drop_column('employee_client_assignments', 'client_manager_email')
-    op.drop_column('employee_client_assignments', 'client_manager_name')
+    # mssql_drop_default=True: SQL Server auto-creates a DEFAULT constraint
+    # object for each server_default column, and DROP COLUMN fails unless
+    # that constraint is dropped first - Alembic's mssql dialect does this
+    # for us when told to. A no-op on every other dialect (sqlite/postgres
+    # drop the constraint implicitly), so this doesn't change dev/test
+    # behavior.
+    op.drop_column('employee_client_assignments', 'client_manager_phone', mssql_drop_default=True)
+    op.drop_column('employee_client_assignments', 'client_manager_email', mssql_drop_default=True)
+    op.drop_column('employee_client_assignments', 'client_manager_name', mssql_drop_default=True)
 
 
 def downgrade() -> None:

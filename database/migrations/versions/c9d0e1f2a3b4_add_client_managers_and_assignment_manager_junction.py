@@ -26,10 +26,10 @@ def upgrade() -> None:
     """Upgrade schema."""
     op.create_table(
         'client_managers',
-        sa.Column('id', sa.CHAR(32), nullable=False),
+        sa.Column('id', sa.Uuid(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-        sa.Column('client_id', sa.CHAR(32), nullable=False),
+        sa.Column('client_id', sa.Uuid(), nullable=False),
         sa.Column('manager_name', sa.String(length=256), nullable=False, server_default=''),
         sa.Column('manager_email', sa.String(length=320), nullable=False, server_default=''),
         sa.Column('manager_email_normalized', sa.String(length=320), nullable=False, server_default=''),
@@ -52,11 +52,11 @@ def upgrade() -> None:
 
     op.create_table(
         'employee_client_assignment_managers',
-        sa.Column('id', sa.CHAR(32), nullable=False),
+        sa.Column('id', sa.Uuid(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-        sa.Column('employee_client_assignment_id', sa.CHAR(32), nullable=False),
-        sa.Column('client_manager_id', sa.CHAR(32), nullable=False),
+        sa.Column('employee_client_assignment_id', sa.Uuid(), nullable=False),
+        sa.Column('client_manager_id', sa.Uuid(), nullable=False),
         sa.Column('source', sa.String(length=32), nullable=False, server_default='BAMBOO_HR'),
         sa.Column('source_key', sa.String(length=320), nullable=False),
         sa.Column('is_current', sa.Boolean(), nullable=False, server_default=sa.true()),

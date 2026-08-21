@@ -1,4 +1,4 @@
-﻿[project]
+[project]
 name = "diji-customer-portal-api"
 version = "0.1.0"
 description = "Diji Customer Portal API (FastAPI + SQLAlchemy + Azure SQL)"
