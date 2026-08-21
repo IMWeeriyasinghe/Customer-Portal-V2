@@ -2,9 +2,6 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
 from alembic import context
 
 # Make the FastAPI app's "app" package importable (apps/api is the sibling
@@ -61,15 +58,14 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode.
 
-    In this scenario we need to create an Engine
-    and associate a connection with the context.
-
+    Reuses the app's own engine (app.core.db.engine) rather than building a
+    fresh one from the ini/url here. This matters for Azure SQL: that
+    engine already has the managed-identity access-token "do_connect"
+    listener attached (app/core/db.py) - a bare engine_from_config(url)
+    would connect with no credential at all and fail. For SQLite this is
+    exactly the same engine the app itself uses, so behavior is unchanged.
     """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    from app.core.db import engine as connectable
 
     with connectable.connect() as connection:
         context.configure(

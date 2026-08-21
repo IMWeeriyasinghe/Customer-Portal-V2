@@ -1,4 +1,4 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -72,16 +72,36 @@ app.include_router(dev_router.router, prefix="/api/v1")
 
 @app.get("/health/live")
 def health_live():
+    """
+    Liveness only: confirms the process itself can respond, nothing else.
+    No dependency checks (no DB, no storage) - always fast, always 200 if
+    the process can respond at all. This is what an App Service health-
+    check probe should hit for "is the container still alive".
+    """
     return {"status": "ok"}
 
 
 @app.get("/health/ready")
 def health_ready(db: Session = Depends(get_db)):
+    """
+    Readiness: verifies required dependencies are actually reachable
+    (currently just the database - a lightweight `SELECT 1`). Never
+    exposes a connection string, access token, or raw exception/stack
+    trace in the response body: a failed check reports only a fixed,
+    generic reason string, and the real exception detail (which for a
+    mssql driver error can otherwise embed the ODBC connection string)
+    goes to the server log only via the correlation-id middleware's own
+    logging, never to the client.
+    """
+    checks: dict[str, str] = {}
     try:
         db.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001
-        return JSONResponse(
-            status_code=503,
-            content={"status": "not_ready", "reason": "database_unreachable", "detail": str(exc)},
-        )
-    return {"status": "ready"}
+        checks["database"] = "ok"
+    except Exception:  # noqa: BLE001
+        checks["database"] = "unavailable"
+
+    overall_ok = all(value == "ok" for value in checks.values())
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if overall_ok else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "ok" if overall_ok else "unavailable", "checks": checks},
+    )

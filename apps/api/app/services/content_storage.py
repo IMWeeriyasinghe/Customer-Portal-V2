@@ -1,23 +1,31 @@
 """
-Local-development image storage for the Admin Content Management feature
-(Gate 5 UAT remediation). A deliberately small, swappable abstraction:
-`save_upload`/`delete_stored_media`/`is_stored_media_url` are the only
-surface a caller needs, so a future Azure Blob Storage implementation can
-replace this module's internals without touching app/api/v1/admin.py.
+Announcement media/attachment storage, behind a small backend-agnostic
+abstraction (Gate 5 UAT remediation, extended for Azure deployability).
+`save_upload`/`save_raw`/`delete_stored_media`/`read_stored_media`/
+`is_stored_media_url` are the only surface a caller needs (app/api/v1/
+admin.py, app/api/v1/dashboard.py) - which of the two backends actually
+does the work is selected once, by Settings.content_storage_backend, and
+callers never know or care which one is active.
 
-Design constraints (from the approved plan):
-- never store raw image bytes/base64 in SQL - only a served URL string
-  on the PortalAnnouncement row;
+Design constraints (unchanged from the original local-only version):
+- never store raw image bytes/base64 in SQL - only a served app URL string
+  (MEDIA_URL_PREFIX + generated object name) on the PortalAnnouncement row,
+  never a temporary/SAS blob URL;
 - validate the actual bytes (magic-number sniffing, never a client-
   supplied Content-Type or filename) and enforce a size cap;
-- generate the on-disk filename ourselves - a client-supplied filename is
+- generate the stored object name ourselves - a client-supplied filename is
   never trusted or reused;
-- deletion is guarded against path traversal and against ever touching a
-  file outside the configured media directory, and never attempts to
-  "delete" an externally-hosted https:// URL.
+- deletion/read of a local file is guarded against path traversal and
+  against ever touching anything outside the configured media directory,
+  and never attempts to "delete"/serve an externally-hosted https:// URL;
+- Azure Blob Storage auth is always DefaultAzureCredential (the App
+  Service's system-assigned managed identity) - never an account key or
+  connection string, so none can leak into config, logs, or the database.
 """
 import uuid
+from functools import lru_cache
 from pathlib import Path
+from typing import Protocol
 
 from app.core.config import Settings
 from app.services.image_sniff import (
@@ -30,7 +38,7 @@ from app.services.image_sniff import (
 # exposes GET /api/v1/dashboard/media/{filename} to any authenticated
 # user - the same audience as the Dashboard content itself, matching
 # instruction: "follow the intended access policy", not an unrestricted
-# static mount).
+# static mount, and not a raw blob URL handed to the client either way).
 MEDIA_URL_PREFIX = "/api/v1/dashboard/media/"
 
 
@@ -38,10 +46,132 @@ class ContentStorageError(ValueError):
     """Raised for any rejected upload (bad format, too large) or invalid delete target."""
 
 
-def _media_root(settings: Settings) -> Path:
-    root = Path(settings.announcement_media_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+class ObjectStorage(Protocol):
+    """Backend surface a ContentStorage implementation must provide. Object
+    names are always the server-generated `{uuid4}{ext}` names this module
+    itself creates - never a client-supplied path."""
+
+    def write(self, object_name: str, body: bytes) -> None: ...
+
+    def read(self, object_name: str) -> bytes | None:
+        """Returns the object's bytes, or None if it doesn't exist."""
+        ...
+
+    def delete(self, object_name: str) -> None:
+        """Best-effort delete; a no-op (not an error) if the object doesn't exist."""
+        ...
+
+
+def _valid_object_name(name: str) -> bool:
+    """Path-traversal guard shared by every backend: a stored object name
+    is always a single flat filename, never a path."""
+    return bool(name) and "/" not in name and "\\" not in name and ".." not in name
+
+
+class LocalContentStorage:
+    """Local-dev/UAT filesystem backend - the original, unchanged on-disk behavior."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def _root(self) -> Path:
+        root = Path(self._settings.announcement_media_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _resolve(self, object_name: str) -> Path | None:
+        if not _valid_object_name(object_name):
+            return None
+        root = self._root().resolve()
+        candidate = (root / object_name).resolve()
+        if candidate.parent != root:
+            return None
+        return candidate
+
+    def write(self, object_name: str, body: bytes) -> None:
+        (self._root() / object_name).write_bytes(body)
+
+    def read(self, object_name: str) -> bytes | None:
+        path = self._resolve(object_name)
+        if path is None or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    def delete(self, object_name: str) -> None:
+        path = self._resolve(object_name)
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+
+class AzureBlobContentStorage:
+    """
+    Azure Blob Storage backend. Auth is always DefaultAzureCredential (the
+    App Service's system-assigned managed identity) - never an account key
+    or connection string. The Azure administrator must grant that identity
+    the "Storage Blob Data Contributor" role on the storage account (see
+    the deployment doc/final report; this module cannot grant it itself).
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        # Imported lazily so azure-storage-blob/-identity are only ever
+        # touched when the azure backend is actually selected - local dev
+        # never needs a real network client constructed.
+        from azure.identity import DefaultAzureCredential
+        from azure.storage.blob import BlobServiceClient
+
+        account_url = f"https://{settings.azure_storage_account_name}.blob.core.windows.net"
+        credential = DefaultAzureCredential()
+        service_client = BlobServiceClient(account_url=account_url, credential=credential)
+        self._container = service_client.get_container_client(settings.azure_storage_container_name)
+
+    def write(self, object_name: str, body: bytes) -> None:
+        self._container.upload_blob(name=object_name, data=body, overwrite=True)
+
+    def read(self, object_name: str) -> bytes | None:
+        from azure.core.exceptions import ResourceNotFoundError
+
+        if not _valid_object_name(object_name):
+            return None
+        try:
+            downloader = self._container.download_blob(object_name)
+        except ResourceNotFoundError:
+            return None
+        return downloader.readall()
+
+    def delete(self, object_name: str) -> None:
+        from azure.core.exceptions import ResourceNotFoundError
+
+        if not _valid_object_name(object_name):
+            return
+        try:
+            self._container.delete_blob(object_name)
+        except ResourceNotFoundError:
+            pass
+
+
+@lru_cache(maxsize=4)
+def _cached_azure_storage(account_name: str, container_name: str) -> AzureBlobContentStorage:
+    """
+    One BlobServiceClient/ContainerClient per (account, container) for the
+    life of the process, not one per request - DefaultAzureCredential
+    already caches/refreshes its own token, but there's no reason to pay
+    the client-construction cost on every upload/download/delete call.
+    """
+    settings = Settings(
+        azure_storage_account_name=account_name,
+        azure_storage_container_name=container_name,
+        content_storage_backend="azure",
+    )
+    return AzureBlobContentStorage(settings)
+
+
+def get_storage(settings: Settings) -> ObjectStorage:
+    """Selects the configured backend. Local storage is intentionally not
+    cached across calls - it's just a Path, cheap to construct - so tests
+    can freely vary announcement_media_dir per-Settings instance."""
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(settings.azure_storage_account_name, settings.azure_storage_container_name)
+    return LocalContentStorage(settings)
 
 
 def save_upload(body: bytes, *, settings: Settings) -> str:
@@ -61,8 +191,7 @@ def save_upload(body: bytes, *, settings: Settings) -> str:
         raise ContentStorageError("Unrecognized image format - only JPEG, PNG, GIF and WEBP are accepted")
 
     filename = f"{uuid.uuid4().hex}{extension_for_content_type(content_type)}"
-    root = _media_root(settings)
-    (root / filename).write_bytes(body)
+    get_storage(settings).write(filename, body)
     return f"{MEDIA_URL_PREFIX}{filename}"
 
 
@@ -76,8 +205,7 @@ def save_raw(body: bytes, *, extension: str, settings: Settings) -> str:
     stays image-specific, not accidentally reused for a different format.
     """
     filename = f"{uuid.uuid4().hex}{extension}"
-    root = _media_root(settings)
-    (root / filename).write_bytes(body)
+    get_storage(settings).write(filename, body)
     return f"{MEDIA_URL_PREFIX}{filename}"
 
 
@@ -90,15 +218,17 @@ def is_stored_media_url(url: str) -> bool:
 
 def resolve_stored_media_path(filename: str, *, settings: Settings) -> Path | None:
     """
-    Resolves a requested filename to a real path strictly inside the
-    configured media directory, or None if it doesn't exist or the name
-    would escape that directory (path traversal guard: reject any
-    separator/parent-reference before touching the filesystem, then
-    re-confirm via the resolved path's parent after resolution).
+    Local-filesystem-only helper: resolves a requested filename to a real
+    path strictly inside the configured media directory, or None if it
+    doesn't exist or the name would escape that directory. Only meaningful
+    for the "local" backend (kept for direct filesystem inspection/tests);
+    callers wanting a backend-agnostic read should use read_stored_media.
     """
-    if "/" in filename or "\\" in filename or ".." in filename:
+    if not _valid_object_name(filename):
         return None
-    root = _media_root(settings).resolve()
+    root = Path(settings.announcement_media_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    root = root.resolve()
     candidate = (root / filename).resolve()
     if candidate.parent != root:
         return None
@@ -107,18 +237,31 @@ def resolve_stored_media_path(filename: str, *, settings: Settings) -> Path | No
     return candidate
 
 
+def read_stored_media(filename: str, *, settings: Settings) -> bytes | None:
+    """
+    Backend-agnostic read: returns the stored object's bytes for either
+    the local or Azure Blob backend, or None if it doesn't exist / the
+    name fails the path-traversal guard. This is what the authenticated
+    proxy endpoint (app/api/v1/dashboard.py) calls - it never serves a
+    raw blob URL to the client.
+    """
+    if not _valid_object_name(filename):
+        return None
+    return get_storage(settings).read(filename)
+
+
 def delete_stored_media(url: str, *, settings: Settings) -> None:
     """
-    Deletes the file behind a previously-issued stored-media URL, if it
-    is still safely inside the configured media directory. A no-op (not
-    an error) for a URL this store didn't issue, a URL that doesn't
-    resolve to an existing file, or an attempted path-traversal filename
-    - deletion is best-effort cleanup, never a reason to fail the
-    surrounding announcement update/delete request.
+    Deletes the object behind a previously-issued stored-media URL, if it
+    is still safely resolvable. A no-op (not an error) for a URL this
+    store didn't issue, a URL that doesn't resolve to an existing object,
+    or an attempted path-traversal filename - deletion is best-effort
+    cleanup, never a reason to fail the surrounding announcement
+    update/delete request.
     """
     if not is_stored_media_url(url):
         return
     filename = url[len(MEDIA_URL_PREFIX) :]
-    path = resolve_stored_media_path(filename, settings=settings)
-    if path is not None:
-        path.unlink(missing_ok=True)
+    if not _valid_object_name(filename):
+        return
+    get_storage(settings).delete(filename)

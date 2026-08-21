@@ -10,7 +10,7 @@ from app.models.announcement import DISPLAY_AREA_HERO, DISPLAY_AREA_NEWS, Portal
 from app.models.user import User
 from app.repositories.announcements import list_active_announcements
 from app.schemas.dashboard import AnnouncementOut, DashboardOut
-from app.services.content_storage import resolve_stored_media_path
+from app.services.content_storage import read_stored_media
 from app.services.image_sniff import sniff_image_content_type
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -61,10 +61,9 @@ def read_announcement_media(
     authentication and the same path-traversal-safe resolution the admin
     upload/delete paths use.
     """
-    path = resolve_stored_media_path(filename, settings=settings)
-    if path is None:
+    body = read_stored_media(filename, settings=settings)
+    if body is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    body = path.read_bytes()
     content_type = sniff_image_content_type(body) or "application/octet-stream"
     return Response(
         content=body,
@@ -95,11 +94,10 @@ def read_announcement_attachment(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No attachment available")
 
     filename = announcement.attachment_url.rsplit("/", 1)[-1]
-    path = resolve_stored_media_path(filename, settings=settings)
-    if path is None:
+    body = read_stored_media(filename, settings=settings)
+    if body is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
-    body = path.read_bytes()
     display_name = announcement.attachment_name or "attachment.pdf"
     return Response(
         content=body,

@@ -44,12 +44,28 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
-    op.drop_column('employee_bp_assignments', 'revoked_by_user_id')
-    op.drop_column('employee_bp_assignments', 'granted_by_user_id')
-    op.drop_column('employee_bp_assignments', 'effective_end')
-    op.drop_column('employee_bp_assignments', 'effective_start')
-    op.drop_column('employee_bp_assignments', 'source')
+    """Downgrade schema.
+
+    employee_bp_assignments' granted_by_user_id/revoked_by_user_id columns
+    are declared as ForeignKeyConstraint targets in this table's later
+    recreation (see b3c4d5e6f7a8_drop_employee_bp_assignments.py's
+    downgrade). Plain op.drop_column() on those two columns fails on
+    SQLite - unlike SQL Server/Postgres, SQLite's ALTER TABLE DROP COLUMN
+    refuses to drop a column that participates in a foreign key
+    constraint (it has no equivalent to a real ALTER; it can only rebuild
+    the whole table). batch_alter_table is Alembic's documented,
+    dialect-safe way to do that rebuild - on SQLite it recreates the
+    table with the constraint gone, and on every other dialect (mssql
+    included) it transparently emits the exact same plain ALTER
+    statements op.drop_column would have, so this changes nothing for a
+    real Azure SQL downgrade.
+    """
+    with op.batch_alter_table('employee_bp_assignments') as batch_op:
+        batch_op.drop_column('revoked_by_user_id')
+        batch_op.drop_column('granted_by_user_id')
+        batch_op.drop_column('effective_end')
+        batch_op.drop_column('effective_start')
+        batch_op.drop_column('source')
 
     op.drop_column('manager_employee_assignments', 'revoked_by_user_id')
     op.drop_column('manager_employee_assignments', 'granted_by_user_id')

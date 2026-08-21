@@ -14,7 +14,16 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Environment = Literal["dev", "test", "uat", "prod"]
+Environment = Literal["dev", "test", "uat", "prod", "azure-dev"]
+
+# Environment values that mean "running on Azure App Service against a real
+# Azure SQL database", as opposed to a developer's own machine. Any value in
+# this set rejects a sqlite DATABASE_URL outright at startup (see
+# validate_for_environment) - the Azure App Service's own ENVIRONMENT app
+# setting must be one of these, "azure-dev" for the dev App Service.
+AZURE_HOSTED_ENVIRONMENTS = frozenset({"azure-dev", "uat", "prod"})
+
+ContentStorageBackend = Literal["local", "azure"]
 
 # apps/api directory (parent of app/core/) — used to make the default
 # SQLite path independent of the process's current working directory, so
@@ -79,6 +88,17 @@ class Settings(BaseSettings):
     announcement_media_max_bytes: int = 5 * 1024 * 1024
     announcement_attachment_max_bytes: int = 10 * 1024 * 1024
 
+    # Content storage backend selection (see app/services/content_storage.py).
+    # "local" (default) preserves today's on-disk behavior for local dev/UAT.
+    # "azure" serves the same MEDIA_URL_PREFIX-based URLs but backs them with
+    # Azure Blob Storage, authenticated via the App Service's system-assigned
+    # managed identity (DefaultAzureCredential) - never an account key or
+    # connection string. account_name/container_name are required whenever
+    # the backend is "azure" (enforced in validate_for_environment below).
+    content_storage_backend: ContentStorageBackend = "local"
+    azure_storage_account_name: str = ""
+    azure_storage_container_name: str = ""
+
     # Whether a verified-complete sync automatically physically purges
     # confirmed-inactive (Inactive/Terminated) employee projections and
     # their dependent portal-cached records - the documented, approved
@@ -110,7 +130,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_for_environment(self) -> "Settings":
-        if self.environment in ("uat", "prod"):
+        if self.environment in ("uat", "prod", *AZURE_HOSTED_ENVIRONMENTS):
             missing = []
             if not self.entra_tenant_id:
                 missing.append("ENTRA_TENANT_ID")
@@ -119,11 +139,27 @@ class Settings(BaseSettings):
             if not self.entra_allowed_issuers:
                 missing.append("ENTRA_ALLOWED_ISSUERS")
             if self.database_url.startswith("sqlite"):
-                missing.append("DATABASE_URL (sqlite is not permitted outside dev/test)")
+                missing.append(
+                    "DATABASE_URL (sqlite is not permitted outside dev/test - "
+                    f"environment '{self.environment}' requires an Azure SQL DATABASE_URL)"
+                )
             if missing:
                 raise ValueError(
                     f"Missing required production configuration for environment "
                     f"'{self.environment}': {', '.join(missing)}"
+                )
+        # Independent of environment: whichever content storage backend is
+        # selected must be fully configured, or fail loudly at startup
+        # rather than raising an opaque error on the first upload request.
+        if self.content_storage_backend == "azure":
+            missing_storage = []
+            if not self.azure_storage_account_name:
+                missing_storage.append("AZURE_STORAGE_ACCOUNT_NAME")
+            if not self.azure_storage_container_name:
+                missing_storage.append("AZURE_STORAGE_CONTAINER_NAME")
+            if missing_storage:
+                raise ValueError(
+                    "CONTENT_STORAGE_BACKEND=azure requires: " + ", ".join(missing_storage)
                 )
         return self
 
