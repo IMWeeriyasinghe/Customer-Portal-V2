@@ -213,7 +213,7 @@ def test_user_search_respects_a_safe_limit(client_factory):
     assert len(response.json()) == 1
 
 
-def test_user_detail_shows_relationships_and_bp_assignments(client_factory, seeded):
+def test_user_detail_shows_relationships(client_factory, seeded):
     admin = client_factory("admin")
     diji_cs_ab_id = str(seeded["users"]["diji_cs_ab"].id)
 
@@ -224,10 +224,10 @@ def test_user_detail_shows_relationships_and_bp_assignments(client_factory, seed
     assert body["entra_object_id"] == "cs-ab-oid"
     client_names = {r["client_name"] for r in body["relationships"]}
     assert client_names == {"Acme Corp", "Beta Logistics"}
-
-    diji_bp_id = str(seeded["users"]["diji_bp"].id)
-    bp_response = admin.get(f"/api/v1/admin/users/{diji_bp_id}")
-    assert len(bp_response.json()["bp_assignments"]) == 1
+    # employee_bp_assignments was dropped entirely (Diji BP is now a display-only
+    # concept sourced from Employee.manager_name/manager_email) - AdminUserDetailOut
+    # no longer has a bp_assignments field.
+    assert "bp_assignments" not in body
 
     missing = admin.get("/api/v1/admin/users/00000000-0000-0000-0000-000000000000")
     assert missing.status_code == 404

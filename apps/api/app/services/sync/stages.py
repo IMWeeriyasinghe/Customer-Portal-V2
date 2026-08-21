@@ -19,7 +19,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.integrations.bamboo.client_manager_parsing import parse_client_managers
 from app.models.client import Client
+from app.models.client_manager import ClientManager
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveType
 from app.repositories.client_managers import (
@@ -144,10 +146,10 @@ def reconcile_missing_employees_stage(
     Inactive/Terminated - neither case is ever "handled by the normal
     upsert in sync_employees_stage" any more, since that stage now
     hard-skips any non-Active row rather than upserting it. This
-    function itself never hard-deletes - employees has 5 dependent FK
+    function itself never hard-deletes - employees has dependent FK
     tables
     (leave_requests, leave_balance_snapshots, employee_client_assignments,
-    manager_employee_assignments, employee_bp_assignments) with no
+    manager_employee_assignments) with no
     ondelete=CASCADE, so a delete needs the ordered cleanup in
     app/services/employee_cleanup.py, not an ad-hoc one here.
 
@@ -292,7 +294,6 @@ def purge_confirmed_inactive_employees_stage(
         "leave_requests_removed": report.leave_requests_removed,
         "leave_balance_snapshots_removed": report.leave_balance_snapshots_removed,
         "manager_employee_assignments_removed": report.manager_employee_assignments_removed,
-        "employee_bp_assignments_removed": report.employee_bp_assignments_removed,
         "employee_client_assignments_removed": report.employee_client_assignments_removed,
         "unknown_status_count": unknown_status_count,
     }
@@ -322,11 +323,22 @@ def sync_employee_client_assignments_stage(
     as_of = as_of or datetime.now(UTC).date()
 
     created = updated = closed = deduped = 0
+    client_managers_from_multi_value_fields = 0
+    ambiguous_manager_source_rows = 0
     rows_by_employee: dict[str, list[dict[str, Any]]] = {}
     for row in assignment_rows:
         rows_by_employee.setdefault(row["employee_bamboo_id"], []).append(row)
 
     employee_ids_seen: set[str] = active_employee_bamboo_ids or (set(rows_by_employee) | fetch_failed)
+
+    # Task 3 reconciliation: which ClientManager rows were actually
+    # reaffirmed this run, and for which clients is this run's manager
+    # data reliable enough to trust a "no longer seen" signal (a client
+    # is only eligible for manager deactivation if at least one of its
+    # employees' Client Details fetch succeeded this run - mirrors the
+    # existing fetch-failure guard used for assignment closing above).
+    all_seen_manager_ids: set[uuid.UUID] = set()
+    clients_with_reliable_manager_data: set[uuid.UUID] = set()
 
     for employee_bamboo_id in employee_ids_seen:
         employee = db.query(Employee).filter(Employee.bamboo_employee_id == employee_bamboo_id).first()
@@ -341,11 +353,16 @@ def sync_employee_client_assignments_stage(
             if not client:
                 continue
             keep_source_keys.add(row["source_key"])
+            if employee_bamboo_id not in fetch_failed:
+                clients_with_reliable_manager_data.add(client.id)
             # These stay read from the sync row dict (built in
             # app/integrations/bamboo/source.py from the raw BambooHR
             # Client Details row) purely to feed the NORMALIZED Client
             # Manager relationship below - EmployeeClientAssignment
-            # itself no longer stores them (schema cleanup).
+            # itself no longer stores them (schema cleanup). Each field
+            # can carry MORE THAN ONE manager (comma/semicolon/&/newline-
+            # separated) - see app/integrations/bamboo/client_manager_parsing.py
+            # for the full pairing rule.
             manager_name = row.get("client_manager_name", "")
             manager_email = row.get("client_manager_email", "")
             manager_phone = row.get("client_manager_phone", "")
@@ -361,29 +378,43 @@ def sync_employee_client_assignments_stage(
             created += int(was_created)
             updated += int(not was_created)
 
-            # Normalized Client Manager relationship (correction pass -
+            # Normalized Client Manager relationship(s) (correction pass -
             # see docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Only
-            # created when this row actually carries a manager name/email
-            # - a row with neither never produces a ClientManager/junction
-            # row (never guessed/fabricated).
-            if manager_name or manager_email:
+            # created when this row actually carries a manager name/email/
+            # phone value - a row with none of the three never produces a
+            # ClientManager/junction row (never guessed/fabricated). A
+            # single row can legitimately produce MORE THAN ONE manager
+            # (multi-value fields) - every resolved manager is linked to
+            # this same assignment.
+            parsed = parse_client_managers(manager_name, manager_email, manager_phone)
+            if len(parsed.managers) > 1:
+                client_managers_from_multi_value_fields += len(parsed.managers)
+            if parsed.ambiguous_values:
+                ambiguous_manager_source_rows += 1
+
+            manager_ids: set[uuid.UUID] = set()
+            for entry in parsed.managers:
                 manager = upsert_client_manager(
                     db,
                     client_id=client.id,
-                    manager_name=manager_name,
-                    manager_email=manager_email,
-                    manager_phone=manager_phone,
+                    manager_name=entry["name"],
+                    manager_email=entry["email"],
+                    manager_phone=entry["phone"],
                     source="BAMBOO_HR",
                     client_details_row_id=row.get("client_details_row_id", row["source_key"]),
                 )
+                manager_ids.add(manager.id)
+                all_seen_manager_ids.add(manager.id)
                 link_assignment_manager(
                     db,
                     employee_client_assignment_id=assignment.id,
                     client_manager_id=manager.id,
                     source="BAMBOO_HR",
                 )
+
+            if manager_ids:
                 mark_assignment_managers_not_current(
-                    db, employee_client_assignment_id=assignment.id, keep_client_manager_ids={manager.id}
+                    db, employee_client_assignment_id=assignment.id, keep_client_manager_ids=manager_ids
                 )
             else:
                 mark_assignment_managers_not_current(
@@ -395,6 +426,10 @@ def sync_employee_client_assignments_stage(
                 db, employee_id=employee.id, keep_source_keys=keep_source_keys, as_of=as_of
             )
             deduped += _dedupe_current_assignments_by_client(db, employee_id=employee.id, as_of=as_of)
+
+    manager_ids_deactivated = _reconcile_stale_client_managers(
+        db, reliable_client_ids=clients_with_reliable_manager_data, seen_manager_ids=all_seen_manager_ids
+    )
 
     # Task 8 reconciliation visibility - a genuine multi-client employee
     # is one whose Bamboo Client Details rows resolved to more than one
@@ -413,7 +448,46 @@ def sync_employee_client_assignments_stage(
         "closed": closed,
         "deduped_same_client_duplicates": deduped,
         "multi_client_employees": multi_client_employees,
+        "client_managers_from_multi_value_fields": client_managers_from_multi_value_fields,
+        "ambiguous_manager_source_rows": ambiguous_manager_source_rows,
+        "manager_ids_deactivated": manager_ids_deactivated,
     }
+
+
+def _reconcile_stale_client_managers(
+    db: Session, *, reliable_client_ids: set[uuid.UUID], seen_manager_ids: set[uuid.UUID]
+) -> int:
+    """
+    Task 3 requirement: "If a manager disappears from the authoritative
+    client source, reconcile the stale row according to the repository's
+    existing safe reconciliation pattern" - mirrors
+    sync_client_active_status_stage's own is_active flip (never a
+    physical delete, preserving history/audit trail).
+
+    Scoped to reliable_client_ids only - a client whose Client Details
+    fetch failed for every one of its employees this run contributes no
+    reliable "still current" evidence either way, so its managers are
+    left exactly as-is rather than risking a false deactivation from
+    incomplete data (the same fail-safe reasoning as the assignment/
+    Client active-status reconciliation elsewhere in this file).
+    """
+    if not reliable_client_ids:
+        return 0
+
+    stale = (
+        db.query(ClientManager)
+        .filter(
+            ClientManager.client_id.in_(reliable_client_ids),
+            ClientManager.is_active.is_(True),
+            ~ClientManager.id.in_(seen_manager_ids) if seen_manager_ids else True,
+        )
+        .all()
+    )
+    for manager in stale:
+        manager.is_active = False
+    if stale:
+        db.flush()
+    return len(stale)
 
 
 _SOURCE_KEY_ROW_ID_RE = re.compile(r"(\d+)$")

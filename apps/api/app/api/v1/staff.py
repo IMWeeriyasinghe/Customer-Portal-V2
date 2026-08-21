@@ -7,9 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_scope
 from app.core.db import get_db
 from app.repositories.employees import (
-    business_partner_email_for_employee,
-    business_partner_name_for_employee,
-    client_managers_for_employee,
+    client_managers_for_client,
     get_visible_employee,
     list_visible_employees,
     visible_client_relationships_for_employee,
@@ -190,14 +188,20 @@ def get_staff_detail(
         manager_employee_number=employee.manager_employee_number,
         bamboo_employee_id=employee.bamboo_employee_id,
         manager_bamboo_id=employee.manager_bamboo_id,
-        business_partner_name=business_partner_name_for_employee(db, employee.id),
-        business_partner_email=business_partner_email_for_employee(db, employee.id),
-        client_managers=[
-            ClientManagerOut(**row)
-            for row in client_managers_for_employee(
-                db, employee.id, visible_client_ids=[r.client_id for r in relationships]
-            )
-        ],
+        # Client Assignment section (Task 4/5) - managers for THIS
+        # request's own selected client only, never another client even
+        # for a multi-client employee. primary is already the one
+        # scope-validated relationship this response is about (either
+        # the explicitly-requested client_id, or the first of the full
+        # list for a backward-compatible caller that omitted client_id).
+        client_managers=(
+            [
+                ClientManagerOut(id=m.id, name=m.manager_name, email=m.manager_email, phone=m.manager_phone)
+                for m in client_managers_for_client(db, primary.client_id)
+            ]
+            if primary
+            else []
+        ),
     )
 
 

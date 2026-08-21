@@ -13,7 +13,9 @@ portal_preassignments - none of them reference employees.id at all.
 Deletion order matters: every dependent table (no ondelete=CASCADE
 anywhere on these FKs) must be cleared before the Employee row itself:
 leave_requests -> leave_balance_snapshots -> manager_employee_assignments
--> employee_bp_assignments -> employee_client_assignments -> employees.
+-> employee_client_assignments -> employees.
+(employee_bp_assignments was dropped entirely - see the migration that
+removed the EmployeeBPAssignment model/table.)
 
 The caller (sync reconciliation, or the standalone maintenance script)
 owns the transaction and all guard/threshold decisions - this module's
@@ -26,7 +28,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.models.assignment import EmployeeBPAssignment, ManagerEmployeeAssignment
+from app.models.assignment import ManagerEmployeeAssignment
 from app.models.audit import AuditEvent
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest
@@ -62,7 +64,6 @@ class PurgeReport:
     leave_requests_removed: int = 0
     leave_balance_snapshots_removed: int = 0
     manager_employee_assignments_removed: int = 0
-    employee_bp_assignments_removed: int = 0
     employee_client_assignments_removed: int = 0
     audit_events_recorded: int = 0
 
@@ -115,9 +116,6 @@ def purge_inactive_employees(
             db.query(ManagerEmployeeAssignment)
             .filter(ManagerEmployeeAssignment.employee_id == employee.id)
             .delete()
-        )
-        report.employee_bp_assignments_removed += (
-            db.query(EmployeeBPAssignment).filter(EmployeeBPAssignment.employee_id == employee.id).delete()
         )
         report.employee_client_assignments_removed += (
             db.query(EmployeeClientAssignment)

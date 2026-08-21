@@ -187,9 +187,12 @@ def test_view_as_diji_cs(client_factory, seeded):
 
 
 def test_view_as_diji_bp(client_factory, seeded):
+    """employee_bp_assignments was removed entirely - a user seeded as
+    "diji_bp" has no relationship mechanism at all and is scoped to
+    nothing, same as any other unrelated user."""
     admin_client = client_factory("admin")
     session = _start_view_as(admin_client, str(seeded["users"]["diji_bp"].id))
-    assert _scoped_names(admin_client, session["session_key"]) == {"Nadia Silva"}
+    assert _scoped_names(admin_client, session["session_key"]) == set()
 
 
 def test_view_as_no_active_relationship(client_factory, seeded):

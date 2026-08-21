@@ -3,8 +3,11 @@ Shared fixtures for the FLOW.md §13 authorization matrix tests.
 
 Builds the same relationship shapes as database/seed/seed_dev.py (Portal
 Admin, Client User, Client-Wide Manager, Team-Scoped Manager with a team,
-Team-Scoped Manager with an empty team, Diji CS across two clients, Diji
-BP, and a user with no relationship at all) directly against an in-memory
+Team-Scoped Manager with an empty team, Diji CS across two clients, a
+"diji_bp" user with no active relationship at all - employee_bp_assignments
+was removed entirely, Diji BP is now display-only, see emp_a1's
+manager_name/manager_email below - and a separate no-relationship user)
+directly against an in-memory
 SQLite database, then exposes a TestClient factory that authenticates
 "as" a given seeded user by overriding get_current_user — the JWT
 validation layer itself has its own separate unit tests
@@ -25,7 +28,6 @@ from app.main import app
 from app.models import (
     Client,
     Employee,
-    EmployeeBPAssignment,
     EmployeeClientAssignment,
     LeaveBalanceSnapshot,
     LeaveRequest,
@@ -43,6 +45,7 @@ from app.models.assignment import (
     STATUS_REVOKED,
     TEAM_SCOPED,
 )
+from app.models.client_manager import ClientManager
 
 
 @pytest.fixture()
@@ -127,7 +130,29 @@ def seeded():
         ]
     )
     db.add(ManagerEmployeeAssignment(user_client_assignment_id=team_manager_assignment.id, employee_id=emp_b1.id))
-    db.add(EmployeeBPAssignment(user_id=diji_bp.id, employee_id=emp_a1.id))
+    # diji_bp is kept as a plain seeded user with no active relationship at
+    # all - employee_bp_assignments (the table that used to grant it
+    # employee visibility) was removed entirely. Diji BP is now a
+    # display-only concept sourced from Employee.manager_name/manager_email
+    # (see emp_a1 below), not an authorization relationship.
+
+    emp_a1.manager_name = "Business Partner Name"
+    emp_a1.manager_email = "bp.manager@example.com"
+
+    now = datetime.now(UTC)
+    client_manager_a = ClientManager(
+        client_id=client_a.id,
+        manager_name="Acme Client Manager",
+        manager_email="cm.acme@example.com",
+        manager_email_normalized="cm.acme@example.com",
+        manager_phone="+94 71 000 0000",
+        source_key="clientdetail:acme:cm1",
+        is_active=True,
+        first_seen_at=now,
+        last_seen_at=now,
+        last_synced_at=now,
+    )
+    db.add(client_manager_a)
 
     leave_type = LeaveType(bamboo_type_id="88", name="Leave", units="hours")
     db.add(leave_type)
@@ -180,6 +205,7 @@ def seeded():
             "revoked_client_user_a": revoked_client_user_a,
         },
         "employees": {"a1": emp_a1, "a2": emp_a2, "b1": emp_b1, "b2": emp_b2, "c1": emp_c1},
+        "client_managers": {"a": client_manager_a},
     }
 
     yield data

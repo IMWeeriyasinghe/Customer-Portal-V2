@@ -7,7 +7,6 @@ tests/authorization/test_admin_more.py-style call sites for the CLI).
 """
 from datetime import UTC, date, datetime
 
-from app.models.assignment import STATUS_ACTIVE, EmployeeBPAssignment
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
@@ -65,7 +64,6 @@ def test_purge_removes_the_employee_and_every_dependent_row_with_no_orphans(db_s
     db_session.flush()
 
     inactive_emp = _make_employee(db_session, bamboo_id="99", status="Inactive")
-    other_user = _make_user(db_session, email="bp@example.com", is_portal_admin=False)
 
     db_session.add(
         EmployeeClientAssignment(
@@ -73,7 +71,6 @@ def test_purge_removes_the_employee_and_every_dependent_row_with_no_orphans(db_s
             status="CURRENT", start_date=date(2024, 1, 1),
         )
     )
-    db_session.add(EmployeeBPAssignment(user_id=other_user.id, employee_id=inactive_emp.id, status=STATUS_ACTIVE))
     db_session.add(
         LeaveBalanceSnapshot(
             employee_id=inactive_emp.id, client_id=client.id, leave_type_id=leave_type.id,
@@ -97,13 +94,11 @@ def test_purge_removes_the_employee_and_every_dependent_row_with_no_orphans(db_s
     assert report.purged_bamboo_ids == ["99"]
     assert report.leave_requests_removed == 1
     assert report.leave_balance_snapshots_removed == 1
-    assert report.employee_bp_assignments_removed == 1
     assert report.employee_client_assignments_removed == 1
 
     assert db_session.query(Employee).filter_by(id=inactive_emp.id).first() is None
     assert db_session.query(LeaveRequest).filter_by(employee_id=inactive_emp.id).count() == 0
     assert db_session.query(LeaveBalanceSnapshot).filter_by(employee_id=inactive_emp.id).count() == 0
-    assert db_session.query(EmployeeBPAssignment).filter_by(employee_id=inactive_emp.id).count() == 0
     assert db_session.query(EmployeeClientAssignment).filter_by(employee_id=inactive_emp.id).count() == 0
 
 

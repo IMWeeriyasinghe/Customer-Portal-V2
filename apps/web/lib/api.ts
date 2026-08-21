@@ -253,11 +253,6 @@ export interface StaffDetail extends StaffListItem {
   // "BambooHR ID" wherever shown (Admin/diagnostic surfaces only).
   bamboo_employee_id: string;
   manager_bamboo_id: string;
-  // Portal-native equivalent of legacy's BambooHR-synced "Business Partner"
-  // field - the Diji BP user explicitly assigned to this employee, if any.
-  // Distinct from client_managers below - never populate one from the other.
-  business_partner_name: string | null;
-  business_partner_email: string | null;
   // The SELECTED relationship only (Task 6) when the request carried
   // client_id - exactly one entry, matching client_id/client_name above
   // - never the employee's other client relationships, even for a
@@ -272,12 +267,10 @@ export interface StaffDetail extends StaffListItem {
 }
 
 export interface StaffClientManager {
-  user_id: string;
+  id: string;
   name: string;
   email: string;
-  client_id: string;
-  client_name: string;
-  scope: "CLIENT_WIDE" | "TEAM_SCOPED";
+  phone: string;
 }
 
 export interface LeaveBalance {
@@ -357,18 +350,9 @@ export interface AdminUserRelationship {
   source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
-export interface AdminUserBPAssignment {
-  id: string;
-  employee_id: string;
-  employee_display_name: string;
-  status: string;
-  source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
-}
-
 export interface AdminUserDetail extends AdminUser {
   entra_object_id: string;
   relationships: AdminUserRelationship[];
-  bp_assignments: AdminUserBPAssignment[];
 }
 
 export interface AdminClient {
@@ -419,6 +403,28 @@ export interface AuditEvent {
   target_id: string;
   details: Record<string, unknown>;
   created_at: string;
+}
+
+export interface DataExplorerTable {
+  key: string;
+  label: string;
+}
+
+export interface DataExplorerColumn {
+  key: string;
+  label: string;
+  // Internal UUID primary/foreign key - shown for diagnostic purposes
+  // only, never a business identifier.
+  diagnostic: boolean;
+}
+
+export interface DataExplorerRows {
+  table: string;
+  columns: DataExplorerColumn[];
+  rows: Record<string, unknown>[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface SyncRun {
@@ -569,17 +575,6 @@ export const api = {
       body: { status: "REVOKED" },
     }),
 
-  grantBpAssignment: (auth: AuthHeaders, userId: string, employeeId: string) =>
-    apiFetch<{ id: string }>("/api/v1/admin/employee-bp-assignments", auth, {
-      method: "POST",
-      body: { user_id: userId, employee_id: employeeId },
-    }),
-  revokeBpAssignment: (auth: AuthHeaders, id: string) =>
-    apiFetch<{ id: string }>(`/api/v1/admin/employee-bp-assignments/${id}`, auth, {
-      method: "PATCH",
-      body: { status: "REVOKED" },
-    }),
-
   listPreassignments: (auth: AuthHeaders) => apiFetch<Preassignment[]>("/api/v1/admin/preassignments", auth),
   createPreassignment: (
     auth: AuthHeaders,
@@ -607,6 +602,27 @@ export const api = {
     apiFetch<void>(`/api/v1/admin/announcements/media?url=${encodeURIComponent(url)}`, auth, { method: "DELETE" }),
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
+
+  // Data Explorer - read-only, Portal-Admin-only (enforced server-side).
+  // tableKey must be one of the keys returned by listDataExplorerTables -
+  // any other value 404s server-side, never a dynamic table lookup.
+  listDataExplorerTables: (auth: AuthHeaders) =>
+    apiFetch<{ tables: DataExplorerTable[] }>("/api/v1/admin/data-explorer/tables", auth),
+  getDataExplorerRows: (
+    auth: AuthHeaders,
+    tableKey: string,
+    params: { page?: number; page_size?: number; q?: string } = {}
+  ) => {
+    const search = new URLSearchParams();
+    if (params.page) search.set("page", String(params.page));
+    if (params.page_size) search.set("page_size", String(params.page_size));
+    if (params.q) search.set("q", params.q);
+    const qs = search.toString();
+    return apiFetch<DataExplorerRows>(
+      `/api/v1/admin/data-explorer/${encodeURIComponent(tableKey)}${qs ? `?${qs}` : ""}`,
+      auth
+    );
+  },
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
   triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
     apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),

@@ -15,7 +15,6 @@ from app.models.assignment import (
     CLIENT_USER,
     DIJI_CS,
     STATUS_REVOKED,
-    EmployeeBPAssignment,
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
@@ -33,7 +32,6 @@ from app.repositories.announcements_admin import (
     update_announcement,
 )
 from app.repositories.assignments import grant_client_assignment, revoke_client_assignment
-from app.repositories.employee_bp_assignments import grant_bp_assignment, revoke_bp_assignment
 from app.repositories.employees import current_client_for_employee
 from app.repositories.manager_employee_assignments import (
     SameClientValidationError,
@@ -49,7 +47,6 @@ from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
     AdminEmployeeOut,
-    AdminUserBPAssignmentOut,
     AdminUserDetailOut,
     AdminUserOut,
     AdminUserRelationshipOut,
@@ -57,8 +54,6 @@ from app.schemas.admin import (
     AuditEventOut,
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
-    EmployeeBPAssignmentOut,
-    GrantBPAssignmentRequest,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
     PatchPreassignmentRequest,
@@ -296,14 +291,6 @@ def get_user_detail(
         .order_by(UserClientAssignment.status, Client.name)
         .all()
     )
-    bp_rows = (
-        db.query(EmployeeBPAssignment, Employee.display_name)
-        .join(Employee, Employee.id == EmployeeBPAssignment.employee_id)
-        .filter(EmployeeBPAssignment.user_id == user.id)
-        .order_by(EmployeeBPAssignment.status)
-        .all()
-    )
-
     return AdminUserDetailOut(
         id=user.id,
         email=user.email,
@@ -317,13 +304,6 @@ def get_user_detail(
                 manager_scope=a.manager_scope, status=a.status, revoked_at=a.revoked_at, source=a.source,
             )
             for a, client_name in relationship_rows
-        ],
-        bp_assignments=[
-            AdminUserBPAssignmentOut(
-                id=bp.id, employee_id=bp.employee_id, employee_display_name=employee_name, status=bp.status,
-                source=bp.source,
-            )
-            for bp, employee_name in bp_rows
         ],
     )
 
@@ -593,60 +573,6 @@ def patch_manager_employee_assignment(
     return ManagerEmployeeAssignmentOut(
         id=row.id, user_client_assignment_id=row.user_client_assignment_id,
         employee_id=row.employee_id, status=row.status, source=row.source,
-    )
-
-
-@router.post(
-    "/employee-bp-assignments", response_model=EmployeeBPAssignmentOut, status_code=status.HTTP_201_CREATED
-)
-def create_employee_bp_assignment(
-    payload: GrantBPAssignmentRequest,
-    admin: User = Depends(require_portal_admin),
-    db: Session = Depends(get_db),
-    _view_as_guard: None = Depends(require_no_active_view_as),
-) -> EmployeeBPAssignmentOut:
-    row, created = grant_bp_assignment(db, user_id=payload.user_id, employee_id=payload.employee_id)
-    if created:
-        record_audit_event(
-            db,
-            actor_user_id=admin.id,
-            action="employee_bp_assignment.grant",
-            correlation_id=str(row.id),
-            target_type="employee_bp_assignment",
-            target_id=str(row.id),
-        )
-    return EmployeeBPAssignmentOut(
-        id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status, source=row.source
-    )
-
-
-@router.patch("/employee-bp-assignments/{assignment_id}", response_model=EmployeeBPAssignmentOut)
-def patch_employee_bp_assignment(
-    assignment_id: uuid.UUID,
-    payload: PatchUserClientAssignmentRequest,
-    admin: User = Depends(require_portal_admin),
-    db: Session = Depends(get_db),
-    _view_as_guard: None = Depends(require_no_active_view_as),
-) -> EmployeeBPAssignmentOut:
-    if payload.status != STATUS_REVOKED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only status={STATUS_REVOKED!r} is supported"
-        )
-
-    row = revoke_bp_assignment(db, assignment_id=assignment_id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BP assignment not found")
-
-    record_audit_event(
-        db,
-        actor_user_id=admin.id,
-        action="employee_bp_assignment.revoke",
-        correlation_id=str(row.id),
-        target_type="employee_bp_assignment",
-        target_id=str(row.id),
-    )
-    return EmployeeBPAssignmentOut(
-        id=row.id, user_id=row.user_id, employee_id=row.employee_id, status=row.status, source=row.source
     )
 
 

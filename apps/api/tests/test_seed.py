@@ -48,7 +48,6 @@ def _row_counts(session_local) -> dict[str, int]:
     from app.models import (
         Client,
         Employee,
-        EmployeeBPAssignment,
         EmployeeClientAssignment,
         LeaveBalanceSnapshot,
         LeaveRequest,
@@ -69,7 +68,6 @@ def _row_counts(session_local) -> dict[str, int]:
             "user_client_assignments": db.query(UserClientAssignment).count(),
             "employee_client_assignments": db.query(EmployeeClientAssignment).count(),
             "manager_employee_assignments": db.query(ManagerEmployeeAssignment).count(),
-            "employee_bp_assignments": db.query(EmployeeBPAssignment).count(),
             "leave_types": db.query(LeaveType).count(),
             "leave_balance_snapshots": db.query(LeaveBalanceSnapshot).count(),
             "leave_requests": db.query(LeaveRequest).count(),

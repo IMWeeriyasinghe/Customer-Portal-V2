@@ -39,18 +39,9 @@ class AdminUserRelationshipOut(BaseModel):
     source: str = "PORTAL"
 
 
-class AdminUserBPAssignmentOut(BaseModel):
-    id: uuid.UUID
-    employee_id: uuid.UUID
-    employee_display_name: str
-    status: str
-    source: str = "PORTAL"
-
-
 class AdminUserDetailOut(AdminUserOut):
     entra_object_id: str
     relationships: list[AdminUserRelationshipOut]
-    bp_assignments: list[AdminUserBPAssignmentOut]
 
 
 class PatchUserActiveRequest(BaseModel):
@@ -128,19 +119,6 @@ class AddTeamMemberRequest(BaseModel):
 class ManagerEmployeeAssignmentOut(BaseModel):
     id: uuid.UUID
     user_client_assignment_id: uuid.UUID
-    employee_id: uuid.UUID
-    status: str
-    source: str = "PORTAL"
-
-
-class GrantBPAssignmentRequest(BaseModel):
-    user_id: uuid.UUID
-    employee_id: uuid.UUID
-
-
-class EmployeeBPAssignmentOut(BaseModel):
-    id: uuid.UUID
-    user_id: uuid.UUID
     employee_id: uuid.UUID
     status: str
     source: str = "PORTAL"

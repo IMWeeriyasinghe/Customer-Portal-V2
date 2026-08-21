@@ -68,23 +68,21 @@ class ClientRelationshipOut(BaseModel):
 
 class ClientManagerOut(BaseModel):
     """
-    A genuine, admin-approved Client Manager relationship (UserClientAssignment,
-    assignment_type=CLIENT_MANAGER) that actually covers this employee -
-    never inferred from the employee's Reports-To (manager_name/manager_email)
-    fields, and never a raw BambooHR Client Details manager contact shown as
-    if it were an approved portal relationship. See
-    app/repositories/employees.py's client_managers_for_employee.
+    An ACTIVE BambooHR-sourced Client Manager contact for the SELECTED
+    employee-client assignment's own client - app/models/client_manager.py's
+    ClientManager table, populated from the authoritative Client Details
+    "Manager name/email/phone" fields during sync (including multi-value
+    fields - see app/integrations/bamboo/client_manager_parsing.py).
+    Never inferred from the employee's Reports-To (manager_name/
+    manager_email) fields, and never read from employee_client_assignments
+    (those columns were removed). See
+    app/repositories/employees.py's client_managers_for_client.
     """
 
-    user_id: uuid.UUID
+    id: uuid.UUID
     name: str
     email: str
-    client_id: uuid.UUID
-    client_name: str
-    # "CLIENT_WIDE" | "TEAM_SCOPED" - shown to distinguish a manager who
-    # covers every employee at the client from one who covers only an
-    # explicit team.
-    scope: str
+    phone: str
 
 
 class StaffDetail(StaffListItem):
@@ -93,18 +91,19 @@ class StaffDetail(StaffListItem):
     work_email: str
     work_pattern: str
     public_holiday_calendar: str
-    # Reporting manager / supervisor (BambooHR Reports To -
-    # employee.supervisorEId - NOT the Client Details "Manager" fields;
-    # see the Employee model's own docstring on these columns). UI
-    # wording may say "Reporting Manager" or "Supervisor". Never used to
-    # grant access on its own.
+    # BambooHR Reports To (employee.supervisorEId) - NOT the Client
+    # Details "Manager" fields (see the Employee model's own docstring on
+    # these columns). For THIS portal, these same two fields are what the
+    # UI presents under the "Business Partner" heading (a presentation/
+    # semantic decision, not a data-source change - there is no separate
+    # BP-assignment relationship anymore). Never used to grant access on
+    # its own.
     manager_name: str = ""
     manager_email: str = ""
-    # The reporting manager/supervisor's OWN ordinary Company Employee
-    # Number - a manager is just another Dijital Team employee, there is
-    # no separate "manager number" field in BambooHR. THIS is what a
-    # user-facing "Manager Employee ID"/"Supervisor ID" label must
-    # display - never manager_bamboo_id.
+    # The reporting manager's OWN ordinary Company Employee Number - kept
+    # on the schema for backend/diagnostic completeness, but the
+    # "Business Partner" UI section never displays it (nor
+    # manager_bamboo_id, nor a phone number - none exists for this field).
     manager_employee_number: str = ""
     # Technical/diagnostic only - BambooHR's own internal record ids.
     # Never labelled "Employee ID"/"Manager ID" anywhere they're shown;
@@ -112,12 +111,6 @@ class StaffDetail(StaffListItem):
     # "BambooHR ID".
     bamboo_employee_id: str = ""
     manager_bamboo_id: str = ""
-    # The portal-native equivalent of legacy's BambooHR-synced "Business
-    # Partner" field (docs/CORE_UI_PARITY.md) - the Diji BP user
-    # explicitly assigned to this employee in Admin, if any. Distinct from
-    # Client Manager below - never populate one from the other.
-    business_partner_name: str | None = None
-    business_partner_email: str | None = None
     # Every CURRENT client relationship for this employee that the caller
     # is authorized to see (never includes a client outside the caller's
     # own scope, even for an employee who also has other, invisible-to-
@@ -125,9 +118,9 @@ class StaffDetail(StaffListItem):
     # deterministic "primary" pick from this same list, for callers that
     # only render a single client column.
     client_relationships: list[ClientRelationshipOut] = []
-    # Every genuine, admin-approved Client Manager relationship that
-    # covers this employee (may be zero, one, or several - a client can
-    # have multiple concurrent managers, and an employee's several client
-    # relationships can each carry their own). Never fabricated/inferred
-    # from manager_name/manager_email above.
+    # The ACTIVE BambooHR-sourced Client Manager contact(s) for THIS
+    # request's own selected client only (may be zero, one, or several -
+    # a client can have multiple concurrent managers). Never fabricated/
+    # inferred from manager_name/manager_email above, and never includes
+    # another client's managers even for a multi-client employee.
     client_managers: list[ClientManagerOut] = []

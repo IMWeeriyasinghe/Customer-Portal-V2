@@ -10,6 +10,9 @@ import {
   type AdminUser,
   type AdminUserDetail,
   type AuditEvent,
+  type AuthHeaders,
+  type DataExplorerRows,
+  type DataExplorerTable,
   type Me,
   type PortalAnnouncementAdmin,
   type Preassignment,
@@ -22,6 +25,7 @@ import {
   AccessIcon,
   AuditIcon,
   ContentIcon,
+  DataExplorerIcon,
   ImpersonationIcon,
   OverviewIcon,
   SyncIcon,
@@ -29,7 +33,7 @@ import {
 } from "./adminIcons";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
-import { Combobox, type ComboboxOption } from "./ui/Combobox";
+import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
 import { SourceBadge } from "./ui/Badge";
 
 /**
@@ -44,7 +48,7 @@ import { SourceBadge } from "./ui/Badge";
  * for, none dropped):
  *   Overview            - new, thin: identity/status summary only
  *   Access & Relationships - admin-users, admin-relationships
- *   Team Assignments    - admin-team, admin-bp, admin-preassignments
+ *   Team Assignments    - admin-team, admin-preassignments
  *   Dashboard Content   - admin-announcements
  *   Data Synchronization - admin-sync
  *   Impersonation       - admin-viewas (its own category - promoted out
@@ -62,7 +66,7 @@ const ADMIN_CATEGORIES = [
   {
     id: "team",
     label: "Team Assignments",
-    description: "Team-scoped manager assignments, Diji BP assignments, and portal preassignments.",
+    description: "Team-scoped manager assignments and portal preassignments.",
   },
   {
     id: "content",
@@ -85,6 +89,11 @@ const ADMIN_CATEGORIES = [
     label: "Audit Log",
     description: "The portal's full audit event history.",
   },
+  {
+    id: "explorer",
+    label: "Data Explorer",
+    description: "Read-only browser for the platform's underlying tables - diagnostic use only, never editable here.",
+  },
 ] as const;
 
 type AdminCategoryId = (typeof ADMIN_CATEGORIES)[number]["id"];
@@ -97,18 +106,19 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   sync: SyncIcon,
   impersonation: ImpersonationIcon,
   audit: AuditIcon,
+  explorer: DataExplorerIcon,
 };
 
 const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-users": "access",
   "admin-relationships": "access",
   "admin-team": "team",
-  "admin-bp": "team",
   "admin-preassignments": "team",
   "admin-announcements": "content",
   "admin-viewas": "impersonation",
   "admin-sync": "sync",
   "admin-audit": "audit",
+  "admin-explorer": "explorer",
 };
 
 // Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
@@ -226,9 +236,7 @@ const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
 // DIJI_BP intentionally excluded - a preassignment can only carry a
 // client_id_hint, but a Diji BP relationship targets an employee, so it
 // could never actually activate on first login (see admin.py's
-// _VALID_PREASSIGNMENT_ROLES for the full explanation). Use the
-// Employee Support Relationships (BP assignment) form for an
-// already-provisioned user instead.
+// _VALID_PREASSIGNMENT_ROLES for the full explanation).
 const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 
 export function AdminView() {
@@ -256,10 +264,6 @@ export function AdminView() {
   // Team member form
   const [teamAssignmentId, setTeamAssignmentId] = useState("");
   const [teamEmployeeId, setTeamEmployeeId] = useState("");
-
-  // BP assignment form
-  const [bpUserId, setBpUserId] = useState("");
-  const [bpEmployeeId, setBpEmployeeId] = useState("");
 
   // Preassignment form
   const [preEmail, setPreEmail] = useState("");
@@ -933,21 +937,6 @@ export function AdminView() {
                                   </ul>
                                 )}
                               </div>
-                              <div>
-                                <span className="text-slate-500">Diji BP assignments: </span>
-                                {userDetail.bp_assignments.length === 0 ? (
-                                  "None"
-                                ) : (
-                                  <ul className="mt-1 list-inside list-disc">
-                                    {userDetail.bp_assignments.map((bp) => (
-                                      <li key={bp.id} className="flex flex-wrap items-center gap-1.5">
-                                        {bp.employee_display_name} — {bp.status}
-                                        <SourceBadge source={bp.source} />
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </div>
                             </div>
                           )}
                         </td>
@@ -1128,63 +1117,6 @@ export function AdminView() {
           </Field>
           <button type="submit" disabled={!teamAssignmentId || !teamEmployeeId} className={primaryBtnCls}>
             Add to team
-          </button>
-        </form>
-      </section>
-
-      {/* ---------------- Diji BP assignments ---------------- */}
-      <section
-        id="admin-bp"
-        hidden={activeCategory !== SECTION_CATEGORY["admin-bp"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-team"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Diji BP employee assignments
-        </h2>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!bpUserId || !bpEmployeeId) return;
-            runAction(() => api.grantBpAssignment(headers, bpUserId, bpEmployeeId));
-          }}
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
-        >
-          <Field label="Diji BP user">
-            <Combobox
-              label="BP assignment: user"
-              value={bpUserId}
-              onChange={setBpUserId}
-              options={[{ value: "", label: "Select…" }, ...userPickerOptions(users)]}
-              placeholder="Select…"
-              menuWidth={320}
-            />
-          </Field>
-          <Field label="Employee">
-            <Combobox
-              label="BP assignment: employee"
-              value={bpEmployeeId}
-              onChange={setBpEmployeeId}
-              options={[
-                { value: "", label: "Select…" },
-                ...employees.map((emp) => ({
-                  value: emp.id,
-                  label: emp.display_name,
-                  sublabel:
-                    emp.employment_lifecycle_state === "FUTURE_STARTER"
-                      ? `Future Starter${emp.hire_date ? ` · Starts ${emp.hire_date}` : ""}`
-                      : (emp.client_name ?? undefined),
-                  searchText: `${emp.display_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
-                })),
-              ]}
-              placeholder="Select…"
-              menuWidth={320}
-            />
-          </Field>
-          <button type="submit" disabled={!bpUserId || !bpEmployeeId} className={primaryBtnCls}>
-            Assign BP
           </button>
         </form>
       </section>
@@ -1621,8 +1553,7 @@ export function AdminView() {
           Manager, Diji CS, Diji BP, or any other role, computed by the same authorization rules
           that apply to them. This is entirely read-only (write actions are blocked while active),
           time-limited, and every session is recorded in the Audit Log. Each option shows that
-          user&apos;s current client relationship(s), if any; Diji BP assignments are managed on the
-          Team Assignments tab and aren&apos;t shown inline here.
+          user&apos;s current client relationship(s), if any.
         </p>
 
         {activeViewAsSession ? (
@@ -1680,7 +1611,7 @@ export function AdminView() {
               <input
                 value={viewAsReason}
                 onChange={(e) => setViewAsReason(e.target.value)}
-                className="w-64 rounded-md border px-2 py-1 text-sm"
+                className={`${CONTROL_HEIGHT_CLS} w-64 rounded-md border px-3 text-sm`}
                 style={{ borderColor: "var(--dt-border-medium)" }}
                 placeholder="e.g. support ticket #123"
               />
@@ -1788,6 +1719,23 @@ export function AdminView() {
           emptyMessage="No audit events yet."
         />
         </section>
+
+      {/* ---------------- Data Explorer ---------------- */}
+      <section
+        id="admin-explorer"
+        hidden={activeCategory !== SECTION_CATEGORY["admin-explorer"]}
+        role="tabpanel"
+        aria-labelledby="admin-tab-explorer"
+      >
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Data Explorer
+        </h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Read-only browser for the platform&apos;s underlying tables, for diagnostic/support use. Nothing here can
+          be created, edited, or deleted.
+        </p>
+        <DataExplorerSection headers={headers} active={activeCategory === SECTION_CATEGORY["admin-explorer"]} />
+      </section>
       </div>
     </div>
   );
@@ -1822,8 +1770,8 @@ const primaryBtnCls =
  */
 /**
  * The single shared option-builder for every admin user picker (grant
- * relationship, BP assignment, Impersonation target, and any future
- * one) - UAT §7: display name as the primary line, email as a muted
+ * relationship, Impersonation target, and any future one) - UAT §7:
+ * display name as the primary line, email as a muted
  * secondary line (never email-only when a real display name exists),
  * and searchable by both name and email, case-insensitive/whitespace-
  * tolerant (Combobox's own filtering already lowercases and trims).
@@ -1934,6 +1882,194 @@ function Table({
           )}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+const DATA_EXPLORER_PAGE_SIZE = 25;
+
+/**
+ * Read-only browser for the platform's underlying tables (Portal
+ * Administration - Data Explorer). Backed entirely by the allowlisted
+ * apps/api/app/api/v1/data_explorer.py endpoints - this component never
+ * decides which tables/columns are visible, it only renders whatever the
+ * server-side allowlist returns; server-side enforcement (require_portal_admin,
+ * GET-only routes) is the real access control, this UI is a convenience,
+ * not the gate. Self-contained state so it only fetches once the Data
+ * Explorer tab is actually opened, not on every /admin page load.
+ */
+function DataExplorerSection({ headers, active }: { headers: AuthHeaders; active: boolean }) {
+  const [tables, setTables] = useState<DataExplorerTable[] | null>(null);
+  const [tablesError, setTablesError] = useState<string | null>(null);
+  const [selectedTable, setSelectedTable] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<DataExplorerRows | null>(null);
+  const [rowsLoading, setRowsLoading] = useState(false);
+  const [rowsError, setRowsError] = useState<string | null>(null);
+  const hasLoadedTables = useRef(false);
+
+  // Fetch the table list once, the first time this tab is opened.
+  useEffect(() => {
+    if (!active || hasLoadedTables.current || !headers) return;
+    hasLoadedTables.current = true;
+    api
+      .listDataExplorerTables(headers)
+      .then((res) => {
+        setTables(res.tables);
+        if (res.tables.length > 0) setSelectedTable(res.tables[0].key);
+      })
+      .catch((err) => setTablesError(err instanceof ApiError ? err.message : "Failed to load table list."));
+  }, [active, headers]);
+
+  // Fetch the current page of rows whenever the table/search/page changes.
+  useEffect(() => {
+    if (!active || !selectedTable || !headers) return;
+    let cancelled = false;
+    setRowsLoading(true);
+    setRowsError(null);
+    api
+      .getDataExplorerRows(headers, selectedTable, { page, page_size: DATA_EXPLORER_PAGE_SIZE, q: search || undefined })
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) setRowsError(err instanceof ApiError ? err.message : "Failed to load rows.");
+      })
+      .finally(() => {
+        if (!cancelled) setRowsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, headers, selectedTable, search, page]);
+
+  function formatCell(value: unknown): string {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}:\d{2})?/.test(value)) {
+      const d = new Date(value);
+      if (!Number.isNaN(d.getTime())) {
+        return value.length > 10 ? d.toLocaleString() : d.toLocaleDateString();
+      }
+    }
+    return String(value);
+  }
+
+  if (tablesError) {
+    return <p className="mt-4 text-sm text-red-600">{tablesError}</p>;
+  }
+  if (!tables) {
+    return <p className="mt-4 text-sm text-slate-500">Loading tables…</p>;
+  }
+
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / DATA_EXPLORER_PAGE_SIZE)) : 1;
+
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Table">
+          <select
+            value={selectedTable}
+            onChange={(e) => {
+              setSelectedTable(e.target.value);
+              setPage(1);
+            }}
+            className={selectCls}
+            style={{ borderColor: "var(--dt-border-medium)" }}
+            aria-label="Data Explorer table"
+          >
+            {tables.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Search">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search…"
+            aria-label="Search Data Explorer rows"
+            className="w-56 rounded-md border px-2 py-1 text-sm"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        {data && (
+          <p className="pb-1.5 text-xs text-slate-500">
+            {data.total} row{data.total === 1 ? "" : "s"} total
+          </p>
+        )}
+      </div>
+
+      {rowsError && <p className="mt-3 text-sm text-red-600">{rowsError}</p>}
+
+      {rowsLoading && !data ? (
+        <p className="mt-4 text-sm text-slate-500">Loading rows…</p>
+      ) : data ? (
+        <>
+          <div className="mt-3 max-w-full overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+            <table className="w-full text-left text-sm">
+              <thead style={{ background: "var(--dt-surface-50)" }}>
+                <tr>
+                  {data.columns.map((col) => (
+                    <th key={col.key} className="px-4 py-2 whitespace-nowrap">
+                      {col.label}
+                      {col.diagnostic && <span className="ml-1 text-[10px] font-normal text-slate-400">(diagnostic)</span>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={data.columns.length} className="px-4 py-4 text-center text-slate-500">
+                      No rows found.
+                    </td>
+                  </tr>
+                ) : (
+                  data.rows.map((row, ri) => (
+                    <tr key={ri} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      {data.columns.map((col) => (
+                        <td key={col.key} className="px-4 py-2 whitespace-nowrap">
+                          {formatCell(row[col.key])}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-3 flex items-center gap-3">
+            <button
+              type="button"
+              className={selectCls}
+              disabled={page <= 1 || rowsLoading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </button>
+            <span className="text-xs text-slate-500">
+              Page {data.page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              className={selectCls}
+              disabled={page >= totalPages || rowsLoading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </button>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

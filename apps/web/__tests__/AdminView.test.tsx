@@ -53,6 +53,8 @@ vi.mock("@/lib/api", () => ({
     listAuditEvents: vi.fn(),
     listSyncRuns: vi.fn(),
     triggerSync: vi.fn(),
+    listDataExplorerTables: vi.fn(),
+    getDataExplorerRows: vi.fn(),
   },
 }));
 
@@ -84,6 +86,10 @@ describe("AdminView", () => {
     vi.mocked(api.listAnnouncementsAdmin).mockResolvedValue([]);
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
+    vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
+    vi.mocked(api.getDataExplorerRows).mockResolvedValue({
+      table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
+    });
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
@@ -152,7 +158,6 @@ describe("AdminView", () => {
       id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true,
       entra_object_id: "cs-oid",
       relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" }],
-      bp_assignments: [],
     });
 
     render(<AdminView />);
@@ -296,9 +301,9 @@ describe("AdminView", () => {
     expect(accessTab).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(accessTab, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit Log" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Data Explorer" }), { key: "Home" });
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
@@ -320,5 +325,38 @@ describe("AdminView", () => {
     expect(window.confirm).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText(/DRY_RUN sync succeeded/)).toBeInTheDocument());
     expect(screen.getByText((text) => text.includes("created") && text.includes("3"))).toBeInTheDocument();
+  });
+
+  it("Data Explorer lists tables, loads rows, and never offers a mutation control", async () => {
+    vi.mocked(api.listDataExplorerTables).mockResolvedValue({
+      tables: [
+        { key: "employees", label: "Employees" },
+        { key: "clients", label: "Clients" },
+      ],
+    });
+    vi.mocked(api.getDataExplorerRows).mockResolvedValue({
+      table: "employees",
+      columns: [
+        { key: "id", label: "Internal ID", diagnostic: true },
+        { key: "bamboo_employee_id", label: "BambooHR ID", diagnostic: false },
+        { key: "display_name", label: "Display Name", diagnostic: false },
+      ],
+      rows: [{ id: "e1", bamboo_employee_id: "9001", display_name: "Nadia Silva" }],
+      total: 1,
+      page: 1,
+      page_size: 25,
+    });
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Data Explorer" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Data Explorer");
+
+    await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+    expect(screen.getByText("BambooHR ID")).toBeInTheDocument();
+    expect(screen.getByText("1 row total")).toBeInTheDocument();
+    // Read-only: no Add/Create/Edit/Delete/Save control anywhere in this section.
+    const section = screen.getByText("Nadia Silva").closest("section")!;
+    expect(within(section).queryByRole("button", { name: /add|create|edit|delete|save/i })).not.toBeInTheDocument();
   });
 });

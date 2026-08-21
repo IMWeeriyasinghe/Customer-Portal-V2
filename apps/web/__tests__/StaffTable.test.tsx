@@ -46,8 +46,6 @@ const mockDetail = {
   manager_employee_number: "",
   bamboo_employee_id: "366",
   manager_bamboo_id: "",
-  business_partner_name: null,
-  business_partner_email: null,
   employment_lifecycle_state: "ACTIVE" as const,
   assignment_id: "a1",
   client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, assignment_id: "a1" }],
@@ -134,7 +132,7 @@ describe("StaffTable", () => {
     await waitFor(() => expect(screen.getByText("Future Person")).toBeInTheDocument());
     expect(screen.getByText("Future Starter")).toBeInTheDocument();
     expect(screen.getByText(/Starts/)).toBeInTheDocument();
-    expect(screen.getByText("Not assigned yet")).toBeInTheDocument();
+    expect(screen.getByText("Not yet available")).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.click(screen.getByLabelText("Filter by employment status"));

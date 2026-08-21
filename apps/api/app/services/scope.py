@@ -23,7 +23,6 @@ from app.models.assignment import (
     CLIENT_WIDE,
     DIJI_CS,
     STATUS_ACTIVE,
-    EmployeeBPAssignment,
     ManagerEmployeeAssignment,
     UserClientAssignment,
 )
@@ -127,8 +126,6 @@ def compute_scope(db: Session, user: User) -> Scope:
                     db, email_normalized=user.email_normalized, client_id=assignment.client_id
                 )
 
-    scope.visible_employee_ids |= _bp_employee_ids(db, user.id)
-
     return scope
 
 
@@ -169,11 +166,7 @@ def _bamboo_client_manager_employee_ids(
     Employee ids reachable via the normalized-email-matched BambooHR
     Client Manager relationship (app/models/client_manager.py), scoped
     strictly to this one client_id and to currently-linked assignments
-    only. Never crosses into another client's roster and never touches
-    Diji BP (app/models/assignment.py's EmployeeBPAssignment is a wholly
-    separate table with its own separate resolution — see
-    _bp_employee_ids) — a Client Manager relationship can never grant BP
-    visibility and vice versa, per the explicit requirement.
+    only. Never crosses into another client's roster.
     """
     if not email_normalized:
         return set()
@@ -192,15 +185,6 @@ def _bamboo_client_manager_employee_ids(
             EmployeeClientAssignmentManager.is_current.is_(True),
             EmployeeClientAssignment.status == "CURRENT",
         )
-        .all()
-    )
-    return {row[0] for row in rows}
-
-
-def _bp_employee_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
-    rows = (
-        db.query(EmployeeBPAssignment.employee_id)
-        .filter(EmployeeBPAssignment.user_id == user_id, EmployeeBPAssignment.status == STATUS_ACTIVE)
         .all()
     )
     return {row[0] for row in rows}

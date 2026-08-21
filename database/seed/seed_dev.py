@@ -8,10 +8,13 @@ instead of duplicates or a unique-constraint error.
 Covers every relationship type FLOW.md §13's authorization matrix needs to
 exercise: Portal Admin, CLIENT_USER, CLIENT_MANAGER (both CLIENT_WIDE and
 TEAM_SCOPED, including a team-scoped manager with zero team members),
-DIJI_CS (assigned to two of three clients), DIJI_BP, a revoked
-relationship, a pending preassignment, and a user with no active
-relationship at all. No real personal data — every name/email is
-fictional (FLOW.md §1 rule 10).
+DIJI_CS (assigned to two of three clients), a revoked relationship, a
+pending preassignment, and a user with no active relationship at all
+(including the synthetic "Diji BP" identity - employee_bp_assignments was
+removed entirely; Diji BP is now a display-only concept sourced from
+Employee.manager_name/manager_email, exercised via emp_acme_1 below, not
+an authorization relationship). No real personal data — every name/email
+is fictional (FLOW.md §1 rule 10).
 
 Run from apps/api's venv (from anywhere — the database path is resolved
 independently of the current working directory, see app/core/config.py):
@@ -30,7 +33,6 @@ from app.core.db import Base, SessionLocal, engine  # noqa: E402
 from app.models import (  # noqa: E402
     Client,
     Employee,
-    EmployeeBPAssignment,
     EmployeeClientAssignment,
     LeaveBalanceSnapshot,
     LeaveRequest,
@@ -173,22 +175,6 @@ def get_or_create_manager_employee_assignment(
     return row
 
 
-def get_or_create_bp_assignment(db: Session, *, user: User, employee: Employee) -> EmployeeBPAssignment:
-    existing = (
-        db.query(EmployeeBPAssignment)
-        .filter(EmployeeBPAssignment.user_id == user.id, EmployeeBPAssignment.employee_id == employee.id)
-        .first()
-    )
-    if existing:
-        existing.status = STATUS_ACTIVE
-        existing.revoked_at = None
-        return existing
-    row = EmployeeBPAssignment(user_id=user.id, employee_id=employee.id)
-    db.add(row)
-    db.flush()
-    return row
-
-
 def get_or_create_leave_type(db: Session, *, bamboo_type_id: str, name: str, units: str = "hours") -> LeaveType:
     existing = db.query(LeaveType).filter(LeaveType.bamboo_type_id == bamboo_type_id).first()
     if existing:
@@ -286,6 +272,9 @@ def run() -> None:
         manager_team_b = get_or_create_user(db, email="manager.team.b@beta.example", display_name="Team-Scoped Manager - Beta (has team)")
         manager_team_empty_b = get_or_create_user(db, email="manager.empty.b@beta.example", display_name="Team-Scoped Manager - Beta (zero team members)")
         diji_cs_ab = get_or_create_user(db, email="cs.ab@dijitalteam.example", display_name="Diji CS - Acme & Beta")
+        # No active relationship of any kind (employee_bp_assignments was removed
+        # entirely - Diji BP is now display-only, sourced from
+        # Employee.manager_name/manager_email, exercised via emp_acme_1 below).
         diji_bp = get_or_create_user(db, email="bp@dijitalteam.example", display_name="Diji BP (Synthetic)")
         no_relationship_user = get_or_create_user(db, email="orphan@example.com", display_name="Authenticated, No Relationship (Synthetic)")
         revoked_user = get_or_create_user(db, email="revoked@example.com", display_name="Revoked Relationship (Synthetic)")
@@ -343,7 +332,8 @@ def run() -> None:
         # manager_team_empty_b intentionally has zero ManagerEmployeeAssignment rows —
         # exercises FLOW.md §13 case 7 (zero team members => zero employees, not the whole client).
 
-        get_or_create_bp_assignment(db, user=diji_bp, employee=emp_acme_1)
+        emp_acme_1.manager_name = "Business Partner Name"
+        emp_acme_1.manager_email = "bp.manager@dijitalteam.example"
 
         # --- Leave types / balances / requests ----------------------------------
         leave_type = get_or_create_leave_type(db, bamboo_type_id="88", name="Leave", units="hours")

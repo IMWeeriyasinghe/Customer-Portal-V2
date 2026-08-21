@@ -80,12 +80,14 @@ def test_case_07_team_scoped_manager_with_empty_team_sees_nothing(client_factory
     assert staff == []
 
 
-# 8. Diji BP sees only actively assigned employees.
-def test_case_08_diji_bp_sees_only_assigned_employees(client_factory):
+# 8. Diji BP is now a display-only concept (Employee.manager_name/manager_email)
+# with no authorization mechanism of its own - the employee_bp_assignments
+# table/endpoints were removed entirely, so a user with no other active
+# relationship sees nothing, same as any other unrelated user.
+def test_case_08_diji_bp_user_with_no_other_relationship_sees_nothing(client_factory):
     client = client_factory("diji_bp")
     staff = client.get("/api/v1/staff").json()
-    names = {row["display_name"] for row in staff}
-    assert names == {"Nadia Silva"}
+    assert staff == []
 
 
 # 9. Expired/revoked relationships grant no access.

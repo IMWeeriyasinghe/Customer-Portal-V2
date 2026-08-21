@@ -20,9 +20,11 @@ def _client_scope_kind(scope: Scope) -> str:
     Role/assignment-type derived, never cardinality-derived (UAT Round 3
     §4 - a Client Manager with two client relationships is still
     "client", not "assigned"; Diji CS is "assigned" even with exactly one
-    client). Diji BP has zero UserClientAssignment rows by definition, so
-    it falls out as "employee" only when the caller also has visible
-    employees via the BP path but no client relationships at all.
+    client). The "employee" branch is retained for any future relationship
+    type that grants visible_employee_ids without a client_relationships
+    entry (employee_bp_assignments, the one prior example of this shape,
+    was removed entirely - Diji BP is now a display-only concept sourced
+    from Employee.manager_name/manager_email).
     """
     if scope.is_portal_admin:
         return "all"

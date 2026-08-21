@@ -99,3 +99,14 @@ export function ImpersonationIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Data Explorer - a read-only database/table glyph. */
+export function DataExplorerIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+      <path d="M4 5.5V18c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5" />
+      <path d="M4 11.75c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+    </svg>
+  );
+}

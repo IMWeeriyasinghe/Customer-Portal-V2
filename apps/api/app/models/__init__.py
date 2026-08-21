@@ -1,6 +1,5 @@
 from app.models.announcement import PortalAnnouncement
 from app.models.assignment import (
-    EmployeeBPAssignment,
     ManagerEmployeeAssignment,
     UserClientAssignment,
 )
@@ -19,7 +18,6 @@ __all__ = [
     "Client",
     "ClientManager",
     "Employee",
-    "EmployeeBPAssignment",
     "EmployeeClientAssignment",
     "EmployeeClientAssignmentManager",
     "LeaveBalanceSnapshot",

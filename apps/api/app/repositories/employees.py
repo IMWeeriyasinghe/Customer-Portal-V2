@@ -5,19 +5,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
-from app.models.assignment import (
-    CLIENT_MANAGER,
-    CLIENT_WIDE,
-    STATUS_ACTIVE,
-    EmployeeBPAssignment,
-    UserClientAssignment,
-)
 from app.models.client import Client
+from app.models.client_manager import ClientManager
 from app.models.employee import Employee, EmployeeClientAssignment
-from app.models.user import User
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
-from app.services.scope import Scope, _bamboo_client_manager_employee_ids, _team_scoped_employee_ids
+from app.services.scope import Scope
 
 
 def upsert_employee(db: Session, *, bamboo_employee_id: str, **fields: Any) -> tuple[Employee, bool]:
@@ -206,90 +199,27 @@ def get_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID) -> E
     )
 
 
-def business_partner_name_for_employee(db: Session, employee_id: uuid.UUID) -> str | None:
-    """The active Diji BP user's display name for this employee, if any (docs/CORE_UI_PARITY.md)."""
-    row = (
-        db.query(User.display_name)
-        .join(EmployeeBPAssignment, EmployeeBPAssignment.user_id == User.id)
-        .filter(EmployeeBPAssignment.employee_id == employee_id, EmployeeBPAssignment.status == STATUS_ACTIVE)
-        .first()
-    )
-    return row[0] if row else None
-
-
-def business_partner_email_for_employee(db: Session, employee_id: uuid.UUID) -> str | None:
-    """The active Diji BP user's email for this employee, if any - kept as a
-    separate query (not fused with the name lookup) so a caller needing
-    only the name never pays for the extra column, matching this
-    repository's existing one-concern-per-function style."""
-    row = (
-        db.query(User.email)
-        .join(EmployeeBPAssignment, EmployeeBPAssignment.user_id == User.id)
-        .filter(EmployeeBPAssignment.employee_id == employee_id, EmployeeBPAssignment.status == STATUS_ACTIVE)
-        .first()
-    )
-    return row[0] if row else None
-
-
-def client_managers_for_employee(
-    db: Session, employee_id: uuid.UUID, *, visible_client_ids: list[uuid.UUID]
-) -> list[dict]:
+def client_managers_for_client(db: Session, client_id: uuid.UUID) -> list["ClientManager"]:
     """
-    Every ACTIVE, admin-approved Client Manager (UserClientAssignment,
-    assignment_type=CLIENT_MANAGER) whose relationship genuinely covers
-    this employee, restricted to client ids the caller is already
-    authorized to see (visible_client_ids MUST come from the caller's own
-    scope-intersected client_relationships, never from the employee's raw,
-    possibly out-of-scope assignments - see get_staff_detail).
+    Every ACTIVE BambooHR-sourced Client Manager contact for this one
+    client (app/models/client_manager.py's ClientManager table -
+    populated by app/services/sync/stages.py's
+    sync_employee_client_assignments_stage from the authoritative Client
+    Details "Manager name/email/phone" fields, including multi-value
+    fields - see app/integrations/bamboo/client_manager_parsing.py).
 
-    A CLIENT_WIDE manager always applies to every employee at that client.
-    A TEAM_SCOPED manager applies only when this employee is actually a
-    member of their team, via the same two sources compute_scope() itself
-    uses for visibility (ManagerEmployeeAssignment UNION the BambooHR
-    Client Details manager/email match) - reusing those helpers directly
-    rather than re-deriving the rule, so this list can never disagree with
-    what compute_scope() would itself grant.
-
-    This is never inferred from the employee's Reports-To
-    (manager_name/manager_email) fields - those are a wholly different
-    relationship (see StaffDetail's own docstring) and are not consulted
-    here at all.
+    The caller (get_staff_detail) MUST pass a client_id already validated
+    against the requesting user's own authorized scope (the same client_id
+    resolved for the selected employee-client assignment) - this function
+    performs no authorization check of its own, exactly like every other
+    plain-client_id-filter repository query in this module. Never reads
+    from employee_client_assignments (those columns were removed - schema
+    cleanup) and never inferred from Employee.manager_name/manager_email
+    (a wholly different relationship - see StaffDetail's own docstring).
     """
-    if not visible_client_ids:
-        return []
-
-    assignments = (
-        db.query(UserClientAssignment, User.display_name, User.email, Client.name)
-        .join(User, User.id == UserClientAssignment.user_id)
-        .join(Client, Client.id == UserClientAssignment.client_id)
-        .filter(
-            UserClientAssignment.assignment_type == CLIENT_MANAGER,
-            UserClientAssignment.status == STATUS_ACTIVE,
-            UserClientAssignment.client_id.in_(visible_client_ids),
-        )
+    return (
+        db.query(ClientManager)
+        .filter(ClientManager.client_id == client_id, ClientManager.is_active.is_(True))
+        .order_by(ClientManager.manager_name, ClientManager.manager_email)
         .all()
     )
-
-    results: list[dict] = []
-    for assignment, manager_name, manager_email, client_name in assignments:
-        if assignment.manager_scope == CLIENT_WIDE:
-            applies = True
-        else:
-            manager_email_normalized = manager_email.strip().lower() if manager_email else ""
-            team_ids = _team_scoped_employee_ids(db, assignment.id) | _bamboo_client_manager_employee_ids(
-                db, email_normalized=manager_email_normalized, client_id=assignment.client_id
-            )
-            applies = employee_id in team_ids
-        if not applies:
-            continue
-        results.append(
-            {
-                "user_id": assignment.user_id,
-                "name": manager_name,
-                "email": manager_email,
-                "client_id": assignment.client_id,
-                "client_name": client_name,
-                "scope": assignment.manager_scope or CLIENT_WIDE,
-            }
-        )
-    return results

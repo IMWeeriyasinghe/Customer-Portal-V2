@@ -28,12 +28,11 @@ def test_list_relationships_includes_source(client_factory):
     assert all(r["source"] == "PORTAL" for r in rows)
 
 
-def test_user_detail_relationships_and_bp_assignments_include_source(client_factory, seeded):
+def test_user_detail_relationships_include_source(client_factory, seeded):
     admin = client_factory("admin")
     target = seeded["users"]["client_user_a"]
     detail = admin.get(f"/api/v1/admin/users/{target.id}").json()
     assert all(r["source"] == "PORTAL" for r in detail["relationships"])
-
-    bp_user = seeded["users"]["diji_bp"]
-    bp_detail = admin.get(f"/api/v1/admin/users/{bp_user.id}").json()
-    assert all(r["source"] == "PORTAL" for r in bp_detail["bp_assignments"])
+    # employee_bp_assignments was removed entirely - AdminUserDetailOut no
+    # longer has a bp_assignments field.
+    assert "bp_assignments" not in detail

@@ -23,12 +23,14 @@ STATUS_REVOKED = "REVOKED"
 # Relationship source (role/relationship/source separation - see
 # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repo investigation:
 # every portal-relationship table (UserClientAssignment,
-# ManagerEmployeeAssignment, EmployeeBPAssignment) is 100% portal-created
+# ManagerEmployeeAssignment) is 100% portal-created
 # today - BambooHR sync never writes to any of them (docs/BAMBOO_MAPPING.md's
 # authorization-boundary statement). SOURCE_BAMBOO_HR exists so a future,
 # separately-authorized import path (see the "open questions" in
 # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md) has somewhere real to write to -
 # it is not produced by any code path yet.
+# (The former EmployeeBPAssignment table/model was removed entirely - see
+# the migration that drops employee_bp_assignments.)
 SOURCE_BAMBOO_HR = "BAMBOO_HR"
 SOURCE_PORTAL = "PORTAL"
 SOURCE_SYSTEM = "SYSTEM"
@@ -89,28 +91,5 @@ class ManagerEmployeeAssignment(UUIDPKMixin, TimestampMixin, Base):
     # Previously absent (confirmed by investigation) - every other
     # relationship table has at least revoked_at; this one had no actor
     # attribution at all beyond the out-of-band audit_events log.
-    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-
-
-class EmployeeBPAssignment(UUIDPKMixin, TimestampMixin, Base):
-    """
-    Diji BP-to-employee relationship. Whether one employee may have more
-    than one simultaneously active Diji BP is an explicitly open business
-    decision (FLOW.md §17/§604) - nothing in this model enforces
-    single-BP-per-employee, and this pass does not add that enforcement
-    (it would be inventing a business rule the repo itself documents as
-    undecided).
-    """
-
-    __tablename__ = "employee_bp_assignments"
-
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
-    employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("employees.id"), index=True)
-    status: Mapped[str] = mapped_column(String(16), default=STATUS_ACTIVE)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    source: Mapped[str] = mapped_column(String(32), default=SOURCE_PORTAL, nullable=False)
-    effective_start: Mapped[date | None] = mapped_column(Date, nullable=True)
-    effective_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

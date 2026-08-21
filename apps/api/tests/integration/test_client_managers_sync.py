@@ -226,3 +226,120 @@ def test_manager_no_longer_present_is_closed_not_deleted(db_session):
     assert johnson is not None  # never deleted
     link = db_session.query(EmployeeClientAssignmentManager).filter_by(client_manager_id=johnson.id).one()
     assert link.is_current is False  # closed, not deleted
+    # The ClientManager row itself is also reconciled - no longer
+    # reported by the authoritative source, so is_active flips False
+    # (never physically deleted).
+    assert johnson.is_active is False
+
+
+def test_comma_separated_emails_in_one_row_create_two_manager_rows(db_session):
+    """One BambooHR Client Details row's own manager_email field can
+    itself carry more than one address (Task 3's multi-value parsing)."""
+    sync_input = _base_input(
+        [
+            {
+                "employee_bamboo_id": "e1",
+                "client_source_key": "360-global",
+                "source_key": "clientdetail:e1:360global",
+                "client_details_row_id": "row-1",
+                "client_manager_name": "Johnson, Bailey",
+                "client_manager_email": "johnson@360global.example, bailey@360global.example",
+            },
+        ]
+    )
+
+    result = run_full_sync(db_session, sync_input, mode=MODE_LIVE)
+
+    managers = db_session.query(ClientManager).all()
+    emails = {m.manager_email for m in managers}
+    assert emails == {"johnson@360global.example", "bailey@360global.example"}
+    by_email = {m.manager_email: m for m in managers}
+    assert by_email["johnson@360global.example"].manager_name == "Johnson"
+    assert by_email["bailey@360global.example"].manager_name == "Bailey"
+    assert result.step_results["employee_client_assignments"]["client_managers_from_multi_value_fields"] == 2
+
+    # Both managers are linked to the one assignment.
+    assignment = db_session.query(EmployeeClientAssignment).filter_by(source_key="clientdetail:e1:360global").one()
+    links = (
+        db_session.query(EmployeeClientAssignmentManager)
+        .filter_by(employee_client_assignment_id=assignment.id, is_current=True)
+        .all()
+    )
+    assert len(links) == 2
+
+
+def test_mismatched_name_and_email_counts_never_cross_wire_and_are_reported(db_session):
+    sync_input = _base_input(
+        [
+            {
+                "employee_bamboo_id": "e1",
+                "client_source_key": "360-global",
+                "source_key": "clientdetail:e1:360global",
+                "client_details_row_id": "row-1",
+                "client_manager_name": "Johnson",
+                "client_manager_email": "a@360global.example, b@360global.example",
+            },
+        ]
+    )
+
+    result = run_full_sync(db_session, sync_input, mode=MODE_LIVE)
+
+    managers = db_session.query(ClientManager).all()
+    assert len(managers) == 2
+    assert all(m.manager_name == "" for m in managers)
+    assert result.step_results["employee_client_assignments"]["ambiguous_manager_source_rows"] == 1
+
+
+def test_repeated_sync_of_a_multi_value_field_stays_idempotent(db_session):
+    sync_input = _base_input(
+        [
+            {
+                "employee_bamboo_id": "e1",
+                "client_source_key": "360-global",
+                "source_key": "clientdetail:e1:360global",
+                "client_details_row_id": "row-1",
+                "client_manager_email": "a@360global.example, b@360global.example",
+            },
+        ]
+    )
+
+    run_full_sync(db_session, sync_input, mode=MODE_LIVE)
+    run_full_sync(db_session, sync_input, mode=MODE_LIVE)
+
+    assert db_session.query(ClientManager).count() == 2
+
+
+def test_a_reappearing_manager_reactivates_rather_than_duplicating(db_session):
+    with_manager = _base_input(
+        [
+            {
+                "employee_bamboo_id": "e1",
+                "client_source_key": "360-global",
+                "source_key": "clientdetail:e1:360global",
+                "client_details_row_id": "row-1",
+                "client_manager_email": "johnson@360global.example",
+            },
+        ]
+    )
+    run_full_sync(db_session, with_manager, mode=MODE_LIVE)
+
+    without_manager = _base_input(
+        [
+            {
+                "employee_bamboo_id": "e1",
+                "client_source_key": "360-global",
+                "source_key": "clientdetail:e1:360global",
+            }
+        ]
+    )
+    run_full_sync(db_session, without_manager, mode=MODE_LIVE)
+
+    johnson = db_session.query(ClientManager).filter_by(manager_email="johnson@360global.example").one()
+    assert johnson.is_active is False
+
+    # Manager reappears in a later sync - reactivated, not duplicated.
+    run_full_sync(db_session, with_manager, mode=MODE_LIVE)
+
+    assert db_session.query(ClientManager).filter_by(manager_email="johnson@360global.example").count() == 1
+    johnson_again = db_session.query(ClientManager).filter_by(manager_email="johnson@360global.example").one()
+    assert johnson_again.is_active is True

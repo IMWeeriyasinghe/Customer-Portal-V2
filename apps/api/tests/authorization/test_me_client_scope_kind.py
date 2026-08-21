@@ -22,9 +22,13 @@ def test_client_wide_manager_with_one_client_is_client(client_factory):
     assert me["client_scope_kind"] == "client"
 
 
-def test_diji_bp_with_zero_client_relationships_is_employee(client_factory):
+def test_diji_bp_user_with_no_relationship_is_client_kind_with_zero_count(client_factory):
+    """employee_bp_assignments was removed entirely - a user seeded as
+    "diji_bp" now has no relationship mechanism at all and behaves
+    identically to any other unrelated user (see test_no_relationship_user_
+    is_client_kind_with_zero_count below)."""
     me = client_factory("diji_bp").get("/api/v1/me").json()
-    assert me["client_scope_kind"] == "employee"
+    assert me["client_scope_kind"] == "client"
     assert me["visible_client_count"] == 0
 
 

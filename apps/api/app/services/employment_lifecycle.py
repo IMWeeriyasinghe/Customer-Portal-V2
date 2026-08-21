@@ -12,17 +12,32 @@ consulted at the sync/source-normalization layer
 are nonetheless eligible for platform persistence, alongside the
 existing Active-only rule.
 
+Single documented business-date rule: "today" is always the sync run's
+own `as_of` date (a plain, timezone-naive `date`, derived once from
+`datetime.now(UTC).date()` in build_sync_input - see its own docstring).
+hire_date is likewise always a plain `date` (BambooHR returns a calendar
+date, never a timestamp, for this field). Comparing two naive `date`
+values is always well-defined - there is no timezone-aware/naive mixing
+possible here, by construction, so long as every caller keeps passing
+`as_of` through rather than calling date.today()/datetime.now() itself.
+
 States:
-  ACTIVE          - BambooHR status is confirmed Active (the existing,
-                     unchanged rule).
-  FUTURE_STARTER  - status is NOT confirmed Active, but a valid,
-                     parseable hire_date exists and is strictly later
-                     than "today" (the sync run's own as_of date, so the
-                     whole pipeline shares one consistent notion of
-                     "today" rather than mixing UTC/local/wall-clock
-                     reads - see build_sync_input's as_of parameter).
-                     Never inferred from a merely-blank/incomplete
-                     record - only a genuine future hire_date qualifies.
+  ACTIVE          - BambooHR status is confirmed Active AND there is no
+                     qualifying future hire_date (see precedence below).
+  FUTURE_STARTER  - a valid, parseable hire_date exists and is strictly
+                     later than as_of ("today"). This takes precedence
+                     over a confirmed Active status - a hire recorded as
+                     Active in BambooHR ahead of their actual start date
+                     is still displayed as a future starter, never as an
+                     ordinary active employee (an explicit business
+                     requirement: "a future hire date must take
+                     precedence over the generic source 'Active' value
+                     for display purposes"). Never inferred from a
+                     merely-blank/incomplete record - only a genuine
+                     future hire_date qualifies, regardless of what
+                     other fields (email/job title/M365) are missing.
+                     A Terminated status is the one exception - see
+                     below.
   INACTIVE        - a confirmed non-Active status (Inactive/Terminated)
                      with no qualifying future hire_date. Never persisted
                      (unchanged active-employees-only behavior).
@@ -34,11 +49,17 @@ A Terminated status is NEVER eligible for FUTURE_STARTER even if
 hire_date happens to be in the future - a terminated record already
 represents employment that has ended; a conflicting future hire_date on
 such a record is a data anomaly to leave excluded and unresolved, never
-an eligibility signal to trust.
+an eligibility signal to trust. This is the one case where a confirmed
+non-Active status is checked BEFORE hire_date rather than after.
+
+hire_date == as_of (starting exactly "today") is NOT a future starter -
+"future" is strictly greater-than, matching the requirement's own wording
+("later than the current business date"); an employee whose start date
+has arrived resolves via their ordinary BambooHR status instead.
 """
 from datetime import date
 
-from app.services.employee_status import is_active_status, normalize_employee_status
+from app.services.employee_status import normalize_employee_status
 
 ACTIVE = "ACTIVE"
 FUTURE_STARTER = "FUTURE_STARTER"
@@ -54,24 +75,27 @@ LIFECYCLE_STATES = (ACTIVE, FUTURE_STARTER, INACTIVE, UNKNOWN)
 PERSISTABLE_STATES = (ACTIVE, FUTURE_STARTER)
 
 _TERMINATED = "Terminated"
+_INACTIVE = "Inactive"
 
 
 def resolve_employment_lifecycle_state(
     *, status: str | None, hire_date: date | None, as_of: date
 ) -> str:
-    if is_active_status(status):
-        return ACTIVE
-
     canonical = normalize_employee_status(status)
+
     if canonical == _TERMINATED:
-        # Never eligible for FUTURE_STARTER regardless of hire_date - see
-        # module docstring.
+        # Checked before hire_date on purpose - see module docstring.
         return INACTIVE
 
     if hire_date is not None and hire_date > as_of:
+        # Takes precedence over a confirmed Active status - see module
+        # docstring's FUTURE_STARTER precedence rule.
         return FUTURE_STARTER
 
-    return INACTIVE if canonical == "Inactive" else UNKNOWN
+    if canonical == "Active":
+        return ACTIVE
+
+    return INACTIVE if canonical == _INACTIVE else UNKNOWN
 
 
 __all__ = [

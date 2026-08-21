@@ -128,7 +128,6 @@ def main() -> None:
             f"Dependent rows removed - leave_requests: {report.leave_requests_removed}, "
             f"leave_balance_snapshots: {report.leave_balance_snapshots_removed}, "
             f"manager_employee_assignments: {report.manager_employee_assignments_removed}, "
-            f"employee_bp_assignments: {report.employee_bp_assignments_removed}, "
             f"employee_client_assignments: {report.employee_client_assignments_removed}"
         )
         print(f"Audit events recorded: {report.audit_events_recorded}")

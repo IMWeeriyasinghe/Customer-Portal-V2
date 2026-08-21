@@ -29,7 +29,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { api } from "@/lib/api";
-import { DashboardView } from "@/components/DashboardView";
+import { DashboardView } from "@/components/DashboardView 1";
 
 describe("DashboardView", () => {
   beforeEach(() => {

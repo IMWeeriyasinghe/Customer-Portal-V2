@@ -91,7 +91,13 @@ def test_team_member_same_client_succeeds(client_factory, seeded):
     assert names == {"Chamari Fernando", "Ruwan Jayasuriya"}
 
 
-def test_bp_assignment_grant_and_revoke(client_factory, seeded):
+def test_employee_bp_assignment_endpoints_no_longer_exist(client_factory, seeded):
+    """
+    The employee_bp_assignments table/model/endpoints were removed entirely
+    (Diji Business Partner is now a display-only concept sourced from
+    Employee.manager_name/manager_email - see tests/authorization/
+    test_staff_detail_fields.py). These routes must no longer resolve.
+    """
     client = client_factory("admin")
     bp_user = seeded["users"]["diji_bp"]
     employee = seeded["employees"]["a2"]
@@ -99,25 +105,7 @@ def test_bp_assignment_grant_and_revoke(client_factory, seeded):
     grant = client.post(
         "/api/v1/admin/employee-bp-assignments", json={"user_id": str(bp_user.id), "employee_id": str(employee.id)}
     )
-    assert grant.status_code == 201
-    assignment_id = grant.json()["id"]
-
-    bp_client = client_factory("diji_bp")
-    staff = bp_client.get("/api/v1/staff").json()
-    names = {row["display_name"] for row in staff}
-    assert "Tharindu Perera" in names  # emp_a2
-
-    # client_factory shares one global FastAPI dependency-override table, so
-    # switching identity for bp_client above also changed what `client`
-    # resolves to — re-select the admin identity before the next admin call.
-    admin_client = client_factory("admin")
-    revoke = admin_client.patch(f"/api/v1/admin/employee-bp-assignments/{assignment_id}", json={"status": "REVOKED"})
-    assert revoke.status_code == 200
-
-    bp_client_after = client_factory("diji_bp")
-    staff_after = bp_client_after.get("/api/v1/staff").json()
-    names_after = {row["display_name"] for row in staff_after}
-    assert "Tharindu Perera" not in names_after
+    assert grant.status_code == 404
 
 
 def test_audit_events_recorded_for_admin_mutations(client_factory, seeded):

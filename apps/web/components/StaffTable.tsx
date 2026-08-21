@@ -585,8 +585,8 @@ export function StaffTable() {
                       {row.display_name}
                     </p>
                     <p className="truncate text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                      {row.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : row.job_title || "—"}
-                      {showClientContext && row.client_name ? ` · ${row.client_name}` : ""}
+                      {row.job_title || "Not yet available"}
+                      {showClientContext ? ` · ${row.client_name || "Not yet assigned"}` : ""}
                     </p>
                     {row.employment_lifecycle_state === "FUTURE_STARTER" && (
                       <FutureStarterBadge hireDate={row.hire_date} className="mt-1" />
@@ -656,10 +656,10 @@ export function StaffTable() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
-                      {row.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : row.job_title || "—"}
-                    </td>
-                    {showClientContext && <td className="px-4 py-3">{row.client_name || "—"}</td>}
+                    <td className="px-4 py-3">{row.job_title || "Not yet available"}</td>
+                    {showClientContext && (
+                      <td className="px-4 py-3">{row.client_name || "Not yet assigned"}</td>
+                    )}
                     <td className="px-4 py-3">{row.mobile_phone || "—"}</td>
                     <td className="px-4 py-3">
                       {row.date_of_birth ? (
@@ -965,7 +965,7 @@ function StaffDetailPanel({
                     {detail.display_name}
                   </div>
                   <div style={{ color: "var(--dt-text-muted)" }}>
-                    {detail.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : detail.job_title || "—"}
+                    {detail.job_title || "Not yet available"}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <StatusBadge status={detail.status} />
@@ -978,7 +978,7 @@ function StaffDetailPanel({
 
               <DetailSection title="Contact">
                 <DetailRow label="Employee ID" value={detail.employee_number || "—"} />
-                <DetailRow label="Email" value={detail.work_email || "—"} />
+                <DetailRow label="Email" value={detail.work_email || "Not yet available"} />
                 <DetailRow label="Phone" value={detail.mobile_phone || "—"} />
               </DetailSection>
 
@@ -990,79 +990,63 @@ function StaffDetailPanel({
                 <DetailRow label="Hire date" value={detail.hire_date ? formatDate(detail.hire_date) : "—"} />
               </DetailSection>
 
-              {/* Reporting Manager / Supervisor (BambooHR Reports To) - a
-                  distinct relationship from both Business Partner and
-                  Client Manager below. Never labelled "Client Manager",
-                  and never shows the manager's own Employee ID (that
-                  identifier belongs to the manager's own record, not this
-                  employee's). */}
-              {(detail.manager_name || detail.manager_email) && (
-                <DetailSection title="Reporting Manager">
-                  <DetailRow label="Name" value={detail.manager_name || "—"} />
-                  <DetailRow label="Email" value={detail.manager_email || "—"} />
-                </DetailSection>
-              )}
-
-              {/* Business Partner - the Diji BP user explicitly assigned
-                  to this employee in Admin. A genuinely separate concept
-                  from Client Manager below - never populated from
-                  Reports-To/manager fields. */}
+              {/* Business Partner - presented from the employee's own
+                  BambooHR Reports To fields (manager_name/manager_email).
+                  Presentation-only decision: there is no separate BP-
+                  assignment relationship any more - see StaffDetail's own
+                  docstring on these two fields. */}
               <DetailSection title="Business Partner">
-                {detail.business_partner_name ? (
+                {detail.manager_name || detail.manager_email ? (
                   <>
-                    <DetailRow label="Name" value={detail.business_partner_name} />
-                    <DetailRow label="Email" value={detail.business_partner_email || "—"} />
+                    <DetailRow label="Name" value={detail.manager_name || "—"} />
+                    <DetailRow label="Email" value={detail.manager_email || "—"} />
                   </>
                 ) : (
-                  <p style={{ color: "var(--dt-text-muted)" }}>No business partner assigned.</p>
+                  <p style={{ color: "var(--dt-text-muted)" }}>Business Partner not assigned</p>
                 )}
               </DetailSection>
 
-              {/* Client Manager - every genuine, admin-approved Client
-                  Manager relationship (UserClientAssignment) that
-                  actually covers this employee, client-wide or via their
-                  specific team. Never inferred from Reports-To fields;
-                  supports real multiplicity (a client can have more than
-                  one concurrent manager). */}
-              <DetailSection title="Client Manager">
-                {detail.client_managers.length === 0 ? (
-                  <p style={{ color: "var(--dt-text-muted)" }}>No client manager assigned.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {detail.client_managers.map((m) => (
-                      <li key={`${m.user_id}-${m.client_id}`} className="border-b pb-2 last:border-b-0" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <div className="flex items-center justify-between">
-                          <span style={{ color: "var(--dt-text-primary)" }}>{m.name}</span>
-                          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                            {m.scope === "CLIENT_WIDE" ? "Client-wide" : "Team-scoped"}
-                          </span>
-                        </div>
-                        <div className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                          {m.email || "—"} · {m.client_name}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </DetailSection>
+              {/* Client Assignment - the current selected client
+                  relationship (Task 6: this panel always opens scoped to
+                  one specific row/relationship, never the employee's
+                  other relationships) together with every ACTIVE
+                  BambooHR-sourced Client Manager contact for that same
+                  client (zero, one, or several - never inferred from
+                  Business Partner above). */}
+              <DetailSection title="Client Assignment">
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                  Client
+                </p>
+                <div className="mt-1">
+                  <DetailRow
+                    label="Client"
+                    value={
+                      detail.client_relationships.length > 0
+                        ? detail.client_relationships[0].client_name
+                        : "Not yet assigned"
+                    }
+                  />
+                </div>
 
-              {/* Assignment-specific by design (Task 6): this panel always
-                  opens for one selected row/relationship, and the backend
-                  scopes its response to exactly that one client - never
-                  the employee's other client relationships, even for a
-                  Portal Admin. Singular heading/value on purpose - this
-                  is a deliberate demo/privacy simplification, not a
-                  missing feature. */}
-              <DetailSection title="Client Relationship">
-                {detail.client_relationships.length === 0 ? (
-                  <p style={{ color: "var(--dt-text-muted)" }}>
-                    {detail.employment_lifecycle_state === "FUTURE_STARTER"
-                      ? "Not assigned yet."
-                      : "No authorized client relationship."}
-                  </p>
-                ) : (
-                  <DetailRow label="Client" value={detail.client_relationships[0].client_name} />
-                )}
+                <p className="mt-3 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                  Client Managers
+                </p>
+                <div className="mt-1">
+                  {detail.client_managers.length === 0 ? (
+                    <p style={{ color: "var(--dt-text-muted)" }}>No client managers assigned</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {detail.client_managers.map((m) => (
+                        <li key={m.id} className="border-b pb-2 last:border-b-0" style={{ borderColor: "var(--dt-border-base)" }}>
+                          <div style={{ color: "var(--dt-text-primary)" }}>{m.name}</div>
+                          <div className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                            {m.email || "—"} · {m.phone || "—"}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </DetailSection>
 
               <DetailSection title="Work details">
