@@ -90,6 +90,15 @@ The fix (`app/integrations/bamboo/source.py`, `app/integrations/bamboo/client.py
   `client_manager_name`, `client_manager_email`, `client_manager_phone`,
   `work_pattern`, `public_holiday_calendar` — refreshed on every sync run
   for a row that stays current (never left stale).
+  **Update (schema cleanup, migration `a1b2c3d4e5f7`):**
+  `client_manager_name`/`client_manager_email`/`client_manager_phone`
+  were later dropped from this table — confirmed unread by any Pydantic
+  schema, API response, or frontend code. The same values are still
+  captured every sync run, now exclusively into the normalized
+  `client_managers` + `employee_client_assignment_managers` relationship
+  (`app/models/client_manager.py`), which correctly supports a client
+  having more than one concurrent manager. `work_pattern`/
+  `public_holiday_calendar` are untouched.
 - New `employees.manager_bamboo_id` (stable Reports To identity) —
   `manager_name`/`manager_email` are now genuinely the Reports To / BP
   identity, never the Client Details Client Manager (a distinct,

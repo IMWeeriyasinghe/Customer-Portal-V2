@@ -18,9 +18,9 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false },
-  { employee_id: "2", employee_number: "240", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
-  { employee_id: "3", employee_number: "241", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false },
+  { employee_id: "1", assignment_id: "a1", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+  { employee_id: "2", assignment_id: "a2", employee_number: "240", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+  { employee_id: "3", assignment_id: "a3", employee_number: "241", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
 ];
 
 const mockDetail = {
@@ -48,7 +48,9 @@ const mockDetail = {
   manager_bamboo_id: "",
   business_partner_name: null,
   business_partner_email: null,
-  client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const }],
+  employment_lifecycle_state: "ACTIVE" as const,
+  assignment_id: "a1",
+  client_relationships: [{ client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, assignment_id: "a1" }],
   client_managers: [],
 };
 
@@ -102,6 +104,46 @@ describe("StaffTable", () => {
     expect(screen.getAllByText("Beta Logistics").length).toBeGreaterThan(0);
   });
 
+  it("shows one row per employee-client assignment for a multi-client employee (Task 5)", async () => {
+    vi.mocked(api.listStaff).mockResolvedValue([
+      ...mockStaff,
+      { employee_id: "1", assignment_id: "a1b", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+    ]);
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva")).toHaveLength(2));
+
+    // Duplicate employee names are acceptable/required here - each row
+    // still carries its own distinct client.
+    expect(screen.getAllByText("Acme Corp").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Beta Logistics").length).toBeGreaterThan(0);
+  });
+
+  it("shows a Future Starter indicator and lets it be filtered (Task 4)", async () => {
+    vi.mocked(api.listStaff).mockResolvedValue([
+      ...mockStaff,
+      {
+        employee_id: "4", assignment_id: null, employee_number: "", display_name: "Future Person",
+        job_title: "", status: "Inactive", client_id: null, client_name: null, is_internal_bench: false,
+        classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false,
+        employment_lifecycle_state: "FUTURE_STARTER" as const, hire_date: "2026-09-15",
+      },
+    ]);
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Future Person")).toBeInTheDocument());
+    expect(screen.getByText("Future Starter")).toBeInTheDocument();
+    expect(screen.getByText(/Starts/)).toBeInTheDocument();
+    expect(screen.getByText("Not assigned yet")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText("Filter by employment status"));
+    await user.click(await screen.findByRole("option", { name: /Future Starter/ }));
+
+    expect(screen.queryByText("Nadia Silva")).not.toBeInTheDocument();
+    expect(screen.getByText("Future Person")).toBeInTheDocument();
+  });
+
   it("search narrows the visible rows without expanding beyond the fetched scope", async () => {
     render(<StaffTable />);
     await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
@@ -134,7 +176,7 @@ describe("StaffTable", () => {
     await user.click(screen.getByText("Nadia Silva"));
 
     await waitFor(() => expect(screen.getByText("nadia@example.com")).toBeInTheDocument());
-    expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1");
+    expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1", "c1");
     expect(api.getLeaveBalances).toHaveBeenCalledWith(fakeAuthHeaders, "1");
 
     // jsdom's default viewport is desktop-width, so the detail panel
@@ -157,13 +199,13 @@ describe("StaffTable", () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByText("Nadia Silva"));
-    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1", "c1"));
 
     await user.click(screen.getByText("Tharindu Perera"));
-    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "2"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "2", "c1"));
 
     await user.click(screen.getByText("Chamari Fernando"));
-    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "3"));
+    await waitFor(() => expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "3", "c2"));
 
     const panel = screen.getByRole("region", { name: "Team member details" });
     await waitFor(() => expect(within(panel).getByText("Chamari Fernando")).toBeInTheDocument());
@@ -268,12 +310,11 @@ describe("StaffTable", () => {
     expect(within(panel).getByText("Tharindu Perera")).toBeInTheDocument();
   });
 
-  it("shows every authorized client relationship when an employee has more than one", async () => {
+  it("scopes the detail panel to only the selected row's own client relationship (Task 6)", async () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
       client_relationships: [
-        { client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const },
-        { client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const },
+        { client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, assignment_id: "a1" },
       ],
     });
 
@@ -285,7 +326,11 @@ describe("StaffTable", () => {
 
     const panel = await screen.findByRole("region", { name: "Team member details" });
     await waitFor(() => expect(within(panel).getByText(/Acme Corp/)).toBeInTheDocument());
-    expect(within(panel).getByText(/Beta Logistics/)).toBeInTheDocument();
+    // Never shows a relationship it wasn't scoped to.
+    expect(within(panel).queryByText(/Beta Logistics/)).not.toBeInTheDocument();
+
+    // The row's own client_id was passed through to the detail fetch.
+    expect(api.getStaffDetail).toHaveBeenCalledWith(fakeAuthHeaders, "1", "c1");
   });
 
   it("shows a client selector for a non-admin user whose visible data spans multiple clients", async () => {
@@ -328,12 +373,14 @@ describe("StaffTable", () => {
     expect(screen.queryByLabelText("Filter by client")).not.toBeInTheDocument();
   });
 
-  it("labels an Internal Bench relationship explicitly, from the server flag", async () => {
+  it("shows a Dijital Team/Internal Bench client name plainly, with no classification badge (Task 2)", async () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
-      client_name: "Dijital Team",
+      client_name: "Internal Bench",
       is_internal_bench: true, classification: "internal_bench" as const,
-      client_relationships: [{ client_id: "bench", client_name: "Dijital Team", is_internal_bench: true, classification: "internal_bench" as const }],
+      client_relationships: [
+        { client_id: "bench", client_name: "Internal Bench", is_internal_bench: true, classification: "internal_bench" as const, assignment_id: "a1" },
+      ],
     });
 
     render(<StaffTable />);
@@ -342,15 +389,21 @@ describe("StaffTable", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("Nadia Silva"));
 
-    await waitFor(() => expect(screen.getByText("Internal Bench")).toBeInTheDocument());
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText("Internal Bench")).toBeInTheDocument());
+    // No separate "Internal Bench" badge redundantly next to the client
+    // name - just the one plain client-name value (Task 2).
+    expect(within(panel).getAllByText("Internal Bench")).toHaveLength(1);
   });
 
-  it("labels an unreconciled legacy relationship as Needs Review, never as Dijital Team or Internal Bench", async () => {
+  it("never shows a Needs Review badge in the panel, even for an unreconciled legacy relationship", async () => {
     vi.mocked(api.getStaffDetail).mockResolvedValue({
       ...mockDetail,
       client_name: "Dijital Team",
       is_internal_bench: false, classification: "needs_review" as const,
-      client_relationships: [{ client_id: "legacy", client_name: "Dijital Team", is_internal_bench: false, classification: "needs_review" as const }],
+      client_relationships: [
+        { client_id: "legacy", client_name: "Dijital Team", is_internal_bench: false, classification: "needs_review" as const, assignment_id: "a1" },
+      ],
     });
 
     render(<StaffTable />);
@@ -359,8 +412,10 @@ describe("StaffTable", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("Nadia Silva"));
 
-    await waitFor(() => expect(screen.getByText("Needs Review")).toBeInTheDocument());
-    expect(screen.queryByText("Internal Bench")).not.toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Team member details" });
+    await waitFor(() => expect(within(panel).getByText("Dijital Team")).toBeInTheDocument());
+    expect(within(panel).queryByText("Needs Review")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("Internal Bench")).not.toBeInTheDocument();
   });
 
   it("shows a session-expired state (not a generic error) on a 401", async () => {

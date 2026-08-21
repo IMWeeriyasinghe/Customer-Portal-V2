@@ -12,6 +12,7 @@ None of these functions commit — the orchestrator (app/services/sync/
 orchestrator.py) owns the transaction so a DRY_RUN can flush (to compute
 real counts/ids) and then roll back everything at the end.
 """
+import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
@@ -39,6 +40,7 @@ from app.services.employee_cleanup import (
     purge_inactive_employees,
 )
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.employment_lifecycle import FUTURE_STARTER, INACTIVE, PERSISTABLE_STATES
 
 # If a run would deactivate more than this fraction of the current active
 # roster, something is more likely wrong with the BambooHR response (a
@@ -48,41 +50,69 @@ RECONCILE_GUARD_RATIO = 0.5
 
 
 def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    created = updated = 0
+    created = updated = duplicate_singletons_prevented = 0
     created_source_keys: list[str] = []
     for row in client_rows:
-        _, was_created = upsert_client(db, name=row["name"], source_key=row["source_key"])
+        client, was_created = upsert_client(db, name=row["name"], source_key=row["source_key"])
         created += int(was_created)
         updated += int(not was_created)
         if was_created:
             created_source_keys.append(row["source_key"])
+        elif client.source_key != row["source_key"]:
+            # Task 1/8 - the singleton-reuse path in upsert_client() fired:
+            # this row's OWN source_key didn't match any existing client,
+            # but its resolved classification (dijital_team/
+            # internal_bench) already has a live canonical row under a
+            # DIFFERENT source_key, which was reused instead of creating
+            # a second one. Detected here (not inside upsert_client
+            # itself) by comparing the returned row's actual source_key
+            # against the one this call asked for, so upsert_client's
+            # simple (Client, bool) return shape never has to change for
+            # every other caller.
+            duplicate_singletons_prevented += 1
     return {
         "created": created,
         "updated": updated,
         "total": len(client_rows),
         "created_source_keys": created_source_keys,
+        "duplicate_singletons_prevented": duplicate_singletons_prevented,
     }
 
 
 def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> dict[str, int]:
     """
-    Active-employees-only platform database (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md):
-    the caller (app/integrations/bamboo/source.py's build_sync_input) is
-    responsible for only ever including confirmed-Active rows here - a
-    non-Active BambooHR employee must never enter platform persistence at
-    all, not even temporarily via a create-then-purge round trip. This
-    stage still enforces that itself as defense in depth (never trusts a
-    caller's filtering alone for something this consequential): any row
-    whose status isn't the canonical Active value is skipped entirely -
-    never inserted, never used to update an existing row's other fields.
-    An existing employee who has genuinely gone inactive is handled
-    exclusively through the controlled soft-deactivate-then-purge path
-    (reconcile_missing_employees_stage + purge_confirmed_inactive_employees_stage
-    below), never through this upsert.
+    Active-employees-only platform database (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
+    widened by exactly one well-evidenced case (Task 4): the caller
+    (app/integrations/bamboo/source.py's build_sync_input) is responsible
+    for only ever including confirmed-Active OR confirmed-future-starter
+    rows here (employment_lifecycle_state in PERSISTABLE_STATES - see
+    app/services/employment_lifecycle.py) - an ordinary non-Active,
+    non-future-starter BambooHR employee must never enter platform
+    persistence at all, not even temporarily via a create-then-purge
+    round trip. This stage still enforces that itself as defense in
+    depth (never trusts a caller's filtering alone for something this
+    consequential): any row whose employment_lifecycle_state isn't one
+    of the two persistable values is skipped entirely - never inserted,
+    never used to update an existing row's other fields. An existing
+    employee who has genuinely gone inactive (or whose future-starter
+    hire lapses/cancels) is handled exclusively through the controlled
+    soft-deactivate-then-purge path (reconcile_missing_employees_stage +
+    purge_confirmed_inactive_employees_stage below), never through this
+    upsert.
     """
     created = updated = skipped_not_active = 0
     for row in employee_rows:
-        if row.get("status") != ACTIVE_STATUS_CANONICAL:
+        # A row qualifies via either signal - the canonical Active status
+        # (the original, unwidened rule - still sufficient on its own,
+        # so a caller/test that only sets status never has to know
+        # employment_lifecycle_state exists) OR an explicit
+        # employment_lifecycle_state of FUTURE_STARTER (Task 4). Neither
+        # alone is treated as authoritative over the other; either is
+        # enough to admit the row.
+        is_persistable = row.get("status") == ACTIVE_STATUS_CANONICAL or (
+            row.get("employment_lifecycle_state") in PERSISTABLE_STATES
+        )
+        if not is_persistable:
             skipped_not_active += 1
             continue
         fields = {k: v for k, v in row.items() if k != "bamboo_employee_id"}
@@ -151,7 +181,20 @@ def reconcile_missing_employees_stage(
             "inactive_marked": 0,
         }
 
-    currently_active = db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).all()
+    # Task 4: a confirmed future starter (employment_lifecycle_state ==
+    # FUTURE_STARTER) is persistence-eligible alongside a genuinely
+    # Active employee, and must be reconciled the exact same way if their
+    # hire is cancelled/lapses or they're no longer reported by this
+    # run's BambooHR fetch at all - otherwise they'd persist forever with
+    # no path back to INACTIVE/purge. seen_bamboo_ids (passed by the
+    # orchestrator) already reflects both eligible states this run.
+    currently_active = (
+        db.query(Employee)
+        .filter(
+            (Employee.status == ACTIVE_STATUS_CANONICAL) | (Employee.employment_lifecycle_state == FUTURE_STARTER)
+        )
+        .all()
+    )
     active_before = len(currently_active)
 
     if not seen_bamboo_ids:
@@ -180,6 +223,7 @@ def reconcile_missing_employees_stage(
 
     for employee in to_deactivate:
         employee.status = "Inactive"
+        employee.employment_lifecycle_state = INACTIVE
         close_stale_assignments_for_employee(db, employee_id=employee.id, keep_source_keys=set(), as_of=as_of)
 
     if to_deactivate:
@@ -277,7 +321,7 @@ def sync_employee_client_assignments_stage(
     fetch_failed = fetch_failed_employee_bamboo_ids or set()
     as_of = as_of or datetime.now(UTC).date()
 
-    created = updated = closed = 0
+    created = updated = closed = deduped = 0
     rows_by_employee: dict[str, list[dict[str, Any]]] = {}
     for row in assignment_rows:
         rows_by_employee.setdefault(row["employee_bamboo_id"], []).append(row)
@@ -297,6 +341,11 @@ def sync_employee_client_assignments_stage(
             if not client:
                 continue
             keep_source_keys.add(row["source_key"])
+            # These stay read from the sync row dict (built in
+            # app/integrations/bamboo/source.py from the raw BambooHR
+            # Client Details row) purely to feed the NORMALIZED Client
+            # Manager relationship below - EmployeeClientAssignment
+            # itself no longer stores them (schema cleanup).
             manager_name = row.get("client_manager_name", "")
             manager_email = row.get("client_manager_email", "")
             manager_phone = row.get("client_manager_phone", "")
@@ -306,9 +355,6 @@ def sync_employee_client_assignments_stage(
                 client_id=client.id,
                 source_key=row["source_key"],
                 start_date=row.get("start_date"),
-                client_manager_name=manager_name,
-                client_manager_email=manager_email,
-                client_manager_phone=manager_phone,
                 work_pattern=row.get("work_pattern", ""),
                 public_holiday_calendar=row.get("public_holiday_calendar", ""),
             )
@@ -348,8 +394,75 @@ def sync_employee_client_assignments_stage(
             closed += close_stale_assignments_for_employee(
                 db, employee_id=employee.id, keep_source_keys=keep_source_keys, as_of=as_of
             )
+            deduped += _dedupe_current_assignments_by_client(db, employee_id=employee.id, as_of=as_of)
 
-    return {"created": created, "updated": updated, "closed": closed}
+    # Task 8 reconciliation visibility - a genuine multi-client employee
+    # is one whose Bamboo Client Details rows resolved to more than one
+    # DISTINCT client this run (never just "more than one row" - two rows
+    # for the same client are the dedup case above, not a multi-client
+    # employee).
+    multi_client_employees = sum(
+        1
+        for rows in rows_by_employee.values()
+        if len({row["client_source_key"] for row in rows}) > 1
+    )
+
+    return {
+        "created": created,
+        "updated": updated,
+        "closed": closed,
+        "deduped_same_client_duplicates": deduped,
+        "multi_client_employees": multi_client_employees,
+    }
+
+
+_SOURCE_KEY_ROW_ID_RE = re.compile(r"(\d+)$")
+
+
+def _dedupe_current_assignments_by_client(db: Session, *, employee_id: uuid.UUID, as_of: date) -> int:
+    """
+    Same employee + same client + more than one CURRENT assignment is
+    never a legitimate state (confirmed real occurrence - BambooHR itself
+    can carry two separate Client Details rows for the identical
+    employee/client engagement, e.g. a superseded rate/date-range entry
+    left CURRENT rather than closed at the source). Same employee +
+    DIFFERENT clients is untouched here - that is the legitimate
+    multi-client case and must never be deduplicated.
+
+    Deterministic tie-break (never arbitrary/DB-order-dependent): keep
+    the assignment whose source_key carries the highest trailing numeric
+    Client Details row id (BambooHR ids are assigned incrementally, so a
+    higher id is the more recently created source row); if a source_key
+    doesn't end in a parseable number, its row is never preferred over
+    one that does. The remaining row(s) are closed (never deleted) so
+    every prior assignment stays in history/reporting.
+    """
+
+    def _sort_key(a: EmployeeClientAssignment) -> tuple[int, str]:
+        match = _SOURCE_KEY_ROW_ID_RE.search(a.source_key or "")
+        return (int(match.group(1)) if match else -1, a.source_key or "")
+
+    current = (
+        db.query(EmployeeClientAssignment)
+        .filter(EmployeeClientAssignment.employee_id == employee_id, EmployeeClientAssignment.status == "CURRENT")
+        .all()
+    )
+    by_client: dict[uuid.UUID, list[EmployeeClientAssignment]] = {}
+    for assignment in current:
+        by_client.setdefault(assignment.client_id, []).append(assignment)
+
+    closed = 0
+    for group in by_client.values():
+        if len(group) <= 1:
+            continue
+        group.sort(key=_sort_key, reverse=True)
+        for stale in group[1:]:
+            stale.status = "CLOSED"
+            stale.end_date = as_of
+            closed += 1
+    if closed:
+        db.flush()
+    return closed
 
 
 def sync_client_active_status_stage(

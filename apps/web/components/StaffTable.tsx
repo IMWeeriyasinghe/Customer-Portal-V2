@@ -6,7 +6,7 @@ import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type 
 import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
-import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge, StatusBadge } from "./ui/Badge";
+import { LeaveStatusBadge, StatusBadge } from "./ui/Badge";
 import { Combobox, CONTROL_HEIGHT_CLS } from "./ui/Combobox";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
@@ -204,6 +204,15 @@ const STAFF_UI_STYLES = `
   }
 `;
 
+// A row's stable identity (Task 5) - the specific employee-client
+// assignment it represents, or the employee id alone for the one
+// fallback row an employee with no visible CURRENT assignment gets
+// (never ambiguous: a multi-client employee never has two rows sharing
+// the same key).
+function rowKey(row: StaffListItem): string {
+  return row.assignment_id ?? row.employee_id;
+}
+
 export function StaffTable() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
 
@@ -217,18 +226,25 @@ export function StaffTable() {
   const [term, setTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [clientFilter, setClientFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [sortBy, setSortBy] = useState<SortBy>("");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Composite row key (Task 5) - assignment_id when the row represents a
+  // real employee-client assignment, else employee_id (a future starter,
+  // or any employee with zero visible assignments, has exactly one row
+  // and no assignment_id). Never employee_id alone: a multi-client
+  // employee has more than one row and they must be independently
+  // selectable/openable.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [detail, setDetail] = useState<StaffDetail | null>(null);
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
   const [requests, setRequests] = useState<LeaveRequestItem[]>([]);
   const [detailError, setDetailError] = useState<string | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
-  const activeRequestIdRef = useRef<string | null>(null);
+  const activeRequestKeyRef = useRef<string | null>(null);
   // Explicit click-away protected regions (desktop non-modal panel): a
   // click landing inside either of these never closes the panel, and a
   // click landing outside both AND outside the panel itself does. Kept
@@ -284,26 +300,31 @@ export function StaffTable() {
 
   const roles = useMemo(() => Array.from(new Set(rows.map((r) => r.job_title || "-"))).sort(), [rows]);
   const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name || "-"))).sort(), [rows]);
+  const futureStarterCount = useMemo(
+    () => rows.filter((r) => r.employment_lifecycle_state === "FUTURE_STARTER").length,
+    [rows]
+  );
 
   // A client selector/column is shown whenever the caller's own visible
   // data actually spans more than one client - not just for admins. A
   // Diji CS or Portal Admin with several client relationships needs the
   // same "which client is this" context a single-client user doesn't.
   const showClientContext = isAdmin || clients.length > 1;
-  const hasActiveFilters = Boolean(term || roleFilter || clientFilter);
+  const hasActiveFilters = Boolean(term || roleFilter || clientFilter || statusFilter);
 
   const filtered = useMemo(() => {
     const q = term.trim().toLowerCase();
     return rows.filter((r) => {
       if (roleFilter && (r.job_title || "-") !== roleFilter) return false;
       if (showClientContext && clientFilter && (r.client_name || "-") !== clientFilter) return false;
+      if (statusFilter && r.employment_lifecycle_state !== statusFilter) return false;
       if (!q) return true;
       const haystack = showClientContext
         ? `${r.display_name} ${r.job_title} ${r.client_name ?? ""} ${r.employee_number}`.toLowerCase()
         : `${r.display_name} ${r.job_title} ${r.employee_number}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [rows, term, roleFilter, clientFilter, showClientContext]);
+  }, [rows, term, roleFilter, clientFilter, statusFilter, showClientContext]);
 
   const sorted = useMemo(() => {
     const by = sortBy || "name";
@@ -340,13 +361,15 @@ export function StaffTable() {
     setTerm("");
     setRoleFilter("");
     setClientFilter("");
+    setStatusFilter("");
     setPage(1);
   }
 
-  function openDetail(employeeId: string, trigger: HTMLElement | null) {
+  function openDetail(row: StaffListItem, trigger: HTMLElement | null) {
+    const key = rowKey(row);
     lastTriggerRef.current = trigger;
-    activeRequestIdRef.current = employeeId;
-    setSelectedId(employeeId);
+    activeRequestKeyRef.current = key;
+    setSelectedKey(key);
     setDetail(null);
     setBalances([]);
     setRequests([]);
@@ -354,28 +377,32 @@ export function StaffTable() {
 
     if (!headers) return;
     Promise.all([
-      api.getStaffDetail(headers, employeeId),
-      api.getLeaveBalances(headers, employeeId),
-      api.getLeaveRequests(headers, employeeId),
+      // client_id scopes the panel to exactly this row's own relationship
+      // (Task 6) - a multi-client employee's OTHER client(s) are never
+      // included, even for a Portal Admin. Leave balances/requests stay
+      // employee-wide (leave data isn't per-client).
+      api.getStaffDetail(headers, row.employee_id, row.client_id),
+      api.getLeaveBalances(headers, row.employee_id),
+      api.getLeaveRequests(headers, row.employee_id),
     ])
       .then(([d, b, r]) => {
         // Ignore a slow response for a row the user has since clicked away
         // from - without this, A's late-arriving fetch could overwrite B's
         // panel after a rapid A -> B -> C switch.
-        if (activeRequestIdRef.current !== employeeId) return;
+        if (activeRequestKeyRef.current !== key) return;
         setDetail(d);
         setBalances(b);
         setRequests(r);
       })
       .catch((err) => {
-        if (activeRequestIdRef.current !== employeeId) return;
+        if (activeRequestKeyRef.current !== key) return;
         setDetailError(err instanceof ApiError ? err.message : "Could not load team member details");
       });
   }
 
   function closeDetail() {
-    activeRequestIdRef.current = null;
-    setSelectedId(null);
+    activeRequestKeyRef.current = null;
+    setSelectedKey(null);
     lastTriggerRef.current?.focus();
   }
 
@@ -471,6 +498,27 @@ export function StaffTable() {
             />
           </div>
         )}
+        {futureStarterCount > 0 && (
+          <div>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Status
+            </span>
+            <Combobox
+              label="Filter by employment status"
+              value={statusFilter}
+              onChange={(v) => {
+                setStatusFilter(v);
+                setPage(1);
+              }}
+              options={[
+                { value: "", label: "All statuses" },
+                { value: "ACTIVE", label: "Active" },
+                { value: "FUTURE_STARTER", label: `Future Starter (${futureStarterCount})` },
+              ]}
+              placeholder="All statuses"
+            />
+          </div>
+        )}
         {hasActiveFilters && (
           <button
             type="button"
@@ -491,6 +539,12 @@ export function StaffTable() {
           {term && <FilterChip label={`Search: "${term}"`} onClear={() => setTerm("")} />}
           {roleFilter && <FilterChip label={`Role: ${roleFilter}`} onClear={() => setRoleFilter("")} />}
           {clientFilter && <FilterChip label={`Client: ${clientFilter}`} onClear={() => setClientFilter("")} />}
+          {statusFilter && (
+            <FilterChip
+              label={`Status: ${statusFilter === "FUTURE_STARTER" ? "Future Starter" : "Active"}`}
+              onClear={() => setStatusFilter("")}
+            />
+          )}
         </div>
       )}
       </div>
@@ -516,14 +570,14 @@ export function StaffTable() {
           {/* Mobile card list */}
           <ul className="mt-4 space-y-3">
             {pageRows.map((row) => (
-              <li key={row.employee_id}>
+              <li key={rowKey(row)}>
                 <button
                   type="button"
-                  onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
+                  onClick={(e) => openDetail(row, e.currentTarget)}
                   className={`dt-card staff-card-item flex w-full items-center gap-3 p-3 text-left${
-                    selectedId === row.employee_id ? " staff-row-selected" : ""
+                    selectedKey === rowKey(row) ? " staff-row-selected" : ""
                   }`}
-                  aria-current={selectedId === row.employee_id ? "true" : undefined}
+                  aria-current={selectedKey === rowKey(row) ? "true" : undefined}
                 >
                   <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="md" />
                   <div className="min-w-0 flex-1">
@@ -531,13 +585,12 @@ export function StaffTable() {
                       {row.display_name}
                     </p>
                     <p className="truncate text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                      {row.job_title || "—"}
+                      {row.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : row.job_title || "—"}
                       {showClientContext && row.client_name ? ` · ${row.client_name}` : ""}
                     </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      {row.classification === "internal_bench" && <BenchBadge />}
-                      {row.classification === "needs_review" && <NeedsReviewBadge />}
-                    </div>
+                    {row.employment_lifecycle_state === "FUTURE_STARTER" && (
+                      <FutureStarterBadge hireDate={row.hire_date} className="mt-1" />
+                    )}
                   </div>
                 </button>
               </li>
@@ -576,36 +629,37 @@ export function StaffTable() {
               <tbody>
                 {pageRows.map((row) => (
                   <tr
-                    key={row.employee_id}
-                    onClick={(e) => openDetail(row.employee_id, e.currentTarget)}
+                    key={rowKey(row)}
+                    onClick={(e) => openDetail(row, e.currentTarget)}
                     className={`cursor-pointer border-t hover:bg-orange-50${
-                      selectedId === row.employee_id ? " staff-row-selected" : ""
+                      selectedKey === rowKey(row) ? " staff-row-selected" : ""
                     }`}
                     style={{ borderColor: "var(--dt-border-base)" }}
                     tabIndex={0}
                     role="button"
                     aria-label={`View details for ${row.display_name}`}
-                    aria-current={selectedId === row.employee_id ? "true" : undefined}
+                    aria-current={selectedKey === rowKey(row) ? "true" : undefined}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") openDetail(row.employee_id, e.currentTarget);
+                      if (e.key === "Enter") openDetail(row, e.currentTarget);
                     }}
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <EmployeeAvatar employeeId={row.employee_id} hasPhoto={row.has_photo} name={row.display_name} size="sm" />
-                        <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                          {row.display_name}
-                        </span>
+                        <div className="min-w-0 flex flex-col">
+                          <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                            {row.display_name}
+                          </span>
+                          {row.employment_lifecycle_state === "FUTURE_STARTER" && (
+                            <FutureStarterBadge hireDate={row.hire_date} className="mt-1" />
+                          )}
+                        </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">{row.job_title || "—"}</td>
-                    {showClientContext && (
-                      <td className="px-4 py-3">
-                        {row.client_name || "—"}
-                        {row.classification === "internal_bench" && <BenchBadge />}
-                        {row.classification === "needs_review" && <NeedsReviewBadge />}
-                      </td>
-                    )}
+                    <td className="px-4 py-3">
+                      {row.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : row.job_title || "—"}
+                    </td>
+                    {showClientContext && <td className="px-4 py-3">{row.client_name || "—"}</td>}
                     <td className="px-4 py-3">{row.mobile_phone || "—"}</td>
                     <td className="px-4 py-3">
                       {row.date_of_birth ? (
@@ -651,7 +705,7 @@ export function StaffTable() {
       )}
       </div>
 
-      {selectedId && (
+      {selectedKey && (
         <StaffDetailPanel
           detail={detail}
           balances={balances}
@@ -704,6 +758,24 @@ function MobilePaginationFooter({
         <Pagination page={page} totalPages={totalPages} onChange={onPageChange} windowSize={5} />
       </div>
     </div>
+  );
+}
+
+// Task 4 - a confirmed future starter's indicator. Deliberately restrained
+// (not styled to look like an active-employee badge/status) and never
+// color-only: the text itself always says "Future Starter", never relying
+// on a colored dot/border alone to convey the state.
+function FutureStarterBadge({ hireDate, className = "" }: { hireDate: string | null; className?: string }) {
+  return (
+    <span className={`inline-flex flex-wrap items-center gap-1.5 text-xs ${className}`}>
+      <span
+        className="inline-flex items-center rounded-full px-2 py-0.5 font-semibold"
+        style={{ background: "var(--dt-surface-100)", color: "var(--dt-brand-orange)" }}
+      >
+        Future Starter
+      </span>
+      {hireDate && <span style={{ color: "var(--dt-text-muted)" }}>Starts {formatDate(hireDate)}</span>}
+    </span>
   );
 }
 
@@ -892,9 +964,14 @@ function StaffDetailPanel({
                   <div className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
                     {detail.display_name}
                   </div>
-                  <div style={{ color: "var(--dt-text-muted)" }}>{detail.job_title || "—"}</div>
-                  <div className="mt-1">
+                  <div style={{ color: "var(--dt-text-muted)" }}>
+                    {detail.employment_lifecycle_state === "FUTURE_STARTER" ? "Not assigned yet" : detail.job_title || "—"}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <StatusBadge status={detail.status} />
+                    {detail.employment_lifecycle_state === "FUTURE_STARTER" && (
+                      <FutureStarterBadge hireDate={detail.hire_date} />
+                    )}
                   </div>
                 </div>
               </div>
@@ -969,24 +1046,22 @@ function StaffDetailPanel({
                 )}
               </DetailSection>
 
-              <DetailSection title="Client relationship(s)">
+              {/* Assignment-specific by design (Task 6): this panel always
+                  opens for one selected row/relationship, and the backend
+                  scopes its response to exactly that one client - never
+                  the employee's other client relationships, even for a
+                  Portal Admin. Singular heading/value on purpose - this
+                  is a deliberate demo/privacy simplification, not a
+                  missing feature. */}
+              <DetailSection title="Client Relationship">
                 {detail.client_relationships.length === 0 ? (
-                  <p style={{ color: "var(--dt-text-muted)" }}>No authorized client relationship.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {detail.client_relationships.map((r) => (
-                      <li key={r.client_id} className="flex items-center justify-between">
-                        <span>{r.client_name}</span>
-                        {r.classification === "internal_bench" && <BenchBadge />}
-                        {r.classification === "needs_review" && <NeedsReviewBadge />}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {detail.client_relationships.length > 1 && (
-                  <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                    This team member is assigned to multiple clients you&apos;re authorized to view.
+                  <p style={{ color: "var(--dt-text-muted)" }}>
+                    {detail.employment_lifecycle_state === "FUTURE_STARTER"
+                      ? "Not assigned yet."
+                      : "No authorized client relationship."}
                   </p>
+                ) : (
+                  <DetailRow label="Client" value={detail.client_relationships[0].client_name} />
                 )}
               </DetailSection>
 

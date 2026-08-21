@@ -208,6 +208,23 @@ export interface StaffListItem {
   // Never a raw photo URL - true means GET /staff/{id}/photo (authenticated,
   // scope-checked) will return an image; false means show initials.
   has_photo: boolean;
+  // A genuinely separate concept from `classification` above (which is
+  // about WHICH CLIENT, never about whether someone has started work
+  // yet). Only "ACTIVE" or "FUTURE_STARTER" is ever returned - render a
+  // "Future Starter" indicator from THIS field, never infer one from a
+  // missing job_title/mobile_phone/work_email.
+  employment_lifecycle_state: "ACTIVE" | "FUTURE_STARTER";
+  hire_date: string | null;
+  // The specific CURRENT employee-client assignment this row represents
+  // (Task 5 - one visible table row per employee-client assignment, not
+  // one row per employee). null only for an employee with no visible
+  // CURRENT assignment at all (a future starter, or a caller whose scope
+  // hides every one of the employee's real relationships). Use this
+  // (falling back to employee_id) as the row's React key, and pass it
+  // straight through as client_id on the detail request (Task 6) -
+  // never employee_id alone, which is ambiguous for a multi-client
+  // employee.
+  assignment_id: string | null;
 }
 
 export interface StaffClientRelationship {
@@ -215,13 +232,13 @@ export interface StaffClientRelationship {
   client_name: string;
   is_internal_bench: boolean;
   classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
+  assignment_id: string | null;
 }
 
 export interface StaffDetail extends StaffListItem {
   first_name: string;
   last_name: string;
   work_email: string;
-  hire_date: string | null;
   work_pattern: string;
   public_holiday_calendar: string;
   // Reporting manager / supervisor (BambooHR Reports To). UI wording may
@@ -241,10 +258,12 @@ export interface StaffDetail extends StaffListItem {
   // Distinct from client_managers below - never populate one from the other.
   business_partner_name: string | null;
   business_partner_email: string | null;
-  // Every CURRENT client relationship for this employee the caller is
-  // authorized to see - an employee legitimately assigned to more than
-  // one client (e.g. a Diji CS or Portal Admin viewing them) shows all of
-  // them here; client_id/client_name above are just the first/primary one.
+  // The SELECTED relationship only (Task 6) when the request carried
+  // client_id - exactly one entry, matching client_id/client_name above
+  // - never the employee's other client relationships, even for a
+  // Portal Admin. Only a request that omits client_id entirely (not
+  // done by the Assigned Team table, which always passes it) falls back
+  // to every visible relationship for backward compatibility.
   client_relationships: StaffClientRelationship[];
   // Every genuine, admin-approved Client Manager relationship that covers
   // this employee - zero, one, or several. Never fabricated/inferred from
@@ -374,6 +393,8 @@ export interface AdminEmployee {
   client_name: string | null;
   is_internal_bench: boolean;
   classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
+  employment_lifecycle_state: "ACTIVE" | "FUTURE_STARTER";
+  hire_date: string | null;
 }
 
 export interface Relationship {
@@ -498,8 +519,16 @@ export const api = {
     const qs = query.toString();
     return apiFetch<StaffListItem[]>(`/api/v1/staff${qs ? `?${qs}` : ""}`, auth);
   },
-  getStaffDetail: (auth: AuthHeaders, employeeId: string) =>
-    apiFetch<StaffDetail>(`/api/v1/staff/${employeeId}`, auth),
+  // clientId scopes the response to exactly one selected employee-client
+  // assignment (Task 6) - the Assigned Team table always passes the
+  // selected row's own client_id (a row now represents one specific
+  // assignment, not "the employee" ambiguously) so the panel never
+  // receives another client relationship the caller didn't ask for.
+  getStaffDetail: (auth: AuthHeaders, employeeId: string, clientId?: string | null) =>
+    apiFetch<StaffDetail>(
+      `/api/v1/staff/${employeeId}${clientId ? `?client_id=${clientId}` : ""}`,
+      auth
+    ),
   getLeaveBalances: (auth: AuthHeaders, employeeId: string) =>
     apiFetch<LeaveBalance[]>(`/api/v1/staff/${employeeId}/leave-balances`, auth),
   getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>

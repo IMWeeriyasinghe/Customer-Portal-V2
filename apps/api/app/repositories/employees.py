@@ -1,6 +1,7 @@
 import uuid
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
@@ -15,6 +16,7 @@ from app.models.client import Client
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.user import User
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.scope import Scope, _bamboo_client_manager_employee_ids, _team_scoped_employee_ids
 
 
@@ -42,33 +44,45 @@ def upsert_employee(db: Session, *, bamboo_employee_id: str, **fields: Any) -> t
 
 def visible_client_relationships_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
-) -> list[tuple[uuid.UUID, str, bool, str]]:
+) -> list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]:
     """
-    The distinct (client_id, client_name, is_internal_bench,
-    classification) rows for this employee's CURRENT assignments that are
+    The (client_id, client_name, is_internal_bench, classification,
+    assignment_id) rows for this employee's CURRENT assignments that are
     within the caller's own scope (every current client if Portal Admin)
     — never a client the caller isn't authorized for (a Client A-only
     user must never learn Anna's Client B relationship, even when
     fetching Anna's own record because she's also visible to them via
-    Client A). One row per client even if duplicate CURRENT assignment
-    rows exist for the same (employee, client) pair (DISTINCT collapses
-    those to a single authoritative relationship). Ordered by client name
-    for a stable "primary" pick. classification is the single source of
-    truth (app/services/client_classification.py) consumers must display
-    - never re-derive Dijital Team / Internal Bench from the client name.
+    Client A). At most one row per client (Task 1's sync-time dedup fix
+    guarantees at most one CURRENT assignment per (employee, client) pair
+    - this was not always true historically, so DISTINCT is still applied
+    as defense in depth). Ordered by client name for a stable "primary"
+    pick. classification is the single source of truth
+    (app/services/client_classification.py) consumers must display -
+    never re-derive Dijital Team / Internal Bench from the client name.
+    assignment_id is the row's own stable identity - used by the
+    Assigned Team table (Task 5) as part of each row's key, and by the
+    detail endpoint (Task 6) to scope a request to exactly one selected
+    relationship.
     """
     query = (
-        db.query(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench, Client.classification)
+        db.query(
+            EmployeeClientAssignment.client_id,
+            Client.name,
+            Client.is_internal_bench,
+            Client.classification,
+            func.min(EmployeeClientAssignment.id),
+        )
         .join(Client, Client.id == EmployeeClientAssignment.client_id)
         .filter(EmployeeClientAssignment.employee_id == employee_id, EmployeeClientAssignment.status == "CURRENT")
+        .group_by(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench, Client.classification)
     )
     if not scope.is_portal_admin:
         if not scope.visible_client_ids:
             return []
         query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
 
-    rows = query.distinct().order_by(Client.name).all()
-    return [(row[0], row[1], row[2], row[3]) for row in rows]
+    rows = query.order_by(Client.name).all()
+    return [(row[0], row[1], row[2], row[3], row[4]) for row in rows]
 
 
 def current_client_for_employee(
@@ -78,7 +92,8 @@ def current_client_for_employee(
     relationships = visible_client_relationships_for_employee(db, scope, employee_id)
     if not relationships:
         return None, None, False, "external"
-    return relationships[0]
+    client_id, client_name, is_bench, classification, _assignment_id = relationships[0]
+    return client_id, client_name, is_bench, classification
 
 
 def list_visible_employees(
@@ -118,13 +133,20 @@ def list_visible_employees(
 
         query = db.query(Employee).filter(Employee.id.in_(visible_ids))
 
-    # Only the current, active operational roster is ever listed - an
-    # employee BambooHR reports as inactive/terminated/unknown never
-    # appears here, for Portal Admin or anyone else (no "show inactive"
-    # escape hatch exists or is requested). Employee.status is written in
-    # its canonical form by the sync (app/services/employee_status.py), so
-    # this equality check is exactly the shared active predicate.
-    query = query.filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+    # Only the current, active operational roster - plus a confirmed
+    # future starter (Task 4, Employee.employment_lifecycle_state ==
+    # FUTURE_STARTER) - is ever listed. An employee BambooHR reports as
+    # ordinary inactive/terminated/unknown never appears here, for
+    # Portal Admin or anyone else (no "show inactive" escape hatch exists
+    # or is requested). Employee.status is written in its canonical form
+    # by the sync (app/services/employee_status.py), so the equality
+    # check is exactly the shared active predicate; a future starter's
+    # own status is deliberately NOT "Active" (see
+    # app/services/employment_lifecycle.py), so it needs the explicit OR
+    # here rather than being folded into that one equality check.
+    query = query.filter(
+        (Employee.status == ACTIVE_STATUS_CANONICAL) | (Employee.employment_lifecycle_state == FUTURE_STARTER)
+    )
 
     if search:
         like = f"%{search.strip().lower()}%"
@@ -176,7 +198,10 @@ def get_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID) -> E
         return None
     return (
         db.query(Employee)
-        .filter(Employee.id == employee_id, Employee.status == ACTIVE_STATUS_CANONICAL)
+        .filter(
+            Employee.id == employee_id,
+            (Employee.status == ACTIVE_STATUS_CANONICAL) | (Employee.employment_lifecycle_state == FUTURE_STARTER),
+        )
         .first()
     )
 

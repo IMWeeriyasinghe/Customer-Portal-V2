@@ -80,6 +80,10 @@ class AdminEmployeeOut(BaseModel):
     client_name: str | None
     is_internal_bench: bool = False
     classification: str = "external"
+    # See app/services/employment_lifecycle.py - "ACTIVE" or
+    # "FUTURE_STARTER" only.
+    employment_lifecycle_state: str = "ACTIVE"
+    hire_date: date | None = None
 
 
 class RelationshipOut(BaseModel):

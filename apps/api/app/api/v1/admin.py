@@ -74,6 +74,7 @@ from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.services.scope import Scope
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
@@ -404,7 +405,10 @@ def list_employees(
     admin_scope = Scope(user_id=admin.id, is_portal_admin=True)
     employees = (
         db.query(Employee)
-        .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+        .filter(
+            (Employee.status == ACTIVE_STATUS_CANONICAL)
+            | (Employee.employment_lifecycle_state == FUTURE_STARTER)
+        )
         .order_by(Employee.display_name)
         .all()
     )
@@ -417,6 +421,7 @@ def list_employees(
                 bamboo_employee_id=e.bamboo_employee_id,
                 job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
                 is_internal_bench=is_bench, classification=classification,
+                employment_lifecycle_state=e.employment_lifecycle_state, hire_date=e.hire_date,
             )
         )
     return out

@@ -13,28 +13,42 @@ def upsert_employee_client_assignment(
     client_id: uuid.UUID,
     source_key: str,
     start_date: date | None = None,
-    client_manager_name: str = "",
-    client_manager_email: str = "",
-    client_manager_phone: str = "",
     work_pattern: str = "",
     public_holiday_calendar: str = "",
 ) -> tuple[EmployeeClientAssignment, bool]:
     """
     Idempotent upsert by source_key (FLOW.md §6: 'idempotent source key').
-    Per-assignment Client Manager/work-pattern/public-holiday fields are
-    refreshed on every sync run (legacy's proven "refresh manager/contact/
-    title fields" behavior for a row that stays current) - an existing
-    row's values are overwritten with the latest source values, never
-    left stale, since these are genuinely the live BambooHR-sourced
-    values for this specific client engagement.
+    Per-assignment work-pattern/public-holiday fields are refreshed on
+    every sync run (legacy's proven "refresh contact/title fields"
+    behavior for a row that stays current) - an existing row's values are
+    overwritten with the latest source values, never left stale, since
+    these are genuinely the live BambooHR-sourced values for this
+    specific client engagement. (client_manager_name/_email/_phone were
+    removed from this table entirely - schema cleanup - see the
+    normalized Client Manager relationship instead: app/models/
+    client_manager.py's ClientManager + EmployeeClientAssignmentManager,
+    populated by the caller separately via upsert_client_manager/
+    link_assignment_manager from the same source row.)
+
+    client_id is refreshed too (bug fix - previously left stale on an
+    existing match). source_key is stable per BambooHR Client Details row
+    (employee + row id), but WHICH Client that row resolves to can
+    legitimately change between runs - e.g. the Dijital Team/Internal
+    Bench classification correction created new, correctly-classified
+    Client rows and re-resolved every affected employee onto them, while
+    each employee's Client Details row id (and therefore source_key)
+    never changed. Leaving client_id stale meant the assignment silently
+    kept pointing at a retired/incorrect client forever, even though
+    every other consumer resolved via the same caller's freshly-looked-up
+    Client already correctly used the new one. Always safe to overwrite:
+    client_id here is never blank (the caller already resolved a real
+    Client row before calling this function).
     """
     existing = db.query(EmployeeClientAssignment).filter(EmployeeClientAssignment.source_key == source_key).first()
     if existing:
         existing.status = "CURRENT"
         existing.end_date = None
-        existing.client_manager_name = client_manager_name
-        existing.client_manager_email = client_manager_email
-        existing.client_manager_phone = client_manager_phone
+        existing.client_id = client_id
         existing.work_pattern = work_pattern
         existing.public_holiday_calendar = public_holiday_calendar
         db.flush()
@@ -46,9 +60,6 @@ def upsert_employee_client_assignment(
         source_key=source_key,
         status="CURRENT",
         start_date=start_date,
-        client_manager_name=client_manager_name,
-        client_manager_email=client_manager_email,
-        client_manager_phone=client_manager_phone,
         work_pattern=work_pattern,
         public_holiday_calendar=public_holiday_calendar,
     )

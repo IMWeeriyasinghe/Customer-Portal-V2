@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.sync import SyncRun
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.sync.stages import (
     purge_confirmed_inactive_employees_stage,
     reconcile_missing_employees_stage,
@@ -94,6 +95,20 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
         for row in sync_input.employee_rows
         if row.get("status") == ACTIVE_STATUS_CANONICAL
     }
+    # Task 4 - confirmed future starters are ALSO persistence-eligible
+    # (Employee.employment_lifecycle_state == FUTURE_STARTER) but must
+    # stay out of active_employee_bamboo_ids above: that set still feeds
+    # leave/assignment eligibility (a future starter has not started and
+    # must never pick up leave data or a Client Details assignment). This
+    # wider set exists ONLY for reconciliation "seen this run" purposes,
+    # so a future starter whose hire is cancelled/lapses is soft-
+    # deactivated (and later purged) exactly like any other employee no
+    # longer eligible, rather than lingering in the database forever.
+    persistable_employee_bamboo_ids = active_employee_bamboo_ids | {
+        row["bamboo_employee_id"]
+        for row in sync_input.employee_rows
+        if row.get("employment_lifecycle_state") == FUTURE_STARTER
+    }
 
     try:
         step_results["leave_types"] = sync_leave_types_stage(db, sync_input.leave_type_rows)
@@ -119,7 +134,7 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
         else:
             step_results["reconciliation"] = reconcile_missing_employees_stage(
                 db,
-                seen_bamboo_ids=active_employee_bamboo_ids,
+                seen_bamboo_ids=persistable_employee_bamboo_ids,
                 pagination_confirmed=sync_input.pagination_confirmed,
                 as_of=sync_input.as_of,
             )

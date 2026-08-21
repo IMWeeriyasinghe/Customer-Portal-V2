@@ -261,3 +261,55 @@ def test_build_sync_input_inactive_employee_excluded_from_persistence_entirely(d
     assert report.active_employees == 0
     assert sync_input.employee_rows == []
     assert sync_input.assignment_rows == []
+
+
+# --- display_name resolution at the source-normalization layer -------------
+# Task 3: blank BambooHR displayName values must be resolved BEFORE
+# persistence, not left blank for the API layer to paper over on every
+# read - see app/services/display_name.py.
+
+
+def test_display_name_prefers_raw_bamboo_displayname(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active", "displayName": "N. Silva"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    assert sync_input.employee_rows[0]["display_name"] == "N. Silva"
+
+
+def test_display_name_falls_back_to_first_last_when_bamboo_displayname_blank(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    assert sync_input.employee_rows[0]["display_name"] == "Nadia Silva"
+
+
+def test_display_name_falls_back_to_email_when_no_name_available(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("1001", **{"1": "", "2": ""})],
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    assert sync_input.employee_rows[0]["display_name"] == "nadia.silva@example.com"
+
+
+def test_display_name_persists_blank_never_the_unnamed_placeholder_when_nothing_resolves(db_session):
+    """The sync/persistence layer must never write the literal 'Unnamed
+    employee' string - that placeholder belongs only to the UI/API read
+    layer (app/api/v1/staff.py, app/api/v1/leave.py). A row with no
+    resolvable name/email at all is persisted with a genuinely blank
+    display_name, distinguishable from a resolved one."""
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("1001", **{"1": "", "2": "", "15": ""})],
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    assert sync_input.employee_rows[0]["display_name"] == ""
+    assert "Unnamed" not in sync_input.employee_rows[0]["display_name"]

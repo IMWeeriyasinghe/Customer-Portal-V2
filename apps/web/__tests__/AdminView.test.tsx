@@ -93,7 +93,7 @@ describe("AdminView", () => {
       { id: "c2", name: "Old Client", is_active: false, is_internal_bench: false, classification: "external" },
     ]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([
-      { id: "e1", display_name: "Nadia Silva", employee_number: "1", bamboo_employee_id: "1", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" },
+      { id: "e1", display_name: "Nadia Silva", employee_number: "1", bamboo_employee_id: "1", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external", employment_lifecycle_state: "ACTIVE", hire_date: null },
     ]);
     vi.mocked(api.listRelationships).mockResolvedValue([
       { id: "r1", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" },

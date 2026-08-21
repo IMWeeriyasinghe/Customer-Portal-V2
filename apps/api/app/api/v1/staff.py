@@ -10,7 +10,6 @@ from app.repositories.employees import (
     business_partner_email_for_employee,
     business_partner_name_for_employee,
     client_managers_for_employee,
-    current_client_for_employee,
     get_visible_employee,
     list_visible_employees,
     visible_client_relationships_for_employee,
@@ -25,24 +24,47 @@ from app.services.scope import Scope
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 
-def _to_list_item(db: Session, scope: Scope, employee) -> StaffListItem:
-    client_id, client_name, is_bench, classification = current_client_for_employee(db, scope, employee.id)
-    return StaffListItem(
+def _to_list_items_for_employee(db: Session, scope: Scope, employee) -> list[StaffListItem]:
+    """
+    One StaffListItem per visible CURRENT employee-client assignment
+    (Task 5) - an employee assigned to two clients the caller can see
+    produces two rows here, each carrying its own assignment_id/client_id
+    so the frontend never has to guess which row is which. An employee
+    with no visible CURRENT assignment at all (a future starter, or a
+    caller whose scope hides every one of their real relationships)
+    still produces exactly one row, with client fields left blank -
+    never silently dropped from the list.
+    """
+    display_name = resolve_display_name(
+        employee.display_name, employee.first_name, employee.last_name, employee.work_email
+    )
+    base_fields = dict(
         employee_id=employee.id,
         employee_number=employee.employee_number,
-        display_name=resolve_display_name(
-            employee.display_name, employee.first_name, employee.last_name, employee.work_email
-        ),
+        display_name=display_name,
         job_title=employee.job_title,
         status=employee.status,
-        client_id=client_id,
-        client_name=client_name,
-        is_internal_bench=is_bench,
-        classification=classification,
         mobile_phone=employee.mobile_phone,
         date_of_birth=employee.date_of_birth,
         has_photo=bool(employee.photo_url),
+        employment_lifecycle_state=employee.employment_lifecycle_state,
+        hire_date=employee.hire_date,
     )
+    relationships = visible_client_relationships_for_employee(db, scope, employee.id)
+    if not relationships:
+        return [StaffListItem(**base_fields)]
+
+    return [
+        StaffListItem(
+            **base_fields,
+            client_id=client_id,
+            client_name=client_name,
+            is_internal_bench=is_bench,
+            classification=classification,
+            assignment_id=assignment_id,
+        )
+        for client_id, client_name, is_bench, classification, assignment_id in relationships
+    ]
 
 
 @router.get("", response_model=list[StaffListItem])
@@ -59,16 +81,34 @@ def list_staff(
 ) -> list[StaffListItem]:
     """
     Server-enforced scope (never widened by client_id/q/limit/offset —
-    FLOW.md §4 rule 7). Pagination is optional and additive: omitting
-    limit/offset returns every visible row, as before, for backward
-    compatibility; total match count is always reported via
-    X-Total-Count so a caller can page without a second round trip.
+    FLOW.md §4 rule 7). One row per visible employee-client assignment
+    (Task 5) - client_id, when given, narrows to rows for that specific
+    client only (an employee visible via a different client relationship
+    but with no row at THIS client is excluded entirely, not shown with
+    blank client fields). X-Total-Count reports the total number of
+    VISIBLE ASSIGNMENT ROWS after every filter (never a count of unique
+    employees - a multi-client employee legitimately contributes more
+    than one to this count, so callers must not label it "employees").
+    Pagination (limit/offset) is optional and additive, applied to this
+    same row-level count; omitting them returns every visible row, as
+    before, for backward compatibility.
     """
-    employees, total = list_visible_employees(
-        db, scope, client_id_filter=client_id, search=q, limit=limit, offset=offset
-    )
+    employees, _ = list_visible_employees(db, scope, search=q)
+    rows: list[StaffListItem] = []
+    for employee in employees:
+        for item in _to_list_items_for_employee(db, scope, employee):
+            if client_id is not None:
+                if item.client_id != client_id:
+                    continue
+            rows.append(item)
+
+    total = len(rows)
     response.headers["X-Total-Count"] = str(total)
-    return [_to_list_item(db, scope, e) for e in employees]
+    if limit is not None:
+        rows = rows[offset : offset + limit]
+    elif offset:
+        rows = rows[offset:]
+    return rows
 
 
 @router.get("/{employee_id}", response_model=StaffDetail)
@@ -89,28 +129,38 @@ def get_staff_detail(
 
     # Scope-intersected: a Client A-only caller never sees Anna's Client B
     # relationship, even though Anna herself is visible to them (via
-    # Client A). Duplicate CURRENT rows for the same client collapse to
-    # one authoritative relationship (visible_client_relationships_for_employee).
-    relationships = [
+    # Client A). At most one row per client (visible_client_relationships_for_employee).
+    all_relationships = [
         ClientRelationshipOut(
-            client_id=cid, client_name=name, is_internal_bench=is_bench, classification=classification
+            client_id=cid, client_name=name, is_internal_bench=is_bench,
+            classification=classification, assignment_id=assignment_id,
         )
-        for cid, name, is_bench, classification in visible_client_relationships_for_employee(
+        for cid, name, is_bench, classification, assignment_id in visible_client_relationships_for_employee(
             db, scope, employee.id
         )
     ]
 
     if client_id is not None:
-        match = next((r for r in relationships if r.client_id == client_id), None)
+        match = next((r for r in all_relationships if r.client_id == client_id), None)
         if not match:
             # Same "not found" treatment as an out-of-scope employee_id —
             # never reveal whether the relationship exists but is hidden.
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
         primary = match
-    elif relationships:
-        primary = relationships[0]
+        # Task 6 - a request scoped to one specific row (client_id given,
+        # as the redesigned Assigned Team table always does) returns ONLY
+        # that one relationship, never the employee's other relationships
+        # - the frontend must never receive relationships it didn't ask
+        # for and would have to filter out itself. A caller that omits
+        # client_id (e.g. an external API consumer, or the Admin picker)
+        # keeps the full list for backward compatibility.
+        relationships = [match]
+    elif all_relationships:
+        primary = all_relationships[0]
+        relationships = all_relationships
     else:
         primary = None
+        relationships = all_relationships
 
     return StaffDetail(
         employee_id=employee.id,
@@ -127,6 +177,7 @@ def get_staff_detail(
         mobile_phone=employee.mobile_phone,
         date_of_birth=employee.date_of_birth,
         has_photo=bool(employee.photo_url),
+        employment_lifecycle_state=employee.employment_lifecycle_state,
         client_relationships=relationships,
         first_name=employee.first_name,
         last_name=employee.last_name,

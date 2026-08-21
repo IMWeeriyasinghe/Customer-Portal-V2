@@ -24,7 +24,7 @@ import {
 } from "@/lib/leaveDashboardMath";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
-import { BenchBadge, LeaveStatusBadge, NeedsReviewBadge } from "./ui/Badge";
+import { LeaveStatusBadge } from "./ui/Badge";
 import { Combobox, CONTROL_HEIGHT_CLS } from "./ui/Combobox";
 import { AnalyticsIcon, RequestsIcon, TeamMemberIcon } from "./leaveIcons";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
@@ -577,13 +577,7 @@ function TeamBalancesSection({
                           </span>
                         </div>
                       </td>
-                      {showClientContext && (
-                        <td className="px-3 py-2">
-                          {row.client_name || "—"}
-                          {row.classification === "internal_bench" && <BenchBadge />}
-                          {row.classification === "needs_review" && <NeedsReviewBadge />}
-                        </td>
-                      )}
+                      {showClientContext && <td className="px-3 py-2">{row.client_name || "—"}</td>}
                       <td className="px-3 py-2 font-medium">{totalBalanceHours(row).toFixed(2)}h</td>
                     </tr>
                   ))}
@@ -989,13 +983,7 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
                 {pageRows.map((r) => (
                   <tr key={r.bamboo_request_id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
                     <td className="px-3 py-2">{r.employee_name || "—"}</td>
-                    {showClientContext && (
-                      <td className="px-3 py-2">
-                        {r.client_name || "—"}
-                        {r.classification === "internal_bench" && <BenchBadge />}
-                        {r.classification === "needs_review" && <NeedsReviewBadge />}
-                      </td>
-                    )}
+                    {showClientContext && <td className="px-3 py-2">{r.client_name || "—"}</td>}
                     <td className="px-3 py-2">{r.leave_type_name}</td>
                     <td className="px-3 py-2">{formatDate(r.start_date)}</td>
                     <td className="px-3 py-2">{formatDate(r.end_date)}</td>

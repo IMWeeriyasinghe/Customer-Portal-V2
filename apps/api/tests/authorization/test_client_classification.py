@@ -194,6 +194,67 @@ def test_upsert_client_never_overwrites_a_needs_review_row(classification_seeded
     assert client.is_internal_bench is False
 
 
+def test_upsert_client_reuses_existing_singleton_instead_of_creating_a_second_dijital_team(classification_seeded):
+    """A future sync that resolves 'Dijital Team' under a different
+    source_key than the existing canonical row (e.g. a different Bamboo
+    export shape) must reuse the existing dijital_team row, never create
+    a second one - the actual recreation-prevention guarantee."""
+    db = classification_seeded["db"]
+    canonical = classification_seeded["clients"]["dijital_team"]
+
+    client, created = upsert_client(db, name="Dijital Team", source_key="a-completely-different-source-key")
+    assert created is False
+    assert client.id == canonical.id
+
+    dijital_rows = db.query(Client).filter(Client.classification == "dijital_team").all()
+    assert len(dijital_rows) == 1
+
+
+def test_upsert_client_reuses_existing_internal_bench_singleton_too(classification_seeded):
+    db = classification_seeded["db"]
+    canonical = classification_seeded["clients"]["internal_bench"]
+
+    client, created = upsert_client(db, name="Internal Bench", source_key="another-different-source-key")
+    assert created is False
+    assert client.id == canonical.id
+
+    bench_rows = db.query(Client).filter(Client.classification == "internal_bench").all()
+    assert len(bench_rows) == 1
+
+
+def test_upsert_client_never_reuses_a_needs_review_row_as_the_singleton(classification_seeded):
+    """The retired legacy row must never be picked up by the singleton
+    reuse path even though it shares the same name - only a live
+    (non-needs_review) dijital_team row is a valid reuse target."""
+    db = classification_seeded["db"]
+    canonical = classification_seeded["clients"]["dijital_team"]
+
+    client, created = upsert_client(db, name="Dijital Team", source_key="yet-another-source-key")
+    assert client.id == canonical.id
+    assert client.classification == "dijital_team"
+    assert created is False
+
+
+def test_sync_clients_stage_counts_a_prevented_duplicate_singleton(classification_seeded):
+    from app.services.sync.stages import sync_clients_stage
+
+    db = classification_seeded["db"]
+    result = sync_clients_stage(
+        db, [{"name": "Dijital Team", "source_key": "a-completely-different-source-key"}]
+    )
+    assert result["duplicate_singletons_prevented"] == 1
+    assert result["created"] == 0
+
+
+def test_sync_clients_stage_never_counts_an_ordinary_client_update_as_prevented(classification_seeded):
+    from app.services.sync.stages import sync_clients_stage
+
+    db = classification_seeded["db"]
+    result = sync_clients_stage(db, [{"name": "Synthetic Client Q", "source_key": "synthetic-client-q"}])
+    assert result["duplicate_singletons_prevented"] == 0
+    assert result["updated"] == 1
+
+
 def test_needs_review_client_excluded_from_external_role_visibility(classification_seeded):
     db = classification_seeded["db"]
     stray = User(entra_object_id="stray-oid", email="stray@example.com", email_normalized="stray@example.com")
@@ -241,6 +302,80 @@ def test_multi_assignment_employee_no_double_count_no_aliasing(admin_client, cla
     body = resp.json()
     classifications = {r["classification"] for r in body["client_relationships"]}
     assert classifications == {"external"}
+    assert len(body["client_relationships"]) == 2
+
+
+# --- Task 5: one visible list row per employee-client assignment -----------
+
+
+def test_multi_client_employee_produces_one_row_per_assignment_for_admin(admin_client, classification_seeded):
+    multi_id = str(classification_seeded["employees"]["multi"].id)
+    resp = admin_client.get("/api/v1/staff?limit=500")
+    assert resp.status_code == 200
+    rows = [r for r in resp.json() if r["employee_id"] == multi_id]
+
+    assert len(rows) == 2
+    client_names = {r["client_name"] for r in rows}
+    assert client_names == {"Synthetic Client Q", "Synthetic Client R"}
+    # Each row carries a distinct assignment_id - never the same row key
+    # for two different client rows of the same employee.
+    assignment_ids = {r["assignment_id"] for r in rows}
+    assert len(assignment_ids) == 2
+    assert all(aid is not None for aid in assignment_ids)
+
+
+def test_single_client_employee_still_produces_exactly_one_row(admin_client, classification_seeded):
+    dijital_id = str(classification_seeded["employees"]["dijital"].id)
+    resp = admin_client.get("/api/v1/staff?limit=500")
+    rows = [r for r in resp.json() if r["employee_id"] == dijital_id]
+    assert len(rows) == 1
+    assert rows[0]["client_name"] == "Dijital Team"
+
+
+def test_client_id_filter_narrows_a_multi_client_employee_to_one_row(admin_client, classification_seeded):
+    second_client_id = str(classification_seeded["clients"]["second"].id)
+    multi_id = str(classification_seeded["employees"]["multi"].id)
+
+    resp = admin_client.get(f"/api/v1/staff?client_id={second_client_id}&limit=500")
+    rows = [r for r in resp.json() if r["employee_id"] == multi_id]
+    assert len(rows) == 1
+    assert rows[0]["client_name"] == "Synthetic Client R"
+
+
+# --- Task 6: the detail panel is assignment-specific, not employee-wide ----
+
+
+def test_detail_scoped_to_one_client_returns_only_that_relationship(admin_client, classification_seeded):
+    multi_id = str(classification_seeded["employees"]["multi"].id)
+    external_client_id = str(classification_seeded["clients"]["external"].id)
+
+    resp = admin_client.get(f"/api/v1/staff/{multi_id}?client_id={external_client_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["client_relationships"]) == 1
+    assert body["client_relationships"][0]["client_id"] == external_client_id
+    assert body["client_id"] == external_client_id
+    assert body["client_name"] == "Synthetic Client Q"
+
+
+def test_detail_scoped_to_the_other_client_returns_only_that_one(admin_client, classification_seeded):
+    multi_id = str(classification_seeded["employees"]["multi"].id)
+    second_client_id = str(classification_seeded["clients"]["second"].id)
+
+    resp = admin_client.get(f"/api/v1/staff/{multi_id}?client_id={second_client_id}")
+    body = resp.json()
+    assert len(body["client_relationships"]) == 1
+    assert body["client_relationships"][0]["client_id"] == second_client_id
+    # Never leaks the OTHER client relationship, even for a Portal Admin
+    # (Task 6: "This is a deliberate demo/privacy simplification and
+    # must apply even for Admin presentation").
+    assert "Synthetic Client Q" not in [r["client_name"] for r in body["client_relationships"]]
+
+
+def test_detail_without_client_id_keeps_full_list_for_backward_compatibility(admin_client, classification_seeded):
+    multi_id = str(classification_seeded["employees"]["multi"].id)
+    resp = admin_client.get(f"/api/v1/staff/{multi_id}")
+    body = resp.json()
     assert len(body["client_relationships"]) == 2
 
 

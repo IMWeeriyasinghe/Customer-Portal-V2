@@ -25,3 +25,27 @@ def test_never_produces_none_none_or_a_bare_space():
     assert "None" not in result
     assert result.strip() == result
     assert result != ""
+
+
+def test_first_name_only_still_resolves():
+    assert resolve_display_name("", "Nadia", "", None) == "Nadia"
+    assert resolve_display_name(None, "Nadia", None, None) == "Nadia"
+
+
+def test_last_name_only_still_resolves():
+    assert resolve_display_name("", "", "Silva", None) == "Silva"
+
+
+def test_allow_unnamed_fallback_false_returns_blank_instead_of_placeholder():
+    """The persistence/sync layer (app/integrations/bamboo/source.py) uses
+    this - a genuinely unresolved employee is stored blank, never the
+    literal 'Unnamed employee' string, so it stays distinguishable from a
+    resolved name for a future backfill/enrichment pass."""
+    assert resolve_display_name("", "", "", "", allow_unnamed_fallback=False) == ""
+    assert resolve_display_name(None, None, None, None, allow_unnamed_fallback=False) == ""
+
+
+def test_allow_unnamed_fallback_false_still_resolves_normally_when_data_exists():
+    assert resolve_display_name("", "Nadia", "Silva", None, allow_unnamed_fallback=False) == "Nadia Silva"
+    result = resolve_display_name("", "", "", "nadia@example.com", allow_unnamed_fallback=False)
+    assert result == "nadia@example.com"

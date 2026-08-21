@@ -202,6 +202,33 @@ def test_scenario_1_and_2_anna_appears_once_per_authorized_client_view_never_dup
     assert id_in_a == id_in_b
 
 
+def test_unfiltered_list_shows_anna_exactly_once_per_client_scoped_viewer(bench_client_factory, bench_seeded):
+    """The real frontend fetches /staff with no client_id filter at all
+    (client-side filtering) - this is the direct end-to-end proof for
+    Task 5.2 ("client-scoped users see only their client row") without
+    relying on the caller to pass client_id itself."""
+    view_a = bench_client_factory("client_user_a").get("/api/v1/staff?limit=500").json()
+    view_b = bench_client_factory("client_user_b").get("/api/v1/staff?limit=500").json()
+
+    anna_rows_a = [r for r in view_a if r["display_name"] == "Anna Silva"]
+    anna_rows_b = [r for r in view_b if r["display_name"] == "Anna Silva"]
+
+    assert len(anna_rows_a) == 1
+    assert anna_rows_a[0]["client_name"] == "Client A"
+
+    assert len(anna_rows_b) == 1
+    assert anna_rows_b[0]["client_name"] == "Client B"
+
+
+def test_admin_unfiltered_list_shows_anna_twice_once_per_client(bench_client_factory, bench_seeded):
+    view_admin = bench_client_factory("admin").get("/api/v1/staff?limit=500").json()
+    anna_rows = [r for r in view_admin if r["display_name"] == "Anna Silva"]
+
+    assert len(anna_rows) == 2
+    assert {r["client_name"] for r in anna_rows} == {"Client A", "Client B"}
+    assert len({r["assignment_id"] for r in anna_rows}) == 2
+
+
 def test_scenario_3_duplicate_current_rows_for_anna_and_client_a_render_as_one_relationship(bench_client_factory, bench_seeded):
     anna_id = str(bench_seeded["employees"]["anna"].id)
 

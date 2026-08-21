@@ -37,6 +37,25 @@ class StaffListItem(BaseModel):
     # GET /staff/{id}/photo (authenticated, scope-checked) only when this
     # is true, and falls back to initials otherwise.
     has_photo: bool = False
+    # A genuinely separate concept from `classification` above (which is
+    # about WHICH CLIENT, never about whether someone has started work
+    # yet) - see app/services/employment_lifecycle.py. Only "ACTIVE" and
+    # "FUTURE_STARTER" are ever returned (the active-employees-only
+    # architecture means nothing else is ever visible here at all). The
+    # frontend must render a "Future Starter" indicator from THIS field,
+    # never infer it from missing job_title/mobile_phone/work_email.
+    employment_lifecycle_state: str = "ACTIVE"
+    hire_date: date | None = None
+    # The specific CURRENT employee-client assignment this row represents
+    # (Task 5 - one visible table row per employee-client assignment, not
+    # one row per employee). None only for an employee with no visible
+    # CURRENT assignment at all (a future starter, or a caller whose
+    # scope hides every one of the employee's real relationships). Used
+    # by the frontend as (part of) each row's stable key, and passed back
+    # on the detail request (Task 6) to scope the response to exactly
+    # this one relationship - never employee_id alone, which is
+    # ambiguous for a multi-client employee.
+    assignment_id: uuid.UUID | None = None
 
 
 class ClientRelationshipOut(BaseModel):
@@ -44,6 +63,7 @@ class ClientRelationshipOut(BaseModel):
     client_name: str
     is_internal_bench: bool = False
     classification: str = "external"
+    assignment_id: uuid.UUID | None = None
 
 
 class ClientManagerOut(BaseModel):
@@ -71,7 +91,6 @@ class StaffDetail(StaffListItem):
     first_name: str
     last_name: str
     work_email: str
-    hire_date: date | None = None
     work_pattern: str
     public_holiday_calendar: str
     # Reporting manager / supervisor (BambooHR Reports To -

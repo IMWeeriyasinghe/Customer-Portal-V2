@@ -23,7 +23,9 @@ from app.integrations.bamboo.client import BambooHRClient, BambooHRError
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
+from app.services.display_name import resolve_display_name
 from app.services.employee_status import is_active_status, is_confirmed_inactive, normalize_employee_status
+from app.services.employment_lifecycle import FUTURE_STARTER, resolve_employment_lifecycle_state
 from app.services.sync.orchestrator import SyncInput
 
 # Bounded concurrency for the Reports To two-step resolution - each call
@@ -224,6 +226,17 @@ class ReconciliationReport:
     # decision) - never guessed/silently resolved, always surfaced.
     duplicate_employee_numbers: list[str] = field(default_factory=list)
     unresolved_leave_balance_employee_numbers: int = 0
+    # Task 4/8 - confirmed future starters (Employee.employment_lifecycle_
+    # state == FUTURE_STARTER, see app/services/employment_lifecycle.py).
+    # future_starters_included is also counted once within
+    # inactive_employees/unknown_status_employees above (whichever bucket
+    # their raw status fell into) - this field exists purely to make the
+    # eligible subset visible on its own, not to double-count employees.
+    future_starters_included: int = 0
+    # A non-Active record that carried a hire_date but did not qualify as
+    # a future starter (hire_date not strictly after as_of, or the status
+    # was Terminated) - never silently treated as eligible.
+    future_starters_rejected: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -245,6 +258,8 @@ class ReconciliationReport:
             "skipped_leave_request_rows": self.skipped_leave_request_rows,
             "duplicate_employee_numbers": self.duplicate_employee_numbers,
             "unresolved_leave_balance_employee_numbers": self.unresolved_leave_balance_employee_numbers,
+            "future_starters_included": self.future_starters_included,
+            "future_starters_rejected": self.future_starters_rejected,
         }
 
 
@@ -297,6 +312,14 @@ def build_sync_input(
 
     employee_rows: list[dict[str, Any]] = []
     active_employee_ids: set[str] = set()
+    # Confirmed future starters (Task 4) - tracked separately from
+    # active_employee_ids, which keeps its existing, narrower meaning
+    # ("confirmed Active") everywhere else it's already used (Reports To
+    # resolution scope, leave balance/request eligibility) - a future
+    # starter hasn't started yet and must never pick up leave data or
+    # count toward those other active-only computations. This set is
+    # consulted ONLY for the final persistence-eligibility filter below.
+    future_starter_ids: set[str] = set()
 
     for emp_id in all_employee_ids:
         list_row = list_by_id.get(emp_id, {})
@@ -305,6 +328,7 @@ def build_sync_input(
         status = clean_text(list_row.get("status")) or clean_text(
             bamboo_get_value(rep_row, STATUS_FIELD, "status")
         )
+        hire_date = _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate"))
         is_active = is_active_status(status)
         if is_active:
             active_employee_ids.add(emp_id)
@@ -313,6 +337,16 @@ def build_sync_input(
             report.inactive_employees += 1
         else:
             report.unknown_status_employees += 1
+
+        lifecycle_state = resolve_employment_lifecycle_state(status=status, hire_date=hire_date, as_of=as_of)
+        if lifecycle_state == FUTURE_STARTER:
+            future_starter_ids.add(emp_id)
+            report.future_starters_included += 1
+        elif not is_active and hire_date is not None:
+            # Had SOME hire_date evidence but didn't qualify (not
+            # strictly future, or the status was Terminated) - a data
+            # anomaly worth surfacing, never silently treated as eligible.
+            report.future_starters_rejected += 1
 
         first_name = clean_text(bamboo_get_value(rep_row, FIRST_NAME_FIELD, "firstName")) or clean_text(
             list_row.get("firstName")
@@ -342,7 +376,23 @@ def build_sync_input(
                 "employee_number": employee_number,
                 "first_name": first_name,
                 "last_name": last_name,
-                "display_name": clean_text(list_row.get("displayName")),
+                # Resolved here (not left as the raw, sometimes-blank
+                # Bamboo displayName) so a genuinely blank source value
+                # never persists as a blank Employee.display_name - see
+                # app/services/display_name.py's own docstring for the
+                # full precedence and why tier 5 ("Unnamed employee") is
+                # explicitly excluded at this layer (allow_unnamed_
+                # fallback=False): an unresolved name stays "" in the
+                # database, never the placeholder string, so it stays
+                # distinguishable from a genuinely-resolved one for any
+                # future backfill/enrichment pass.
+                "display_name": resolve_display_name(
+                    clean_text(list_row.get("displayName")),
+                    first_name,
+                    last_name,
+                    work_email,
+                    allow_unnamed_fallback=False,
+                ),
                 "work_email": work_email,
                 "mobile_phone": clean_text(bamboo_get_value(rep_row, MOBILE_PHONE_FIELD, "mobilePhone")),
                 "job_title": clean_text(bamboo_get_value(rep_row, JOB_TITLE_FIELD, "jobTitle")),
@@ -353,9 +403,10 @@ def build_sync_input(
                 # status is Unknown, exactly like normalize_employee_status
                 # says, never silently treated as a confirmed inactive).
                 "status": normalize_employee_status(status),
+                "employment_lifecycle_state": lifecycle_state,
                 "photo_url": photo_url,
                 "date_of_birth": _parse_date(bamboo_get_value(rep_row, DOB_FIELD, "dateOfBirth")),
-                "hire_date": _parse_date(bamboo_get_value(rep_row, HIRE_DATE_FIELD, "hireDate")),
+                "hire_date": hire_date,
                 # work_pattern/public_holiday_calendar are populated below,
                 # after Client Details rows are fetched (they are
                 # genuinely per-client-engagement fields - see the
@@ -730,7 +781,8 @@ def build_sync_input(
     # currently Active in the DB but absent from this list, including an
     # explicitly-inactive-but-still-listed employee, is soft-deactivated
     # then purged).
-    active_only_employee_rows = [row for row in employee_rows if row["bamboo_employee_id"] in active_employee_ids]
+    persistable_ids = active_employee_ids | future_starter_ids
+    active_only_employee_rows = [row for row in employee_rows if row["bamboo_employee_id"] in persistable_ids]
 
     sync_input = SyncInput(
         leave_type_rows=leave_type_rows,

@@ -1172,7 +1172,10 @@ export function AdminView() {
                 ...employees.map((emp) => ({
                   value: emp.id,
                   label: emp.display_name,
-                  sublabel: emp.client_name ?? undefined,
+                  sublabel:
+                    emp.employment_lifecycle_state === "FUTURE_STARTER"
+                      ? `Future Starter${emp.hire_date ? ` · Starts ${emp.hire_date}` : ""}`
+                      : (emp.client_name ?? undefined),
                   searchText: `${emp.display_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
                 })),
               ]}

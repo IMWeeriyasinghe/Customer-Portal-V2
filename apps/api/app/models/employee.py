@@ -69,6 +69,19 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     manager_employee_number: Mapped[str] = mapped_column(String(32), default="")
     manager_name: Mapped[str] = mapped_column(String(256), default="")
     manager_email: Mapped[str] = mapped_column(String(320), default="")
+    # Explicit, normalized platform-level lifecycle state - a genuinely
+    # separate concept from Client.classification (Dijital Team/Internal
+    # Bench/external/needs_review), which is about WHICH CLIENT an
+    # employee belongs to, never about whether they've started yet. See
+    # app/services/employment_lifecycle.py for the full state machine and
+    # eligibility rule. Only ACTIVE and FUTURE_STARTER rows are ever
+    # actually persisted (the active-employees-only architecture still
+    # excludes ordinary INACTIVE/UNKNOWN employees from platform
+    # persistence entirely - this column exists so a persisted row can
+    # state honestly which of the two eligible states it's in, and so a
+    # confirmed future starter is never confused with (or displayed
+    # identically to) a genuinely active employee with missing fields).
+    employment_lifecycle_state: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
 
 
 class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):
@@ -87,15 +100,18 @@ class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), default="CURRENT")  # CURRENT | CLOSED
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    # Per-CLIENT-ENGAGEMENT Client Manager identity (BambooHR Client
-    # Details table, one set of values per row/assignment - confirmed by
-    # legacy mapping evidence that this is assignment-level, not
-    # employee-level: the same employee can have a different Client
-    # Manager at each concurrent client). Never used to grant Client
-    # Manager access on its own - see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md.
-    client_manager_name: Mapped[str] = mapped_column(String(256), default="")
-    client_manager_email: Mapped[str] = mapped_column(String(320), default="")
-    client_manager_phone: Mapped[str] = mapped_column(String(64), default="")
+    # client_manager_name/_email/_phone (the raw, per-row Client Details
+    # text fields) were REMOVED here (schema cleanup) - they were a
+    # denormalized duplicate of data the normalized Client Manager
+    # relationship already owns (app/models/client_manager.py's
+    # ClientManager + EmployeeClientAssignmentManager junction, populated
+    # from the exact same BambooHR Client Details row during sync - see
+    # app/services/sync/stages.py's sync_employee_client_assignments_stage).
+    # Client info for this assignment is read via client_id -> Client;
+    # the actual Client Manager USER relationship comes from the portal's
+    # UserClientAssignment(CLIENT_MANAGER) model, never from raw text
+    # columns here. Never re-add a duplicate text copy of this data.
+    #
     # Also per-client-engagement in BambooHR's own data model (Client
     # Details table columns), not employee-level - see docs/BAMBOO_MAPPING.md.
     work_pattern: Mapped[str] = mapped_column(String(256), default="")
