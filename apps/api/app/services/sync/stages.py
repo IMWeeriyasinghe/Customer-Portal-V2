@@ -17,6 +17,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.client_manager_parsing import parse_client_managers
@@ -478,7 +479,7 @@ def _reconcile_stale_client_managers(
         db.query(ClientManager)
         .filter(
             ClientManager.client_id.in_(reliable_client_ids),
-            ClientManager.is_active.is_(True),
+            ClientManager.is_active == true(),
             ~ClientManager.id.in_(seen_manager_ids) if seen_manager_ids else True,
         )
         .all()

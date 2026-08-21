@@ -1,3 +1,4 @@
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import (
@@ -89,4 +90,4 @@ def upsert_client(db: Session, *, name: str, source_key: str) -> tuple[Client, b
 
 
 def load_known_client_names_normalized(db: Session) -> set[str]:
-    return {row[0] for row in db.query(Client.name_normalized).filter(Client.is_active.is_(True)).all()}
+    return {row[0] for row in db.query(Client.name_normalized).filter(Client.is_active == true()).all()}

@@ -18,6 +18,7 @@ Identity rule (deliberately conservative about merging):
 import uuid
 from datetime import UTC, datetime
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
@@ -138,7 +139,7 @@ def mark_assignment_managers_not_current(
         db.query(EmployeeClientAssignmentManager)
         .filter(
             EmployeeClientAssignmentManager.employee_client_assignment_id == employee_client_assignment_id,
-            EmployeeClientAssignmentManager.is_current.is_(True),
+            EmployeeClientAssignmentManager.is_current == true(),
             ~EmployeeClientAssignmentManager.client_manager_id.in_(keep_client_manager_ids)
             if keep_client_manager_ids
             else True,

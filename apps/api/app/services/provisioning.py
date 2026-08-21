@@ -20,6 +20,7 @@ to. Rules:
 """
 import uuid
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
@@ -108,7 +109,7 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
     except (ValueError, AttributeError):
         return
 
-    client = db.query(Client).filter(Client.id == hint_id, Client.is_active.is_(True)).first()
+    client = db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
     if not client:
         # An unresolvable/inactive client hint must never silently grant a
         # broader relationship than what was approved — leave unconverted

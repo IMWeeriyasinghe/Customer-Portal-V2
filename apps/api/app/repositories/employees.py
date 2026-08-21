@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, true
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
@@ -219,7 +219,7 @@ def client_managers_for_client(db: Session, client_id: uuid.UUID) -> list["Clien
     """
     return (
         db.query(ClientManager)
-        .filter(ClientManager.client_id == client_id, ClientManager.is_active.is_(True))
+        .filter(ClientManager.client_id == client_id, ClientManager.is_active == true())
         .order_by(ClientManager.manager_name, ClientManager.manager_email)
         .all()
     )

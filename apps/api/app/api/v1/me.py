@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_active_view_as_session, get_current_user, get_effective_user, get_scope
@@ -51,7 +52,7 @@ def read_me(
         # represented by is_portal_admin=True, not by a populated set) -
         # for a real dashboard total, an admin's counts must reflect every
         # active client/employee, not the literal (empty) scope set.
-        visible_client_count = db.query(Client).filter(Client.is_active.is_(True)).count()
+        visible_client_count = db.query(Client).filter(Client.is_active == true()).count()
         visible_employee_count = (
             db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).count()
         )

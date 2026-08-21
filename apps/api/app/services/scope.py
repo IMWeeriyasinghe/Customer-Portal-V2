@@ -15,6 +15,7 @@ its own scope logic. Fail-closed throughout:
 import uuid
 from dataclasses import dataclass, field
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.models.assignment import (
@@ -181,8 +182,8 @@ def _bamboo_client_manager_employee_ids(
         .filter(
             ClientManager.client_id == client_id,
             ClientManager.manager_email_normalized == email_normalized,
-            ClientManager.is_active.is_(True),
-            EmployeeClientAssignmentManager.is_current.is_(True),
+            ClientManager.is_active == true(),
+            EmployeeClientAssignmentManager.is_current == true(),
             EmployeeClientAssignment.status == "CURRENT",
         )
         .all()
