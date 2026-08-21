@@ -1,4 +1,6 @@
-from fastapi import Depends, FastAPI, status
+import logging
+
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,6 +19,8 @@ from app.api.v1 import staff as staff_router
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.middleware import CorrelationIdMiddleware
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -82,7 +86,7 @@ def health_live():
 
 
 @app.get("/health/ready")
-def health_ready(db: Session = Depends(get_db)):
+def health_ready(request: Request, db: Session = Depends(get_db)):
     """
     Readiness: verifies required dependencies are actually reachable
     (currently just the database - a lightweight `SELECT 1`). Never
@@ -90,14 +94,19 @@ def health_ready(db: Session = Depends(get_db)):
     trace in the response body: a failed check reports only a fixed,
     generic reason string, and the real exception detail (which for a
     mssql driver error can otherwise embed the ODBC connection string)
-    goes to the server log only via the correlation-id middleware's own
-    logging, never to the client.
+    goes to the server log only, via logger.exception below, never to
+    the client.
     """
     checks: dict[str, str] = {}
     try:
         db.execute(text("SELECT 1"))
         checks["database"] = "ok"
-    except Exception:  # noqa: BLE001
+    except Exception:
+        correlation_id = getattr(request.state, "correlation_id", None)
+        logger.exception(
+            "Readiness check: database connection failed",
+            extra={"correlation_id": correlation_id},
+        )
         checks["database"] = "unavailable"
 
     overall_ok = all(value == "ok" for value in checks.values())
