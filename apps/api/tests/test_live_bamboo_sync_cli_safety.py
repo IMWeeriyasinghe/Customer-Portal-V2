@@ -12,6 +12,7 @@ import importlib.util
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -21,6 +22,12 @@ import pytest
 _API_ROOT = Path(__file__).resolve().parents[1]
 _DEV_DB = _API_ROOT / "dev.db"
 _SCRIPT_PATH = _API_ROOT / "scripts" / "live_bamboo_sync.py"
+# One revision before the employee_number migration - dev.db is always at
+# or ahead of this in practice (a real, continuously migrated dev
+# database), so the fixture below must walk the scratch copy BACKWARD to
+# it (alembic downgrade), matching test_migration_employee_number.py's
+# own fixture and the same reasoning in its comment.
+_PRIOR_REVISION = "c9d0e1f2a3b4"
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +65,15 @@ def cli():
 def scratch_db(tmp_path):
     db_path = tmp_path / "scratch.db"
     shutil.copy(_DEV_DB, db_path)
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "downgrade", _PRIOR_REVISION],
+        cwd=str(_API_ROOT),
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{db_path.as_posix()}"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
     return db_path
 
 

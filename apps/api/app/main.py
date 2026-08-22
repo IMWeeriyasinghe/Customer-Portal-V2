@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -19,12 +20,23 @@ from app.api.v1 import staff as staff_router
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.middleware import CorrelationIdMiddleware
+from app.services.scheduler import shutdown_scheduler, start_scheduler
 
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
-app = FastAPI(title="Diji Customer Portal API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_scheduler(settings)
+    try:
+        yield
+    finally:
+        shutdown_scheduler()
+
+
+app = FastAPI(title="Diji Customer Portal API", version="0.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")

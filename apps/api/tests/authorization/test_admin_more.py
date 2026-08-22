@@ -389,3 +389,35 @@ def test_trigger_sync_runs_and_is_audited_never_leaking_the_api_key(client_facto
     audit = admin.get("/api/v1/admin/audit-events").json()
     trigger_event = next(e for e in audit if e["action"] == "sync_run.trigger")
     assert real_key not in str(trigger_event)
+    assert body["source"] == "manual"
+
+
+def test_trigger_sync_refused_while_a_sync_is_already_running(client_factory, monkeypatch, seeded):
+    """
+    The manual trigger and the scheduled 6-hourly sync (app/services/
+    scheduler.py) share the same SyncLock - confirms the manual endpoint
+    actually respects it (409, not silently overlapping another run).
+    """
+    import app.api.v1.admin as admin_module
+    from app.core.config import Settings
+    from app.main import app
+    from app.services.sync.lock import try_acquire_sync_lock
+
+    configured = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+    )
+    app.dependency_overrides[admin_module.get_settings] = lambda: configured
+
+    def _unexpectedly_called_build_sync_input(client, db):
+        raise AssertionError("build_sync_input must not be called when the lock is already held")
+
+    monkeypatch.setattr(admin_module, "build_sync_input", _unexpectedly_called_build_sync_input)
+
+    assert try_acquire_sync_lock(seeded["db"], holder="another-run") is True
+
+    admin = client_factory("admin")
+    response = admin.post("/api/v1/admin/sync-runs", json={"dry_run": True})
+
+    assert response.status_code == 409
+    assert "already running" in response.json()["detail"]

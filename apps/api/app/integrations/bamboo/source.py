@@ -34,6 +34,13 @@ from app.services.sync.orchestrator import SyncInput
 # BAMBOO_SUPERVISOR_EID_MAX_WORKERS default).
 REPORTS_TO_MAX_WORKERS = 5
 
+# Bounded concurrency for the Client Details table fetch below - one GET
+# per active employee (hundreds of them), same "single-employee GET, not
+# a bulk endpoint" shape as Reports To above, so kept in the same
+# conservative range rather than raised further just because it's a
+# bigger loop.
+CLIENT_DETAILS_MAX_WORKERS = 8
+
 
 @dataclass(frozen=True)
 class BambooEmployeeIdentity:
@@ -51,6 +58,15 @@ class BambooEmployeeIdentity:
     employee_number: str
     display_name: str
     work_email: str
+
+
+def _safe_fetch_client_details(client: BambooHRClient, employee_id: str) -> list[dict] | None:
+    """None means the fetch itself failed (any exception, not just BambooHRError - a transient failure here
+    must never be indistinguishable from "this employee genuinely has no Client Details rows")."""
+    try:
+        return client.get_employee_table(employee_id=employee_id, table_alias=CLIENT_DETAILS_TABLE_ALIAS)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _safe_fetch_supervisor_eid(client: BambooHRClient, employee_id: str) -> str:
@@ -538,13 +554,32 @@ def build_sync_input(
     # employee - matching against only the pre-existing DB client set would
     # incorrectly under-resolve on a first/cold-start run).
     employees_with_no_rows: list[str] = []
+
+    # Fetched concurrently (one GET per active employee - hundreds of
+    # sequential round-trips otherwise) but PROCESSED below in the exact
+    # same sorted order as before: only the I/O wait is parallelized, not
+    # the aggregation logic that follows, which depends on that order for
+    # deterministic client/assignment discovery (see the pass-1/pass-2
+    # comment above).
+    detail_rows_by_employee: dict[str, list[dict]] = {}
+    with ThreadPoolExecutor(max_workers=CLIENT_DETAILS_MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(_safe_fetch_client_details, client, emp_id): emp_id
+            for emp_id in sorted(active_employee_ids)
+        }
+        for future in as_completed(futures):
+            emp_id = futures[future]
+            detail_rows = future.result()
+            if detail_rows is None:
+                fetch_failed_ids.add(emp_id)
+                report.failed_client_detail_fetches += 1
+            else:
+                detail_rows_by_employee[emp_id] = detail_rows
+
     for emp_id in sorted(active_employee_ids):
-        try:
-            detail_rows = client.get_employee_table(employee_id=emp_id, table_alias=CLIENT_DETAILS_TABLE_ALIAS)
-        except Exception:  # noqa: BLE001 - a transient fetch failure must never look like "no clients"
-            fetch_failed_ids.add(emp_id)
-            report.failed_client_detail_fetches += 1
+        if emp_id not in detail_rows_by_employee:
             continue
+        detail_rows = detail_rows_by_employee[emp_id]
 
         seen_client_keys_this_employee: dict[str, str] = {}
         rows_used = 0

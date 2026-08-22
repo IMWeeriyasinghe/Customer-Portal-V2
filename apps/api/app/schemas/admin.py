@@ -140,6 +140,7 @@ class SyncRunOut(BaseModel):
     correlation_id: str
     status: str
     mode: str
+    source: str
     started_at: datetime
     completed_at: datetime | None
     step_results: dict

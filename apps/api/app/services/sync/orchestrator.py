@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.models.sync import SyncRun
+from app.models.sync import SOURCE_MANUAL, SyncRun
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.sync.stages import (
@@ -68,13 +68,17 @@ class SyncInput:
     physical_purge_enabled: bool = True
 
 
-def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RUN) -> SyncRun:
+def run_full_sync(
+    db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RUN, source: str = SOURCE_MANUAL
+) -> SyncRun:
     if mode not in (MODE_DRY_RUN, MODE_LIVE):
         raise ValueError(f"Unknown sync mode: {mode!r}")
 
     correlation_id = str(uuid.uuid4())
     started_at = datetime.now(UTC)
-    sync_run = SyncRun(correlation_id=correlation_id, status="RUNNING", mode=mode, started_at=started_at)
+    sync_run = SyncRun(
+        correlation_id=correlation_id, status="RUNNING", mode=mode, source=source, started_at=started_at
+    )
     db.add(sync_run)
     db.flush()
 
@@ -184,6 +188,7 @@ def run_full_sync(db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RU
             correlation_id=correlation_id,
             status="FAILED",
             mode=mode,
+            source=source,
             started_at=started_at,
             completed_at=datetime.now(UTC),
             step_results=step_results,
@@ -200,6 +205,7 @@ def _snapshot(sync_run: SyncRun) -> dict[str, Any]:
         "correlation_id": sync_run.correlation_id,
         "status": sync_run.status,
         "mode": sync_run.mode,
+        "source": sync_run.source,
         "started_at": sync_run.started_at,
         "completed_at": sync_run.completed_at,
         "step_results": sync_run.step_results,
@@ -217,6 +223,7 @@ def _rehydrate(snapshot: dict[str, Any]) -> SyncRun:
         correlation_id=snapshot["correlation_id"],
         status=snapshot["status"],
         mode=snapshot["mode"],
+        source=snapshot["source"],
         started_at=snapshot["started_at"],
         completed_at=snapshot["completed_at"],
         step_results=snapshot["step_results"],

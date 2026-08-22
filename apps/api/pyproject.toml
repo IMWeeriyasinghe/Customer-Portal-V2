@@ -18,6 +18,7 @@ dependencies = [
     "azure-identity>=1.19",
     "azure-storage-blob>=12.24",
     "gunicorn>=23.0",
+    "apscheduler>=3.10",
 ]
 
 [project.optional-dependencies]

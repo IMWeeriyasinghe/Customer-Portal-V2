@@ -68,6 +68,15 @@ class Settings(BaseSettings):
 
     # Feature flags
     enable_bamboo_sync_writes: bool = False
+    # Off by default everywhere (local dev, test, and a freshly-provisioned
+    # environment) - an environment opts in explicitly once BambooHR sync
+    # has been verified working there, same fail-safe-default philosophy
+    # as enable_bamboo_sync_writes above. When on, still only ever performs
+    # a LIVE write if enable_bamboo_sync_writes is ALSO true - otherwise
+    # each scheduled tick runs a harmless dry run (see app/services/
+    # scheduler.py).
+    bamboo_sync_scheduler_enabled: bool = False
+    bamboo_sync_interval_hours: float = 6.0
 
     # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
     # (https://www.officeholidays.com/ics/sri-lanka) through a Power

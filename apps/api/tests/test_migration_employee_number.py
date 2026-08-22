@@ -45,8 +45,11 @@ def scratch_db(tmp_path):
     shutil.copy(_DEV_DB, db_path)
     # Ensure the scratch copy starts at the prior revision, regardless of
     # what head dev.db itself happens to be at, so this test is not
-    # order-dependent on dev.db's own current state.
-    _run_alembic("upgrade", _PRIOR_REVISION, db_path=db_path)
+    # order-dependent on dev.db's own current state. dev.db is always at
+    # or ahead of _PRIOR_REVISION in practice (it's a real, continuously
+    # migrated dev database) - "upgrade" to an earlier target is a no-op
+    # in that direction, so this must walk backward via "downgrade".
+    _run_alembic("downgrade", _PRIOR_REVISION, db_path=db_path)
     yield db_path
 
 

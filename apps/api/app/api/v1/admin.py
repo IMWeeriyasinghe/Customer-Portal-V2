@@ -21,7 +21,7 @@ from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee
 from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
-from app.models.sync import SyncRun
+from app.models.sync import SOURCE_MANUAL, SyncRun
 from app.models.user import User
 from app.models.view_as import ViewAsSession
 from app.repositories.announcements_admin import (
@@ -72,6 +72,7 @@ from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.services.scope import Scope
+from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 from app.services.view_as_security import generate_session_key, hash_session_key
 
@@ -928,6 +929,15 @@ def trigger_sync_run(
             detail="Live BambooHR synchronization is disabled on this server (ENABLE_BAMBOO_SYNC_WRITES=false).",
         )
 
+    # Mutual exclusion with the scheduled 6-hourly sync (app/services/
+    # scheduler.py) and with any other concurrent manual trigger - never
+    # blocks/waits, so a 409 here means "try again shortly", not "hung".
+    if not try_acquire_sync_lock(db, holder=f"manual:{admin.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A BambooHR sync is already running. Try again shortly.",
+        )
+
     client = BambooHRClient(company_domain=settings.bamboo_company_domain, api_key=settings.bamboo_api_key)
     try:
         try:
@@ -942,9 +952,10 @@ def trigger_sync_run(
         sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
-        result = run_full_sync(db, sync_input, mode=mode)
+        result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)
     finally:
         client.close()
+        release_sync_lock(db)
 
     sanitized_error = sanitize_bamboo_error(result.sanitized_error or "", api_key=settings.bamboo_api_key)
 
@@ -963,6 +974,7 @@ def trigger_sync_run(
         correlation_id=result.correlation_id,
         status=result.status,
         mode=result.mode,
+        source=result.source,
         started_at=result.started_at,
         completed_at=result.completed_at,
         step_results=result.step_results or {},
@@ -983,6 +995,7 @@ def list_sync_runs(
             correlation_id=r.correlation_id,
             status=r.status,
             mode=r.mode,
+            source=r.source,
             started_at=r.started_at,
             completed_at=r.completed_at,
             step_results=r.step_results,

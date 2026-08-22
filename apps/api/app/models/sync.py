@@ -6,6 +6,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.models.base import TimestampMixin, UUIDPKMixin
 
+SOURCE_MANUAL = "manual"
+SOURCE_SCHEDULED = "scheduled"
+
 
 class SyncRun(UUIDPKMixin, TimestampMixin, Base):
     """
@@ -21,7 +24,27 @@ class SyncRun(UUIDPKMixin, TimestampMixin, Base):
     correlation_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(16), default="RUNNING")  # RUNNING | SUCCESS | FAILED
     mode: Mapped[str] = mapped_column(String(16), default="DRY_RUN")  # DRY_RUN | LIVE
+    source: Mapped[str] = mapped_column(String(16), default=SOURCE_MANUAL)  # manual | scheduled
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     step_results: Mapped[dict] = mapped_column(JSON, default=dict)
     sanitized_error: Mapped[str] = mapped_column(String(2000), default="")
+
+
+class SyncLock(Base):
+    """
+    Single-row mutual-exclusion lock (id is always "bamboo_sync") so a
+    scheduled sync and a manual "Run sync now" can never run concurrently -
+    see app/services/sync/lock.py. Deliberately its own table with its own
+    short-lived, immediately-committed transactions: run_full_sync's own
+    session holds a long-running transaction (rolled back entirely for a
+    dry run), which would make a lock row created inside that same
+    transaction invisible to any other session trying to check it until
+    the whole sync finishes - exactly when the check would stop mattering.
+    """
+
+    __tablename__ = "sync_locks"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[str] = mapped_column(String(64), default="")
