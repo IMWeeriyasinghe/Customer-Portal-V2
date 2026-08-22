@@ -304,6 +304,47 @@ def test_trigger_sync_requires_admin_and_bamboo_config(client_factory, monkeypat
     assert non_admin.post("/api/v1/admin/sync-runs", json={"dry_run": True}).status_code == 403
 
 
+def test_trigger_sync_live_run_refused_when_writes_disabled(client_factory, monkeypatch):
+    """
+    ENABLE_BAMBOO_SYNC_WRITES defaults to False and is the only thing
+    standing between the admin UI's dry-run checkbox and a real write to
+    this environment's database - confirms unchecking it (dry_run=False)
+    is actually refused, not silently treated as a dry run or allowed
+    through. A dry run must still be allowed regardless of the flag,
+    since it writes nothing.
+    """
+    import app.api.v1.admin as admin_module
+    from app.core.config import Settings
+    from app.main import app
+
+    configured = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+        enable_bamboo_sync_writes=False,
+    )
+    app.dependency_overrides[admin_module.get_settings] = lambda: configured
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(admin_module, "BambooHRClient", _FakeClient)
+
+    def _unexpectedly_called_build_sync_input(client, db):
+        raise AssertionError("build_sync_input must not be called when the live write is refused up front")
+
+    monkeypatch.setattr(admin_module, "build_sync_input", _unexpectedly_called_build_sync_input)
+
+    admin = client_factory("admin")
+    response = admin.post("/api/v1/admin/sync-runs", json={"dry_run": False})
+
+    assert response.status_code == 403
+    assert "ENABLE_BAMBOO_SYNC_WRITES" in response.json()["detail"]
+
+
 def test_trigger_sync_runs_and_is_audited_never_leaking_the_api_key(client_factory, monkeypatch, seeded):
     import app.api.v1.admin as admin_module
     from app.core.config import Settings
@@ -314,6 +355,7 @@ def test_trigger_sync_runs_and_is_audited_never_leaking_the_api_key(client_facto
     configured = Settings(
         environment="test", database_url="sqlite:///:memory:",
         bamboo_company_domain="test-tenant", bamboo_api_key=real_key,
+        enable_bamboo_sync_writes=True,
     )
     app.dependency_overrides[admin_module.get_settings] = lambda: configured
 

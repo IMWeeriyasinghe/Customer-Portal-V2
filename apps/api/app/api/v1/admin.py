@@ -914,6 +914,20 @@ def trigger_sync_run(
             detail="BambooHR is not configured on this server (BAMBOO_COMPANY_DOMAIN/BAMBOO_API_KEY)",
         )
 
+    # Dry runs are always allowed (they write nothing - see MODE_DRY_RUN in
+    # run_full_sync, which rolls back its own transaction). A live run is
+    # the one operation that actually writes BambooHR-sourced data into
+    # this environment's database, so it's gated on an explicit,
+    # per-environment opt-in - the same guard the CLI's --live flag
+    # doesn't need only because dry_run defaults to False there too but
+    # is invoked deliberately by a human, not exposed as a UI toggle any
+    # Portal Admin could click without realizing what it does.
+    if not payload.dry_run and not settings.enable_bamboo_sync_writes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live BambooHR synchronization is disabled on this server (ENABLE_BAMBOO_SYNC_WRITES=false).",
+        )
+
     client = BambooHRClient(company_domain=settings.bamboo_company_domain, api_key=settings.bamboo_api_key)
     try:
         try:
