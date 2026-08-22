@@ -21,7 +21,14 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# set_main_option() writes through to a raw configparser section, whose
+# BasicInterpolation treats any literal "%" as the start of a %(...)s
+# reference and raises - a real DATABASE_URL routinely contains one (a
+# URL-encoded special character in the password, e.g. "%21" for "!").
+# Escaping to "%%" is configparser's own documented way to represent a
+# literal percent sign; this changes nothing about the URL alembic
+# actually connects with, only how it survives this one config.set call.
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
