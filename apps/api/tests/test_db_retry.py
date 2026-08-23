@@ -28,8 +28,27 @@ def _non_transient_dbapi_error() -> DBAPIError:
     )
 
 
+def _login_timeout_error() -> DBAPIError:
+    # Captured live: pyodbc.OperationalError raised by the ODBC driver's
+    # own connect call timing out while Azure SQL was still resuming from
+    # auto-pause - a second confirmed-transient signature distinct from
+    # 40613 (see module docstring).
+    return DBAPIError(
+        "statement",
+        {},
+        Exception(
+            "('HYT00', '[HYT00] [Microsoft][ODBC Driver 18 for SQL Server]"
+            "Login timeout expired (0) (SQLDriverConnect)')"
+        ),
+    )
+
+
 def test_is_transient_azure_sql_error_detects_40613():
     assert is_transient_azure_sql_error(_transient_error()) is True
+
+
+def test_is_transient_azure_sql_error_detects_login_timeout():
+    assert is_transient_azure_sql_error(_login_timeout_error()) is True
 
 
 def test_is_transient_azure_sql_error_rejects_other_dbapi_errors():

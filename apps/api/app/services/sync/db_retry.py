@@ -10,7 +10,16 @@ database is resuming from auto-pause. Azure's own documented guidance for
 this exact error is to retry with backoff - it is a genuinely transient
 condition, not a real outage.
 
-Deliberately narrow: only the confirmed-transient 40613 signature is
+A second confirmed-transient signature was captured live on the very
+first scheduled tick after this module was deployed: pyodbc.OperationalError
+SQLSTATE HYT00 ("Login timeout expired") - the ODBC driver's own connect
+call timing out while Azure SQL was still resuming, distinct from the
+40613 the resumed-but-not-ready path returns. Same root cause
+(serverless auto-pause), different symptom depending on how far the
+resume got before the caller's own timeout won the race - both are
+narrow, confirmed-transient additions to this allowlist, not a guess.
+
+Deliberately narrow: only these two confirmed-transient signatures are
 retried here. Authentication/authorization failures, schema errors, and
 any other DBAPIError propagate immediately and are never retried - a
 broad "retry every DB error" policy would silently mask real bugs and
@@ -39,6 +48,13 @@ logger = logging.getLogger(__name__)
 # one was confirmed against live evidence.
 TRANSIENT_SQL_ERROR_CODES = frozenset({40613})
 
+# ODBC SQLSTATEs confirmed transient by the same live-evidence bar as the
+# numeric codes above - HYT00 ("Login timeout expired") was captured live
+# during a scheduled tick racing a serverless auto-resume (see module
+# docstring). Matched separately from TRANSIENT_SQL_ERROR_CODES because
+# it's an alphanumeric SQLSTATE, not a numeric SQL Server error number.
+TRANSIENT_SQLSTATES = frozenset({"HYT00"})
+
 # Reasonable, documented bounds - a real Azure SQL serverless resume
 # typically completes within seconds; these bound the worst case without
 # blocking a gunicorn worker (or an admin's manual-trigger request)
@@ -48,26 +64,28 @@ BACKOFF_BASE_SECONDS = 2.0
 MAX_TOTAL_WAIT_SECONDS = 120.0
 
 _CODE_PATTERN = re.compile(r"\b(" + "|".join(str(c) for c in TRANSIENT_SQL_ERROR_CODES) + r")\b")
+_SQLSTATE_PATTERN = re.compile(r"\b(" + "|".join(TRANSIENT_SQLSTATES) + r")\b")
 
 
 def is_transient_azure_sql_error(exc: BaseException) -> bool:
     """
-    True only for the confirmed-transient Azure SQL auto-pause/resume
-    signature (error 40613). Everything else - including every other
-    DBAPIError (auth failure, schema error, constraint violation, a
-    plain programming error) - returns False and must be left to
-    propagate unretried.
+    True only for a confirmed-transient Azure SQL auto-pause/resume
+    signature (error 40613, or ODBC SQLSTATE HYT00 "Login timeout
+    expired"). Everything else - including every other DBAPIError (auth
+    failure, schema error, constraint violation, a plain programming
+    error) - returns False and must be left to propagate unretried.
     """
     if not isinstance(exc, DBAPIError):
         return False
-    # pyodbc's underlying error surfaces the SQL Server error number
-    # embedded in its message text (not as a clean numeric attribute),
-    # e.g. "... Database 'x' ... is not currently available ... (40613)"
-    # - str(exc.orig) is the driver-native message, never a connection
-    # string or credential (those live in the engine URL, not the
-    # error text pyodbc raises).
+    # pyodbc's underlying error surfaces the SQL Server error number (or
+    # ODBC SQLSTATE) embedded in its message text (not as a clean
+    # attribute), e.g. "... Database 'x' ... is not currently available
+    # ... (40613)" or "[HYT00] ... Login timeout expired ..." - str(exc.orig)
+    # is the driver-native message, never a connection string or
+    # credential (those live in the engine URL, not the error text
+    # pyodbc raises).
     message = str(getattr(exc, "orig", exc))
-    return _CODE_PATTERN.search(message) is not None
+    return _CODE_PATTERN.search(message) is not None or _SQLSTATE_PATTERN.search(message) is not None
 
 
 def call_with_db_resume_retry[T](
