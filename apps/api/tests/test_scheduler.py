@@ -6,7 +6,11 @@ module-level SessionLocal/get_settings monkeypatched to point at an
 isolated in-memory test database, exactly the way the real function is
 wired to the app's real database in production.
 """
+from datetime import timedelta
+
+import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -17,6 +21,20 @@ from app.models.sync import SyncRun
 from app.models.user import User
 from app.services.sync.lock import try_acquire_sync_lock
 from app.services.sync.orchestrator import SyncInput
+
+
+def _transient_db_error() -> DBAPIError:
+    return DBAPIError(
+        "statement", {},
+        Exception(
+            "('40613', \"[40613] Database 'x' is not currently available. "
+            "Please retry the connection later.\")"
+        ),
+    )
+
+
+def _non_transient_db_error() -> DBAPIError:
+    return DBAPIError("statement", {}, Exception("('28000', \"[28000] Login failed for user 'x'. (18456)\")"))
 
 
 def _make_test_session_factory():
@@ -170,3 +188,258 @@ def test_scheduled_sync_skips_when_bamboo_not_configured(monkeypatch):
     assert check_db.query(SyncRun).count() == 0
     check_db.close()
     engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# DB-resume retry integration (app/services/sync/db_retry.py wired into
+# run_scheduled_sync's DB session/lock-acquisition step)
+# ---------------------------------------------------------------------------
+
+
+def test_scheduled_sync_retries_transient_db_error_then_continues(monkeypatch):
+    """
+    A 40613 on the first two lock-acquisition attempts must be retried
+    (no sleep, so the test stays fast) and, once the third attempt
+    succeeds, the sync proceeds exactly as if there had been no failure -
+    one SyncRun row, not a duplicate for each retried attempt.
+    """
+    session_factory, engine = _make_test_session_factory()
+    monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(
+        scheduler_module,
+        "get_settings",
+        lambda: Settings(
+            environment="test", database_url="sqlite:///:memory:",
+            bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+        ),
+    )
+    monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
+
+    real_try_acquire = try_acquire_sync_lock
+    attempts = {"n": 0}
+    closed_sessions = []
+
+    def _flaky_try_acquire(db, *, holder):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            real_close = db.close
+
+            def _tracking_close():
+                closed_sessions.append(db)
+                real_close()
+
+            db.close = _tracking_close
+            raise _transient_db_error()
+        return real_try_acquire(db, holder=holder)
+
+    monkeypatch.setattr(scheduler_module, "try_acquire_sync_lock", _flaky_try_acquire)
+
+    def _fake_build_sync_input(client, db):
+        return SyncInput(client_rows=[{"name": "New Co", "source_key": "new-co"}]), object()
+
+    monkeypatch.setattr(scheduler_module, "build_sync_input", _fake_build_sync_input)
+
+    scheduler_module.run_scheduled_sync()
+
+    assert attempts["n"] == 3
+    # The two failed attempts' sessions were closed before retrying (no leak).
+    assert len(closed_sessions) == 2
+
+    check_db = session_factory()
+    runs = check_db.query(SyncRun).all()
+    assert len(runs) == 1  # not one row per retried attempt
+    check_db.close()
+    engine.dispose()
+
+
+def test_scheduled_sync_retry_exhaustion_fails_safely(monkeypatch, caplog):
+    """
+    Every attempt hitting the transient error must not raise out of
+    run_scheduled_sync (APScheduler must never see an exception here),
+    must not create a SyncRun row (no DB connection ever succeeded, so
+    none can be written), and must log the failure clearly.
+    """
+    session_factory, engine = _make_test_session_factory()
+    monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(
+        scheduler_module,
+        "get_settings",
+        lambda: Settings(
+            environment="test", database_url="sqlite:///:memory:",
+            bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+        ),
+    )
+
+    def _always_flaky_try_acquire(db, *, holder):
+        raise _transient_db_error()
+
+    monkeypatch.setattr(scheduler_module, "try_acquire_sync_lock", _always_flaky_try_acquire)
+
+    def _unexpectedly_called(client, db):
+        raise AssertionError("build_sync_input must not be called when the lock could never be acquired")
+
+    monkeypatch.setattr(scheduler_module, "build_sync_input", _unexpectedly_called)
+
+    with caplog.at_level("ERROR"):
+        scheduler_module.run_scheduled_sync()  # must not raise
+
+    assert any("retries exhausted" in r.message for r in caplog.records)
+
+    check_db = session_factory()
+    assert check_db.query(SyncRun).count() == 0
+    check_db.close()
+    engine.dispose()
+
+
+def test_scheduled_sync_does_not_retry_non_transient_db_error(monkeypatch):
+    """A non-transient DBAPIError (e.g. an auth failure) must fail on the first attempt, never retried."""
+    session_factory, engine = _make_test_session_factory()
+    monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(
+        scheduler_module,
+        "get_settings",
+        lambda: Settings(
+            environment="test", database_url="sqlite:///:memory:",
+            bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+        ),
+    )
+
+    attempts = {"n": 0}
+
+    def _broken_try_acquire(db, *, holder):
+        attempts["n"] += 1
+        raise _non_transient_db_error()
+
+    monkeypatch.setattr(scheduler_module, "try_acquire_sync_lock", _broken_try_acquire)
+
+    scheduler_module.run_scheduled_sync()  # must not raise, must not retry
+
+    assert attempts["n"] == 1
+    check_db = session_factory()
+    assert check_db.query(SyncRun).count() == 0
+    check_db.close()
+    engine.dispose()
+
+
+def test_scheduled_sync_after_a_failed_tick_still_works_on_the_next_call(monkeypatch):
+    """
+    Proves the job function itself is stateless/reusable across ticks:
+    calling run_scheduled_sync again after a failure runs a normal,
+    successful sync - nothing about the previous failure wedges it.
+    """
+    session_factory, engine = _make_test_session_factory()
+    monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
+    monkeypatch.setattr(
+        scheduler_module,
+        "get_settings",
+        lambda: Settings(
+            environment="test", database_url="sqlite:///:memory:",
+            bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+        ),
+    )
+    monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
+
+    def _always_flaky_try_acquire(db, *, holder):
+        raise _transient_db_error()
+
+    monkeypatch.setattr(scheduler_module, "try_acquire_sync_lock", _always_flaky_try_acquire)
+    scheduler_module.run_scheduled_sync()  # tick 1: fails safely
+
+    monkeypatch.setattr(scheduler_module, "try_acquire_sync_lock", try_acquire_sync_lock)
+
+    def _fake_build_sync_input(client, db):
+        return SyncInput(client_rows=[{"name": "New Co", "source_key": "new-co"}]), object()
+
+    monkeypatch.setattr(scheduler_module, "build_sync_input", _fake_build_sync_input)
+    scheduler_module.run_scheduled_sync()  # tick 2: succeeds normally
+
+    check_db = session_factory()
+    assert check_db.query(SyncRun).count() == 1
+    check_db.close()
+    engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Scheduler lifecycle (start_scheduler/shutdown_scheduler)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def _started_scheduler_guard():
+    """
+    Only used by the start_scheduler lifecycle tests below - resets the
+    module-level singleton before and after, so start_scheduler's
+    "already started" branch never leaks between tests.
+    """
+    scheduler_module.shutdown_scheduler()
+    yield
+    scheduler_module.shutdown_scheduler()
+
+
+@pytest.fixture()
+def _stub_job_body(monkeypatch):
+    """
+    Only used by the start_scheduler lifecycle tests below - neuters
+    run_scheduled_sync itself: start_scheduler's next_run_time=now() means
+    a real BackgroundScheduler fires the job almost immediately on a
+    background thread. The real run_scheduled_sync would call the REAL,
+    un-mocked get_settings() (this repo's .env carries real BambooHR
+    credentials and points at the real local dev.db) - these tests only
+    care about job registration/metadata, never about a job actually
+    executing, so the job body itself must be a safe no-op here. Deliberately
+    NOT autouse - every other test in this module calls run_scheduled_sync
+    directly and must exercise the real function.
+    """
+    monkeypatch.setattr(scheduler_module, "run_scheduled_sync", lambda: None)
+
+
+def test_start_scheduler_noop_when_disabled(_started_scheduler_guard, _stub_job_body):
+    settings = Settings(
+        environment="test", database_url="sqlite:///:memory:", bamboo_sync_scheduler_enabled=False
+    )
+    scheduler_module.start_scheduler(settings)
+    assert scheduler_module._scheduler is None
+
+
+def test_start_scheduler_registers_one_job_with_configured_interval(_started_scheduler_guard, _stub_job_body):
+    settings = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_sync_scheduler_enabled=True, bamboo_sync_interval_hours=2.0,
+    )
+    scheduler_module.start_scheduler(settings)
+
+    jobs = scheduler_module._scheduler.get_jobs()
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job.id == scheduler_module.JOB_ID
+    assert job.trigger.interval == timedelta(hours=2.0)
+    assert job.next_run_time is not None  # fires once immediately on startup
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
+
+def test_start_scheduler_called_twice_does_not_duplicate_the_job(_started_scheduler_guard, _stub_job_body):
+    settings = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_sync_scheduler_enabled=True, bamboo_sync_interval_hours=6.0,
+    )
+    scheduler_module.start_scheduler(settings)
+    scheduler_module.start_scheduler(settings)  # simulates a reload hitting this again
+
+    assert len(scheduler_module._scheduler.get_jobs()) == 1
+
+
+def test_shutdown_scheduler_stops_and_clears_the_singleton(_started_scheduler_guard, _stub_job_body):
+    settings = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_sync_scheduler_enabled=True, bamboo_sync_interval_hours=6.0,
+    )
+    scheduler_module.start_scheduler(settings)
+    assert scheduler_module._scheduler is not None
+
+    scheduler_module.shutdown_scheduler()
+    assert scheduler_module._scheduler is None
+
+
+def test_shutdown_scheduler_is_safe_when_never_started(_started_scheduler_guard):
+    scheduler_module.shutdown_scheduler()  # must not raise

@@ -22,6 +22,21 @@ from app.core.db import get_db
 from app.core.middleware import CorrelationIdMiddleware
 from app.services.scheduler import shutdown_scheduler, start_scheduler
 
+# No log-level configuration existed anywhere in the app before this -
+# every app.* logger (including the BambooHR scheduler's) inherits the
+# root logger's default level, WARNING, so plain logger.info() calls were
+# silently dropped and only ERROR-level output ever reached Azure's log
+# stream. This must run before the app starts handling anything (still
+# well before uvicorn actually serves a request) - basicConfig() is a
+# no-op once the root logger already has a handler attached. It does not
+# fight Uvicorn's own logging setup: Uvicorn configures its own named
+# loggers ("uvicorn"/"uvicorn.error"/"uvicorn.access"), not the root
+# logger.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
 logger = logging.getLogger(__name__)
 
 settings = get_settings()

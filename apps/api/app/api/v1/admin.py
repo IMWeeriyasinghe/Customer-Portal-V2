@@ -72,6 +72,7 @@ from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.provisioning import PORTAL_ADMIN_ROLE
 from app.services.scope import Scope
+from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 from app.services.view_as_security import generate_session_key, hash_session_key
@@ -932,7 +933,17 @@ def trigger_sync_run(
     # Mutual exclusion with the scheduled 6-hourly sync (app/services/
     # scheduler.py) and with any other concurrent manual trigger - never
     # blocks/waits, so a 409 here means "try again shortly", not "hung".
-    if not try_acquire_sync_lock(db, holder=f"manual:{admin.id}"):
+    #
+    # Reuses the same bounded retry/backoff as the scheduler for the same
+    # confirmed-transient Azure SQL auto-pause/resume error (40613): this
+    # request's db session is already open (FastAPI's Depends(get_db)
+    # resolved it earlier in the dependency chain), so there's no new
+    # session to create or leak here - only db.rollback() to clear the
+    # failed statement's aborted-transaction state before the retried
+    # attempt, never a full close/dispose of the shared request session.
+    if not call_with_db_resume_retry(
+        lambda: try_acquire_sync_lock(db, holder=f"manual:{admin.id}"), cleanup=db.rollback
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A BambooHR sync is already running. Try again shortly.",

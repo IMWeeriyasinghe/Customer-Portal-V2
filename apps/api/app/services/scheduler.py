@@ -14,13 +14,25 @@ makes that safe: only whichever worker's tick wins the atomic
 compare-and-set actually runs the sync; the other's tick is a no-op. The
 same lock is what keeps a scheduled run and a manual "Run sync now" from
 ever overlapping.
+
+app/services/sync/db_retry.py wraps the very first DB touch each tick
+(opening a session and attempting to acquire the lock) with bounded
+retry+backoff against a confirmed-transient Azure SQL serverless
+auto-pause/resume error (40613) - live evidence showed exactly this error,
+uncaught, at this point in the code, which is the leading suspect for why
+scheduled ticks were producing far fewer sync_runs rows than the 6-hourly
+schedule implies (an uncaught DBAPIError here previously meant the tick
+died silently, with nothing recorded anywhere and no SyncRun row, since
+the very connection needed to write one had failed).
 """
 import logging
+import os
 import uuid
 from datetime import UTC, datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.db import SessionLocal
@@ -28,12 +40,15 @@ from app.integrations.bamboo.client import BambooHRClient, BambooHRError, saniti
 from app.integrations.bamboo.source import build_sync_input
 from app.models.sync import SOURCE_SCHEDULED
 from app.models.user import User
+from app.services.sync.db_retry import call_with_db_resume_retry, is_transient_azure_sql_error
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 
 logger = logging.getLogger(__name__)
 
 _scheduler: BackgroundScheduler | None = None
+
+JOB_ID = "bamboo_sync"
 
 
 def _resolve_scheduled_actor(db) -> uuid.UUID | None:
@@ -48,19 +63,82 @@ def _resolve_scheduled_actor(db) -> uuid.UUID | None:
     return admins[0].id if len(admins) == 1 else None
 
 
+def _open_session_and_acquire_lock() -> tuple[Session, bool]:
+    """
+    The single retried unit each tick: open a fresh session and attempt
+    the lock compare-and-set. Deliberately nothing more than this - a
+    retry here can never repeat a BambooHR fetch, an orchestrator run, or
+    a lock release, only this one connection+lock-acquisition attempt.
+
+    On a failed attempt (transient or not) the partially-opened session is
+    always closed before the exception propagates, so a retry never
+    leaks a connection.
+    """
+
+    def _attempt() -> tuple[Session, bool]:
+        db = SessionLocal()
+        try:
+            acquired = try_acquire_sync_lock(db, holder="scheduled")
+        except Exception:
+            db.close()
+            raise
+        return db, acquired
+
+    return call_with_db_resume_retry(_attempt)
+
+
+def _next_run_time_str() -> str:
+    if _scheduler is None:
+        return "unknown (scheduler not running)"
+    job = _scheduler.get_job(JOB_ID)
+    return str(job.next_run_time) if job is not None else "unknown"
+
+
 def run_scheduled_sync() -> None:
     """The APScheduler job function - every call is a complete, self-contained sync attempt."""
     settings = get_settings()
+    pid = os.getpid()
+    tick_started = datetime.now(UTC)
 
     if not settings.bamboo_company_domain or not settings.bamboo_api_key:
-        logger.warning("Scheduled BambooHR sync skipped: BAMBOO_COMPANY_DOMAIN/BAMBOO_API_KEY not configured.")
+        logger.warning(
+            "Scheduled BambooHR sync skipped (pid=%s): BAMBOO_COMPANY_DOMAIN/BAMBOO_API_KEY not configured.",
+            pid,
+        )
         return
 
-    db = SessionLocal()
+    logger.info("Scheduled BambooHR sync tick started (pid=%s).", pid)
+
     try:
-        if not try_acquire_sync_lock(db, holder="scheduled"):
-            logger.info("Scheduled BambooHR sync skipped: a sync is already running (manual or another worker).")
+        db, acquired = _open_session_and_acquire_lock()
+    except Exception as exc:
+        if is_transient_azure_sql_error(exc):
+            # Retries in call_with_db_resume_retry were already exhausted
+            # by this point. No DB connection ever succeeded this tick, so
+            # there is literally no way to persist a FAILED SyncRun row
+            # for it - the platform log is the only record. The next
+            # scheduled tick (coalesce=True keeps the job itself alive -
+            # see start_scheduler) will retry from scratch.
+            logger.error(
+                "Scheduled BambooHR sync tick abandoned (pid=%s): DB connection retries exhausted "
+                "(error category=transient_db_unavailable). No SyncRun row could be recorded for this "
+                "tick since no DB connection ever succeeded. Next scheduled execution: %s.",
+                pid, _next_run_time_str(),
+            )
             return
+        logger.exception("Scheduled BambooHR sync (pid=%s): unexpected error opening DB session/lock.", pid)
+        return
+
+    try:
+        if not acquired:
+            logger.info(
+                "Scheduled BambooHR sync skipped (pid=%s): lock unavailable - a sync is already running "
+                "(manual trigger or another worker's tick).",
+                pid,
+            )
+            return
+
+        logger.info("Scheduled BambooHR sync: lock acquired (pid=%s).", pid)
 
         client = BambooHRClient(company_domain=settings.bamboo_company_domain, api_key=settings.bamboo_api_key)
         try:
@@ -68,8 +146,8 @@ def run_scheduled_sync() -> None:
                 sync_input, _report = build_sync_input(client, db)
             except BambooHRError as exc:
                 logger.error(
-                    "Scheduled BambooHR sync: connectivity/fetch failed: %s",
-                    sanitize_bamboo_error(str(exc), api_key=settings.bamboo_api_key),
+                    "Scheduled BambooHR sync (pid=%s): connectivity/fetch failed: %s",
+                    pid, sanitize_bamboo_error(str(exc), api_key=settings.bamboo_api_key),
                 )
                 return
 
@@ -78,36 +156,56 @@ def run_scheduled_sync() -> None:
                 sync_input.actor_user_id = _resolve_scheduled_actor(db)
             sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
 
+            logger.info("Scheduled BambooHR sync started (pid=%s): mode=%s.", pid, mode)
             result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_SCHEDULED)
-            logger.info(
-                "Scheduled BambooHR sync finished: status=%s mode=%s correlation_id=%s",
-                result.status, result.mode, result.correlation_id,
-            )
+            if result.status == "SUCCESS":
+                logger.info(
+                    "Scheduled BambooHR sync succeeded (pid=%s): mode=%s correlation_id=%s",
+                    pid, result.mode, result.correlation_id,
+                )
+            else:
+                logger.error(
+                    "Scheduled BambooHR sync failed (pid=%s): mode=%s correlation_id=%s status=%s",
+                    pid, result.mode, result.correlation_id, result.status,
+                )
         finally:
             client.close()
             release_sync_lock(db)
+            logger.info("Scheduled BambooHR sync: lock released (pid=%s).", pid)
     finally:
         db.close()
+        duration_seconds = (datetime.now(UTC) - tick_started).total_seconds()
+        logger.info(
+            "Scheduled BambooHR sync tick finished (pid=%s) in %.2fs. Next scheduled execution: %s.",
+            pid, duration_seconds, _next_run_time_str(),
+        )
 
 
 def start_scheduler(settings: Settings) -> None:
     global _scheduler
+    pid = os.getpid()
     if not settings.bamboo_sync_scheduler_enabled:
+        logger.info("BambooHR sync scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED=false.", pid)
         return
     if _scheduler is not None:
+        logger.info("BambooHR sync scheduler already started (pid=%s) - ignoring duplicate start.", pid)
         return
 
     _scheduler = BackgroundScheduler(daemon=True)
     _scheduler.add_job(
         run_scheduled_sync,
         trigger=IntervalTrigger(hours=settings.bamboo_sync_interval_hours),
-        id="bamboo_sync",
+        id=JOB_ID,
         # A tick that fires while the previous one is still the running
         # instance (a sync running long past the interval) is coalesced
         # into a no-op rather than piling up queued runs - the SyncLock
         # already prevents overlap at the data level, this just keeps
         # APScheduler's own job queue from growing unbounded on top of
-        # that.
+        # that. Crucially, coalesce=True also means a tick that raised
+        # (before this reliability pass: an uncaught DBAPIError) never
+        # deregisters the job - APScheduler keeps scheduling the next
+        # interval regardless of whether the previous run_scheduled_sync
+        # call raised or returned normally.
         max_instances=1,
         coalesce=True,
         # Fires once immediately on startup, then every interval after -
@@ -117,13 +215,17 @@ def start_scheduler(settings: Settings) -> None:
         next_run_time=datetime.now(UTC),
     )
     _scheduler.start()
+    job = _scheduler.get_job(JOB_ID)
     logger.info(
-        "BambooHR sync scheduler started: every %s hour(s).", settings.bamboo_sync_interval_hours
+        "BambooHR sync scheduler started (pid=%s): every %s hour(s), next execution: %s.",
+        pid, settings.bamboo_sync_interval_hours, job.next_run_time if job else "unknown",
     )
 
 
 def shutdown_scheduler() -> None:
     global _scheduler
     if _scheduler is not None:
+        pid = os.getpid()
         _scheduler.shutdown(wait=False)
         _scheduler = None
+        logger.info("BambooHR sync scheduler shut down (pid=%s).", pid)
