@@ -127,6 +127,7 @@ class ManagerEmployeeAssignmentOut(BaseModel):
 class AuditEventOut(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID
+    actor_label: str
     action: str
     correlation_id: str
     target_type: str
@@ -145,6 +146,32 @@ class SyncRunOut(BaseModel):
     completed_at: datetime | None
     step_results: dict
     sanitized_error: str
+
+
+class AuditTimelineEntryOut(BaseModel):
+    """
+    Read-only, derived merge of real AuditEvent rows (manual admin
+    actions, including manual sync triggers) and synthesized entries for
+    scheduled SyncRun rows (which can never get a real AuditEvent row -
+    actor_user_id is a NOT-NULL FK to users.id and a scheduled run has no
+    human actor to attribute one to, fake/synthetic users are forbidden).
+    Nothing here is persisted - see GET /admin/audit-timeline.
+    """
+
+    id: str  # e.g. f"audit:{audit_event.id}" or f"sync:{sync_run.id}"
+    timestamp: datetime
+    actor_type: str  # "user" | "system"
+    actor_label: str
+    action_label: str
+    source: str | None  # "scheduled" | "manual" | None (None for non-sync audit events)
+    mode: str | None
+    status: str | None
+    run_id: uuid.UUID | None
+    correlation_id: str | None
+    target_type: str
+    target_id: str
+    duration_seconds: float | None
+    details: dict
 
 
 class CreatePreassignmentRequest(BaseModel):

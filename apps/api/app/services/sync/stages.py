@@ -104,6 +104,7 @@ def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> di
     upsert.
     """
     created = updated = skipped_not_active = 0
+    future_starters = missing_employee_number = 0
     for row in employee_rows:
         # A row qualifies via either signal - the canonical Active status
         # (the original, unwidened rule - still sufficient on its own,
@@ -119,14 +120,38 @@ def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> di
             skipped_not_active += 1
             continue
         fields = {k: v for k, v in row.items() if k != "bamboo_employee_id"}
-        _, was_created = upsert_employee(db, bamboo_employee_id=row["bamboo_employee_id"], **fields)
+        if row.get("employment_lifecycle_state") == FUTURE_STARTER:
+            future_starters += 1
+        employee, was_created = upsert_employee(db, bamboo_employee_id=row["bamboo_employee_id"], **fields)
         created += int(was_created)
         updated += int(not was_created)
+        if not employee.employee_number:
+            missing_employee_number += 1
+
+    # One cheap aggregate query (no per-row queries): count employees with
+    # a nonblank manager_employee_number that doesn't match any existing
+    # employee's employee_number. db.flush() first so this transaction's
+    # own inserts/updates from the loop above are visible to the query -
+    # this codebase's sessions use autoflush=False (app/core/db.py).
+    db.flush()
+    manager_number_unresolved = (
+        db.query(Employee)
+        .filter(Employee.manager_employee_number != "")
+        .filter(
+            ~Employee.manager_employee_number.in_(
+                db.query(Employee.employee_number).filter(Employee.employee_number != "")
+            )
+        )
+        .count()
+    )
     return {
         "created": created,
         "updated": updated,
         "total": len(employee_rows),
         "skipped_not_active": skipped_not_active,
+        "future_starters": future_starters,
+        "missing_employee_number": missing_employee_number,
+        "manager_number_unresolved": manager_number_unresolved,
     }
 
 
@@ -683,11 +708,15 @@ def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -
 
 
 def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -> dict[str, int]:
-    created = updated = skipped = 0
+    created = updated = skipped = unresolved_bamboo_id = 0
     for row in request_rows:
         employee = db.query(Employee).filter(Employee.bamboo_employee_id == row["employee_bamboo_id"]).first()
         leave_type = db.query(LeaveType).filter(LeaveType.bamboo_type_id == row["bamboo_type_id"]).first()
-        if not employee or not leave_type:
+        if not employee:
+            unresolved_bamboo_id += 1
+            skipped += 1
+            continue
+        if not leave_type:
             skipped += 1
             continue
 
@@ -709,7 +738,12 @@ def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -
         )
         created += int(was_created)
         updated += int(not was_created)
-    return {"created": created, "updated": updated, "skipped": skipped}
+    return {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "unresolved_bamboo_id": unresolved_bamboo_id,
+    }
 
 
 __all__ = [

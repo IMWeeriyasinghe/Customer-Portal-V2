@@ -21,7 +21,7 @@ from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.employee import Employee
 from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
-from app.models.sync import SOURCE_MANUAL, SyncRun
+from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
 from app.models.view_as import ViewAsSession
 from app.repositories.announcements_admin import (
@@ -52,6 +52,7 @@ from app.schemas.admin import (
     AdminUserRelationshipOut,
     AnnouncementAdminOut,
     AuditEventOut,
+    AuditTimelineEntryOut,
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
     GrantUserClientAssignmentRequest,
@@ -578,6 +579,22 @@ def patch_manager_employee_assignment(
     )
 
 
+def _actor_labels_by_id(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """One batched lookup (never N+1) resolving User.display_name, falling back to User.email when blank."""
+    if not user_ids:
+        return {}
+    rows = db.query(User.id, User.display_name, User.email).filter(User.id.in_(user_ids)).all()
+    return {row.id: (row.display_name or row.email) for row in rows}
+
+
+def _humanize_action_label(action: str) -> str:
+    """Light generic humanization for any action not explicitly special-cased - not a full mapping table."""
+    if action == "sync_run.trigger":
+        return "BambooHR manual synchronization triggered"
+    words = action.replace("_", " ").replace(".", " ").split()
+    return " ".join(w.capitalize() for w in words) if words else action
+
+
 @router.get("/audit-events", response_model=list[AuditEventOut])
 def list_audit_events(
     admin: User = Depends(require_portal_admin),
@@ -585,10 +602,12 @@ def list_audit_events(
     limit: int = 100,
 ) -> list[AuditEventOut]:
     rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(min(limit, 500)).all()
+    actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
     return [
         AuditEventOut(
             id=r.id,
             actor_user_id=r.actor_user_id,
+            actor_label=actor_labels.get(r.actor_user_id, "Unknown user"),
             action=r.action,
             correlation_id=r.correlation_id,
             target_type=r.target_type,
@@ -598,6 +617,152 @@ def list_audit_events(
         )
         for r in rows
     ]
+
+
+def _audit_event_to_timeline_entry(r: AuditEvent, actor_label: str) -> AuditTimelineEntryOut:
+    """
+    A real AuditEvent row, as-is - never duplicated with a synthesized
+    entry for its own SyncRun (manual sync-run.trigger events are excluded
+    from the scheduled-only SyncRun query below by construction).
+    """
+    is_sync_trigger = r.action == "sync_run.trigger"
+    run_id = None
+    if is_sync_trigger:
+        try:
+            run_id = uuid.UUID(r.target_id)
+        except (ValueError, TypeError):
+            run_id = None
+    return AuditTimelineEntryOut(
+        id=f"audit:{r.id}",
+        timestamp=r.created_at,
+        actor_type="user",
+        actor_label=actor_label,
+        action_label=_humanize_action_label(r.action),
+        source="manual" if is_sync_trigger else None,
+        mode=r.details.get("mode") if is_sync_trigger else None,
+        status=r.details.get("status") if is_sync_trigger else None,
+        run_id=run_id,
+        correlation_id=r.correlation_id,
+        target_type=r.target_type,
+        target_id=r.target_id,
+        duration_seconds=None,
+        details=r.details,
+    )
+
+
+_SCHEDULER_ACTOR_LABEL = "System — BambooHR Scheduler"
+
+
+def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut:
+    """
+    Exactly one synthesized entry per scheduled SyncRun row, never
+    persisted anywhere - derived purely from the run's current state.
+    Never called for a manual SyncRun (source == SOURCE_MANUAL); those
+    are already represented by their real AuditEvent row from
+    _audit_event_to_timeline_entry above.
+    """
+    if run.completed_at is None:
+        return AuditTimelineEntryOut(
+            id=f"sync:{run.id}",
+            timestamp=run.started_at,
+            actor_type="system",
+            actor_label=_SCHEDULER_ACTOR_LABEL,
+            action_label="BambooHR scheduled synchronization started",
+            source="scheduled",
+            mode=run.mode,
+            status="RUNNING",
+            run_id=run.id,
+            correlation_id=run.correlation_id,
+            target_type="sync_run",
+            target_id=str(run.id),
+            duration_seconds=None,
+            details={},
+        )
+
+    duration_seconds = (run.completed_at - run.started_at).total_seconds()
+    if run.status == "SUCCESS":
+        return AuditTimelineEntryOut(
+            id=f"sync:{run.id}",
+            timestamp=run.completed_at,
+            actor_type="system",
+            actor_label=_SCHEDULER_ACTOR_LABEL,
+            action_label="BambooHR scheduled synchronization completed",
+            source="scheduled",
+            mode=run.mode,
+            status="SUCCESS",
+            run_id=run.id,
+            correlation_id=run.correlation_id,
+            target_type="sync_run",
+            target_id=str(run.id),
+            duration_seconds=duration_seconds,
+            details={},
+        )
+
+    # FAILED - sanitized_error is already scrubbed of secrets by
+    # sanitize_bamboo_error (see run_full_sync/run_scheduled_sync), safe
+    # to surface here, truncated defensively.
+    sanitized_error = (run.sanitized_error or "")[:300]
+    return AuditTimelineEntryOut(
+        id=f"sync:{run.id}",
+        timestamp=run.completed_at,
+        actor_type="system",
+        actor_label=_SCHEDULER_ACTOR_LABEL,
+        action_label="BambooHR scheduled synchronization failed",
+        source="scheduled",
+        mode=run.mode,
+        status="FAILED",
+        run_id=run.id,
+        correlation_id=run.correlation_id,
+        target_type="sync_run",
+        target_id=str(run.id),
+        duration_seconds=duration_seconds,
+        details={"sanitized_error": sanitized_error} if sanitized_error else {},
+    )
+
+
+@router.get("/audit-timeline", response_model=list[AuditTimelineEntryOut])
+def list_audit_timeline(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    limit: int = 100,
+) -> list[AuditTimelineEntryOut]:
+    """
+    Read-only, derived merge of real AuditEvent rows and synthesized
+    entries for scheduled-only SyncRun rows (source == SOURCE_SCHEDULED -
+    manual SyncRun rows are excluded here since they're already
+    represented via their real AuditEvent row). Nothing is persisted by
+    this endpoint - see AuditTimelineEntryOut's docstring.
+    """
+    capped_limit = min(limit, 200)
+
+    audit_rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(capped_limit).all()
+    scheduled_runs = (
+        db.query(SyncRun)
+        .filter(SyncRun.source == SOURCE_SCHEDULED)
+        .order_by(SyncRun.started_at.desc())
+        .limit(capped_limit)
+        .all()
+    )
+
+    actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
+
+    entries = [
+        _audit_event_to_timeline_entry(r, actor_labels.get(r.actor_user_id, "Unknown user")) for r in audit_rows
+    ]
+    entries.extend(_scheduled_sync_run_to_timeline_entry(run) for run in scheduled_runs)
+
+    # SQLite (used by tests, not the real Azure SQL backend) doesn't
+    # round-trip tzinfo on DateTime(timezone=True) columns, so a
+    # freshly-constructed-but-not-yet-reloaded object can carry an aware
+    # datetime while one fetched straight from the DB is naive. Both
+    # represent the same UTC clock value either way, so normalize to
+    # naive for the sort comparison only - never mutates what's returned.
+    def _sort_key(entry: AuditTimelineEntryOut) -> datetime:
+        ts = entry.timestamp
+        return ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
+
+    entries.sort(key=_sort_key, reverse=True)
+    return entries[:capped_limit]
 
 
 # ---------------------------------------------------------------------------

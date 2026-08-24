@@ -10,6 +10,7 @@ import {
   type AdminUser,
   type AdminUserDetail,
   type AuditEvent,
+  type AuditTimelineEntry,
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
@@ -249,6 +250,7 @@ export function AdminView() {
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditTimeline, setAuditTimeline] = useState<AuditTimelineEntry[]>([]);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -391,11 +393,12 @@ export function AdminView() {
           api.listAnnouncementsAdmin(headers),
           api.listAuditEvents(headers),
           api.listSyncRuns(headers),
+          api.listAuditTimeline(headers),
         ]);
       })
       .then((rest) => {
         if (!rest) return;
-        const [u, c, emp, r, pre, ann, a, s] = rest;
+        const [u, c, emp, r, pre, ann, a, s, t] = rest;
         setUsers(u);
         setClients(c);
         setEmployees(emp);
@@ -404,6 +407,7 @@ export function AdminView() {
         setAnnouncements(ann);
         setAuditEvents(a);
         setSyncRuns(s);
+        setAuditTimeline(t);
         setError(null);
       })
       .catch((err) => {
@@ -1686,13 +1690,18 @@ export function AdminView() {
         )}
 
         <Table
-          headers={["Started", "Mode", "Status", "Correlation ID"]}
+          headers={["Started", "Completed", "Duration", "Source", "Mode", "Status", "Run ID"]}
           rows={syncRuns.map((run) => [
             new Date(run.started_at).toLocaleString(),
-            run.mode,
-            run.status,
-            <span key="corr" className="font-mono text-xs">
-              {run.correlation_id}
+            run.completed_at ? new Date(run.completed_at).toLocaleString() : "—",
+            formatDurationBetween(run.started_at, run.completed_at),
+            friendlySource(run.source),
+            friendlyMode(run.mode),
+            <span key="status" className={statusBadgeCls(run.status)}>
+              {friendlyStatus(run.status)}
+            </span>,
+            <span key="id" className="font-mono text-xs" title={run.id}>
+              {run.id.slice(0, 8)}
             </span>,
           ])}
           emptyMessage="No sync runs yet."
@@ -1709,14 +1718,29 @@ export function AdminView() {
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Audit history
         </h2>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Every manual admin action alongside automatic BambooHR scheduled synchronization runs, in one
+          chronological timeline.
+        </p>
         <Table
-          headers={["When", "Action", "Target"]}
-          rows={auditEvents.map((e) => [
-            new Date(e.created_at).toLocaleString(),
-            e.action,
-            `${e.target_type}:${e.target_id}`,
+          headers={["When", "Actor", "Action", "Source", "Mode", "Status", "Duration", "Target"]}
+          rows={auditTimeline.map((entry) => [
+            new Date(entry.timestamp).toLocaleString(),
+            <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
+            entry.action_label,
+            friendlySource(entry.source),
+            entry.mode ? friendlyMode(entry.mode) : "—",
+            entry.status ? (
+              <span key="status" className={statusBadgeCls(entry.status)}>
+                {friendlyStatus(entry.status)}
+              </span>
+            ) : (
+              "—"
+            ),
+            formatDurationSeconds(entry.duration_seconds),
+            `${entry.target_type}:${entry.target_id}`,
           ])}
-          emptyMessage="No audit events yet."
+          emptyMessage="No audit activity yet."
         />
         </section>
 
@@ -1830,6 +1854,79 @@ function announcementStatusBadgeCls(status: ReturnType<typeof announcementStatus
     default:
       return `${base} bg-slate-100 text-slate-500`;
   }
+}
+
+/**
+ * Friendly labels for the sync/audit-timeline mode, status and source
+ * enums - shared by the Data Synchronization and Audit Log tabs (UAT
+ * remediation: scheduled BambooHR syncs are now visible in both, and
+ * both need the exact same "DRY_RUN" -> "Dry Run" / "scheduled" ->
+ * "Scheduled" mapping, never the raw backend enum string).
+ */
+function friendlyMode(mode: string | null | undefined): string {
+  if (mode === "DRY_RUN") return "Dry Run";
+  if (mode === "LIVE") return "Live";
+  return "—";
+}
+
+function friendlyStatus(status: string | null | undefined): string {
+  if (status === "SUCCESS") return "Success";
+  if (status === "FAILED") return "Failed";
+  if (status === "RUNNING") return "Running";
+  return "—";
+}
+
+function friendlySource(source: string | null | undefined): string {
+  if (source === "scheduled") return "Scheduled";
+  if (source === "manual") return "Manual";
+  return "—";
+}
+
+function statusBadgeCls(status: string | null | undefined): string {
+  const base = "inline-block rounded-full px-2 py-0.5 text-xs font-medium";
+  if (status === "SUCCESS") return `${base} bg-green-100 text-green-800`;
+  if (status === "FAILED") return `${base} bg-red-100 text-red-800`;
+  if (status === "RUNNING") return `${base} bg-blue-100 text-blue-800`;
+  return `${base} bg-slate-100 text-slate-500`;
+}
+
+/** "1m 13s" style human duration - null when either timestamp is missing (still-running run). */
+function formatDurationBetween(startedAt: string, completedAt: string | null): string {
+  if (!completedAt) return "—";
+  const ms = new Date(completedAt).getTime() - new Date(startedAt).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  return formatDurationSeconds(ms / 1000);
+}
+
+function formatDurationSeconds(totalSeconds: number | null | undefined): string {
+  if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(totalSeconds)) return "—";
+  const seconds = Math.round(totalSeconds);
+  const minutes = Math.floor(seconds / 60);
+  const remainderSeconds = seconds % 60;
+  return minutes > 0 ? `${minutes}m ${remainderSeconds}s` : `${remainderSeconds}s`;
+}
+
+/**
+ * Distinguishes a real admin's action from an automatic BambooHR
+ * scheduler run in the Audit Log actor column - never overrides
+ * actor_label (which the backend already sets correctly, e.g. "System —
+ * BambooHR Scheduler" for scheduled entries), only styles it.
+ */
+function ActorLabel({ actorType, label }: { actorType: "user" | "system"; label: string }) {
+  if (actorType === "system") {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span
+          className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+          style={{ background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)", border: "1px solid var(--dt-border-base)" }}
+        >
+          System
+        </span>
+        <span style={{ color: "var(--dt-text-secondary)" }}>{label}</span>
+      </span>
+    );
+  }
+  return <span style={{ color: "var(--dt-text-primary)" }}>{label}</span>;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

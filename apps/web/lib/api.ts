@@ -405,6 +405,31 @@ export interface AuditEvent {
   created_at: string;
 }
 
+/**
+ * Unified, chronologically-sorted admin timeline merging real
+ * `audit_events` rows (manual admin actions) with derived (never
+ * persisted) entries for scheduled BambooHR sync runs from `sync_runs` -
+ * this is what makes automatic scheduled syncs visible in the Audit Log
+ * tab at all (they never write an audit_events row). Fixed backend
+ * contract - do not add/rename/reshape fields without updating the API.
+ */
+export interface AuditTimelineEntry {
+  id: string;
+  timestamp: string;
+  actor_type: "user" | "system";
+  actor_label: string;
+  action_label: string;
+  source: "scheduled" | "manual" | null;
+  mode: "DRY_RUN" | "LIVE" | null;
+  status: "RUNNING" | "SUCCESS" | "FAILED" | null;
+  run_id: string | null;
+  correlation_id: string | null;
+  target_type: string;
+  target_id: string;
+  duration_seconds: number | null;
+  details: Record<string, unknown>;
+}
+
 export interface DataExplorerTable {
   key: string;
   label: string;
@@ -432,6 +457,11 @@ export interface SyncRun {
   correlation_id: string;
   status: string;
   mode: string;
+  // "scheduled" (automatic BambooHR sync, e.g. the 6-hourly job) vs
+  // "manual" (an admin clicked "Run sync now"). Optional because older
+  // rows predating this field, or a not-yet-updated backend, may omit it -
+  // callers must treat a missing value the same as an unrecognized one.
+  source?: "scheduled" | "manual";
   started_at: string;
   completed_at: string | null;
   step_results: Record<string, unknown>;
@@ -602,6 +632,8 @@ export const api = {
     apiFetch<void>(`/api/v1/admin/announcements/media?url=${encodeURIComponent(url)}`, auth, { method: "DELETE" }),
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
+  listAuditTimeline: (auth: AuthHeaders) =>
+    apiFetch<AuditTimelineEntry[]>("/api/v1/admin/audit-timeline", auth),
 
   // Data Explorer - read-only, Portal-Admin-only (enforced server-side).
   // tableKey must be one of the keys returned by listDataExplorerTables -

@@ -6,9 +6,11 @@ module-level SessionLocal/get_settings monkeypatched to point at an
 isolated in-memory test database, exactly the way the real function is
 wired to the app's real database in production.
 """
-from datetime import timedelta
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import create_engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
@@ -401,10 +403,10 @@ def test_start_scheduler_noop_when_disabled(_started_scheduler_guard, _stub_job_
     assert scheduler_module._scheduler is None
 
 
-def test_start_scheduler_registers_one_job_with_configured_interval(_started_scheduler_guard, _stub_job_body):
+def test_start_scheduler_registers_one_job_on_the_fixed_cron_schedule(_started_scheduler_guard, _stub_job_body):
     settings = Settings(
         environment="test", database_url="sqlite:///:memory:",
-        bamboo_sync_scheduler_enabled=True, bamboo_sync_interval_hours=2.0,
+        bamboo_sync_scheduler_enabled=True,
     )
     scheduler_module.start_scheduler(settings)
 
@@ -412,10 +414,58 @@ def test_start_scheduler_registers_one_job_with_configured_interval(_started_sch
     assert len(jobs) == 1
     job = jobs[0]
     assert job.id == scheduler_module.JOB_ID
-    assert job.trigger.interval == timedelta(hours=2.0)
-    assert job.next_run_time is not None  # fires once immediately on startup
+    assert isinstance(job.trigger, CronTrigger)
+    fields = {f.name: str(f) for f in job.trigger.fields}
+    assert fields["hour"] == "0,6,12,18"
+    assert fields["minute"] == "0"
+    assert str(job.trigger.timezone) == "UTC"
     assert job.max_instances == 1
     assert job.coalesce is True
+
+
+def test_start_scheduler_does_not_fire_immediately_on_startup(_started_scheduler_guard, _stub_job_body):
+    """
+    The whole point of this hardening pass: starting/restarting the API
+    must never fire a sync right away - only IntervalTrigger's
+    next_run_time=datetime.now(UTC) override did that, and it's gone.
+    CronTrigger computes the next matching fixed slot from "now", which
+    (outside of the one-second window exactly on a boundary) is always in
+    the future.
+    """
+    settings = Settings(
+        environment="test", database_url="sqlite:///:memory:",
+        bamboo_sync_scheduler_enabled=True,
+    )
+    before = datetime.now(UTC)
+    scheduler_module.start_scheduler(settings)
+    job = scheduler_module._scheduler.get_job(scheduler_module.JOB_ID)
+
+    assert job.next_run_time is not None
+    assert job.next_run_time > before
+
+
+def test_cron_trigger_next_fire_time_always_lands_on_a_fixed_utc_boundary():
+    """
+    Restarting at an arbitrary moment (e.g. 03:20 UTC) must wait for the
+    next fixed slot, never fire early, and never reset the cycle's phase
+    to the restart moment. Exercised directly against the trigger's own
+    get_next_fire_time() with several synthetic "now" values so this
+    doesn't depend on real wall-clock time.
+    """
+    trigger = CronTrigger(hour="0,6,12,18", minute=0, timezone=ZoneInfo("UTC"))
+    tz = ZoneInfo("UTC")
+
+    cases = [
+        (datetime(2026, 8, 24, 3, 20, tzinfo=tz), datetime(2026, 8, 24, 6, 0, tzinfo=tz)),
+        (datetime(2026, 8, 24, 0, 0, 1, tzinfo=tz), datetime(2026, 8, 24, 6, 0, tzinfo=tz)),
+        (datetime(2026, 8, 24, 23, 59, tzinfo=tz), datetime(2026, 8, 25, 0, 0, tzinfo=tz)),
+        (datetime(2026, 8, 24, 6, 0, tzinfo=tz), datetime(2026, 8, 24, 6, 0, tzinfo=tz)),
+    ]
+    for now, expected in cases:
+        next_fire = trigger.get_next_fire_time(None, now)
+        assert next_fire == expected
+        assert next_fire.hour in (0, 6, 12, 18)
+        assert next_fire.minute == 0
 
 
 def test_start_scheduler_called_twice_does_not_duplicate_the_job(_started_scheduler_guard, _stub_job_body):

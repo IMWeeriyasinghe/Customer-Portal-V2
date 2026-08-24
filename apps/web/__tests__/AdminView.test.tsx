@@ -51,6 +51,7 @@ vi.mock("@/lib/api", () => ({
     uploadAnnouncementAttachment: vi.fn(),
     deleteStagedAnnouncementMedia: vi.fn(),
     listAuditEvents: vi.fn(),
+    listAuditTimeline: vi.fn(),
     listSyncRuns: vi.fn(),
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
@@ -58,7 +59,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { AdminView } from "@/components/AdminView";
 
 async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -85,6 +86,7 @@ describe("AdminView", () => {
     vi.mocked(api.listPreassignments).mockResolvedValue([]);
     vi.mocked(api.listAnnouncementsAdmin).mockResolvedValue([]);
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
+    vi.mocked(api.listAuditTimeline).mockResolvedValue([]);
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
     vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
@@ -358,5 +360,127 @@ describe("AdminView", () => {
     // Read-only: no Add/Create/Edit/Delete/Save control anywhere in this section.
     const section = screen.getByText("Nadia Silva").closest("section")!;
     expect(within(section).queryByRole("button", { name: /add|create|edit|delete|save/i })).not.toBeInTheDocument();
+  });
+
+  it("Data Synchronization tab shows scheduled and manual runs with friendly, distinguishing labels", async () => {
+    vi.mocked(api.listSyncRuns).mockResolvedValue([
+      {
+        id: "11111111-2222-3333-4444-555555555555",
+        correlation_id: "corr-sched",
+        status: "SUCCESS",
+        mode: "LIVE",
+        source: "scheduled",
+        started_at: "2026-08-24T06:00:00Z",
+        completed_at: "2026-08-24T06:01:13Z",
+        step_results: {},
+        sanitized_error: "",
+      },
+      {
+        id: "66666666-7777-8888-9999-000000000000",
+        correlation_id: "corr-manual",
+        status: "RUNNING",
+        mode: "DRY_RUN",
+        source: "manual",
+        started_at: "2026-08-24T07:00:00Z",
+        completed_at: null,
+        step_results: {},
+        sanitized_error: "",
+      },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Data Synchronization");
+
+    await waitFor(() => expect(screen.getByText("Scheduled")).toBeInTheDocument());
+    expect(screen.getByText("Manual")).toBeInTheDocument();
+    // Friendly labels, never the raw enum strings, for mode/status.
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.getByText("Dry Run")).toBeInTheDocument();
+    expect(screen.getByText("Success")).toBeInTheDocument();
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.queryByText("DRY_RUN")).not.toBeInTheDocument();
+    expect(screen.queryByText("SUCCESS")).not.toBeInTheDocument();
+    // Duration computed for the completed run; still-running run doesn't crash and shows a dash.
+    expect(screen.getByText("1m 13s")).toBeInTheDocument();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  });
+
+  it("Audit Log tab shows scheduled sync activity under a System actor, distinct from a manual admin action", async () => {
+    vi.mocked(api.listAuditTimeline).mockResolvedValue([
+      {
+        id: "t1",
+        timestamp: "2026-08-24T06:01:13Z",
+        actor_type: "system",
+        actor_label: "System — BambooHR Scheduler",
+        action_label: "BambooHR scheduled synchronization completed",
+        source: "scheduled",
+        mode: "LIVE",
+        status: "SUCCESS",
+        run_id: "11111111-2222-3333-4444-555555555555",
+        correlation_id: "corr-sched",
+        target_type: "sync_run",
+        target_id: "11111111-2222-3333-4444-555555555555",
+        duration_seconds: 73,
+        details: {},
+      },
+      {
+        id: "t2",
+        timestamp: "2026-08-24T05:00:00Z",
+        actor_type: "user",
+        actor_label: "Nadia Silva",
+        action_label: "Deactivated user cs@example.com",
+        source: null,
+        mode: null,
+        status: null,
+        run_id: null,
+        correlation_id: null,
+        target_type: "user",
+        target_id: "u2",
+        duration_seconds: null,
+        details: {},
+      },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Audit Log" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Audit Log");
+
+    await waitFor(() => expect(screen.getByText("System — BambooHR Scheduler")).toBeInTheDocument());
+    expect(screen.getByText("BambooHR scheduled synchronization completed")).toBeInTheDocument();
+    expect(screen.getByText("Nadia Silva")).toBeInTheDocument();
+    expect(screen.getByText("Deactivated user cs@example.com")).toBeInTheDocument();
+    // The system actor gets a visible "System" badge; the human admin's row doesn't.
+    expect(screen.getByText("System")).toBeInTheDocument();
+    // Friendly labels for the scheduled entry's source/mode/status.
+    expect(screen.getByText("Scheduled")).toBeInTheDocument();
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.getByText("Success")).toBeInTheDocument();
+    // The ordinary audit event (source === null) renders sensibly, no crash, no literal "null".
+    expect(screen.queryByText("null")).not.toBeInTheDocument();
+  });
+
+  it("Audit Log tab shows an empty state when the timeline has no entries", async () => {
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Audit Log" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Audit Log");
+
+    await waitFor(() => expect(screen.getByText("No audit activity yet.")).toBeInTheDocument());
+  });
+
+  it("a failed audit-timeline fetch surfaces an error instead of crashing the page", async () => {
+    vi.mocked(api.listAuditTimeline).mockRejectedValue(new ApiError(500, "Server error"));
+
+    render(<AdminView />);
+
+    // A failed fetch surfaces a clean error screen instead of crashing or
+    // rendering a raw/undefined value - matches this component's existing
+    // error-handling pattern (any other admin-data fetch failure behaves
+    // the same way, see the `error` state check in AdminView).
+    await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
+    expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
   });
 });

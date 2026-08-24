@@ -1,6 +1,7 @@
 """
-In-process 6-hourly BambooHR sync (app/core/config.py's
-bamboo_sync_scheduler_enabled/bamboo_sync_interval_hours). Runs inside the
+In-process BambooHR sync on a fixed UTC clock schedule (00:00/06:00/
+12:00/18:00, see start_scheduler's CronTrigger below; enabled via
+app/core/config.py's bamboo_sync_scheduler_enabled). Runs inside the
 same gunicorn worker process as the API itself - no separate deployment
 artifact, no Azure resource of its own (see the WebJob investigation this
 replaced: this app's Python/Oryx build extracts code+venv to an ephemeral
@@ -29,9 +30,10 @@ import logging
 import os
 import uuid
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.interval import IntervalTrigger
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -194,7 +196,16 @@ def start_scheduler(settings: Settings) -> None:
     _scheduler = BackgroundScheduler(daemon=True)
     _scheduler.add_job(
         run_scheduled_sync,
-        trigger=IntervalTrigger(hours=settings.bamboo_sync_interval_hours),
+        # Fixed wall-clock schedule (00:00/06:00/12:00/18:00 UTC), not an
+        # interval measured from process start. A CronTrigger always
+        # computes the next matching fixed time from "now" regardless of
+        # when the job was added, so an ordinary deploy/restart at, say,
+        # 03:20 UTC waits for 06:00 - it never fires immediately and never
+        # shifts the cycle's phase to the restart moment the way
+        # IntervalTrigger + next_run_time=now() previously did (confirmed
+        # via live Azure evidence to cause every restart to trigger an
+        # unreviewed live BambooHR write).
+        trigger=CronTrigger(hour="0,6,12,18", minute=0, timezone=ZoneInfo("UTC")),
         id=JOB_ID,
         # A tick that fires while the previous one is still the running
         # instance (a sync running long past the interval) is coalesced
@@ -208,17 +219,17 @@ def start_scheduler(settings: Settings) -> None:
         # call raised or returned normally.
         max_instances=1,
         coalesce=True,
-        # Fires once immediately on startup, then every interval after -
-        # "turn it on and it starts working" rather than a silent 6-hour
-        # wait for the first run. Both gunicorn workers hit this at
-        # startup; the SyncLock ensures only one actually runs.
-        next_run_time=datetime.now(UTC),
+        # Deliberately no next_run_time override here - CronTrigger's own
+        # fixed schedule determines the first fire. Both gunicorn workers
+        # hit the same fixed slots; the SyncLock ensures only one actually
+        # runs.
     )
     _scheduler.start()
     job = _scheduler.get_job(JOB_ID)
     logger.info(
-        "BambooHR sync scheduler started (pid=%s): every %s hour(s), next execution: %s.",
-        pid, settings.bamboo_sync_interval_hours, job.next_run_time if job else "unknown",
+        "BambooHR sync scheduler started (pid=%s): fixed schedule 00:00/06:00/12:00/18:00 UTC, "
+        "next execution: %s.",
+        pid, job.next_run_time if job else "unknown",
     )
 
 
