@@ -32,7 +32,7 @@ from app.repositories.announcements_admin import (
     update_announcement,
 )
 from app.repositories.assignments import grant_client_assignment, revoke_client_assignment
-from app.repositories.employees import current_client_for_employee
+from app.repositories.employees import visible_client_relationships_for_employees
 from app.repositories.manager_employee_assignments import (
     SameClientValidationError,
     add_team_member,
@@ -395,9 +395,24 @@ def list_employees(
         .order_by(Employee.display_name)
         .all()
     )
+    # Batched the same way /staff's list endpoint was (see
+    # visible_client_relationships_for_employees's own docstring) - this
+    # used to call current_client_for_employee (and, underneath it,
+    # visible_client_relationships_for_employee) once per employee, an
+    # N+1 that measured at 3.3s for ~330 employees in live Azure Dev
+    # testing. One batched query, then take each employee's first
+    # (alphabetically-by-client-name) relationship as the "primary" -
+    # exactly what current_client_for_employee already did per-employee.
+    relationships_by_employee = visible_client_relationships_for_employees(
+        db, admin_scope, {e.id for e in employees}
+    )
     out = []
     for e in employees:
-        client_id, client_name, is_bench, classification = current_client_for_employee(db, admin_scope, e.id)
+        rels = relationships_by_employee.get(e.id, [])
+        if rels:
+            client_id, client_name, is_bench, classification, _assignment_id = rels[0]
+        else:
+            client_id, client_name, is_bench, classification = None, None, False, "external"
         out.append(
             AdminEmployeeOut(
                 id=e.id, display_name=e.display_name, employee_number=e.employee_number,
