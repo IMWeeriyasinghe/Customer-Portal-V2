@@ -11,6 +11,7 @@ from app.repositories.employees import (
     get_visible_employee,
     list_visible_employees,
     visible_client_relationships_for_employee,
+    visible_client_relationships_for_employees,
 )
 from app.repositories.leave_reads import list_leave_balances_for_employee, list_leave_requests_for_employee
 from app.schemas.leave import LeaveBalanceOut, LeaveRequestOut
@@ -22,7 +23,9 @@ from app.services.scope import Scope
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 
-def _to_list_items_for_employee(db: Session, scope: Scope, employee) -> list[StaffListItem]:
+def _to_list_items_for_employee(
+    employee, relationships: list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]
+) -> list[StaffListItem]:
     """
     One StaffListItem per visible CURRENT employee-client assignment
     (Task 5) - an employee assigned to two clients the caller can see
@@ -32,6 +35,12 @@ def _to_list_items_for_employee(db: Session, scope: Scope, employee) -> list[Sta
     caller whose scope hides every one of their real relationships)
     still produces exactly one row, with client fields left blank -
     never silently dropped from the list.
+
+    Takes the employee's already-fetched relationship rows directly
+    (batched once for the whole roster by the caller - see
+    visible_client_relationships_for_employees - rather than querying per
+    employee here, which used to be an N+1: one query per visible
+    employee for a single /staff list response).
     """
     display_name = resolve_display_name(
         employee.display_name, employee.first_name, employee.last_name, employee.work_email
@@ -48,7 +57,6 @@ def _to_list_items_for_employee(db: Session, scope: Scope, employee) -> list[Sta
         employment_lifecycle_state=employee.employment_lifecycle_state,
         hire_date=employee.hire_date,
     )
-    relationships = visible_client_relationships_for_employee(db, scope, employee.id)
     if not relationships:
         return [StaffListItem(**base_fields)]
 
@@ -92,9 +100,12 @@ def list_staff(
     before, for backward compatibility.
     """
     employees, _ = list_visible_employees(db, scope, search=q)
+    relationships_by_employee = visible_client_relationships_for_employees(
+        db, scope, {employee.id for employee in employees}
+    )
     rows: list[StaffListItem] = []
     for employee in employees:
-        for item in _to_list_items_for_employee(db, scope, employee):
+        for item in _to_list_items_for_employee(employee, relationships_by_employee.get(employee.id, [])):
             if client_id is not None:
                 if item.client_id != client_id:
                     continue

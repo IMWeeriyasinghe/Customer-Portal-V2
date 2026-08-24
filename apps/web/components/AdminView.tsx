@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
+import { useMe } from "@/lib/MeContext";
 import {
   api,
   ApiError,
@@ -14,7 +15,6 @@ import {
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
-  type Me,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
@@ -242,7 +242,7 @@ const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
-  const [me, setMe] = useState<Me | null>(null);
+  const { me, loading: meLoading, error: meError } = useMe();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
@@ -371,34 +371,50 @@ export function AdminView() {
 
   function refresh() {
     if (!headers) return;
+    // Waits on MeContext's own /me fetch (shared with the rest of the
+    // app - see lib/MeContext.tsx) instead of AdminView fetching /me a
+    // second time itself. Every call below is admin-only and 403s for a
+    // non-admin, and Promise.all rejects on the FIRST rejection - firing
+    // them before `me` has resolved (or for a non-admin) would surface a
+    // raw 403 error message instead of the clean "Access denied" screen
+    // below, exactly the failure mode the old sequential getMe()-first
+    // fetch existed to avoid. Gating on meLoading/me here reproduces that
+    // same guarantee without AdminView owning its own /me request.
+    if (meLoading) return;
     setLoading(true);
-    // getMe() first, on its own: every other call below is admin-only and
-    // 403s for a non-admin, and Promise.all rejects on the FIRST
-    // rejection - fetching them all together would surface a raw 403
-    // error message instead of the clean "Access denied" screen below.
-    api
-      .getMe(headers)
-      .then((meResult) => {
-        setMe(meResult);
-        if (!meResult.is_portal_admin) {
-          setError(null);
-          return null;
-        }
-        return Promise.all([
-          api.listAdminUsers(headers),
-          api.listAdminClients(headers),
-          api.listAdminEmployees(headers),
-          api.listRelationships(headers),
-          api.listPreassignments(headers),
-          api.listAnnouncementsAdmin(headers),
-          api.listAuditEvents(headers),
-          api.listSyncRuns(headers),
-          api.listAuditTimeline(headers),
-        ]);
-      })
-      .then((rest) => {
-        if (!rest) return;
-        const [u, c, emp, r, pre, ann, a, s, t] = rest;
+
+    if (!me) {
+      // MeContext's own /me fetch failed - replicate the same 401-vs-other
+      // distinction the old local getMe().catch() block made, using the
+      // error MeContext captured (see MeContextValue.error).
+      if (meError instanceof ApiError && meError.status === 401) {
+        setAuthError(meError);
+      } else if (meError) {
+        setError(meError.message);
+      }
+      setLoading(false);
+      return;
+    }
+
+    if (!me.is_portal_admin) {
+      setError(null);
+      setAuthError(null);
+      setLoading(false);
+      return;
+    }
+
+    Promise.all([
+      api.listAdminUsers(headers),
+      api.listAdminClients(headers),
+      api.listAdminEmployees(headers),
+      api.listRelationships(headers),
+      api.listPreassignments(headers),
+      api.listAnnouncementsAdmin(headers),
+      api.listAuditEvents(headers),
+      api.listSyncRuns(headers),
+      api.listAuditTimeline(headers),
+    ])
+      .then(([u, c, emp, r, pre, ann, a, s, t]) => {
         setUsers(u);
         setClients(c);
         setEmployees(emp);
@@ -423,7 +439,7 @@ export function AdminView() {
   useEffect(() => {
     if (!authLoading) refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [headers, authLoading]);
+  }, [headers, authLoading, meLoading, me]);
 
   async function runAction(action: () => Promise<unknown>) {
     setActionError(null);

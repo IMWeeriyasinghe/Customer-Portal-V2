@@ -20,6 +20,8 @@ names (fetched during this pass) rather than guessed.
 from __future__ import annotations
 
 import re
+import threading
+import time
 from dataclasses import dataclass
 from datetime import date
 
@@ -211,3 +213,62 @@ def fetch_holidays(ics_url: str, year: int, timeout_seconds: float = 10.0) -> li
         raise CalendarFetchError("Holiday calendar feed returned an unexpected response")
 
     return [h for h in parse_ics(text) if h.holiday_date.year == year]
+
+
+# Public holidays are effectively static (a handful of announced dates per
+# year, changed maybe once in a while by government notice) but were
+# previously re-fetched from officeholidays.com on every single
+# /api/v1/calendar/holidays request - a real, uncached external network
+# round trip on every Calendar page load. This in-process, per-worker
+# cache (gunicorn runs multiple separate worker *processes* here, not
+# threads, so each keeps its own copy - expected and fine, no Redis/shared
+# cache needed for effectively-static, non-personalized data) removes that
+# round trip for the vast majority of requests.
+#
+# The route handler that calls fetch_holidays_cached() is a sync `def`,
+# which FastAPI/Starlette runs in a thread-pool executor per worker
+# process (not on an async event loop) - a plain threading.Lock is
+# therefore the correct primitive here. If this code path is ever changed
+# to `async def`, a blocking threading.Lock would stall the event loop and
+# must be replaced with an asyncio.Lock/task-dedup mechanism instead.
+_CACHE_TTL_SECONDS = 43_200.0  # 12 hours - static data, long TTL is safe
+_cache: dict[tuple[str, int], tuple[float, list[Holiday]]] = {}
+_cache_lock = threading.Lock()
+
+
+def fetch_holidays_cached(
+    ics_url: str, year: int, timeout_seconds: float = 10.0, ttl_seconds: float = _CACHE_TTL_SECONDS
+) -> list[Holiday]:
+    """
+    Cached wrapper around fetch_holidays() - see module cache above for
+    why a plain in-process dict + threading.Lock is the right tool here.
+
+    A transient upstream failure never poisons the cache: if the feed
+    fetch fails and a (possibly stale/expired) cached entry already
+    exists, that stale entry is served instead of propagating the error -
+    stale holiday data is far better UX than a broken Calendar page for
+    what is, in practice, near-permanent data. Only when there is no
+    cached entry at all (e.g. the very first request after a worker
+    starts, and the feed happens to be down) does the CalendarFetchError
+    propagate to the caller, matching fetch_holidays()'s existing
+    contract exactly.
+    """
+    key = (ics_url, year)
+
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached is not None and (time.monotonic() - cached[0]) < ttl_seconds:
+            return cached[1]
+
+    try:
+        holidays = fetch_holidays(ics_url, year, timeout_seconds=timeout_seconds)
+    except CalendarFetchError:
+        with _cache_lock:
+            stale = _cache.get(key)
+        if stale is not None:
+            return stale[1]
+        raise
+
+    with _cache_lock:
+        _cache[key] = (time.monotonic(), holidays)
+    return holidays

@@ -21,6 +21,27 @@ vi.mock("@/lib/AuthContext", () => ({
   }),
 }));
 
+// AdminView now reads `me` from MeContext (via useMe()) instead of
+// calling api.getMe() itself first - the whole point of removing its
+// previously-sequential getMe()-then-Promise.all fetch. Mocked via a
+// hoisted mutable ref so individual tests can control me/loading/error
+// the same way they used to control api.getMe's mock resolution,
+// including simulating the non-admin "Access denied" and 401 paths that
+// used to come from AdminView's own getMe().catch() block.
+const { mockMeState } = vi.hoisted(() => ({
+  mockMeState: {
+    current: {
+      me: null as unknown,
+      loading: false,
+      error: null as unknown,
+    },
+  },
+}));
+
+vi.mock("@/lib/MeContext", () => ({
+  useMe: () => mockMeState.current,
+}));
+
 const mockUsers = [
   { id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true, is_active: true },
   { id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true },
@@ -35,7 +56,6 @@ vi.mock("@/lib/api", () => ({
     }
   },
   api: {
-    getMe: vi.fn(),
     listAdminUsers: vi.fn(),
     getAdminUserDetail: vi.fn(),
     patchUserActive: vi.fn(),
@@ -75,10 +95,14 @@ async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: st
 describe("AdminView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(api.getMe).mockResolvedValue({
-      user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-      client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", viewing_as: null,
-    });
+    mockMeState.current = {
+      me: {
+        user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
+        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", viewing_as: null,
+      },
+      loading: false,
+      error: null,
+    };
     vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
@@ -482,5 +506,58 @@ describe("AdminView", () => {
     // the same way, see the `error` state check in AdminView).
     await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+  });
+
+  it("shows the clean 'Access denied' screen for a non-admin, never a raw 403/error from the admin-only calls", async () => {
+    mockMeState.current = {
+      me: {
+        user_id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false,
+        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "assigned", viewing_as: null,
+      },
+      loading: false,
+      error: null,
+    };
+
+    render(<AdminView />);
+
+    await waitFor(() => expect(screen.getByText("Access denied")).toBeInTheDocument());
+    expect(screen.getByText(/requires the Portal Admin role/)).toBeInTheDocument();
+    // None of the 9 admin-only endpoints should ever be called for a
+    // non-admin - the whole point of gating on me.is_portal_admin before
+    // firing them, same guarantee the old sequential getMe()-first fetch
+    // provided.
+    expect(api.listAdminUsers).not.toHaveBeenCalled();
+    expect(api.listSyncRuns).not.toHaveBeenCalled();
+    expect(api.listAuditTimeline).not.toHaveBeenCalled();
+  });
+
+  it("shows the sign-in error screen (not a generic error) when MeContext's own /me fetch fails with 401", async () => {
+    mockMeState.current = {
+      me: null,
+      loading: false,
+      error: new ApiError(401, "Session expired"),
+    };
+
+    render(<AdminView />);
+
+    // AuthErrorState renders a fixed friendly message per errorCode, not
+    // the raw error.message - assert on that rendered text, which is
+    // exactly what AdminView's authError branch (fed from MeContext's
+    // error here) is expected to produce.
+    await waitFor(() => expect(screen.getByText("Your session has expired")).toBeInTheDocument());
+    expect(api.listAdminUsers).not.toHaveBeenCalled();
+  });
+
+  it("never calls api.getMe - /me is fetched exactly once, by MeContext, not duplicated by AdminView", async () => {
+    render(<AdminView />);
+
+    // AdminView's mocked `api` object intentionally has no getMe at all
+    // (see the vi.mock("@/lib/api", ...) above) - if AdminView still
+    // called api.getMe() itself internally, this render would throw
+    // "api.getMe is not a function" instead of successfully reaching the
+    // Overview tab. Reaching it at all is the regression proof for the
+    // redundant-call fix.
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+    expect((api as Record<string, unknown>).getMe).toBeUndefined();
   });
 });

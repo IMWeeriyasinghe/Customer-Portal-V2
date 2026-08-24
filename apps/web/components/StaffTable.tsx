@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
-import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type Me, type StaffDetail, type StaffListItem } from "@/lib/api";
+import { useMe } from "@/lib/MeContext";
+import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type StaffDetail, type StaffListItem } from "@/lib/api";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
@@ -215,8 +216,8 @@ function rowKey(row: StaffListItem): string {
 
 export function StaffTable() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
+  const { me } = useMe();
 
-  const [me, setMe] = useState<Me | null>(null);
   const [rows, setRows] = useState<StaffListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -274,10 +275,10 @@ export function StaffTable() {
     setLoading(true);
     setError(null);
     setAuthError(null);
-    Promise.all([api.getMe(headers), api.listStaff(headers)])
-      .then(([meResult, staffResult]) => {
+    api
+      .listStaff(headers)
+      .then((staffResult) => {
         if (cancelled) return;
-        setMe(meResult);
         setRows(staffResult);
         setError(null);
       })

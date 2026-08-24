@@ -79,6 +79,27 @@ async def catch_unhandled_exceptions(request: Request, call_next):
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
+@app.middleware("http")
+async def default_no_store_cache_control(request: Request, call_next):
+    """
+    Every JSON API response defaults to Cache-Control: private, no-store
+    unless the route handler has explicitly set its own Cache-Control
+    header. This is a safety-net default, not the primary performance
+    mechanism - it exists to guarantee personalized/scoped data (/me,
+    /dashboard, /staff, /leave/*, every /admin/* route) is never
+    accidentally cached by a browser or intermediary, now or by any future
+    route added without thinking about this. The handful of routes that
+    deliberately opt into caching (currently only GET /calendar/holidays,
+    which is identical for every caller - see app/api/v1/calendar.py) set
+    their own Cache-Control before returning, and this default only
+    applies when no header is present yet, so it never overrides them.
+    """
+    response = await call_next(request)
+    if "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 app.add_middleware(CorrelationIdMiddleware)
 app.add_middleware(
     CORSMiddleware,

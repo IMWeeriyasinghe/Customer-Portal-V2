@@ -2,31 +2,44 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { useAuthContext } from "./AuthContext";
-import { api, type Me } from "./api";
+import { api, ApiError, type Me } from "./api";
 
 interface MeContextValue {
   me: Me | null;
   loading: boolean;
+  /**
+   * The error from the most recent failed /me fetch, or null if the last
+   * fetch succeeded (or none has completed yet). Exposed so a consumer
+   * that needs to distinguish a 401 (session/auth problem) from any other
+   * failure - e.g. AdminView, which previously did this via its own
+   * local getMe() call's catch block - can still do so after switching to
+   * this shared context instead of fetching /me itself.
+   */
+  error: ApiError | null;
 }
 
-const MeContext = createContext<MeContextValue>({ me: null, loading: true });
+const MeContext = createContext<MeContextValue>({ me: null, loading: true, error: null });
 
 /**
- * The signed-in user's /me record, fetched once and shared by the app
- * shell (sidebar role-gating, user menu) - separate from each page's own
- * getMe() call (Dashboard/StaffTable/AdminView already fetch it themselves
- * for their own data needs and are left untouched, per this pass's
- * "don't redesign page interiors" scope).
+ * The signed-in user's /me record, fetched once per app/provider mount
+ * (or again on an auth-identity change - see the effect's dependency
+ * array) and shared by every consumer via this context - the app shell
+ * (sidebar role-gating, user menu) and every page that needs `me`
+ * (Dashboard/Leave/Staff/Admin) all read from here now, instead of each
+ * independently calling api.getMe() a second time on top of this
+ * provider's own fetch (previously up to 2x /api/v1/me per page load).
  */
 export function MeProvider({ children }: { children: React.ReactNode }) {
   const { headers, loading: authLoading, viewAsKey, setViewAsKey } = useAuthContext();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ApiError | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
     if (!headers) {
       setMe(null);
+      setError(null);
       setLoading(false);
       return;
     }
@@ -37,6 +50,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
       .then((m) => {
         if (cancelled) return;
         setMe(m);
+        setError(null);
         // Self-heals a stale sessionStorage key (UAT Round 3 §6): if we
         // sent a key but the server reports no active session for it
         // (already expired, or ended from elsewhere), stop sending it -
@@ -46,8 +60,10 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
           setViewAsKey(null);
         }
       })
-      .catch(() => {
-        if (!cancelled) setMe(null);
+      .catch((err) => {
+        if (cancelled) return;
+        setMe(null);
+        setError(err instanceof ApiError ? err : new ApiError(0, "Could not load user", "unknown"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -57,7 +73,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [headers, authLoading, viewAsKey, setViewAsKey]);
 
-  return <MeContext.Provider value={{ me, loading }}>{children}</MeContext.Provider>;
+  return <MeContext.Provider value={{ me, loading, error }}>{children}</MeContext.Provider>;
 }
 
 export function useMe(): MeContextValue {

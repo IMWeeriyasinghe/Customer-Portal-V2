@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuthContext } from "@/lib/AuthContext";
+import { useMe } from "@/lib/MeContext";
 import { api, ApiError, type Announcement, type Dashboard, type Me } from "@/lib/api";
 import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
 import { AuthErrorState } from "./AuthErrorState";
@@ -475,8 +476,8 @@ const MAX_SUPPORTING_STORIES = 3;
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
+  const { me } = useMe();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
-  const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
@@ -502,11 +503,11 @@ export function DashboardView() {
     setLoading(true);
     setError(null);
     setAuthError(null);
-    Promise.all([api.getDashboard(headers), api.getMe(headers)])
-      .then(([dashboardData, meData]) => {
+    api
+      .getDashboard(headers)
+      .then((dashboardData) => {
         if (cancelled) return;
         setDashboard(dashboardData);
-        setMe(meData);
         setError(null);
       })
       .catch((err) => {

@@ -14,6 +14,13 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 vi.mock("@/lib/api", () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  },
   api: { getMe: (...args: unknown[]) => mockGetMe(...args) },
 }));
 
@@ -67,5 +74,67 @@ describe("MeProvider", () => {
 
     await waitFor(() => expect(screen.getByText("target@example.com")).toBeInTheDocument());
     expect(mockSetViewAsKey).not.toHaveBeenCalled();
+  });
+
+  it("fetches /me a constant number of times regardless of how many components consume useMe() - the direct proof for the redundant-call fix", async () => {
+    // Simulates the real app shape: the shell (sidebar/user menu) and
+    // several independent pages (Dashboard/Leave/Staff/Admin) all call
+    // useMe() - previously each of those page components additionally
+    // called api.getMe() itself on top of this provider's own fetch, so
+    // the number of /api/v1/me requests scaled with how many consumers
+    // were mounted. After the fix, MeProvider has exactly one effect
+    // regardless of consumer count, so the call count must be identical
+    // whether 1 or 4 components read from the context - not scaling with
+    // consumer count is the real proof, more robust than asserting a
+    // literal "1" against a specific test-renderer's own effect-timing
+    // behavior (e.g. dev-mode double-invocation), the same technique
+    // used for the backend's analogous N+1 regression test.
+    mockGetMe.mockResolvedValue({
+      user_id: "u1", email: "shared@example.com", display_name: "Shared", is_portal_admin: false,
+      client_relationships: [], visible_client_count: 1, visible_employee_count: 1,
+      client_scope_kind: "all", viewing_as: null,
+    });
+
+    const { unmount } = render(
+      <MeProvider>
+        <Probe />
+      </MeProvider>
+    );
+    await waitFor(() => expect(screen.getByText("shared@example.com")).toBeInTheDocument());
+    const callsWithOneConsumer = mockGetMe.mock.calls.length;
+    unmount();
+
+    mockGetMe.mockClear();
+    render(
+      <MeProvider>
+        <Probe />
+        <Probe />
+        <Probe />
+        <Probe />
+      </MeProvider>
+    );
+    await waitFor(() => expect(screen.getAllByText("shared@example.com")).toHaveLength(4));
+    const callsWithFourConsumers = mockGetMe.mock.calls.length;
+
+    expect(callsWithFourConsumers).toBe(callsWithOneConsumer);
+  });
+
+  it("exposes the ApiError from a failed /me fetch via the `error` field, distinguishable by status", async () => {
+    const { ApiError } = await import("@/lib/api");
+    mockGetMe.mockRejectedValue(new ApiError(401, "Session expired"));
+
+    function ErrorProbe() {
+      const { me, loading, error } = useMe();
+      if (loading) return <div>loading</div>;
+      return <div>{error ? `error:${error.status}` : (me?.email ?? "no-me")}</div>;
+    }
+
+    render(
+      <MeProvider>
+        <ErrorProbe />
+      </MeProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("error:401")).toBeInTheDocument());
   });
 });

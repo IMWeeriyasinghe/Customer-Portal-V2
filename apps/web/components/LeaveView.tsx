@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
-import { api, ApiError, type Me, type RecentRequestRow, type TeamBalanceRow } from "@/lib/api";
+import { useMe } from "@/lib/MeContext";
+import { api, ApiError, type RecentRequestRow, type TeamBalanceRow } from "@/lib/api";
 import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
 import {
   balanceSummaryByType,
@@ -245,8 +246,8 @@ const LEAVE_UI_STYLES = `
  */
 export function LeaveView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
+  const { me } = useMe();
 
-  const [me, setMe] = useState<Me | null>(null);
   const [teamRows, setTeamRows] = useState<TeamBalanceRow[]>([]);
   const [requests, setRequests] = useState<RecentRequestRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,10 +264,9 @@ export function LeaveView() {
     setLoading(true);
     setError(null);
     setAuthError(null);
-    Promise.all([api.getMe(headers), api.getTeamBalances(headers), api.getRecentRequests(headers)])
-      .then(([meResult, balances, reqs]) => {
+    Promise.all([api.getTeamBalances(headers), api.getRecentRequests(headers)])
+      .then(([balances, reqs]) => {
         if (cancelled) return;
-        setMe(meResult);
         setTeamRows(balances);
         setRequests(reqs);
       })

@@ -14,6 +14,25 @@ vi.mock("@/lib/AuthContext", () => ({
   }),
 }));
 
+// DashboardView now reads `me` from MeContext (via useMe()) instead of
+// calling api.getMe() itself - the whole point of consolidating the
+// previously-duplicate /me fetch onto the shared context. Mocked via a
+// hoisted mutable ref so individual tests can set their own `me` value
+// the same way they used to control api.getMe's mock resolution.
+const { mockMeState } = vi.hoisted(() => ({
+  mockMeState: {
+    current: {
+      me: null as unknown,
+      loading: false,
+      error: null as unknown,
+    },
+  },
+}));
+
+vi.mock("@/lib/MeContext", () => ({
+  useMe: () => mockMeState.current,
+}));
+
 vi.mock("@/lib/api", () => ({
   ApiError: class ApiError extends Error {
     status: number;
@@ -24,7 +43,6 @@ vi.mock("@/lib/api", () => ({
   },
   api: {
     getDashboard: vi.fn(),
-    getMe: vi.fn(),
   },
 }));
 
@@ -34,20 +52,23 @@ import { DashboardView } from "@/components/DashboardView";
 describe("DashboardView", () => {
   beforeEach(() => {
     vi.mocked(api.getDashboard).mockReset();
-    vi.mocked(api.getMe).mockReset();
-    vi.mocked(api.getMe).mockResolvedValue({
-      user_id: "u1",
-      email: "user@example.com",
-      display_name: "Test User",
-      is_portal_admin: false,
-      client_relationships: [
-        { client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
-        { client_id: "c2", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
-      ],
-      visible_client_count: 2,
-      visible_employee_count: 4,
-      client_scope_kind: "client", viewing_as: null,
-    });
+    mockMeState.current = {
+      me: {
+        user_id: "u1",
+        email: "user@example.com",
+        display_name: "Test User",
+        is_portal_admin: false,
+        client_relationships: [
+          { client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
+          { client_id: "c2", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
+        ],
+        visible_client_count: 2,
+        visible_employee_count: 4,
+        client_scope_kind: "client", viewing_as: null,
+      },
+      loading: false,
+      error: null,
+    };
   });
 
   it("renders the hero announcement and news items when present", async () => {
@@ -76,10 +97,10 @@ describe("DashboardView", () => {
 
   it("labels totals as 'Total clients'/'Active Team Members' for a Portal Admin", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
-    vi.mocked(api.getMe).mockResolvedValue({
+    mockMeState.current.me = {
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
       client_relationships: [], visible_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", viewing_as: null,
-    });
+    };
 
     render(<DashboardView />);
 
@@ -90,11 +111,11 @@ describe("DashboardView", () => {
 
   it("labels totals as 'Assigned Clients' for a Diji CS user, regardless of client count", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
-    vi.mocked(api.getMe).mockResolvedValue({
+    mockMeState.current.me = {
       user_id: "u1", email: "cs@example.com", display_name: "CS", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "DIJI_CS", manager_scope: null }],
       visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", viewing_as: null,
-    });
+    };
 
     render(<DashboardView />);
 
@@ -104,11 +125,11 @@ describe("DashboardView", () => {
 
   it("omits the redundant client-count card for a single-client Client User", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
-    vi.mocked(api.getMe).mockResolvedValue({
+    mockMeState.current.me = {
       user_id: "u1", email: "cu@example.com", display_name: "CU", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
       visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", viewing_as: null,
-    });
+    };
 
     render(<DashboardView />);
 
@@ -118,10 +139,10 @@ describe("DashboardView", () => {
 
   it("omits the client-count card entirely for a Diji BP user (employee-scoped, no client relationships)", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
-    vi.mocked(api.getMe).mockResolvedValue({
+    mockMeState.current.me = {
       user_id: "u1", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
       client_relationships: [], visible_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", viewing_as: null,
-    });
+    };
 
     render(<DashboardView />);
 

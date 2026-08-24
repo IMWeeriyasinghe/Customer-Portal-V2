@@ -78,6 +78,62 @@ def visible_client_relationships_for_employee(
     return [(row[0], row[1], row[2], row[3], row[4]) for row in rows]
 
 
+def visible_client_relationships_for_employees(
+    db: Session, scope: Scope, employee_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]]:
+    """
+    Batched form of visible_client_relationships_for_employee above - same
+    filtering/scope semantics, same per-row shape, but one round trip for
+    the whole employee_ids set instead of one query per employee (the
+    /staff list endpoint previously called the singular function once per
+    visible employee, an N+1 that dominated its response time for any
+    non-trivial roster). Returns a dict keyed by employee_id; an
+    employee_id with no visible CURRENT relationship is simply absent from
+    the dict (never an empty-list entry) - callers use .get(id, []) the
+    same way the singular function's empty-list return was already
+    handled. Each employee's own list is ordered by client name, matching
+    the singular function's ORDER BY Client.name exactly.
+    """
+    if not employee_ids:
+        return {}
+
+    query = (
+        db.query(
+            EmployeeClientAssignment.employee_id,
+            EmployeeClientAssignment.client_id,
+            Client.name,
+            Client.is_internal_bench,
+            Client.classification,
+            func.min(EmployeeClientAssignment.id),
+        )
+        .join(Client, Client.id == EmployeeClientAssignment.client_id)
+        .filter(
+            EmployeeClientAssignment.employee_id.in_(employee_ids),
+            EmployeeClientAssignment.status == "CURRENT",
+        )
+        .group_by(
+            EmployeeClientAssignment.employee_id,
+            EmployeeClientAssignment.client_id,
+            Client.name,
+            Client.is_internal_bench,
+            Client.classification,
+        )
+    )
+    if not scope.is_portal_admin:
+        if not scope.visible_client_ids:
+            return {}
+        query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
+
+    rows = query.order_by(EmployeeClientAssignment.employee_id, Client.name).all()
+
+    result: dict[uuid.UUID, list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]] = {}
+    for employee_id, client_id, client_name, is_bench, classification, assignment_id in rows:
+        result.setdefault(employee_id, []).append(
+            (client_id, client_name, is_bench, classification, assignment_id)
+        )
+    return result
+
+
 def current_client_for_employee(
     db: Session, scope: Scope, employee_id: uuid.UUID
 ) -> tuple[uuid.UUID, str, bool, str] | tuple[None, None, bool, str]:
