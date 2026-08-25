@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_scope
@@ -9,6 +11,13 @@ from app.services.display_name import resolve_display_name
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/leave", tags=["leave"])
+
+# Default recent-requests window: enough for typical use (recent activity,
+# not the full ever-growing history) while keeping the payload/latency
+# bounded - confirmed live: an unbounded fetch of this endpoint hit 880KB
+# and 7.8s on Dev's current data volume. days=0 opts out entirely and
+# returns full history, for the rare case someone genuinely needs it.
+DEFAULT_RECENT_REQUESTS_WINDOW_DAYS = 90
 
 
 @router.get("/team-balances", response_model=list[TeamBalanceRow])
@@ -61,10 +70,24 @@ def _duration_days(start, end) -> int:
 
 @router.get("/recent-requests", response_model=list[RecentRequestRow])
 def get_recent_requests(
-    scope: Scope = Depends(get_scope), db: Session = Depends(get_db)
+    days: int = Query(
+        default=DEFAULT_RECENT_REQUESTS_WINDOW_DAYS,
+        ge=0,
+        description=(
+            f"Only include requests starting in the last N days (default "
+            f"{DEFAULT_RECENT_REQUESTS_WINDOW_DAYS}). 0 returns full history."
+        ),
+    ),
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
 ) -> list[RecentRequestRow]:
-    """Every leave request visible to the caller - filtered/sorted/paginated client-side, same as legacy."""
-    rows = list_scoped_leave_requests(db, scope)
+    """
+    Leave requests visible to the caller, bounded by default to the last
+    `days` days - filtered/sorted/paginated client-side within that
+    window, same as legacy. Pass days=0 for the full, unbounded history.
+    """
+    since = datetime.now(UTC).date() - timedelta(days=days) if days > 0 else None
+    rows = list_scoped_leave_requests(db, scope, since=since)
     return [
         RecentRequestRow(
             employee_id=emp_id,

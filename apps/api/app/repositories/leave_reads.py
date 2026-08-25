@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -150,7 +151,7 @@ def list_current_team_balances(
 
 
 def list_scoped_leave_requests(
-    db: Session, scope: Scope
+    db: Session, scope: Scope, *, since: date | None = None
 ) -> list[
     tuple[uuid.UUID, str, str, str, str, str, bool, uuid.UUID | None, str | None, bool, str, str, LeaveRequest]
 ]:
@@ -160,6 +161,12 @@ def list_scoped_leave_requests(
     CORE_UI_PARITY.md "Leave Management Dashboard": legacy fetches this
     once, server-side, then aggregates client-side; V2 does the same,
     just via one HTTP round trip instead of Liquid/FetchXML).
+
+    `since`, when given, bounds the result to requests starting on or
+    after that date (see the /leave/recent-requests endpoint's default
+    recent-window behavior) - an ever-growing history otherwise means an
+    ever-growing single-response payload (confirmed live: 880KB, several
+    seconds) with no way to shrink it back down.
 
     Returns (employee_id, employee_number, display_name, first_name,
     last_name, work_email, has_photo, client_id, client_name,
@@ -198,5 +205,7 @@ def list_scoped_leave_requests(
         query = query.filter(
             (LeaveRequest.client_id.is_(None)) | (LeaveRequest.client_id.in_(scope.visible_client_ids))
         )
+    if since is not None:
+        query = query.filter(LeaveRequest.start_date >= since)
 
     return query.order_by(LeaveRequest.start_date.desc()).all()

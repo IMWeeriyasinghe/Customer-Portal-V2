@@ -570,7 +570,13 @@ export const api = {
   getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>
     apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, auth),
   getTeamBalances: (auth: AuthHeaders) => apiFetch<TeamBalanceRow[]>("/api/v1/leave/team-balances", auth),
-  getRecentRequests: (auth: AuthHeaders) => apiFetch<RecentRequestRow[]>("/api/v1/leave/recent-requests", auth),
+  // days omitted uses the backend's default recent window; pass 0 for
+  // full, unbounded history (see LeaveView's "Load full history" action).
+  getRecentRequests: (auth: AuthHeaders, days?: number) =>
+    apiFetch<RecentRequestRow[]>(
+      `/api/v1/leave/recent-requests${days !== undefined ? `?days=${days}` : ""}`,
+      auth
+    ),
 
   listAdminUsers: (auth: AuthHeaders, q?: string) =>
     apiFetch<AdminUser[]>(`/api/v1/admin/users${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),

@@ -37,8 +37,6 @@ import re
 import time
 from collections.abc import Callable
 
-from sqlalchemy.exc import DBAPIError
-
 logger = logging.getLogger(__name__)
 
 # The confirmed-transient Azure SQL serverless auto-pause/resume error
@@ -53,7 +51,19 @@ TRANSIENT_SQL_ERROR_CODES = frozenset({40613})
 # during a scheduled tick racing a serverless auto-resume (see module
 # docstring). Matched separately from TRANSIENT_SQL_ERROR_CODES because
 # it's an alphanumeric SQLSTATE, not a numeric SQL Server error number.
-TRANSIENT_SQLSTATES = frozenset({"HYT00"})
+#
+# 08001 was captured live in Dev immediately after this retry wrapper was
+# wired into the general connection path (app/core/db.py): a burst of
+# concurrent requests (a staff-list page's several photo lookups firing
+# in parallel) landed while the serverless database was still stabilizing
+# right after a resume, and several got "TCP Provider: Error code 0x2746
+# (10054)" / "Error code 0x68 (104)" - a forcibly-closed / reset
+# connection, not a real network outage (unrelated, healthy requests
+# succeeded seconds later). Same root cause (serverless auto-pause) as
+# the other two entries, different failure shape because it's a fresh
+# connection attempt racing the resume under concurrent load rather than
+# a single serial one.
+TRANSIENT_SQLSTATES = frozenset({"HYT00", "08001"})
 
 # Reasonable, documented bounds - a real Azure SQL serverless resume
 # typically completes within seconds; these bound the worst case without
@@ -74,16 +84,15 @@ def is_transient_azure_sql_error(exc: BaseException) -> bool:
     expired"). Everything else - including every other DBAPIError (auth
     failure, schema error, constraint violation, a plain programming
     error) - returns False and must be left to propagate unretried.
+
+    Matches on message text alone (not exception type): a SQLAlchemy
+    session/query raises this wrapped in DBAPIError (exc.orig is the raw
+    driver error), but a raw pyodbc.Error/OperationalError - e.g. from a
+    "do_connect" hook calling dialect.dbapi.connect() directly, below
+    where SQLAlchemy wraps anything - carries the identical message text
+    unwrapped. Gating on isinstance(exc, DBAPIError) would silently skip
+    that second, equally-transient case.
     """
-    if not isinstance(exc, DBAPIError):
-        return False
-    # pyodbc's underlying error surfaces the SQL Server error number (or
-    # ODBC SQLSTATE) embedded in its message text (not as a clean
-    # attribute), e.g. "... Database 'x' ... is not currently available
-    # ... (40613)" or "[HYT00] ... Login timeout expired ..." - str(exc.orig)
-    # is the driver-native message, never a connection string or
-    # credential (those live in the engine URL, not the error text
-    # pyodbc raises).
     message = str(getattr(exc, "orig", exc))
     return _CODE_PATTERN.search(message) is not None or _SQLSTATE_PATTERN.search(message) is not None
 

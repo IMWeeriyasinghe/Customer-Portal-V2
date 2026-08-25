@@ -254,6 +254,12 @@ export function LeaveView() {
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // Bounded by default (backend's default recent window) - the full,
+  // ever-growing history is an explicit opt-in (RecentRequestsSection's
+  // "Load full history" action) since fetching it unconditionally hit
+  // 880KB/7.8s live on Dev's current data volume.
+  const [fullHistory, setFullHistory] = useState(false);
+  const [loadingFullHistory, setLoadingFullHistory] = useState(false);
 
   useEffect(() => {
     if (authLoading || !headers) {
@@ -264,7 +270,7 @@ export function LeaveView() {
     setLoading(true);
     setError(null);
     setAuthError(null);
-    Promise.all([api.getTeamBalances(headers), api.getRecentRequests(headers)])
+    Promise.all([api.getTeamBalances(headers), api.getRecentRequests(headers, fullHistory ? 0 : undefined)])
       .then(([balances, reqs]) => {
         if (cancelled) return;
         setTeamRows(balances);
@@ -276,12 +282,15 @@ export function LeaveView() {
         else setError(err instanceof ApiError ? err.message : "Could not load the leave dashboard");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setLoadingFullHistory(false);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [headers, authLoading, reloadKey]);
+  }, [headers, authLoading, reloadKey, fullHistory]);
 
   const isAdmin = me?.is_portal_admin ?? false;
   const clientNames = useMemo(
@@ -358,7 +367,16 @@ export function LeaveView() {
         <>
           <CompactSummaryStrip kpis={kpis} />
           <TeamBalancesSection rows={teamRows} showClientContext={showClientContext} kpis={kpis} />
-          <RecentRequestsSection rows={requests} showClientContext={showClientContext} />
+          <RecentRequestsSection
+            rows={requests}
+            showClientContext={showClientContext}
+            fullHistory={fullHistory}
+            loadingFullHistory={loadingFullHistory}
+            onLoadFullHistory={() => {
+              setLoadingFullHistory(true);
+              setFullHistory(true);
+            }}
+          />
           <AnalyticsSection teamRows={teamRows} requests={requests} />
         </>
       )}
@@ -786,7 +804,19 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
 
 // ---------------- Recent Requests ----------------
 
-function RecentRequestsSection({ rows, showClientContext }: { rows: RecentRequestRow[]; showClientContext: boolean }) {
+function RecentRequestsSection({
+  rows,
+  showClientContext,
+  fullHistory,
+  loadingFullHistory,
+  onLoadFullHistory,
+}: {
+  rows: RecentRequestRow[];
+  showClientContext: boolean;
+  fullHistory: boolean;
+  loadingFullHistory: boolean;
+  onLoadFullHistory: () => void;
+}) {
   const [search, setSearch] = useState("");
   const [clientFilter, setClientFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -871,12 +901,25 @@ function RecentRequestsSection({ rows, showClientContext }: { rows: RecentReques
 
   return (
     <section className="mt-8" aria-label="Recent leave requests">
-      <div>
-        <h2 className="leave-section-title flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          <RequestsIcon />
-          Recent Requests
-        </h2>
-        <div className="leave-section-line" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="leave-section-title flex items-center gap-2 text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            <RequestsIcon />
+            Recent Requests
+          </h2>
+          <div className="leave-section-line" aria-hidden="true" />
+        </div>
+        {!fullHistory && (
+          <button
+            type="button"
+            onClick={onLoadFullHistory}
+            disabled={loadingFullHistory}
+            className="rounded-md border px-3 py-1.5 text-sm font-medium disabled:opacity-50"
+            style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+          >
+            {loadingFullHistory ? "Loading…" : "Showing last 90 days · Load full history"}
+          </button>
+        )}
       </div>
 
       <div className="dt-card mt-3 p-4">
