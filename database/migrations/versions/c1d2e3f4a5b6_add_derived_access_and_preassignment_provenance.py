@@ -133,16 +133,24 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
-    with op.batch_alter_table('users') as batch_op:
-        batch_op.drop_column('needs_derived_reconcile')
-        batch_op.drop_column('derived_access_reconciled_at')
+    """Downgrade schema.
 
-    with op.batch_alter_table('portal_preassignments') as batch_op:
-        batch_op.drop_column('source')
-        batch_op.drop_column('converted_user_id')
-        batch_op.drop_column('converted_at')
-        batch_op.drop_column('mode')
+    mssql_drop_default=True: SQL Server auto-creates a named DEFAULT
+    constraint for every server_default column, and DROP COLUMN fails
+    until that constraint is dropped first - Alembic's mssql dialect does
+    it for us when told to. A no-op on sqlite/postgres (they drop the
+    constraint implicitly), so this doesn't change dev/test behaviour.
+    Plain op.drop_column (not batch_alter_table) is used because none of
+    these columns participate in a foreign key in the actual schema
+    (converted_user_id was added without an FK constraint - see upgrade).
+    """
+    op.drop_column('users', 'needs_derived_reconcile', mssql_drop_default=True)
+    op.drop_column('users', 'derived_access_reconciled_at')
+
+    op.drop_column('portal_preassignments', 'source', mssql_drop_default=True)
+    op.drop_column('portal_preassignments', 'converted_user_id')
+    op.drop_column('portal_preassignments', 'converted_at')
+    op.drop_column('portal_preassignments', 'mode', mssql_drop_default=True)
 
     op.drop_index(
         op.f('ix_derived_access_suppressions_user_id'), table_name='derived_access_suppressions'

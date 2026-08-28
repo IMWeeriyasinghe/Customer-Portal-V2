@@ -37,6 +37,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
-    with op.batch_alter_table('users') as batch_op:
-        batch_op.drop_column('derived_access_quarantined_at')
+    """Downgrade schema. Plain drop_column - the column is nullable with
+    no server_default and no FK, so no mssql_drop_default / batch rebuild
+    is needed (verified against Azure SQL)."""
+    op.drop_column('users', 'derived_access_quarantined_at')
