@@ -26,7 +26,7 @@ class PortalAnnouncement(UUIDPKMixin, TimestampMixin, Base):
     # Unicode (NVARCHAR on SQL Server) so emoji and non-Latin1 text actually
     # persist; a plain String/VARCHAR silently replaces them with '?'.
     title: Mapped[str] = mapped_column(Unicode(256))
-    subtitle: Mapped[str] = mapped_column(Unicode(4096), default="")
+    subtitle: Mapped[str] = mapped_column(Unicode(4000), default="")
     cta_label: Mapped[str] = mapped_column(Unicode(128), default="")
     cta_url: Mapped[str] = mapped_column(String(1024), default="")
     image_url: Mapped[str] = mapped_column(String(1024), default="")
