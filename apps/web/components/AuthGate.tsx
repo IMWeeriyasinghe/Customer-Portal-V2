@@ -3,6 +3,7 @@
 import { useAuthContext } from "@/lib/AuthContext";
 import { DevIdentitySelector } from "./DevIdentitySelector";
 import { SignInButton } from "./SignInButton";
+import { SignInScreen } from "./SignInScreen";
 
 /**
  * Blocks rendering of `children` until the caller is authenticated —
@@ -66,25 +67,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   // mode === "unauthenticated": offer whichever sign-in paths are actually available.
   return (
-    <div className="mx-auto max-w-md space-y-6 px-6 py-16 text-center">
-      <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Sign in required
-      </h1>
-
-      {entraConfigured && (
-        <div>
-          <p className="mb-3 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-            Sign in with your Dijital Team Microsoft account to continue.
-          </p>
-          <SignInButton />
-        </div>
-      )}
-
-      {devAuthAvailable && (
-        <div className="text-left">
+    <SignInScreen
+      showIntro={entraConfigured}
+      entra={entraConfigured ? <SignInButton /> : undefined}
+      dev={
+        devAuthAvailable ? (
           <DevIdentitySelector devEmail={devEmail} onSelect={selectDevIdentity} />
-        </div>
-      )}
-    </div>
+        ) : undefined
+      }
+    />
   );
 }
