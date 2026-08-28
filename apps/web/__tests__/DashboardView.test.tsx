@@ -64,7 +64,7 @@ describe("DashboardView", () => {
         ],
         visible_client_count: 2,
         visible_employee_count: 4,
-        client_scope_kind: "client", viewing_as: null,
+        client_scope_kind: "client", is_business_partner: false, viewing_as: null,
       },
       loading: false,
       error: null,
@@ -99,7 +99,7 @@ describe("DashboardView", () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
     mockMeState.current.me = {
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-      client_relationships: [], visible_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", viewing_as: null,
+      client_relationships: [], visible_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -114,7 +114,7 @@ describe("DashboardView", () => {
     mockMeState.current.me = {
       user_id: "u1", email: "cs@example.com", display_name: "CS", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "DIJI_CS", manager_scope: null }],
-      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", viewing_as: null,
+      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -128,7 +128,7 @@ describe("DashboardView", () => {
     mockMeState.current.me = {
       user_id: "u1", email: "cu@example.com", display_name: "CU", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
-      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", viewing_as: null,
+      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -141,7 +141,7 @@ describe("DashboardView", () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
     mockMeState.current.me = {
       user_id: "u1", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
-      client_relationships: [], visible_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", viewing_as: null,
+      client_relationships: [], visible_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);

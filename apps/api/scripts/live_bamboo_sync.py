@@ -286,6 +286,7 @@ def _run_preview_or_live(*, db_path: Path, mode: str, actor_email: str | None) -
                 print(f"  {key}: {value}")
 
             sync_input.actor_user_id = actor_user_id
+            sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
             result = run_full_sync(db, sync_input, mode=mode)
 
             print(f"\nSync run status: {result.status} (mode={result.mode})")

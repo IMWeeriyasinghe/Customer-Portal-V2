@@ -6,6 +6,7 @@ from app.models.assignment import (
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
+from app.models.derived_access import DerivedAccessGrant, DerivedAccessSuppression
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.preassignment import PortalPreassignment
@@ -17,6 +18,8 @@ __all__ = [
     "AuditEvent",
     "Client",
     "ClientManager",
+    "DerivedAccessGrant",
+    "DerivedAccessSuppression",
     "Employee",
     "EmployeeClientAssignment",
     "EmployeeClientAssignmentManager",

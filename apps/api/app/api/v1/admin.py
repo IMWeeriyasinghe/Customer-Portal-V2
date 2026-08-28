@@ -19,8 +19,18 @@ from app.models.assignment import (
 )
 from app.models.audit import AuditEvent
 from app.models.client import Client
+from app.models.derived_access import (
+    GRANT_ACTIVE,
+    DerivedAccessGrant,
+    DerivedAccessSuppression,
+)
 from app.models.employee import Employee
-from app.models.preassignment import STATUS_APPROVED, STATUS_REJECTED
+from app.models.preassignment import (
+    STATUS_APPROVED,
+    STATUS_PENDING,
+    STATUS_REJECTED,
+    SUPPORTED_MODES,
+)
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
 from app.models.view_as import ViewAsSession
@@ -39,6 +49,7 @@ from app.repositories.manager_employee_assignments import (
     revoke_team_member,
 )
 from app.repositories.preassignments import (
+    PreassignmentAlreadyConvertedError,
     create_preassignment,
     list_preassignments,
     update_preassignment_status,
@@ -55,12 +66,17 @@ from app.schemas.admin import (
     AuditTimelineEntryOut,
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
+    CreateSuppressionRequest,
+    DerivedAccessGrantOut,
+    DerivedAccessSuppressionOut,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
     PatchPreassignmentRequest,
+    PatchSuppressionRequest,
     PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
     PreassignmentOut,
+    ReconcileUserResultOut,
     RelationshipOut,
     SyncRunOut,
     UpdateAnnouncementRequest,
@@ -68,6 +84,11 @@ from app.schemas.admin import (
 )
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
+from app.services.derived_access import (
+    find_orphaned_derived_access,
+    reconcile_all,
+    reconcile_user,
+)
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
@@ -277,6 +298,102 @@ def list_users(
     ]
 
 
+def _derived_grants_out(
+    db: Session, grants: list[DerivedAccessGrant], *, settings: Settings | None = None
+) -> list[DerivedAccessGrantOut]:
+    if not grants:
+        return []
+    settings = settings or get_settings()
+    read_enabled = settings.derived_access_read_enabled
+    client_ids = {g.client_id for g in grants if g.client_id}
+    employee_ids = {g.employee_id for g in grants if g.employee_id}
+    user_ids = {g.user_id for g in grants}
+    client_names = (
+        {c.id: c.name for c in db.query(Client).filter(Client.id.in_(client_ids)).all()} if client_ids else {}
+    )
+    employee_names = (
+        {e.id: e.display_name for e in db.query(Employee).filter(Employee.id.in_(employee_ids)).all()}
+        if employee_ids
+        else {}
+    )
+    quarantined_user_ids = {
+        row[0]
+        for row in db.query(User.id)
+        .filter(User.id.in_(user_ids), User.derived_access_quarantined_at.isnot(None))
+        .all()
+    }
+    active_suppression_keys = {
+        row[0]
+        for row in db.query(DerivedAccessSuppression.suppression_key)
+        .filter(DerivedAccessSuppression.is_active.is_(True))
+        .all()
+    }
+    out = []
+    for g in grants:
+        suppressed = g.source_key in active_suppression_keys
+        applied = (
+            read_enabled
+            and g.status == GRANT_ACTIVE
+            and not suppressed
+            and g.user_id not in quarantined_user_ids
+        )
+        reason = None
+        if not applied:
+            if not read_enabled:
+                reason = "read_disabled"
+            elif g.status != GRANT_ACTIVE:
+                reason = "revoked"
+            elif suppressed:
+                reason = "suppressed"
+            elif g.user_id in quarantined_user_ids:
+                reason = "identity_quarantined"
+        out.append(
+            DerivedAccessGrantOut(
+                id=g.id,
+                user_id=g.user_id,
+                kind=g.kind,
+                client_id=g.client_id,
+                client_name=client_names.get(g.client_id),
+                employee_id=g.employee_id,
+                employee_display_name=employee_names.get(g.employee_id),
+                manager_scope=g.manager_scope,
+                status=g.status,
+                source=g.source,
+                source_key=g.source_key,
+                first_derived_at=g.first_derived_at,
+                last_verified_at=g.last_verified_at,
+                revoked_at=g.revoked_at,
+                suppressed=suppressed,
+                applied=applied,
+                not_applied_reason=reason,
+            )
+        )
+    return out
+
+
+def _suppressions_out(db: Session, rows: list[DerivedAccessSuppression]) -> list[DerivedAccessSuppressionOut]:
+    if not rows:
+        return []
+    labels = _actor_labels_by_id(db, {r.suppressed_by_user_id for r in rows})
+    return [
+        DerivedAccessSuppressionOut(
+            id=r.id,
+            suppression_key=r.suppression_key,
+            kind=r.kind,
+            user_id=r.user_id,
+            client_id=r.client_id,
+            employee_id=r.employee_id,
+            is_active=r.is_active,
+            reason=r.reason,
+            suppressed_by_label=labels.get(r.suppressed_by_user_id, "unknown"),
+            suppressed_at=r.suppressed_at,
+            expires_at=r.expires_at,
+            lifted_at=r.lifted_at,
+        )
+        for r in rows
+    ]
+
+
 @router.get("/users/{user_id}", response_model=AdminUserDetailOut)
 def get_user_detail(
     user_id: uuid.UUID,
@@ -294,6 +411,18 @@ def get_user_detail(
         .order_by(UserClientAssignment.status, Client.name)
         .all()
     )
+    grants = (
+        db.query(DerivedAccessGrant)
+        .filter(DerivedAccessGrant.user_id == user.id)
+        .order_by(DerivedAccessGrant.kind, DerivedAccessGrant.source_key)
+        .all()
+    )
+    suppression_rows = (
+        db.query(DerivedAccessSuppression)
+        .filter(DerivedAccessSuppression.user_id == user.id)
+        .order_by(DerivedAccessSuppression.suppressed_at.desc())
+        .all()
+    )
     return AdminUserDetailOut(
         id=user.id,
         email=user.email,
@@ -308,6 +437,8 @@ def get_user_detail(
             )
             for a, client_name in relationship_rows
         ],
+        derived_grants=_derived_grants_out(db, grants),
+        suppressions=_suppressions_out(db, suppression_rows),
     )
 
 
@@ -789,6 +920,7 @@ def _preassignment_out(row) -> PreassignmentOut:
     return PreassignmentOut(
         id=row.id, email=row.email, intended_role=row.intended_role,
         client_id_hint=row.client_id_hint, status=row.status,
+        mode=row.mode, converted_at=row.converted_at,
     )
 
 
@@ -801,15 +933,10 @@ def list_preassignments_endpoint(
     return [_preassignment_out(r) for r in rows]
 
 
-# DIJI_BP is deliberately excluded (confirmed by role/relationship
-# investigation - docs/ROLE_RELATIONSHIP_ARCHITECTURE.md): a Diji BP
-# relationship targets an employee_id, which PortalPreassignment has no
-# field for (only client_id_hint). Before this fix, offering DIJI_BP here
-# silently created a preassignment that could never activate on first
-# login (_activate_preassignment's own explicit no-op for any role
-# outside _ACTIVATABLE_CLIENT_ROLES) - a real bug, not a business choice.
-# A Diji BP relationship for an already-provisioned user is created
-# directly via POST /admin/employee-bp-assignments instead.
+# DIJI_BP is deliberately excluded: a Business Partner relationship targets
+# an employee, which PortalPreassignment has no field for. Business Partner
+# access is now derived automatically from BambooHR Reports-To
+# (app/services/derived_access.py) - it never needs a pre-assignment.
 _VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, PORTAL_ADMIN_ROLE)
 
 
@@ -825,9 +952,22 @@ def create_preassignment_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"intended_role must be one of {_VALID_PREASSIGNMENT_ROLES}",
         )
-    row = create_preassignment(
-        db, email=payload.email, intended_role=payload.intended_role, client_id_hint=payload.client_id_hint
-    )
+    if payload.mode not in SUPPORTED_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"mode must be one of {SUPPORTED_MODES} (REPLACE/RESTRICT are reserved, not implemented)",
+        )
+    try:
+        row = create_preassignment(
+            db,
+            email=payload.email,
+            intended_role=payload.intended_role,
+            client_id_hint=payload.client_id_hint,
+            mode=payload.mode,
+            reopen=payload.reopen,
+        )
+    except PreassignmentAlreadyConvertedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -835,7 +975,7 @@ def create_preassignment_endpoint(
         correlation_id=str(row.id),
         target_type="portal_preassignment",
         target_id=str(row.id),
-        details={"email": row.email, "intended_role": row.intended_role},
+        details={"email": row.email, "intended_role": row.intended_role, "mode": row.mode},
     )
     return _preassignment_out(row)
 
@@ -848,24 +988,261 @@ def patch_preassignment_endpoint(
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
-    if payload.status not in (STATUS_APPROVED, STATUS_REJECTED):
+    # PENDING is the explicit "reopen a CONVERTED intent" action - required
+    # so an ordinary create can safely refuse to silently re-arm one.
+    if payload.status not in (STATUS_APPROVED, STATUS_REJECTED, STATUS_PENDING):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"status must be {STATUS_APPROVED!r} or {STATUS_REJECTED!r}",
+            detail=f"status must be one of {STATUS_APPROVED!r}, {STATUS_REJECTED!r}, {STATUS_PENDING!r}",
         )
     row = update_preassignment_status(db, preassignment_id=preassignment_id, status=payload.status)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preassignment not found")
 
+    action = (
+        "preassignment.reopen"
+        if payload.status == STATUS_PENDING
+        else f"preassignment.{payload.status.lower()}"
+    )
     record_audit_event(
         db,
         actor_user_id=admin.id,
-        action=f"preassignment.{payload.status.lower()}",
+        action=action,
         correlation_id=str(row.id),
         target_type="portal_preassignment",
         target_id=str(row.id),
     )
     return _preassignment_out(row)
+
+
+# ---------------------------------------------------------------------------
+# Derived access (auto Business Partner / Client Manager) - admin visibility
+# and deliberate exceptions. Admins never create a derived grant directly;
+# they suppress one, lift a suppression, or trigger reconciliation.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/derived-access-grants", response_model=list[DerivedAccessGrantOut])
+def list_derived_access_grants(
+    user_id: uuid.UUID | None = Query(default=None),
+    include_revoked: bool = Query(default=True),
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> list[DerivedAccessGrantOut]:
+    query = db.query(DerivedAccessGrant)
+    if user_id is not None:
+        query = query.filter(DerivedAccessGrant.user_id == user_id)
+    if not include_revoked:
+        query = query.filter(DerivedAccessGrant.status == GRANT_ACTIVE)
+    grants = query.order_by(DerivedAccessGrant.kind, DerivedAccessGrant.source_key).all()
+    return _derived_grants_out(db, grants)
+
+
+@router.post(
+    "/derived-access-suppressions",
+    response_model=DerivedAccessSuppressionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_derived_access_suppression(
+    payload: CreateSuppressionRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessSuppressionOut:
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A suppression reason is required")
+
+    now = datetime.now(UTC)
+    grant = (
+        db.query(DerivedAccessGrant)
+        .filter(DerivedAccessGrant.source_key == payload.source_key)
+        .order_by(DerivedAccessGrant.created_at.desc())
+        .first()
+    )
+
+    existing = (
+        db.query(DerivedAccessSuppression)
+        .filter(DerivedAccessSuppression.suppression_key == payload.source_key)
+        .first()
+    )
+    if existing is not None:
+        existing.is_active = True
+        existing.reason = reason
+        existing.suppressed_by_user_id = admin.id
+        existing.suppressed_at = now
+        existing.expires_at = payload.expires_at
+        existing.lifted_by_user_id = None
+        existing.lifted_at = None
+        row = existing
+    else:
+        row = DerivedAccessSuppression(
+            suppression_key=payload.source_key,
+            kind=(grant.kind if grant else "UNKNOWN"),
+            user_id=(grant.user_id if grant else None),
+            client_id=(grant.client_id if grant else None),
+            employee_id=(grant.employee_id if grant else None),
+            is_active=True,
+            reason=reason,
+            suppressed_by_user_id=admin.id,
+            suppressed_at=now,
+            expires_at=payload.expires_at,
+        )
+        db.add(row)
+
+    # Remove effective access immediately.
+    if grant is not None and grant.status == GRANT_ACTIVE:
+        grant.status = "REVOKED"
+        grant.revoked_at = now
+
+    db.commit()
+    db.refresh(row)
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="derived_access.suppress",
+        correlation_id=str(row.id),
+        target_type="derived_access_suppression",
+        target_id=str(row.id),
+        details={"suppression_key": payload.source_key, "reason": reason},
+    )
+    return _suppressions_out(db, [row])[0]
+
+
+@router.patch("/derived-access-suppressions/{suppression_id}", response_model=DerivedAccessSuppressionOut)
+def patch_derived_access_suppression(
+    suppression_id: uuid.UUID,
+    payload: PatchSuppressionRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessSuppressionOut:
+    if payload.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only lifting a suppression (is_active=false) is supported here; re-create to re-suppress.",
+        )
+    row = (
+        db.query(DerivedAccessSuppression)
+        .filter(DerivedAccessSuppression.id == suppression_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Suppression not found")
+
+    now = datetime.now(UTC)
+    if row.is_active:
+        row.is_active = False
+        row.lifted_by_user_id = admin.id
+        row.lifted_at = now
+        db.commit()
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="derived_access.unsuppress",
+            correlation_id=str(row.id),
+            target_type="derived_access_suppression",
+            target_id=str(row.id),
+            details={"suppression_key": row.suppression_key},
+        )
+        # Re-derive any now-valid source access for the affected user.
+        if row.user_id is not None:
+            target = db.query(User).filter(User.id == row.user_id).first()
+            if target is not None:
+                reconcile_user(db, target, actor_user_id=admin.id)
+                target.derived_access_reconciled_at = now
+                target.needs_derived_reconcile = False
+                db.commit()
+    return _suppressions_out(db, [row])[0]
+
+
+def _reconcile_result_out(result) -> ReconcileUserResultOut:
+    return ReconcileUserResultOut(
+        user_id=result.user_id,
+        email_normalized=result.email_normalized,
+        status=result.status,
+        created=result.created,
+        reactivated=result.reactivated,
+        verified=result.verified,
+        revoked=result.revoked,
+        suppressed_skipped=result.suppressed_skipped,
+    )
+
+
+@router.post(
+    "/users/{user_id}/reconcile-derived-access", response_model=ReconcileUserResultOut
+)
+def reconcile_user_derived_access(
+    user_id: uuid.UUID,
+    dry_run: bool = Query(default=True),
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> ReconcileUserResultOut:
+    """
+    dry_run=true (default): safe diagnostic - computes the proposed change
+    for one user and writes nothing. Always available.
+    dry_run=false: materialises grants for one user. Requires
+    DERIVED_ACCESS_SYNC_RECONCILE_ENABLED (the "materialisation is
+    authorised in this environment" switch) - otherwise 403.
+    """
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    if not dry_run and not settings.derived_access_sync_reconcile_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Materialising derived access is disabled here. Set "
+                "DERIVED_ACCESS_SYNC_RECONCILE_ENABLED, or call with dry_run=true for a diagnostic."
+            ),
+        )
+
+    result = reconcile_user(db, target, actor_user_id=admin.id, dry_run=dry_run)
+    if not dry_run:
+        target.derived_access_reconciled_at = datetime.now(UTC)
+        target.needs_derived_reconcile = False
+        db.commit()
+    else:
+        db.rollback()
+    return _reconcile_result_out(result)
+
+
+@router.get("/derived-access/dry-run")
+def derived_access_dry_run(
+    user_id: uuid.UUID | None = Query(default=None),
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Explicit, always-available diagnostic. Runs the FULL (or single-user,
+    if user_id is given) derived-access reconciliation in dry-run mode and
+    rolls back - zero writes, regardless of any feature flag. This is the
+    safe path referenced by the deployment plan's 'run one explicitly
+    authorized dry run' step.
+    """
+    try:
+        if user_id is not None:
+            target = db.query(User).filter(User.id == user_id).first()
+            if not target:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+            result = reconcile_user(db, target, actor_user_id=admin.id, dry_run=True)
+            return {"scope": "user", **_reconcile_result_out(result).model_dump()}
+        full = reconcile_all(db, actor_user_id=admin.id, dry_run=True)
+        return {"scope": "full", **full.as_step_result(dry_run=True)}
+    finally:
+        db.rollback()
+
+
+@router.get("/derived-access/orphans")
+def derived_access_orphans(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only. Derived grants/suppressions that can never provide effective access."""
+    return find_orphaned_derived_access(db)
 
 
 # ---------------------------------------------------------------------------
@@ -1141,6 +1518,7 @@ def trigger_sync_run(
 
         sync_input.actor_user_id = admin.id
         sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
+        sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
         result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)

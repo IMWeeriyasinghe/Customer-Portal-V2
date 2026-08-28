@@ -41,7 +41,7 @@ describe("MeProvider", () => {
     mockGetMe.mockResolvedValue({
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
       client_relationships: [], visible_client_count: 1, visible_employee_count: 1,
-      client_scope_kind: "all", viewing_as: null,
+      client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
 
     render(
@@ -58,7 +58,7 @@ describe("MeProvider", () => {
     mockGetMe.mockResolvedValue({
       user_id: "u1", email: "target@example.com", display_name: "Target", is_portal_admin: false,
       client_relationships: [], visible_client_count: 1, visible_employee_count: 1,
-      client_scope_kind: "client",
+      client_scope_kind: "client", is_business_partner: false,
       viewing_as: {
         session_id: "s1", actor_email: "admin@example.com", actor_display_name: "Admin",
         target_email: "target@example.com", target_display_name: "Target",
@@ -92,7 +92,7 @@ describe("MeProvider", () => {
     mockGetMe.mockResolvedValue({
       user_id: "u1", email: "shared@example.com", display_name: "Shared", is_portal_admin: false,
       client_relationships: [], visible_client_count: 1, visible_employee_count: 1,
-      client_scope_kind: "all", viewing_as: null,
+      client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
 
     const { unmount } = render(

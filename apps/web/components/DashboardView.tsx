@@ -897,7 +897,7 @@ function NewsLatestRail({ items, reducedMotion }: { items: Announcement[]; reduc
  * derived - a Client Manager with several relationships still gets the
  * "client" wording, never "Assigned Clients" (which is Diji CS-only).
  * Returns null when the card adds no value (a single-client "client"-kind
- * user, or a Diji BP employee-kind user with no client relationships at
+ * user, or a Business Partner employee-kind user with no client relationships at
  * all) rather than a redundant "1 total client" card.
  */
 function clientCountCardLabel(me: Me): string | null {

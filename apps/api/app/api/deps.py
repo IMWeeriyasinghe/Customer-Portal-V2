@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 
 from fastapi import Depends, Header, HTTPException, status
@@ -11,14 +12,96 @@ from app.core.security import (
     decode_and_validate_token,
     extract_bearer_token,
 )
+from app.models.audit import AuditEvent
+from app.models.preassignment import STATUS_APPROVED, STATUS_PENDING, PortalPreassignment
 from app.models.user import User
 from app.models.view_as import ViewAsSession
 from app.services.audit import record_audit_event
+from app.services.derived_access import DERIVED_ACCESS_STALE_AFTER, reconcile_user
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.view_as_security import session_key_matches
 
+logger = logging.getLogger("app.auth")
+
 VIEW_AS_SESSION_HEADER = "X-View-As-Session"
+
+
+def _should_reconcile_derived_access(db: Session, user: User) -> bool:
+    """
+    Narrow derived-access reconciliation runs on an authenticated request
+    only when one of these holds - never on every ordinary API call:
+      - the user has never been reconciled (freshly provisioned);
+      - an admin/full-sync flagged the user for re-evaluation;
+      - a matching unconverted pre-assignment exists;
+      - the last reconcile is older than DERIVED_ACCESS_STALE_AFTER.
+    """
+    if user.derived_access_reconciled_at is None or user.needs_derived_reconcile:
+        return True
+    last = user.derived_access_reconciled_at
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    if datetime.now(UTC) - last >= DERIVED_ACCESS_STALE_AFTER:
+        return True
+    if user.email_normalized:
+        pending = (
+            db.query(PortalPreassignment.id)
+            .filter(
+                PortalPreassignment.email_normalized == user.email_normalized,
+                PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
+            )
+            .first()
+        )
+        if pending is not None:
+            return True
+    return False
+
+
+def _maybe_reconcile_derived_access(db: Session, user: User, settings: Settings) -> None:
+    """
+    Best-effort narrow reconcile on an authenticated request.
+
+    - Gated by DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED. When off, this does
+      nothing at all - no derived grant is created/verified/revoked on a
+      login. An identity quarantine set earlier (by provisioning, when the
+      verified email changed or a duplicate was seen) still stands, so
+      compute_scope() keeps ignoring that user's derived grants regardless.
+    - A reconcile failure never turns a valid login into a 500. A
+      transient exception on an otherwise-stable identity is rolled back
+      (prior grants retained for a grace period, audited, retried next
+      time). reconcile_user() itself is what sets/clears the identity
+      quarantine for an identity-sensitive failure - and that write is
+      part of the same transaction, so a rollback here also rolls back a
+      quarantine that a transient error triggered mid-pass, which is
+      correct: the persisted quarantine only survives when it was set at
+      the actual identity event.
+    """
+    if not settings.derived_access_login_reconcile_enabled:
+        return
+    if not _should_reconcile_derived_access(db, user):
+        return
+    try:
+        reconcile_user(db, user)
+        user.derived_access_reconciled_at = datetime.now(UTC)
+        user.needs_derived_reconcile = False
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 - login must not fail on reconcile trouble
+        db.rollback()
+        logger.warning("derived-access reconcile failed for user=%s: %s", user.id, exc)
+        try:
+            db.add(
+                AuditEvent(
+                    actor_user_id=user.id,
+                    action="derived_access.reconciliation_failed",
+                    correlation_id=str(user.id),
+                    target_type="user",
+                    target_id=str(user.id),
+                    details={"reason": "exception", "detail": str(exc)[:500]},
+                )
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
 
 
 def get_current_user(
@@ -54,6 +137,7 @@ def get_current_user(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
             )
+        _maybe_reconcile_derived_access(db, user, settings)
         return user
 
     token = extract_bearer_token(authorization)
@@ -87,6 +171,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
         )
+    _maybe_reconcile_derived_access(db, user, settings)
     return user
 
 

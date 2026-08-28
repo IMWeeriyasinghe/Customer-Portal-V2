@@ -8,22 +8,31 @@ to. Rules:
 - entra_object_id is the trusted identity after first login (FLOW.md §5) —
   once a User row exists for an object id, that row is always returned;
   email is never used to re-match an already-provisioned identity.
-- On first login with no existing User row, email may help PRE-match an
-  approved PortalPreassignment (normalized, case-insensitive) — but this
-  never expands access beyond what the preassignment explicitly approved,
-  and a client_id_hint that doesn't resolve to a real, active client is
-  never silently ignored in a way that grants broader access.
+- The verified email/display-name from the token DO keep the User row's
+  own fields current: an existing user whose verified email changed has
+  it updated here (Entra object id stays the anchor), and the change is
+  audited (identity.email_updated). A blank incoming value never
+  overwrites a good one.
+- A matching approved/pending PortalPreassignment is converted exactly
+  once, for BOTH a brand-new user and an existing user (a pre-assignment
+  created after someone first registered must not be ignored). Conversion
+  records converted_at/converted_user_id and emits preassignment.convert.
+  Only mode=ADD is honoured this release.
+- A client_id_hint that doesn't resolve to a real, active client never
+  silently grants broader access.
 - No matching preassignment => a bare authenticated User row with zero
-  relationships is created. This is not an error: FLOW.md §13 case 2
-  requires "authenticated user with no active relationship" to be a normal,
-  fail-closed state, not a login failure.
+  relationships (FLOW.md §13 case 2 - a normal, fail-closed state).
+
+Automatic relationship-derived access (Business Partner / Client Manager)
+is NOT done here - see app/services/derived_access.py, triggered from
+app/api/deps.py (narrow, throttled) and the sync orchestrator (full).
 """
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
-from app.integrations.bamboo.upsert_rules import remove_empty_values
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
@@ -31,15 +40,16 @@ from app.models.assignment import (
     DIJI_CS,
     UserClientAssignment,
 )
+from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.preassignment import (
     STATUS_APPROVED,
     STATUS_CONVERTED,
     STATUS_PENDING,
+    SUPPORTED_MODES,
     PortalPreassignment,
 )
 from app.models.user import User
-from app.services.audit import record_audit_event
 
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
@@ -73,37 +83,98 @@ def resolve_entra_email(claims: dict) -> str:
     return ""
 
 
-def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
-    preassignment.status = STATUS_CONVERTED
+def _audit(
+    db: Session,
+    *,
+    actor_user_id: uuid.UUID,
+    action: str,
+    target_type: str,
+    target_id: str,
+    details: dict,
+) -> None:
+    """Non-committing audit write - flushed by get_or_provision_user's single commit."""
+    db.add(
+        AuditEvent(
+            actor_user_id=actor_user_id,
+            action=action,
+            correlation_id=str(actor_user_id),
+            target_type=target_type,
+            target_id=target_id,
+            details=details,
+        )
+    )
 
+
+def _refresh_identity(db: Session, user: User, *, email: str, normalized: str, display_name: str) -> bool:
+    """
+    Keeps the User row's email/display_name aligned with the verified
+    token claim. entra_object_id stays the identity anchor and is never
+    touched here.
+
+    - A verified email that differs from the stored one is applied (this
+      fixes the historical "email_normalized never updated after
+      provisioning" bug). This is an identity-sensitive event: the change
+      is audited (identity.email_updated), the user is flagged for
+      re-evaluation, AND the user's derived access is QUARANTINED
+      (derived_access_quarantined_at) - compute_scope() will ignore every
+      derived grant for this user until a clean reconciliation clears it.
+      Grants are re-derived by the reconciler, never blindly re-keyed here.
+    - display_name is only ever backfilled when currently blank (a token
+      "name" claim is not authoritative enough to overwrite a good value).
+    - A blank incoming value never overwrites anything.
+    """
+    changed = False
+
+    if email and normalized and user.email_normalized != normalized:
+        old_normalized = user.email_normalized
+        user.email = email
+        user.email_normalized = normalized
+        user.needs_derived_reconcile = True
+        user.derived_access_quarantined_at = user.derived_access_quarantined_at or datetime.now(UTC)
+        changed = True
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="identity.email_updated",
+            target_type="user",
+            target_id=str(user.id),
+            details={"old_email_normalized": old_normalized, "new_email_normalized": normalized},
+        )
+
+    if display_name and not user.display_name:
+        user.display_name = display_name
+        changed = True
+
+    return changed
+
+
+def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
+    """
+    Applies the intended role/relationship. Does NOT touch preassignment
+    status/provenance - that is centralized in _maybe_convert_preassignment
+    so "converted exactly once, with an actor and a timestamp" lives in one
+    place.
+    """
     if preassignment.intended_role == PORTAL_ADMIN_ROLE:
         # Global role, not a client relationship - explicitly admin-
-        # approved in advance (someone with an existing Portal Admin
-        # session created this preassignment via the admin API), so
-        # activating it on first login does not violate "never
-        # auto-promote" - the promotion decision was already made by an
-        # existing admin, not inferred from the login itself.
+        # approved in advance (an existing Portal Admin created this via
+        # the admin API), so activating it does not violate "never
+        # auto-promote": the decision was already made by a human admin.
         user.is_portal_admin = True
         return
 
     if preassignment.intended_role not in _ACTIVATABLE_CLIENT_ROLES:
-        # DIJI_BP (and anything else) needs an employee_id the preassignment
-        # record does not carry — activation is left to an explicit admin
-        # action (FLOW.md §8 P0 admin capability "manage/consume approved
-        # preassignments"), not guessed here.
+        # Anything else (e.g. a stray DIJI_BP) needs an employee_id the
+        # preassignment record does not carry - left to an explicit admin
+        # action, never guessed here.
         return
 
     if not preassignment.client_id_hint:
         return
 
-    # client_id_hint is a plain, unconstrained String(64) (not an FK - see
-    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md), so a malformed value is a
-    # real possibility, not just a defensive formality. Real bug fixed
-    # here: comparing a plain string against the Uuid-typed Client.id
-    # column crashed unconditionally (SQLAlchemy's native Uuid type
-    # requires an actual uuid.UUID for the bind parameter) - this path
-    # had never been exercised by a test that actually resolved a real
-    # client, so it went undetected until now.
+    # client_id_hint is a plain String(64), not an FK - a malformed value
+    # is a real possibility. Parse before querying (a plain str against a
+    # native Uuid column raises).
     try:
         hint_id = uuid.UUID(preassignment.client_id_hint)
     except (ValueError, AttributeError):
@@ -111,13 +182,15 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
 
     client = db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
     if not client:
-        # An unresolvable/inactive client hint must never silently grant a
-        # broader relationship than what was approved — leave unconverted
-        # in effect (status is still marked CONVERTED above since the
-        # preassignment intent was consumed, but no relationship is created;
-        # an admin can grant the relationship manually via Gate 5 tooling).
+        # Unresolvable/inactive hint: the intent is consumed (status will
+        # be marked CONVERTED by the caller) but NO relationship is
+        # created - an admin grants it manually if still wanted.
         return
 
+    # A pre-assignment can only ever produce a CLIENT_WIDE manager (the
+    # record carries no team scope, and an admin creating it deliberately
+    # intends full access). A derived Client Manager grant is always
+    # TEAM_SCOPED and comes from app/services/derived_access.py instead.
     manager_scope = CLIENT_WIDE if preassignment.intended_role == CLIENT_MANAGER else None
     db.add(
         UserClientAssignment(
@@ -129,20 +202,68 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
     )
 
 
+def _maybe_convert_preassignment(db: Session, user: User) -> bool:
+    """
+    Converts a matching PENDING/APPROVED preassignment for this user
+    exactly once (works for both new and existing users). Returns True if
+    anything was written.
+    """
+    if not user.email_normalized:
+        return False
+
+    preassignment = (
+        db.query(PortalPreassignment)
+        .filter(
+            PortalPreassignment.email_normalized == user.email_normalized,
+            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
+        )
+        .order_by(PortalPreassignment.created_at.desc())
+        .first()
+    )
+    if not preassignment:
+        return False
+
+    if preassignment.mode not in SUPPORTED_MODES:
+        # REPLACE / RESTRICT are reserved and not acted on this release -
+        # leave the row untouched, record why it did not convert.
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="preassignment.convert",
+            target_type="portal_preassignment",
+            target_id=str(preassignment.id),
+            details={"skipped": "unsupported_mode", "mode": preassignment.mode},
+        )
+        return False
+
+    _activate_preassignment(db, user, preassignment)
+    preassignment.status = STATUS_CONVERTED
+    preassignment.converted_at = datetime.now(UTC)
+    preassignment.converted_user_id = user.id
+    _audit(
+        db,
+        actor_user_id=user.id,
+        action="preassignment.convert",
+        target_type="portal_preassignment",
+        target_id=str(preassignment.id),
+        details={
+            "intended_role": preassignment.intended_role,
+            "email_normalized": preassignment.email_normalized,
+            "client_id_hint": preassignment.client_id_hint,
+        },
+    )
+    return True
+
+
 def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, display_name: str) -> User:
     """
-    entra_object_id (oid) remains the sole stable identity: once a User
-    row exists for an oid, that row is always returned, and email is
-    never used to re-match an already-provisioned identity.
-
-    email/display_name are trimmed and, for an EXISTING user, only ever
-    used to backfill a currently-blank field (e.g. a user provisioned
-    before this fix, or before a v1-token login supplied a usable claim
-    for the first time) - an existing non-blank value is never replaced
-    by an incoming one, blank or otherwise. A brand-new user is never
-    created with a blank email - the caller (app/api/deps.py) must reject
-    a token with no usable email claim before reaching here, and this
-    function defends that invariant independently.
+    entra_object_id (oid) is the sole stable identity: once a User row
+    exists for an oid, that row is always returned, and email is never
+    used to re-match an already-provisioned identity. The verified
+    email/display-name still keep the row's own fields current
+    (_refresh_identity). A brand-new user is never created with a blank
+    email - the caller must reject a token with no usable email claim
+    first, and this function defends that invariant independently.
     """
     email = (email or "").strip()
     display_name = (display_name or "").strip()
@@ -150,14 +271,11 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
 
     existing = db.query(User).filter(User.entra_object_id == entra_object_id).first()
     if existing:
-        backfill = remove_empty_values(
-            {"email": email, "email_normalized": normalized, "display_name": display_name}
+        changed = _refresh_identity(
+            db, existing, email=email, normalized=normalized, display_name=display_name
         )
-        changed = False
-        for key, value in backfill.items():
-            if not getattr(existing, key):
-                setattr(existing, key, value)
-                changed = True
+        if _maybe_convert_preassignment(db, existing):
+            changed = True
         if changed:
             db.commit()
             db.refresh(existing)
@@ -176,46 +294,35 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
     db.add(user)
     db.flush()
 
-    # email_normalized is not a hard-unique DB constraint (a second Entra
-    # object id legitimately can carry the same email after e.g. an oid
-    # rotation - entra_object_id, not email, is the trusted identity per
-    # this module's own design, so a blocking constraint here would risk
-    # turning a legitimate re-provisioning into a failed login). Detect
-    # and audit the collision instead of silently ignoring it, so an
-    # admin reviewing audit_events can investigate - never block sign-in.
+    # email_normalized is indexed, not unique - a legitimate oid rotation
+    # can carry the same email. Detect and audit the collision instead of
+    # blocking sign-in.
     duplicate = (
         db.query(User)
         .filter(User.email_normalized == normalized, User.id != user.id, User.entra_object_id.isnot(None))
         .first()
     )
     if duplicate:
-        record_audit_event(
+        # Identity-sensitive: this address is now shared by two Entra
+        # object ids. Quarantine BOTH so neither is served derived access
+        # until an admin resolves it (the reconciler also treats this
+        # email as ambiguous and fails closed).
+        now = datetime.now(UTC)
+        user.derived_access_quarantined_at = now
+        duplicate.derived_access_quarantined_at = duplicate.derived_access_quarantined_at or now
+        _audit(
             db,
             actor_user_id=user.id,
             action="identity.duplicate_email_detected",
-            correlation_id=str(user.id),
             target_type="user",
             target_id=str(duplicate.id),
             details={"email_normalized": normalized},
         )
 
-    # A preassignment moves PENDING -> APPROVED via admin review
-    # (PATCH /admin/preassignments/{id}) before a person's first login -
-    # activation must recognize both, or "Approve" silently becomes a
-    # permanent access denial (a real bug found by investigation: the
-    # admin-only status transition target, APPROVED, was never matched
-    # here, so an approved preassignment could never actually activate).
-    preassignment = (
-        db.query(PortalPreassignment)
-        .filter(
-            PortalPreassignment.email_normalized == normalized,
-            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
-        )
-        .first()
-    )
-    if preassignment:
-        _activate_preassignment(db, user, preassignment)
+    _maybe_convert_preassignment(db, user)
 
+    # derived_access_reconciled_at is left NULL so the first authenticated
+    # request runs the narrow derived-access reconcile (app/api/deps.py).
     db.commit()
     db.refresh(user)
     return user

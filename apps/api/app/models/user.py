@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, String
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -22,3 +24,22 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     display_name: Mapped[str] = mapped_column(String(256), default="")
     is_portal_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Throttle state for the per-request narrow derived-access
+    # reconciliation in app/api/deps.py. NULL => never reconciled (a
+    # freshly provisioned user), so the next authenticated request runs it
+    # once. needs_derived_reconcile is a one-shot flag set by the full
+    # sync (or an admin) when this identity must be re-evaluated sooner
+    # than the staleness threshold - cleared on the next reconcile.
+    derived_access_reconciled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    needs_derived_reconcile: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Identity fail-closed quarantine. Set when an identity-sensitive event
+    # is detected (email changed / duplicate / ambiguous / binding
+    # mismatch); while set, compute_scope() ignores every derived grant for
+    # this user (direct grants unaffected). Cleared only by a
+    # reconciliation that confirms a clean, unambiguous, correctly-bound
+    # identity.
+    derived_access_quarantined_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

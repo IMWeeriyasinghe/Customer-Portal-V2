@@ -80,13 +80,17 @@ def read_me(
         is_portal_admin=current_user.is_portal_admin,
         client_relationships=[
             ClientRelationshipOut(
-                client_id=r.client_id, assignment_type=r.assignment_type, manager_scope=r.manager_scope
+                client_id=r.client_id,
+                assignment_type=r.assignment_type,
+                manager_scope=r.manager_scope,
+                source=r.source,
             )
             for r in scope.client_relationships
         ],
         visible_client_count=visible_client_count,
         visible_employee_count=visible_employee_count,
         client_scope_kind=_client_scope_kind(scope),
+        is_business_partner=scope.derived_business_partner,
         viewing_as=(
             ViewingAsOut(
                 session_id=active_view_as.id,

@@ -39,9 +39,71 @@ class AdminUserRelationshipOut(BaseModel):
     source: str = "PORTAL"
 
 
+class DerivedAccessGrantOut(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    kind: str  # BUSINESS_PARTNER | CLIENT_MANAGER
+    client_id: uuid.UUID | None
+    client_name: str | None
+    employee_id: uuid.UUID | None
+    employee_display_name: str | None
+    manager_scope: str | None
+    status: str  # ACTIVE | REVOKED
+    source: str  # BAMBOOHR_REPORTS_TO | BAMBOOHR_CLIENT_DETAILS
+    source_key: str
+    first_derived_at: datetime
+    last_verified_at: datetime
+    revoked_at: datetime | None
+    # True when an active suppression currently blocks this grant.
+    suppressed: bool = False
+    # True only when this grant is currently contributing to effective
+    # scope (ACTIVE, not suppressed, identity not quarantined, and
+    # DERIVED_ACCESS_READ_ENABLED). When false, not_applied_reason says why.
+    applied: bool = False
+    not_applied_reason: str | None = None
+
+
+class DerivedAccessSuppressionOut(BaseModel):
+    id: uuid.UUID
+    suppression_key: str
+    kind: str
+    user_id: uuid.UUID | None
+    client_id: uuid.UUID | None
+    employee_id: uuid.UUID | None
+    is_active: bool
+    reason: str
+    suppressed_by_label: str
+    suppressed_at: datetime
+    expires_at: datetime | None
+    lifted_at: datetime | None
+
+
+class CreateSuppressionRequest(BaseModel):
+    source_key: str
+    reason: str
+    expires_at: datetime | None = None
+
+
+class PatchSuppressionRequest(BaseModel):
+    is_active: bool  # only False (lift) is accepted
+
+
+class ReconcileUserResultOut(BaseModel):
+    user_id: uuid.UUID
+    email_normalized: str
+    status: str  # ok | skipped_blank_email | skipped_ambiguous_identity
+    created: list[str]
+    reactivated: list[str]
+    verified: list[str]
+    revoked: list[str]
+    suppressed_skipped: list[str]
+
+
 class AdminUserDetailOut(AdminUserOut):
     entra_object_id: str
     relationships: list[AdminUserRelationshipOut]
+    derived_grants: list[DerivedAccessGrantOut] = []
+    suppressions: list[DerivedAccessSuppressionOut] = []
 
 
 class PatchUserActiveRequest(BaseModel):
@@ -176,8 +238,14 @@ class AuditTimelineEntryOut(BaseModel):
 
 class CreatePreassignmentRequest(BaseModel):
     email: str
-    intended_role: str  # CLIENT_USER | CLIENT_MANAGER | DIJI_CS | DIJI_BP
+    intended_role: str  # CLIENT_USER | CLIENT_MANAGER | DIJI_CS | PORTAL_ADMIN
     client_id_hint: uuid.UUID | None = None
+    # Only "ADD" is honoured this release (additive access). REPLACE /
+    # RESTRICT are reserved and rejected by the endpoint.
+    mode: str = "ADD"
+    # Set true to deliberately reopen a CONVERTED row (otherwise a create
+    # for an already-converted email is refused with 409).
+    reopen: bool = False
 
 
 class PreassignmentOut(BaseModel):
@@ -186,10 +254,12 @@ class PreassignmentOut(BaseModel):
     intended_role: str
     client_id_hint: str | None
     status: str
+    mode: str = "ADD"
+    converted_at: datetime | None = None
 
 
 class PatchPreassignmentRequest(BaseModel):
-    status: str  # APPROVED | REJECTED
+    status: str  # APPROVED | REJECTED | PENDING (PENDING = reopen a CONVERTED row)
 
 
 class CreateAnnouncementRequest(BaseModel):

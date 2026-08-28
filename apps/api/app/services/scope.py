@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
@@ -29,8 +30,19 @@ from app.models.assignment import (
 )
 from app.models.client import Client
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
+from app.models.derived_access import (
+    GRANT_ACTIVE,
+    KIND_BUSINESS_PARTNER,
+    KIND_CLIENT_MANAGER,
+    DerivedAccessGrant,
+)
 from app.models.employee import EmployeeClientAssignment
 from app.models.user import User
+
+# ClientRelationship.source values: a portal/admin grant vs an
+# automatically derived BambooHR-relationship grant.
+RELATIONSHIP_SOURCE_PORTAL = "PORTAL"
+RELATIONSHIP_SOURCE_DERIVED = "DERIVED_BAMBOOHR"
 
 
 @dataclass
@@ -38,6 +50,7 @@ class ClientRelationship:
     client_id: uuid.UUID
     assignment_type: str
     manager_scope: str | None
+    source: str = RELATIONSHIP_SOURCE_PORTAL
 
 
 @dataclass
@@ -47,6 +60,11 @@ class Scope:
     client_relationships: list[ClientRelationship] = field(default_factory=list)
     visible_client_ids: set[uuid.UUID] = field(default_factory=set)
     visible_employee_ids: set[uuid.UUID] = field(default_factory=set)
+    # True when at least one ACTIVE derived Business Partner grant
+    # contributed employee visibility. Drives the "Business Partner" label
+    # in /api/v1/me - the BP branch never adds a client, so a pure BP
+    # otherwise looks identical to "no relationship".
+    derived_business_partner: bool = False
 
     def can_see_client(self, client_id: uuid.UUID) -> bool:
         return self.is_portal_admin or client_id in self.visible_client_ids
@@ -55,7 +73,8 @@ class Scope:
         return self.is_portal_admin or employee_id in self.visible_employee_ids
 
 
-def compute_scope(db: Session, user: User) -> Scope:
+def compute_scope(db: Session, user: User, *, settings: Settings | None = None) -> Scope:
+    settings = settings or get_settings()
     scope = Scope(user_id=user.id, is_portal_admin=user.is_portal_admin)
 
     if user.is_portal_admin:
@@ -127,7 +146,72 @@ def compute_scope(db: Session, user: User) -> Scope:
                     db, email_normalized=user.email_normalized, client_id=assignment.client_id
                 )
 
+    _apply_derived_grants(db, scope, user, bench_client_ids, settings)
+
     return scope
+
+
+def _apply_derived_grants(
+    db: Session, scope: Scope, user: User, bench_client_ids: set[uuid.UUID], settings: Settings
+) -> None:
+    """
+    Additively folds in ACTIVE materialized derived grants
+    (app/services/derived_access.py).
+
+    Gated: does nothing unless settings.derived_access_read_enabled is
+    True. Also does nothing while the user is identity-quarantined
+    (derived_access_quarantined_at set) - direct admin/pre-assignment
+    grants are unaffected either way.
+
+    When applied:
+
+    - CLIENT_MANAGER  -> TEAM_SCOPED only. Adds the client + exactly the
+      employees currently linked to this person through the BambooHR
+      client-manager junctions (_bamboo_client_manager_employee_ids -
+      resolved live, so junction churn is reflected immediately). Never
+      client-wide; never a whole-client fallback.
+    - BUSINESS_PARTNER -> employee ids ONLY. Never adds the employee's
+      client, never their co-workers, never a hidden second-client
+      relationship. A pure BP therefore contributes nothing to
+      visible_client_ids.
+
+    A derived relationship to an internal-bench / needs-review client is
+    dropped (defense in depth - reconciliation already excludes these).
+    """
+    if not settings.derived_access_read_enabled:
+        return
+    if user.derived_access_quarantined_at is not None:
+        # Identity is not currently trustworthy - never serve derived
+        # scope until a clean reconciliation clears the quarantine.
+        return
+
+    grants = (
+        db.query(DerivedAccessGrant)
+        .filter(
+            DerivedAccessGrant.user_id == user.id,
+            DerivedAccessGrant.status == GRANT_ACTIVE,
+        )
+        .all()
+    )
+    for grant in grants:
+        if grant.kind == KIND_CLIENT_MANAGER and grant.client_id is not None:
+            if grant.client_id in bench_client_ids:
+                continue
+            scope.client_relationships.append(
+                ClientRelationship(
+                    client_id=grant.client_id,
+                    assignment_type=CLIENT_MANAGER,
+                    manager_scope=grant.manager_scope or "TEAM_SCOPED",
+                    source=RELATIONSHIP_SOURCE_DERIVED,
+                )
+            )
+            scope.visible_client_ids.add(grant.client_id)
+            scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
+                db, email_normalized=user.email_normalized, client_id=grant.client_id
+            )
+        elif grant.kind == KIND_BUSINESS_PARTNER and grant.employee_id is not None:
+            scope.visible_employee_ids.add(grant.employee_id)
+            scope.derived_business_partner = True
 
 
 def _internal_bench_client_ids(db: Session) -> set[uuid.UUID]:

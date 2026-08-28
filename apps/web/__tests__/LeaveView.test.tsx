@@ -109,7 +109,7 @@ describe("LeaveView (Leave Management Dashboard)", () => {
       client_relationships: [],
       visible_client_count: 1,
       visible_employee_count: 2,
-      client_scope_kind: "all", viewing_as: null,
+      client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
     vi.mocked(api.getTeamBalances).mockResolvedValue(mockTeamBalances);
     vi.mocked(api.getRecentRequests).mockResolvedValue(mockRequests);

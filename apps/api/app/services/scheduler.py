@@ -157,6 +157,7 @@ def run_scheduled_sync() -> None:
             if mode == MODE_LIVE:
                 sync_input.actor_user_id = _resolve_scheduled_actor(db)
             sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
+            sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
 
             logger.info("Scheduled BambooHR sync started (pid=%s): mode=%s.", pid, mode)
             result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_SCHEDULED)

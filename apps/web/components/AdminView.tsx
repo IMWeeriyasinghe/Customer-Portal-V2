@@ -83,7 +83,7 @@ const ADMIN_CATEGORIES = [
     id: "impersonation",
     label: "Impersonation",
     description:
-      "See the portal exactly as another user would - Client User, Client Manager, Diji CS, Diji BP, or any other role. Read-only, time-limited, and fully audited.",
+      "See the portal exactly as another user would - Client User, Client Manager, Diji CS, Business Partner, or any other role. Read-only, time-limited, and fully audited.",
   },
   {
     id: "audit",
@@ -235,7 +235,7 @@ const ADMIN_UI_STYLES = `
 const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
 // DIJI_BP intentionally excluded - a preassignment can only carry a
-// client_id_hint, but a Diji BP relationship targets an employee, so it
+// client_id_hint, but a Business Partner relationship targets an employee, so it
 // could never actually activate on first login (see admin.py's
 // _VALID_PREASSIGNMENT_ROLES for the full explanation).
 const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
@@ -539,11 +539,27 @@ export function AdminView() {
     setExpandedUserId(userId);
     setUserDetail(null);
     setUserDetailLoading(true);
+    reloadUserDetail(userId);
+  }
+
+  function reloadUserDetail(userId: string) {
+    setUserDetailLoading(true);
     api
       .getAdminUserDetail(headers, userId)
       .then(setUserDetail)
       .catch((err) => setActionError(err instanceof ApiError ? err.message : "Could not load user detail"))
       .finally(() => setUserDetailLoading(false));
+  }
+
+  /** Runs a derived-access admin action, then refreshes the open user detail. */
+  async function runDerivedAction(userId: string, action: () => Promise<unknown>) {
+    setActionError(null);
+    try {
+      await action();
+      reloadUserDetail(userId);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Action failed");
+    }
   }
 
   function runSync() {
@@ -954,6 +970,93 @@ export function AdminView() {
                                         <SourceBadge source={r.source} />
                                       </li>
                                     ))}
+                                  </ul>
+                                )}
+                              </div>
+
+                              {/* Derived access (auto Business Partner / Client Manager) */}
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-slate-500">Derived access (BambooHR): </span>
+                                  <button
+                                    type="button"
+                                    className="rounded border px-2 py-0.5 text-xs underline"
+                                    style={{ borderColor: "var(--dt-border-base)" }}
+                                    onClick={() =>
+                                      runDerivedAction(userDetail.id, () =>
+                                        api.reconcileUserDerivedAccess(headers, userDetail.id)
+                                      )
+                                    }
+                                  >
+                                    Reconcile now
+                                  </button>
+                                </div>
+                                {userDetail.derived_grants.length === 0 ? (
+                                  <span className="text-slate-500">None</span>
+                                ) : (
+                                  <ul className="mt-1 list-inside list-disc">
+                                    {userDetail.derived_grants.map((g) => {
+                                      const label =
+                                        g.kind === "BUSINESS_PARTNER"
+                                          ? `Business Partner → ${g.employee_display_name ?? "employee"}`
+                                          : `Client Manager → ${g.client_name ?? "client"} (${
+                                              g.manager_scope ?? "TEAM_SCOPED"
+                                            })`;
+                                      const activeSuppression = userDetail.suppressions.find(
+                                        (s) => s.suppression_key === g.source_key && s.is_active
+                                      );
+                                      return (
+                                        <li key={g.id} className="flex flex-wrap items-center gap-1.5">
+                                          {label} — {g.status}
+                                          {g.applied ? (
+                                            <span className="text-xs font-medium" style={{ color: "var(--dt-success, #15803d)" }}>
+                                              applied
+                                            </span>
+                                          ) : (
+                                            <span className="text-xs text-amber-600">
+                                              not applied{g.not_applied_reason ? `: ${g.not_applied_reason}` : ""}
+                                            </span>
+                                          )}
+                                          <span className="text-xs text-slate-400">
+                                            verified {new Date(g.last_verified_at).toLocaleDateString()}
+                                          </span>
+                                          {activeSuppression ? (
+                                            <button
+                                              type="button"
+                                              className="rounded border px-2 py-0.5 text-xs underline"
+                                              style={{ borderColor: "var(--dt-border-base)" }}
+                                              onClick={() =>
+                                                runDerivedAction(userDetail.id, () =>
+                                                  api.liftDerivedAccessSuppression(headers, activeSuppression.id)
+                                                )
+                                              }
+                                            >
+                                              Lift suppression
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              className="rounded border px-2 py-0.5 text-xs underline"
+                                              style={{ borderColor: "var(--dt-border-base)" }}
+                                              onClick={() => {
+                                                const reason = window.prompt(
+                                                  "Reason for suppressing this derived access (required):"
+                                                );
+                                                if (!reason || !reason.trim()) return;
+                                                runDerivedAction(userDetail.id, () =>
+                                                  api.suppressDerivedAccess(headers, {
+                                                    source_key: g.source_key,
+                                                    reason: reason.trim(),
+                                                  })
+                                                );
+                                              }}
+                                            >
+                                              Suppress
+                                            </button>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
                                   </ul>
                                 )}
                               </div>
@@ -1570,7 +1673,7 @@ export function AdminView() {
         </h2>
         <p className="mt-1 max-w-2xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
           Pick any portal user below to see the portal exactly as they would - Client User, Client
-          Manager, Diji CS, Diji BP, or any other role, computed by the same authorization rules
+          Manager, Diji CS, Business Partner, or any other role, computed by the same authorization rules
           that apply to them. This is entirely read-only (write actions are blocked while active),
           time-limited, and every session is recorded in the Audit Log. Each option shows that
           user&apos;s current client relationship(s), if any.
@@ -1804,7 +1907,7 @@ const primaryBtnCls =
  * a source of truth for anything - purely a display label built from
  * the same `relationships` list already rendered elsewhere on this
  * page; the actual effective scope is always computed server-side when
- * the view-as session starts. Diji BP assignments live in a separate
+ * the view-as session starts. Business Partner visibility is derived (see
  * per-employee table not bulk-loaded on this page, so they're
  * deliberately not summarized here (see the section's own description).
  */

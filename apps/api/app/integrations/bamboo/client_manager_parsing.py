@@ -1,8 +1,9 @@
 """
 Multi-value Client Manager field parsing (Client Details "Manager
 name"/"Manager email"/"Manager phone" free-text fields can each contain
-more than one person, separated by a comma, semicolon, ampersand, or
-newline - confirmed real BambooHR data shape for this tenant).
+more than one person, separated by a comma, semicolon, ampersand, pipe,
+or newline - confirmed real BambooHR data shapes for this tenant, e.g.
+"a@x.com | b@x.com", "a@x.com; b@x.com", "a@x.com & b@x.com").
 
 Deterministic, pure, independently testable - no DB access here. Returns
 one dict per resolved manager: {"name": str, "email": str, "phone": str}
@@ -33,7 +34,13 @@ person's email):
 import re
 from dataclasses import dataclass, field
 
-_SPLIT_RE = re.compile(r"[,;&\r\n]+")
+# Comma / semicolon / ampersand / pipe / newline. A pipe is never valid
+# inside an email address or a personal display name, so adding it here is
+# safe for the name field too. A comma CAN appear in a "Last, First" name
+# - that is handled downstream by the positional-pairing rule (a name
+# count that doesn't match the email count is reported ambiguous and the
+# name is left blank, never split into two guessed manager identities).
+_SPLIT_RE = re.compile(r"[,;&|\r\n]+")
 
 
 def _split(raw: str | None) -> list[str]:
@@ -59,10 +66,21 @@ def parse_client_managers(
     raw_name: str | None, raw_email: str | None, raw_phone: str | None
 ) -> ParsedClientManagers:
     names = _split(raw_name)
-    emails = _split(raw_email)
     phones = _split(raw_phone)
 
     ambiguous: list[str] = []
+
+    # A fragment in the EMAIL field that is not shaped like one address
+    # (no "@", or more than one) is never a usable identity - it is
+    # reported as ambiguous and dropped here, never fed downstream as a
+    # manager email. If that removes every fragment, parsing falls back to
+    # the name field exactly as when the email field was blank.
+    emails: list[str] = []
+    for fragment in _split(raw_email):
+        if fragment.count("@") == 1:
+            emails.append(fragment)
+        else:
+            ambiguous.append(fragment)
 
     def _pair(identity: list[str], other: list[str]) -> list[str]:
         """Returns a list the same length as `identity`, positionally

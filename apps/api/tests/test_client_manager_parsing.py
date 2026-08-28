@@ -101,3 +101,64 @@ def test_duplicate_email_in_the_same_field_is_deduplicated():
 def test_duplicate_email_different_case_is_deduplicated():
     result = parse_client_managers("", "Jane@Example.com, jane@example.com", "")
     assert len(result.managers) == 1
+
+
+# --- Compound / multi-manager email delimiters (remediation §3) ---
+
+
+def test_pipe_delimiter_supported():
+    result = parse_client_managers("", "a@example.com | b@example.com", "")
+    emails = {m["email"] for m in result.managers}
+    assert emails == {"a@example.com", "b@example.com"}
+
+
+def test_three_managers_by_mixed_delimiters():
+    result = parse_client_managers("", "a@x.com, b@x.com & c@x.com", "")
+    assert {m["email"] for m in result.managers} == {"a@x.com", "b@x.com", "c@x.com"}
+
+
+def test_whitespace_around_every_delimiter_is_trimmed():
+    for raw in ["a@x.com|b@x.com", "a@x.com  |  b@x.com", "a@x.com ;\tb@x.com", "a@x.com&b@x.com"]:
+        result = parse_client_managers("", raw, "")
+        assert {m["email"] for m in result.managers} == {"a@x.com", "b@x.com"}, raw
+        assert all(m["email"] == m["email"].strip() for m in result.managers)
+
+
+def test_duplicate_address_in_a_compound_value_is_deduplicated():
+    result = parse_client_managers("", "a@x.com | a@x.com", "")
+    assert len(result.managers) == 1
+
+
+def test_mixed_case_compound_addresses_dedupe_case_insensitively():
+    result = parse_client_managers("", "A@X.com | a@x.com | b@x.com", "")
+    assert len(result.managers) == 2
+
+
+def test_one_valid_plus_one_invalid_address_keeps_only_the_valid_one():
+    result = parse_client_managers("", "good@x.com | not-an-email", "")
+    assert [m["email"] for m in result.managers] == ["good@x.com"]
+    assert "not-an-email" in result.ambiguous_values
+
+
+def test_blank_email_field_produces_no_manager():
+    result = parse_client_managers("", "   ", "")
+    assert result.managers == []
+
+
+def test_comma_inside_a_name_never_splits_into_two_manager_identities():
+    # "Last, First" with a single real email: email stays the sole
+    # identity, the mismatched name list is reported ambiguous, not split
+    # into two guessed managers.
+    result = parse_client_managers("Smith, John", "jsmith@x.com", "")
+    assert [m["email"] for m in result.managers] == ["jsmith@x.com"]
+    assert all(m["name"] == "" for m in result.managers)
+    assert {"Smith", "John"}.issubset(set(result.ambiguous_values))
+
+
+def test_two_names_two_emails_pipe_pair_positionally():
+    result = parse_client_managers(
+        "Alice Alpha | Bob Beta", "alice@x.com | bob@x.com", ""
+    )
+    by_email = {m["email"]: m for m in result.managers}
+    assert by_email["alice@x.com"]["name"] == "Alice Alpha"
+    assert by_email["bob@x.com"]["name"] == "Bob Beta"

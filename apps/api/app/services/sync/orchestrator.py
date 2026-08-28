@@ -23,6 +23,7 @@ from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.sync.stages import (
     purge_confirmed_inactive_employees_stage,
+    reconcile_derived_access_stage,
     reconcile_missing_employees_stage,
     sync_client_active_status_stage,
     sync_clients_stage,
@@ -66,6 +67,13 @@ class SyncInput:
     # rather than importing Settings here (orchestrator/stages stay
     # settings-free, like every other stage).
     physical_purge_enabled: bool = True
+    # Settings.derived_access_sync_reconcile_enabled. Default False: the
+    # materialised derived-access reconciliation stage is SKIPPED entirely
+    # (step_results["derived_access"] == {"status": "disabled"}) for both
+    # a LIVE and a DRY_RUN sync until an environment explicitly opts in. An
+    # explicit admin dry-run diagnostic runs reconcile_all() directly and
+    # never goes through this flag.
+    derived_access_reconcile_enabled: bool = False
 
 
 def run_full_sync(
@@ -163,6 +171,21 @@ def run_full_sync(
         )
         step_results["leave_balances"] = sync_leave_balances_stage(db, sync_input.leave_balance_rows)
         step_results["leave_requests"] = sync_leave_requests_stage(db, sync_input.leave_request_rows)
+
+        # Runs last: derived Business Partner / Client Manager access is
+        # reconciled only after every employee, client, assignment and
+        # client-manager-junction row for this run is in place. Skipped
+        # entirely unless the environment has explicitly opted in
+        # (DERIVED_ACCESS_SYNC_RECONCILE_ENABLED).
+        if sync_input.derived_access_reconcile_enabled:
+            step_results["derived_access"] = reconcile_derived_access_stage(
+                db,
+                actor_user_id=sync_input.actor_user_id,
+                dry_run=(mode == MODE_DRY_RUN),
+                correlation_id=correlation_id,
+            )
+        else:
+            step_results["derived_access"] = {"status": "disabled"}
 
         sync_run.status = "SUCCESS"
         sync_run.step_results = step_results

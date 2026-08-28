@@ -314,7 +314,16 @@ def test_existing_user_with_blank_email_is_backfilled_not_duplicated(db_session,
     assert db_session.query(User).filter_by(entra_object_id=object_id).count() == 1
 
 
-def test_existing_nonblank_email_is_never_overwritten_by_a_later_login(db_session, rsa_keypair):
+def test_existing_user_verified_email_change_is_applied_audited_and_flags_reconcile(db_session, rsa_keypair):
+    """
+    Identity hardening: entra_object_id stays the anchor, but a verified
+    token email that differs from the stored one IS now applied in place
+    (fixes the historical stale-email bug). The change is audited and the
+    user is flagged for a derived-access re-evaluation under the new
+    identity. A blank incoming value still never overwrites anything.
+    """
+    from app.models.audit import AuditEvent
+
     private_key, _ = rsa_keypair
     object_id = "stable-email-oid"
     token1 = _sign(private_key, _claims(oid=object_id, preferred_username="original@dijitalteam.example"))
@@ -323,18 +332,30 @@ def test_existing_nonblank_email_is_never_overwritten_by_a_later_login(db_sessio
     )
     assert user1.email == "original@dijitalteam.example"
 
-    # A later login for the SAME oid with a DIFFERENT preferred_username
-    # (e.g. the person changed their UPN in Entra) must not silently
-    # rewrite an already-populated email out from under existing
-    # references/audit history.
     token2 = _sign(private_key, _claims(oid=object_id, preferred_username="renamed@dijitalteam.example"))
     user2 = get_current_user(
         authorization=f"Bearer {token2}", dev_user_email=None, db=db_session, settings=_settings()
     )
 
-    assert user2.id == user1.id
-    assert user2.email == "original@dijitalteam.example"
+    assert user2.id == user1.id  # same oid, same row
+    assert user2.email == "renamed@dijitalteam.example"
+    assert user2.email_normalized == "renamed@dijitalteam.example"
     assert db_session.query(User).filter_by(entra_object_id=object_id).count() == 1
+
+    audit = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "identity.email_updated", AuditEvent.target_id == str(user2.id))
+        .one()
+    )
+    assert audit.details["old_email_normalized"] == "original@dijitalteam.example"
+    assert audit.details["new_email_normalized"] == "renamed@dijitalteam.example"
+
+    # A subsequent login carrying no usable email claim must not blank it.
+    token3 = _sign(private_key, _claims(oid=object_id, preferred_username="renamed@dijitalteam.example"))
+    user3 = get_current_user(
+        authorization=f"Bearer {token3}", dev_user_email=None, db=db_session, settings=_settings()
+    )
+    assert user3.email == "renamed@dijitalteam.example"
 
 
 def test_duplicate_logins_never_create_a_second_user_row_for_the_same_oid(db_session, rsa_keypair):

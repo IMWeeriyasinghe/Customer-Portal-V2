@@ -1,0 +1,673 @@
+"""
+Derived-access reconciliation (approved hybrid model).
+
+Two entry points, one shared diff:
+- reconcile_user()  - narrow, one identity, run on login via app/api/deps.py
+                      when throttled conditions apply (never every request).
+- reconcile_all()   - full, every matched identity, run as the last stage
+                      of a BambooHR sync (app/services/sync/orchestrator.py),
+                      with dry-run support.
+
+Authoritative sources:
+- Business Partner : Employee.manager_email (BambooHR "Reports To" - see
+                     app/integrations/bamboo/source.py). Grants EMPLOYEE-level
+                     visibility only, never the employee's client.
+- Client Manager   : client_managers + employee_client_assignment_managers
+                     (BambooHR Client Details). Always TEAM_SCOPED - the
+                     visible employees are still resolved live per request
+                     by scope.py::_bamboo_client_manager_employee_ids from
+                     the current junctions.
+
+Safety:
+- Entra object id is the identity anchor; email is only a discovery key.
+- Blank email  -> derive nothing; revoke any existing derived grants.
+- Ambiguous normalized email (>=2 users with an entra object id) -> fail
+  closed: derive nothing; revoke existing derived grants; audit
+  derived_access.reconciliation_failed.
+- An active DerivedAccessSuppression for a grant's source_key blocks
+  (re)creation and revokes it if currently active.
+- Removal is a soft revoke (status=REVOKED), never a delete - history kept.
+
+Nothing here commits. The caller owns the transaction boundary.
+"""
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, true
+from sqlalchemy.orm import Session
+
+from app.models.audit import AuditEvent
+from app.models.client import Client
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
+from app.models.derived_access import (
+    DERIVED_MANAGER_SCOPE,
+    GRANT_ACTIVE,
+    KIND_BUSINESS_PARTNER,
+    KIND_CLIENT_MANAGER,
+    SOURCE_CLIENT_DETAILS,
+    SOURCE_REPORTS_TO,
+    DerivedAccessGrant,
+    DerivedAccessSuppression,
+    bp_source_key,
+    cm_source_key,
+)
+from app.models.employee import Employee, EmployeeClientAssignment
+from app.models.user import User
+from app.repositories.derived_access import (
+    active_suppression_keys,
+    create_grant,
+    grants_for_user,
+    reactivate_grant,
+    revoke_grant,
+    user_ids_with_any_grant,
+    verify_grant,
+)
+from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.employment_lifecycle import FUTURE_STARTER
+
+# A narrow reconcile older than this is considered stale and re-run on the
+# next authenticated request (app/api/deps.py). Kept deliberately short so
+# a source change is reflected within a day even for a user the six-hourly
+# full sync somehow missed, without turning login into a write on every
+# request.
+DERIVED_ACCESS_STALE_AFTER = timedelta(hours=24)
+
+_RECON_FAILED = "derived_access.reconciliation_failed"
+
+# Delimiters a compound / multi-manager BambooHR value can carry. Any of
+# these (or interior whitespace, or a missing/duplicated "@") means the
+# stored value is not one usable identity - it is skipped and counted,
+# never split-and-guessed here (splitting happens upstream in
+# app/integrations/bamboo/client_manager_parsing.py).
+_MALFORMED_EMAIL_CHARS = set(",;&| \t")
+
+
+def _normalize(email: str | None) -> str:
+    return (email or "").strip().lower()
+
+
+def _is_malformed_email(value: str) -> bool:
+    v = (value or "").strip()
+    if not v:
+        return True
+    if any(ch in _MALFORMED_EMAIL_CHARS for ch in v):
+        return True
+    return v.count("@") != 1
+
+
+def _audit(
+    db: Session,
+    *,
+    actor_user_id: uuid.UUID,
+    action: str,
+    target_user_id: uuid.UUID,
+    correlation_id: str,
+    details: dict,
+) -> None:
+    """Non-committing audit write - composes inside the caller's transaction."""
+    db.add(
+        AuditEvent(
+            actor_user_id=actor_user_id,
+            action=action,
+            correlation_id=correlation_id,
+            target_type="user",
+            target_id=str(target_user_id),
+            details=details,
+        )
+    )
+
+
+# --------------------------------------------------------------------------
+# Desired-state queries
+# --------------------------------------------------------------------------
+
+
+def email_is_ambiguous(db: Session, email_normalized: str) -> bool:
+    if not email_normalized:
+        return False
+    count = (
+        db.query(func.count(User.id))
+        .filter(User.email_normalized == email_normalized, User.entra_object_id.isnot(None))
+        .scalar()
+    )
+    return (count or 0) >= 2
+
+
+def _desired_bp_employee_ids(db: Session, email_normalized: str) -> set[uuid.UUID]:
+    if not email_normalized:
+        return set()
+    rows = (
+        db.query(Employee.id)
+        .filter(
+            func.lower(Employee.manager_email) == email_normalized,
+            Employee.manager_email != "",
+            (Employee.status == ACTIVE_STATUS_CANONICAL)
+            | (Employee.employment_lifecycle_state == FUTURE_STARTER),
+        )
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def _bench_client_ids(db: Session) -> set[uuid.UUID]:
+    rows = (
+        db.query(Client.id)
+        .filter(Client.classification.in_(("internal_bench", "needs_review")))
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def _desired_cm_client_ids(db: Session, email_normalized: str) -> set[uuid.UUID]:
+    if not email_normalized:
+        return set()
+    rows = (
+        db.query(ClientManager.client_id)
+        .join(
+            EmployeeClientAssignmentManager,
+            EmployeeClientAssignmentManager.client_manager_id == ClientManager.id,
+        )
+        .join(
+            EmployeeClientAssignment,
+            EmployeeClientAssignment.id == EmployeeClientAssignmentManager.employee_client_assignment_id,
+        )
+        .filter(
+            ClientManager.manager_email_normalized == email_normalized,
+            ClientManager.is_active == true(),
+            EmployeeClientAssignmentManager.is_current == true(),
+            EmployeeClientAssignment.status == "CURRENT",
+        )
+        .distinct()
+        .all()
+    )
+    client_ids = {row[0] for row in rows}
+    return client_ids - _bench_client_ids(db)
+
+
+# --------------------------------------------------------------------------
+# Narrow reconcile (one user)
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class UserReconcileResult:
+    user_id: uuid.UUID
+    email_normalized: str
+    # ok | skipped_blank_email | skipped_ambiguous_identity | skipped_binding_mismatch
+    status: str = "ok"
+    created: list[str] = field(default_factory=list)
+    reactivated: list[str] = field(default_factory=list)
+    verified: list[str] = field(default_factory=list)
+    revoked: list[str] = field(default_factory=list)
+    suppressed_skipped: list[str] = field(default_factory=list)
+    # True when this pass set (or left) the user's identity quarantine.
+    quarantined: bool = False
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.created or self.reactivated or self.revoked)
+
+    @property
+    def identity_ok(self) -> bool:
+        return self.status == "ok"
+
+
+def _desired_specs(db: Session, user: User, email_normalized: str) -> dict[str, dict]:
+    desired: dict[str, dict] = {}
+    for employee_id in _desired_bp_employee_ids(db, email_normalized):
+        desired[bp_source_key(user.id, employee_id)] = {
+            "kind": KIND_BUSINESS_PARTNER,
+            "employee_id": employee_id,
+            "client_id": None,
+            "manager_scope": None,
+            "source": SOURCE_REPORTS_TO,
+        }
+    for client_id in _desired_cm_client_ids(db, email_normalized):
+        desired[cm_source_key(user.id, client_id)] = {
+            "kind": KIND_CLIENT_MANAGER,
+            "employee_id": None,
+            "client_id": client_id,
+            "manager_scope": DERIVED_MANAGER_SCOPE,
+            "source": SOURCE_CLIENT_DETAILS,
+        }
+    return desired
+
+
+def reconcile_user(
+    db: Session,
+    user: User,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    dry_run: bool = False,
+    now: datetime | None = None,
+    suppression_keys: set[str] | None = None,
+    correlation_id: str | None = None,
+) -> UserReconcileResult:
+    now = now or datetime.now(UTC)
+    actor = actor_user_id or user.id
+    correlation_id = correlation_id or str(uuid.uuid4())
+    email = _normalize(user.email_normalized)
+    result = UserReconcileResult(user_id=user.id, email_normalized=email)
+
+    existing = {g.source_key: g for g in grants_for_user(db, user.id)}
+
+    def _fail_closed(status: str, reason: str) -> UserReconcileResult:
+        _revoke_all_active(db, existing, result, now=now, dry_run=dry_run)
+        result.status = status
+        result.quarantined = True
+        if not dry_run:
+            user.derived_access_quarantined_at = user.derived_access_quarantined_at or now
+            _audit(
+                db,
+                actor_user_id=actor,
+                action=_RECON_FAILED,
+                target_user_id=user.id,
+                correlation_id=correlation_id,
+                details={"reason": reason, "email_normalized": email},
+            )
+            db.flush()
+        return result
+
+    # --- fail-closed identity checks: quarantine + revoke, never serve ---
+    if not email:
+        return _fail_closed("skipped_blank_email", "blank_email")
+
+    if email_is_ambiguous(db, email):
+        return _fail_closed("skipped_ambiguous_identity", "ambiguous_identity")
+
+    # Entra binding mismatch: an existing grant bound to a DIFFERENT,
+    # non-blank object id than the live user row now carries (oid rotation
+    # / a recycled address). Never silently re-bind - fail closed.
+    for grant in existing.values():
+        if (
+            grant.status == GRANT_ACTIVE
+            and grant.entra_object_id
+            and user.entra_object_id
+            and grant.entra_object_id != user.entra_object_id
+        ):
+            return _fail_closed("skipped_binding_mismatch", "entra_binding_mismatch")
+
+    if suppression_keys is None:
+        suppression_keys = active_suppression_keys(db, now=now)
+
+    desired = _desired_specs(db, user, email)
+
+    for source_key, spec in desired.items():
+        grant = existing.get(source_key)
+        if source_key in suppression_keys:
+            result.suppressed_skipped.append(source_key)
+            if grant is not None and grant.status == GRANT_ACTIVE:
+                if not dry_run:
+                    revoke_grant(db, grant, now=now)
+                    _audit(
+                        db,
+                        actor_user_id=actor,
+                        action="derived_access.revoke",
+                        target_user_id=user.id,
+                        correlation_id=correlation_id,
+                        details={"source_key": source_key, "reason": "suppressed", "kind": spec["kind"]},
+                    )
+                result.revoked.append(source_key)
+            continue
+
+        if grant is None:
+            if not dry_run:
+                created = create_grant(
+                    db,
+                    user_id=user.id,
+                    entra_object_id=user.entra_object_id or "",
+                    kind=spec["kind"],
+                    source=spec["source"],
+                    source_key=source_key,
+                    now=now,
+                    client_id=spec["client_id"],
+                    employee_id=spec["employee_id"],
+                    manager_scope=spec["manager_scope"],
+                )
+                _audit(
+                    db,
+                    actor_user_id=actor,
+                    action="derived_access.create",
+                    target_user_id=user.id,
+                    correlation_id=correlation_id,
+                    details=_grant_detail(created),
+                )
+            result.created.append(source_key)
+        elif grant.status != GRANT_ACTIVE:
+            if not dry_run:
+                reactivate_grant(db, grant, entra_object_id=user.entra_object_id or "", now=now)
+                _audit(
+                    db,
+                    actor_user_id=actor,
+                    action="derived_access.reactivate",
+                    target_user_id=user.id,
+                    correlation_id=correlation_id,
+                    details=_grant_detail(grant),
+                )
+            result.reactivated.append(source_key)
+        else:
+            if not dry_run:
+                verify_grant(db, grant, entra_object_id=user.entra_object_id or "", now=now)
+            result.verified.append(source_key)
+
+    # active grants no longer supported by the source
+    for source_key, grant in existing.items():
+        if grant.status == GRANT_ACTIVE and source_key not in desired:
+            if not dry_run:
+                revoke_grant(db, grant, now=now)
+                _audit(
+                    db,
+                    actor_user_id=actor,
+                    action="derived_access.revoke",
+                    target_user_id=user.id,
+                    correlation_id=correlation_id,
+                    details={
+                        "source_key": source_key,
+                        "reason": "source_relationship_gone",
+                        "kind": grant.kind,
+                    },
+                )
+            result.revoked.append(source_key)
+
+    if not dry_run:
+        # Identity validated this pass (clean, unambiguous, correctly
+        # bound) - lift any quarantine so the newly-supported grants apply.
+        if user.derived_access_quarantined_at is not None:
+            user.derived_access_quarantined_at = None
+        db.flush()
+    return result
+
+
+def _grant_detail(grant: DerivedAccessGrant) -> dict:
+    return {
+        "source_key": grant.source_key,
+        "kind": grant.kind,
+        "source": grant.source,
+        "client_id": str(grant.client_id) if grant.client_id else None,
+        "employee_id": str(grant.employee_id) if grant.employee_id else None,
+        "manager_scope": grant.manager_scope,
+    }
+
+
+def _revoke_all_active(
+    db: Session,
+    existing: dict[str, DerivedAccessGrant],
+    result: UserReconcileResult,
+    *,
+    now: datetime,
+    dry_run: bool,
+) -> None:
+    for source_key, grant in existing.items():
+        if grant.status == GRANT_ACTIVE:
+            if not dry_run:
+                revoke_grant(db, grant, now=now)
+            result.revoked.append(source_key)
+
+
+# --------------------------------------------------------------------------
+# Full reconcile (every matched identity)
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class FullReconcileResult:
+    users_reconciled: int = 0
+    created: list[str] = field(default_factory=list)
+    reactivated: list[str] = field(default_factory=list)
+    verified: list[str] = field(default_factory=list)
+    revoked: list[str] = field(default_factory=list)
+    suppressed_respected: list[str] = field(default_factory=list)
+    ambiguous_identities_skipped: list[str] = field(default_factory=list)
+    binding_mismatch_identities_skipped: list[str] = field(default_factory=list)
+    blank_email_identities_skipped: int = 0
+    malformed_source_identities_skipped: list[str] = field(default_factory=list)
+    unmatched_source_identities: list[str] = field(default_factory=list)
+    quarantined_identities: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def as_step_result(self, *, dry_run: bool) -> dict:
+        return {
+            "status": "dry_run" if dry_run else "applied",
+            "users_reconciled": self.users_reconciled,
+            "created": len(self.created),
+            "reactivated": len(self.reactivated),
+            "verified": len(self.verified),
+            "revoked": len(self.revoked),
+            "suppressed_respected": len(set(self.suppressed_respected)),
+            "ambiguous_identities_skipped": sorted(set(self.ambiguous_identities_skipped)),
+            "binding_mismatch_identities_skipped": sorted(set(self.binding_mismatch_identities_skipped)),
+            "blank_email_identities_skipped": self.blank_email_identities_skipped,
+            "malformed_source_identities_skipped": sorted(set(self.malformed_source_identities_skipped)),
+            "unmatched_source_identities": sorted(set(self.unmatched_source_identities)),
+            "quarantined_identities": sorted(set(self.quarantined_identities)),
+            "errors": self.errors,
+        }
+
+
+def _source_emails(db: Session) -> tuple[set[str], set[str]]:
+    """Returns (usable_normalized_emails, malformed_raw_values)."""
+    bp_rows = (
+        db.query(func.lower(Employee.manager_email))
+        .filter(
+            Employee.manager_email != "",
+            (Employee.status == ACTIVE_STATUS_CANONICAL)
+            | (Employee.employment_lifecycle_state == FUTURE_STARTER),
+        )
+        .distinct()
+        .all()
+    )
+    cm_rows = (
+        db.query(ClientManager.manager_email_normalized)
+        .filter(
+            ClientManager.manager_email_normalized != "",
+            ClientManager.is_active == true(),
+        )
+        .distinct()
+        .all()
+    )
+    raw = {r[0] for r in bp_rows if r[0]} | {r[0] for r in cm_rows if r[0]}
+    usable: set[str] = set()
+    malformed: set[str] = set()
+    for value in raw:
+        v = (value or "").strip().lower()
+        if not v:
+            continue
+        if _is_malformed_email(v):
+            malformed.add(v)
+        else:
+            usable.add(v)
+    return usable, malformed
+
+
+def reconcile_all(
+    db: Session,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    dry_run: bool = False,
+    now: datetime | None = None,
+    correlation_id: str | None = None,
+) -> FullReconcileResult:
+    now = now or datetime.now(UTC)
+    correlation_id = correlation_id or str(uuid.uuid4())
+    result = FullReconcileResult()
+    suppression_keys = active_suppression_keys(db, now=now)
+
+    source_emails, malformed_emails = _source_emails(db)
+    result.malformed_source_identities_skipped.extend(malformed_emails)
+
+    # users to touch: everyone whose (normalized) email is present in the
+    # source, plus anyone who currently holds a derived grant (so a
+    # relationship that has fully disappeared from the source still gets
+    # its grant revoked).
+    users_by_email: dict[str, list[User]] = {}
+    if source_emails:
+        for user in (
+            db.query(User).filter(User.email_normalized.in_(source_emails)).all()
+        ):
+            users_by_email.setdefault(_normalize(user.email_normalized), []).append(user)
+
+    seen_user_ids: set[uuid.UUID] = set()
+
+    for email in sorted(source_emails):
+        matched = users_by_email.get(email, [])
+        if not matched:
+            result.unmatched_source_identities.append(email)
+            continue
+        with_oid = [u for u in matched if u.entra_object_id]
+        candidates = with_oid or matched
+        if len(candidates) >= 2:
+            result.ambiguous_identities_skipped.append(email)
+            for user in candidates:
+                seen_user_ids.add(user.id)
+                _merge_user_result(
+                    result,
+                    reconcile_user(
+                        db,
+                        user,
+                        actor_user_id=actor_user_id,
+                        dry_run=dry_run,
+                        now=now,
+                        suppression_keys=suppression_keys,
+                        correlation_id=correlation_id,
+                    ),
+                )
+            continue
+        user = candidates[0]
+        seen_user_ids.add(user.id)
+        try:
+            r = reconcile_user(
+                db,
+                user,
+                actor_user_id=actor_user_id,
+                dry_run=dry_run,
+                now=now,
+                suppression_keys=suppression_keys,
+                correlation_id=correlation_id,
+            )
+            _merge_user_result(result, r)
+            if r.status == "skipped_blank_email":
+                result.blank_email_identities_skipped += 1
+        except Exception as exc:  # noqa: BLE001 - one bad identity must not abort the whole run
+            result.errors.append(f"{email}: {exc}")
+
+    # anyone holding a derived grant we didn't already touch (their source
+    # relationship is gone entirely)
+    for user_id in user_ids_with_any_grant(db) - seen_user_ids:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is None:
+            continue
+        try:
+            _merge_user_result(
+                result,
+                reconcile_user(
+                    db,
+                    user,
+                    actor_user_id=actor_user_id,
+                    dry_run=dry_run,
+                    now=now,
+                    suppression_keys=suppression_keys,
+                    correlation_id=correlation_id,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            result.errors.append(f"user {user_id}: {exc}")
+
+    result.users_reconciled = len(seen_user_ids)
+
+    if not dry_run and result.verified and not (result.created or result.reactivated or result.revoked):
+        # A quiet "everything still valid" pass - one summary event, never
+        # one per grant. Needs a real actor (AuditEvent.actor_user_id is a
+        # NOT-NULL FK); skipped entirely if no admin exists yet.
+        actor = actor_user_id or _system_actor_id(db)
+        if actor is not None:
+            db.add(
+                AuditEvent(
+                    actor_user_id=actor,
+                    action="derived_access.verify",
+                    correlation_id=correlation_id,
+                    target_type="system",
+                    target_id="derived_access",
+                    details={"verified_count": len(result.verified)},
+                )
+            )
+    if not dry_run:
+        db.flush()
+    return result
+
+
+def _system_actor_id(db: Session) -> uuid.UUID | None:
+    row = db.query(User.id).filter(User.is_portal_admin == true()).order_by(User.created_at).first()
+    return row[0] if row else None
+
+
+def _merge_user_result(full: FullReconcileResult, r: UserReconcileResult) -> None:
+    full.created += r.created
+    full.reactivated += r.reactivated
+    full.verified += r.verified
+    full.revoked += r.revoked
+    full.suppressed_respected += r.suppressed_skipped
+    if r.status == "skipped_ambiguous_identity":
+        full.ambiguous_identities_skipped.append(r.email_normalized)
+    elif r.status == "skipped_binding_mismatch":
+        full.binding_mismatch_identities_skipped.append(r.email_normalized)
+    if r.quarantined:
+        full.quarantined_identities.append(r.email_normalized)
+
+
+# --------------------------------------------------------------------------
+# Read-only orphan diagnostics
+# --------------------------------------------------------------------------
+
+
+def find_orphaned_derived_access(db: Session, *, sample: int = 25) -> dict:
+    """
+    Read-only. Surfaces derived-access rows that can never provide
+    effective access (compute_scope already yields nothing for them) so an
+    admin can clean them up. Never mutates anything.
+    """
+    active_bp = (
+        db.query(DerivedAccessGrant)
+        .filter(DerivedAccessGrant.status == GRANT_ACTIVE, DerivedAccessGrant.kind == KIND_BUSINESS_PARTNER)
+        .all()
+    )
+    active_cm = (
+        db.query(DerivedAccessGrant)
+        .filter(DerivedAccessGrant.status == GRANT_ACTIVE, DerivedAccessGrant.kind == KIND_CLIENT_MANAGER)
+        .all()
+    )
+    known_employee_ids = {e[0] for e in db.query(Employee.id).all()}
+    known_client_ids = {c[0] for c in db.query(Client.id).all()}
+
+    bp_employee_missing = [
+        g.source_key for g in active_bp if g.employee_id is None or g.employee_id not in known_employee_ids
+    ]
+    cm_client_missing = [
+        g.source_key for g in active_cm if g.client_id is None or g.client_id not in known_client_ids
+    ]
+
+    cm_no_current_junction: list[str] = []
+    user_email = {u.id: _normalize(u.email_normalized) for u in db.query(User).all()}
+    for g in active_cm:
+        if g.client_id is None or g.client_id not in known_client_ids:
+            continue
+        email = user_email.get(g.user_id, "")
+        if not email or g.client_id not in _desired_cm_client_ids(db, email):
+            cm_no_current_junction.append(g.source_key)
+
+    grant_keys = {g[0] for g in db.query(DerivedAccessGrant.source_key).all()}
+    suppression_without_grant = [
+        s.suppression_key
+        for s in db.query(DerivedAccessSuppression).filter(DerivedAccessSuppression.is_active == true()).all()
+        if s.suppression_key not in grant_keys
+    ]
+
+    def _pack(items: list[str]) -> dict:
+        return {"count": len(items), "sample": sorted(set(items))[:sample]}
+
+    return {
+        "bp_grant_employee_missing": _pack(bp_employee_missing),
+        "cm_grant_client_missing": _pack(cm_client_missing),
+        "cm_grant_no_current_junction": _pack(cm_no_current_junction),
+        "suppression_without_grant": _pack(suppression_without_grant),
+    }

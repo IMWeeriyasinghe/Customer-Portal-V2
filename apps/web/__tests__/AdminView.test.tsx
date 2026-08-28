@@ -98,7 +98,7 @@ describe("AdminView", () => {
     mockMeState.current = {
       me: {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", viewing_as: null,
+        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
       },
       loading: false,
       error: null,
@@ -184,6 +184,8 @@ describe("AdminView", () => {
       id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true,
       entra_object_id: "cs-oid",
       relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" }],
+      derived_grants: [],
+      suppressions: [],
     });
 
     render(<AdminView />);
@@ -512,7 +514,7 @@ describe("AdminView", () => {
     mockMeState.current = {
       me: {
         user_id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false,
-        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "assigned", viewing_as: null,
+        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
       },
       loading: false,
       error: null,

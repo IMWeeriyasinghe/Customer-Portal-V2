@@ -78,6 +78,32 @@ class Settings(BaseSettings):
     bamboo_sync_scheduler_enabled: bool = False
     bamboo_sync_interval_hours: float = 6.0
 
+    # Derived-access (automatic Business Partner / Client Manager) kill
+    # switches - all three default OFF in every environment. They are
+    # independent and are NEVER inherited from enable_bamboo_sync_writes or
+    # each other. Enablement sequence (see docs/DERIVED_ACCESS_IMPLEMENTATION.md):
+    #   1. deploy with all three false (no behavioural change)
+    #   2. run an explicit dry run (always available to an admin, no writes)
+    #   3. DERIVED_ACCESS_SYNC_RECONCILE_ENABLED  -> one controlled full materialisation
+    #   4. DERIVED_ACCESS_READ_ENABLED            -> scope() starts honouring grants
+    #   5. DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED -> per-login narrow reconcile
+    #
+    # When derived_access_read_enabled is False, compute_scope() ignores
+    # every derived grant (direct/admin/pre-assignment access is unchanged)
+    # and /api/v1/me never claims derived BP/CM access.
+    derived_access_read_enabled: bool = False
+    # When False, authentication / provisioning never runs reconcile_user()
+    # - no derived grant is created, reactivated, verified or revoked on a
+    # login or any ordinary authenticated request. Pre-assignment
+    # conversion is separate and continues per its own approved behaviour.
+    derived_access_login_reconcile_enabled: bool = False
+    # When False, a scheduled or manually-triggered LIVE sync skips the
+    # materialised derived-access reconciliation stage entirely
+    # (step_results["derived_access"]["status"] == "disabled"); ordinary
+    # employee/client/assignment/leave sync is unaffected. An explicit
+    # admin dry-run diagnostic path stays available regardless.
+    derived_access_sync_reconcile_enabled: bool = False
+
     # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
     # (https://www.officeholidays.com/ics/sri-lanka) through a Power
     # Automate URL with a hardcoded live SAS signature - a secret shipped

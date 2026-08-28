@@ -82,7 +82,7 @@ describe("StaffTable", () => {
       client_relationships: [],
       visible_client_count: 2,
       visible_employee_count: 3,
-      client_scope_kind: "all", viewing_as: null,
+      client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
     vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
     vi.mocked(api.getStaffDetail).mockResolvedValue(mockDetail);
@@ -343,7 +343,7 @@ describe("StaffTable", () => {
       ],
       visible_client_count: 2,
       visible_employee_count: 3,
-      client_scope_kind: "assigned", viewing_as: null,
+      client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
     });
 
     render(<StaffTable />);
@@ -361,7 +361,7 @@ describe("StaffTable", () => {
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
       visible_client_count: 1,
       visible_employee_count: 2,
-      client_scope_kind: "client", viewing_as: null,
+      client_scope_kind: "client", is_business_partner: false, viewing_as: null,
     });
     vi.mocked(api.listStaff).mockResolvedValue(mockStaff.filter((r) => r.client_id === "c1"));
 

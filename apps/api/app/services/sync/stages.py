@@ -746,9 +746,32 @@ def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -
     }
 
 
+def reconcile_derived_access_stage(
+    db: Session, *, actor_user_id: uuid.UUID | None, dry_run: bool, correlation_id: str
+) -> dict[str, Any]:
+    """
+    Full derived-access reconciliation - the authoritative pass. Runs LAST
+    (after employees, employee-client assignments and the client_managers
+    junction have all been synced this run) so it sees the complete
+    current picture. Never creates CLIENT_WIDE derived access; never
+    expands a Business Partner to a whole client; respects active
+    suppressions; soft-revokes (never deletes) relationships no longer
+    observed. Nothing here commits - the orchestrator owns the
+    transaction, and a DRY_RUN still produces a real proposed-change
+    report before the whole thing rolls back.
+    """
+    from app.services.derived_access import reconcile_all
+
+    result = reconcile_all(
+        db, actor_user_id=actor_user_id, dry_run=dry_run, correlation_id=correlation_id
+    )
+    return result.as_step_result(dry_run=dry_run)
+
+
 __all__ = [
     "load_known_client_names_normalized",
     "purge_confirmed_inactive_employees_stage",
+    "reconcile_derived_access_stage",
     "reconcile_missing_employees_stage",
     "sync_client_active_status_stage",
     "sync_clients_stage",

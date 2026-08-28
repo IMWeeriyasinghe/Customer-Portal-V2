@@ -7,6 +7,9 @@ class ClientRelationshipOut(BaseModel):
     client_id: uuid.UUID
     assignment_type: str
     manager_scope: str | None
+    # "PORTAL" for an admin/pre-assignment grant, "DERIVED_BAMBOOHR" for an
+    # automatically derived Client Manager relationship.
+    source: str = "PORTAL"
 
 
 class ViewingAsOut(BaseModel):
@@ -44,6 +47,11 @@ class MeOut(BaseModel):
     # "assigned". Keep this separate from visible_client_count, which
     # remains the real, independent number.
     client_scope_kind: str
+    # True when the caller holds at least one ACTIVE derived Business
+    # Partner grant (employee-level visibility from BambooHR Reports-To).
+    # A pure BP has no client_relationships, so this is the only signal
+    # that distinguishes them from "authenticated, no relationship".
+    is_business_partner: bool = False
     # Non-null only when THIS request's X-View-As-Session header resolved
     # to an active session - drives the persistent "Viewing as" banner.
     viewing_as: ViewingAsOut | None = None

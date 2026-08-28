@@ -124,6 +124,9 @@ export interface ClientRelationship {
   client_id: string;
   assignment_type: string;
   manager_scope: string | null;
+  // "PORTAL" for an admin/pre-assignment grant, "DERIVED_BAMBOOHR" for an
+  // automatically derived Client Manager relationship.
+  source?: "PORTAL" | "DERIVED_BAMBOOHR";
 }
 
 export interface ViewingAs {
@@ -145,8 +148,11 @@ export interface Me {
   visible_employee_count: number;
   // Role/assignment-type derived label bucket, never cardinality-derived
   // - "all" (Portal Admin), "assigned" (Diji CS), "client" (Client User/
-  // Client Manager, any relationship count), "employee" (Diji BP).
+  // Client Manager, any relationship count), "employee" (Business Partner).
   client_scope_kind: "all" | "assigned" | "client" | "employee";
+  // True when the caller holds at least one active derived Business
+  // Partner grant (employee-level visibility from BambooHR Reports-To).
+  is_business_partner: boolean;
   // Non-null only when THIS request's X-View-As-Session header resolved
   // to an active session - drives the persistent "Viewing as" banner.
   viewing_as: ViewingAs | null;
@@ -350,9 +356,60 @@ export interface AdminUserRelationship {
   source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
+export interface DerivedAccessGrant {
+  id: string;
+  user_id: string;
+  kind: "BUSINESS_PARTNER" | "CLIENT_MANAGER";
+  client_id: string | null;
+  client_name: string | null;
+  employee_id: string | null;
+  employee_display_name: string | null;
+  manager_scope: string | null;
+  status: "ACTIVE" | "REVOKED";
+  source: "BAMBOOHR_REPORTS_TO" | "BAMBOOHR_CLIENT_DETAILS";
+  source_key: string;
+  first_derived_at: string;
+  last_verified_at: string;
+  revoked_at: string | null;
+  suppressed: boolean;
+  // True only when this grant is currently contributing to effective
+  // scope. When false, not_applied_reason is one of: read_disabled |
+  // revoked | suppressed | identity_quarantined.
+  applied: boolean;
+  not_applied_reason: string | null;
+}
+
+export interface DerivedAccessSuppression {
+  id: string;
+  suppression_key: string;
+  kind: string;
+  user_id: string | null;
+  client_id: string | null;
+  employee_id: string | null;
+  is_active: boolean;
+  reason: string;
+  suppressed_by_label: string;
+  suppressed_at: string;
+  expires_at: string | null;
+  lifted_at: string | null;
+}
+
+export interface ReconcileUserResult {
+  user_id: string;
+  email_normalized: string;
+  status: "ok" | "skipped_blank_email" | "skipped_ambiguous_identity";
+  created: string[];
+  reactivated: string[];
+  verified: string[];
+  revoked: string[];
+  suppressed_skipped: string[];
+}
+
 export interface AdminUserDetail extends AdminUser {
   entra_object_id: string;
   relationships: AdminUserRelationship[];
+  derived_grants: DerivedAccessGrant[];
+  suppressions: DerivedAccessSuppression[];
 }
 
 export interface AdminClient {
@@ -489,6 +546,9 @@ export interface Preassignment {
   intended_role: string;
   client_id_hint: string | null;
   status: string;
+  // Only "ADD" is honoured this release.
+  mode: string;
+  converted_at: string | null;
 }
 
 export interface PortalAnnouncementAdmin {
@@ -529,6 +589,11 @@ export interface AnnouncementFormFields {
 export interface PublicConfig {
   environment: string;
   dev_auth_enabled: boolean;
+  // Derived-access kill switches (all default false). Optional so older
+  // callers/mocks stay valid; present on every real response.
+  derived_access_read_enabled?: boolean;
+  derived_access_login_reconcile_enabled?: boolean;
+  derived_access_sync_reconcile_enabled?: boolean;
 }
 
 export interface DevIdentity {
@@ -614,12 +679,34 @@ export const api = {
   listPreassignments: (auth: AuthHeaders) => apiFetch<Preassignment[]>("/api/v1/admin/preassignments", auth),
   createPreassignment: (
     auth: AuthHeaders,
-    body: { email: string; intended_role: string; client_id_hint?: string | null }
+    body: { email: string; intended_role: string; client_id_hint?: string | null; mode?: string; reopen?: boolean }
   ) => apiFetch<Preassignment>("/api/v1/admin/preassignments", auth, { method: "POST", body }),
-  patchPreassignment: (auth: AuthHeaders, id: string, statusValue: "APPROVED" | "REJECTED") =>
+  // "PENDING" reopens a CONVERTED intent so it can be reissued.
+  patchPreassignment: (auth: AuthHeaders, id: string, statusValue: "APPROVED" | "REJECTED" | "PENDING") =>
     apiFetch<Preassignment>(`/api/v1/admin/preassignments/${id}`, auth, {
       method: "PATCH",
       body: { status: statusValue },
+    }),
+
+  // --- Derived access (auto Business Partner / Client Manager) ---
+  listDerivedAccessGrants: (auth: AuthHeaders, userId?: string) =>
+    apiFetch<DerivedAccessGrant[]>(
+      `/api/v1/admin/derived-access-grants${userId ? `?user_id=${userId}` : ""}`,
+      auth
+    ),
+  suppressDerivedAccess: (auth: AuthHeaders, body: { source_key: string; reason: string }) =>
+    apiFetch<DerivedAccessSuppression>("/api/v1/admin/derived-access-suppressions", auth, {
+      method: "POST",
+      body,
+    }),
+  liftDerivedAccessSuppression: (auth: AuthHeaders, id: string) =>
+    apiFetch<DerivedAccessSuppression>(`/api/v1/admin/derived-access-suppressions/${id}`, auth, {
+      method: "PATCH",
+      body: { is_active: false },
+    }),
+  reconcileUserDerivedAccess: (auth: AuthHeaders, userId: string) =>
+    apiFetch<ReconcileUserResult>(`/api/v1/admin/users/${userId}/reconcile-derived-access`, auth, {
+      method: "POST",
     }),
 
   listAnnouncementsAdmin: (auth: AuthHeaders) =>

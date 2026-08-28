@@ -18,7 +18,7 @@ function roleLabel(me: ReturnType<typeof useMe>["me"]): string | null {
     CLIENT_USER: "Client User",
     CLIENT_MANAGER: "Client Manager",
     DIJI_CS: "Diji CS",
-    DIJI_BP: "Diji BP",
+    DIJI_BP: "Business Partner",
   };
   return FRIENDLY[type] ?? null;
 }
