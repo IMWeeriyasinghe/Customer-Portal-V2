@@ -303,15 +303,17 @@ describe("AdminView", () => {
     await selectCategory(user, "Dashboard Content");
     await waitFor(() => expect(screen.getByTestId("announcement-form")).not.toHaveAttribute("hidden"));
 
+    // Title is a contentEditable rich-text editor (role="textbox"), not an <input>.
     const titleInput = within(screen.getByTestId("announcement-form")).getAllByRole("textbox")[0];
-    fireEvent.change(titleInput, { target: { value: "Draft title" } });
-    expect(titleInput).toHaveValue("Draft title");
+    titleInput.innerHTML = "Draft title";
+    fireEvent.input(titleInput);
+    expect(titleInput).toHaveTextContent("Draft title");
 
     await selectCategory(user, "Overview");
     expect(screen.getByTestId("announcement-form").closest("section")).toHaveAttribute("hidden");
 
     await selectCategory(user, "Dashboard Content");
-    expect(within(screen.getByTestId("announcement-form")).getAllByRole("textbox")[0]).toHaveValue("Draft title");
+    expect(within(screen.getByTestId("announcement-form")).getAllByRole("textbox")[0]).toHaveTextContent("Draft title");
   });
 
   it("supports roving-tabindex arrow-key navigation between category tabs", async () => {
@@ -419,10 +421,13 @@ describe("AdminView", () => {
     const user = userEvent.setup();
     await selectCategory(user, "Data Synchronization");
 
-    await waitFor(() => expect(screen.getByText("Scheduled")).toBeInTheDocument());
+    // Scoped to the sync panel - "Scheduled"/"Live" also appear as options in
+    // the Dashboard Content status filter, which is mounted (hidden) too.
+    const syncPanel = () => within(document.getElementById("admin-sync") as HTMLElement);
+    await waitFor(() => expect(syncPanel().getByText("Scheduled")).toBeInTheDocument());
     expect(screen.getByText("Manual")).toBeInTheDocument();
     // Friendly labels, never the raw enum strings, for mode/status.
-    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(syncPanel().getByText("Live")).toBeInTheDocument();
     expect(screen.getByText("Dry Run")).toBeInTheDocument();
     expect(screen.getByText("Success")).toBeInTheDocument();
     expect(screen.getByText("Running")).toBeInTheDocument();
@@ -480,9 +485,12 @@ describe("AdminView", () => {
     expect(screen.getByText("Deactivated user cs@example.com")).toBeInTheDocument();
     // The system actor gets a visible "System" badge; the human admin's row doesn't.
     expect(screen.getByText("System")).toBeInTheDocument();
-    // Friendly labels for the scheduled entry's source/mode/status.
-    expect(screen.getByText("Scheduled")).toBeInTheDocument();
-    expect(screen.getByText("Live")).toBeInTheDocument();
+    // Friendly labels for the scheduled entry's source/mode/status. Scoped to
+    // the audit panel - "Scheduled"/"Live" also appear as Dashboard Content
+    // status-filter options in the (hidden, still-mounted) announcements panel.
+    const auditPanel = within(document.getElementById("admin-audit") as HTMLElement);
+    expect(auditPanel.getByText("Scheduled")).toBeInTheDocument();
+    expect(auditPanel.getByText("Live")).toBeInTheDocument();
     expect(screen.getByText("Success")).toBeInTheDocument();
     // The ordinary audit event (source === null) renders sensibly, no crash, no literal "null".
     expect(screen.queryByText("null")).not.toBeInTheDocument();

@@ -180,3 +180,36 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .dt-fade-in, .dt-rise-in { animation: none; }
 }
+
+/*
+ * Rendered announcement rich text (title/subtitle). The HTML is
+ * server-sanitized to a small inline allowlist (bold/italic/underline/
+ * strike, links, lists) - see apps/api/app/services/html_sanitize.py.
+ * These rules just make that markup render sensibly wherever it appears,
+ * including on the dark hero/news cards where the surrounding text is
+ * white (links inherit currentColor rather than a fixed blue).
+ */
+.dt-rich a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dt-rich ul,
+.dt-rich ol {
+  margin: 0.25em 0;
+  padding-left: 1.35em;
+}
+.dt-rich ul { list-style: disc; }
+.dt-rich ol { list-style: decimal; }
+.dt-rich li { margin: 0.1em 0; }
+.dt-rich p { margin: 0.35em 0; }
+.dt-rich p:first-child { margin-top: 0; }
+.dt-rich p:last-child { margin-bottom: 0; }
+/* Compact one/two-line contexts (admin table cells) clamp instead of wrap forever. */
+.dt-rich-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.dt-rich-clamp p { display: inline; margin: 0; }

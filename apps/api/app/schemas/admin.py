@@ -3,6 +3,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, field_validator
 
+from app.services.html_sanitize import sanitize_rich_text
+
 # Only these URL schemes are ever accepted for an announcement's cta_url/
 # image_url - rejects javascript:, data:, vbscript: and any other scheme
 # that could turn a link/image field into script execution.
@@ -16,6 +18,11 @@ def _validate_optional_url(value: str) -> str:
     if not v.startswith(_ALLOWED_URL_SCHEMES) and not v.startswith("/"):
         raise ValueError("must be an http(s) URL or a site-relative path")
     return v
+
+
+def _sanitize_rich_text_field(value: str) -> str:
+    """title / subtitle accept limited inline HTML (see app/services/html_sanitize.py) - anything else is stripped here on write."""
+    return sanitize_rich_text(value)
 
 
 class AdminUserOut(BaseModel):
@@ -281,6 +288,8 @@ class CreateAnnouncementRequest(BaseModel):
     _validate_cta_url = field_validator("cta_url")(_validate_optional_url)
     _validate_image_url = field_validator("image_url")(_validate_optional_url)
     _validate_attachment_url = field_validator("attachment_url")(_validate_optional_url)
+    _sanitize_title = field_validator("title")(_sanitize_rich_text_field)
+    _sanitize_subtitle = field_validator("subtitle")(_sanitize_rich_text_field)
 
 
 class UpdateAnnouncementRequest(BaseModel):
@@ -303,6 +312,11 @@ class UpdateAnnouncementRequest(BaseModel):
     @classmethod
     def _validate_url_when_present(cls, value: str | None) -> str | None:
         return None if value is None else _validate_optional_url(value)
+
+    @field_validator("title", "subtitle")
+    @classmethod
+    def _sanitize_rich_text_when_present(cls, value: str | None) -> str | None:
+        return None if value is None else sanitize_rich_text(value)
 
 
 class AnnouncementAdminOut(BaseModel):

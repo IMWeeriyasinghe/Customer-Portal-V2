@@ -6,8 +6,10 @@ import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { api, ApiError, type Announcement, type Dashboard, type Me } from "@/lib/api";
 import { usePrefersReducedMotion } from "@/lib/usePrefersReducedMotion";
+import { richTextToPlain } from "@/lib/richText";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
+import { RichText } from "./ui/RichText";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { SkeletonBlock, SkeletonCard } from "./ui/Skeleton";
 
@@ -627,12 +629,30 @@ export function DashboardView() {
               {!reducedMotion && <span className="dash-kicker-dot" aria-hidden="true" />}
               Dijital Team
             </p>
-            <h1 className="mt-1.5 max-w-3xl text-xl font-bold leading-tight sm:text-3xl">
-              {heroItem?.title ?? "Welcome to the Customer Portal"}
-            </h1>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/90 sm:text-base">
-              {heroItem?.subtitle ?? "Your announcements and updates will appear here."}
-            </p>
+            {heroItem ? (
+              <RichText
+                as="h1"
+                html={heroItem.title}
+                className="dt-rich mt-1.5 max-w-3xl text-xl font-bold leading-tight sm:text-3xl"
+              />
+            ) : (
+              <h1 className="mt-1.5 max-w-3xl text-xl font-bold leading-tight sm:text-3xl">
+                Welcome to the Customer Portal
+              </h1>
+            )}
+            {heroItem ? (
+              heroItem.subtitle && (
+                <RichText
+                  as="p"
+                  html={heroItem.subtitle}
+                  className="dt-rich mt-2 max-w-xl text-sm leading-relaxed text-white/90 sm:text-base"
+                />
+              )
+            ) : (
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/90 sm:text-base">
+                Your announcements and updates will appear here.
+              </p>
+            )}
             {heroItem?.cta_label && heroItem.cta_url && (
               <a
                 href={heroItem.cta_url}
@@ -793,13 +813,17 @@ function NewsLead({ item, reducedMotion }: { item: Announcement; reducedMotion: 
           <p className="dash-news-date">
             {formatNewsDate(item.published_at)}
           </p>
-          <h3 className="mt-2 max-w-3xl text-2xl font-bold leading-tight text-white sm:text-3xl">
-            {item.title}
-          </h3>
+          <RichText
+            as="h3"
+            html={item.title}
+            className="dt-rich mt-2 max-w-3xl text-2xl font-bold leading-tight text-white sm:text-3xl"
+          />
           {item.subtitle && (
-            <p className="dash-news-summary mt-2 max-w-2xl text-sm leading-relaxed text-white/80">
-              {item.subtitle}
-            </p>
+            <RichText
+              as="p"
+              html={item.subtitle}
+              className="dt-rich dash-news-summary mt-2 max-w-2xl text-sm leading-relaxed text-white/80"
+            />
           )}
           {item.cta_label && item.cta_url && (
             <a
@@ -836,13 +860,17 @@ function NewsSupporting({
         <p className="dash-news-date">
           {formatNewsDate(item.published_at)}
         </p>
-        <h3 className="mt-2 text-base font-semibold leading-snug text-white">
-          {item.title}
-        </h3>
+        <RichText
+          as="h3"
+          html={item.title}
+          className="dt-rich mt-2 text-base font-semibold leading-snug text-white"
+        />
         {item.subtitle && (
-          <p className="dash-news-summary mt-1 text-xs leading-relaxed text-white/75">
-            {item.subtitle}
-          </p>
+          <RichText
+            as="p"
+            html={item.subtitle}
+            className="dt-rich dash-news-summary mt-1 text-xs leading-relaxed text-white/75"
+          />
         )}
         {item.cta_label && item.cta_url && (
           <a
@@ -873,12 +901,12 @@ function NewsLatestRail({ items, reducedMotion }: { items: Announcement[]; reduc
               {item.cta_url ? (
                 <a href={item.cta_url} target="_blank" rel="noreferrer" className="block hover:underline">
                   <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                    {item.title}
+                    {richTextToPlain(item.title)}
                   </p>
                 </a>
               ) : (
                 <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                  {item.title}
+                  {richTextToPlain(item.title)}
                 </p>
               )}
               <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>

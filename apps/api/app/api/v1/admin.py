@@ -84,6 +84,7 @@ from app.schemas.admin import (
 )
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
+from app.services.html_sanitize import rich_text_to_plain
 from app.services.derived_access import (
     find_orphaned_derived_access,
     reconcile_all,
@@ -1354,6 +1355,10 @@ def create_announcement_endpoint(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="display_area must be 'Hero' or 'News'"
         )
+    # payload.title is already rich-text-sanitized; make sure it still carries
+    # real text (a title of only disallowed markup collapses to "").
+    if not rich_text_to_plain(payload.title):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="title is required")
 
     row = create_announcement(db, created_by_user_id=admin.id, **payload.model_dump())
     record_audit_event(
@@ -1363,7 +1368,7 @@ def create_announcement_endpoint(
         correlation_id=str(row.id),
         target_type="portal_announcement",
         target_id=str(row.id),
-        details={"title": row.title, "display_area": row.display_area},
+        details={"title": rich_text_to_plain(row.title), "display_area": row.display_area},
     )
     return _announcement_out(row)
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import {
@@ -22,6 +22,7 @@ import {
   type ViewAsSession,
 } from "@/lib/api";
 import { config } from "@/lib/config";
+import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
   AccessIcon,
   AuditIcon,
@@ -35,6 +36,8 @@ import {
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
+import { RichText } from "./ui/RichText";
+import { RichTextEditor } from "./ui/RichTextEditor";
 import { SourceBadge } from "./ui/Badge";
 
 /**
@@ -1357,7 +1360,7 @@ export function AdminView() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!annTitle) return;
+            if (isRichTextEmpty(annTitle)) return;
             const body = {
               title: annTitle,
               subtitle: annSubtitle,
@@ -1387,22 +1390,25 @@ export function AdminView() {
           className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
           style={{ borderColor: "var(--dt-border-base)" }}
         >
-          <Field label="Title">
-            <input
+          <div className="w-full sm:w-72">
+            <label className="block text-xs text-slate-500">Title</label>
+            <RichTextEditor
               value={annTitle}
-              onChange={(e) => setAnnTitle(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              onChange={setAnnTitle}
+              ariaLabel="Announcement title"
+              placeholder="Announcement title — emoji welcome 🎉"
             />
-          </Field>
-          <Field label="Subtitle">
-            <input
+          </div>
+          <div className="w-full sm:w-80">
+            <label className="block text-xs text-slate-500">Subtitle</label>
+            <RichTextEditor
               value={annSubtitle}
-              onChange={(e) => setAnnSubtitle(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              onChange={setAnnSubtitle}
+              ariaLabel="Announcement subtitle"
+              minHeight="3rem"
+              placeholder="Optional supporting text"
             />
-          </Field>
+          </div>
           <Field label="CTA label">
             <input
               value={annCtaLabel}
@@ -1615,7 +1621,7 @@ export function AdminView() {
               style={{ borderColor: "var(--dt-border-medium)" }}
             />
           </Field>
-          <button type="submit" disabled={!annTitle} className={primaryBtnCls}>
+          <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
             {annEditingId ? "Save changes" : "Create"}
           </button>
           {annEditingId && (
@@ -1625,39 +1631,18 @@ export function AdminView() {
           )}
         </form>
 
-        <Table
-          headers={["Title", "Area", "Status", ""]}
-          rows={announcements.map((a) => [
-            a.title,
-            a.display_area,
-            <span key="status" className={announcementStatusBadgeCls(announcementStatus(a))}>
-              {announcementStatus(a)}
-            </span>,
-            <div key="actions" className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => beginEditAnnouncement(a)} className="text-blue-700 underline">
-                Edit
-              </button>
-              <button
-                type="button"
-                onClick={() => runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }))}
-                className="text-blue-700 underline"
-              >
-                {a.is_active ? "Deactivate" : "Activate"}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  confirmedAction(`Delete the announcement "${a.title}"? This cannot be undone.`, () =>
-                    api.deleteAnnouncement(headers, a.id)
-                  )
-                }
-                className="text-red-700 underline"
-              >
-                Delete
-              </button>
-            </div>,
-          ])}
-          emptyMessage="No announcements yet."
+        <AnnouncementsTable
+          announcements={announcements}
+          statusOf={announcementStatus}
+          statusBadgeCls={announcementStatusBadgeCls}
+          onEdit={beginEditAnnouncement}
+          onToggleActive={(a) => runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }))}
+          onDelete={(a) =>
+            confirmedAction(
+              `Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`,
+              () => api.deleteAnnouncement(headers, a.id)
+            )
+          }
         />
       </section>
 
@@ -1973,6 +1958,255 @@ function announcementStatusBadgeCls(status: ReturnType<typeof announcementStatus
     default:
       return `${base} bg-slate-100 text-slate-500`;
   }
+}
+
+type AnnouncementStatus = ReturnType<typeof announcementStatus>;
+type AnnSortKey = "sort_order" | "title" | "display_area" | "status" | "start_date" | "end_date";
+
+/**
+ * Dashboard-content table: the hero/news announcements with sortable
+ * headers, a text search (title + subtitle, markup stripped), and
+ * area/status filters. Read-only presentation of what the API returns -
+ * every mutation still goes through the parent's handlers.
+ */
+function AnnouncementsTable({
+  announcements,
+  statusOf,
+  statusBadgeCls,
+  onEdit,
+  onToggleActive,
+  onDelete,
+}: {
+  announcements: PortalAnnouncementAdmin[];
+  statusOf: (a: PortalAnnouncementAdmin) => AnnouncementStatus;
+  statusBadgeCls: (s: AnnouncementStatus) => string;
+  onEdit: (a: PortalAnnouncementAdmin) => void;
+  onToggleActive: (a: PortalAnnouncementAdmin) => void;
+  onDelete: (a: PortalAnnouncementAdmin) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [area, setArea] = useState<"All" | "Hero" | "News">("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | AnnouncementStatus>("All");
+  const [sortKey, setSortKey] = useState<AnnSortKey>("sort_order");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  function toggleSort(k: AnnSortKey) {
+    if (k === sortKey) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(k);
+      setSortDir("asc");
+    }
+  }
+
+  const filtersActive = query.trim() !== "" || area !== "All" || statusFilter !== "All";
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = announcements.filter((a) => {
+      if (area !== "All" && a.display_area !== area) return false;
+      if (statusFilter !== "All" && statusOf(a) !== statusFilter) return false;
+      if (q) {
+        const hay = `${richTextToPlain(a.title)} ${richTextToPlain(a.subtitle)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const dir = sortDir === "asc" ? 1 : -1;
+    const keyOf = (a: PortalAnnouncementAdmin): string | number => {
+      switch (sortKey) {
+        case "sort_order":
+          return a.sort_order;
+        case "title":
+          return richTextToPlain(a.title).toLowerCase();
+        case "display_area":
+          return a.display_area.toLowerCase();
+        case "status":
+          return statusOf(a);
+        case "start_date":
+          return a.start_date ?? "";
+        case "end_date":
+          return a.end_date ?? "";
+      }
+    };
+    return [...rows].sort((a, b) => {
+      const va = keyOf(a);
+      const vb = keyOf(b);
+      if (va < vb) return -dir;
+      if (va > vb) return dir;
+      return 0;
+    });
+  }, [announcements, query, area, statusFilter, sortKey, sortDir, statusOf]);
+
+  const th = (label: string, key: AnnSortKey, extra?: string) => (
+    <th className={`px-3 py-2 whitespace-nowrap ${extra ?? ""}`}>
+      <button
+        type="button"
+        onClick={() => toggleSort(key)}
+        className="inline-flex items-center gap-1 font-semibold hover:underline"
+      >
+        {label}
+        <span aria-hidden="true" className="text-[10px]" style={{ color: "var(--dt-text-muted)" }}>
+          {sortKey === key ? (sortDir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
+
+  const selectCls = "rounded-md border px-2 py-1 text-sm";
+  const selectStyle = { borderColor: "var(--dt-border-medium)" } as const;
+
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <label htmlFor="ann-search" className="block text-xs text-slate-500">
+            Search title / subtitle
+          </label>
+          <input
+            id="ann-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search…"
+            className={`${selectCls} w-56`}
+            style={selectStyle}
+          />
+        </div>
+        <div>
+          <label htmlFor="ann-area" className="block text-xs text-slate-500">
+            Area
+          </label>
+          <select
+            id="ann-area"
+            value={area}
+            onChange={(e) => setArea(e.target.value as typeof area)}
+            className={selectCls}
+            style={selectStyle}
+          >
+            <option>All</option>
+            <option>Hero</option>
+            <option>News</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="ann-status" className="block text-xs text-slate-500">
+            Status
+          </label>
+          <select
+            id="ann-status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            className={selectCls}
+            style={selectStyle}
+          >
+            <option>All</option>
+            <option>Live</option>
+            <option>Scheduled</option>
+            <option>Expired</option>
+            <option>Inactive</option>
+          </select>
+        </div>
+        {filtersActive && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setArea("All");
+              setStatusFilter("All");
+            }}
+            className="text-sm underline"
+            style={{ color: "var(--dt-text-secondary)" }}
+          >
+            Clear filters
+          </button>
+        )}
+        <span className="ml-auto text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {visible.length} of {announcements.length}
+        </span>
+      </div>
+
+      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+        <table className="w-full text-left text-sm">
+          <thead style={{ background: "var(--dt-surface-50)" }}>
+            <tr>
+              {th("Order", "sort_order")}
+              <th className="px-3 py-2 whitespace-nowrap font-semibold">Image</th>
+              {th("Title", "title")}
+              <th className="px-3 py-2 whitespace-nowrap font-semibold">Subtitle</th>
+              {th("Area", "display_area")}
+              {th("Status", "status")}
+              {th("Start", "start_date")}
+              {th("End", "end_date")}
+              <th className="px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {visible.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="px-3 py-4 text-center text-slate-500">
+                  {announcements.length === 0 ? "No announcements yet." : "No announcements match the current filters."}
+                </td>
+              </tr>
+            ) : (
+              visible.map((a) => (
+                <tr key={a.id} className="border-t align-top" style={{ borderColor: "var(--dt-border-base)" }}>
+                  <td className="px-3 py-2 tabular-nums">{a.sort_order}</td>
+                  <td className="px-3 py-2">
+                    {a.image_url ? (
+                      <AuthenticatedImage
+                        src={a.image_url}
+                        alt=""
+                        className="h-9 w-14 rounded border object-cover"
+                      />
+                    ) : (
+                      <span style={{ color: "var(--dt-text-placeholder)" }}>—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <RichText
+                      as="div"
+                      html={a.title}
+                      className="dt-rich dt-rich-clamp max-w-[16rem] font-medium"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    {isRichTextEmpty(a.subtitle) ? (
+                      <span style={{ color: "var(--dt-text-placeholder)" }}>—</span>
+                    ) : (
+                      <RichText as="div" html={a.subtitle} className="dt-rich dt-rich-clamp max-w-[18rem]" />
+                    )}
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">{a.display_area}</td>
+                  <td className="px-3 py-2">
+                    <span className={statusBadgeCls(statusOf(a))}>{statusOf(a)}</span>
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap tabular-nums" style={{ color: a.start_date ? undefined : "var(--dt-text-placeholder)" }}>
+                    {a.start_date ?? "—"}
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap tabular-nums" style={{ color: a.end_date ? undefined : "var(--dt-text-placeholder)" }}>
+                    {a.end_date ?? "—"}
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex flex-wrap gap-2 whitespace-nowrap">
+                      <button type="button" onClick={() => onEdit(a)} className="text-blue-700 underline">
+                        Edit
+                      </button>
+                      <button type="button" onClick={() => onToggleActive(a)} className="text-blue-700 underline">
+                        {a.is_active ? "Deactivate" : "Activate"}
+                      </button>
+                      <button type="button" onClick={() => onDelete(a)} className="text-red-700 underline">
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 /**
