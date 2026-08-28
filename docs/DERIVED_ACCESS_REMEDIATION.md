@@ -220,7 +220,7 @@ New migration `c2d3e4f5a6b7_add_user_derived_access_quarantine.py` (revises `c1d
 
 ## 16. Commit SHA
 
-`__COMMIT_SHA__` on `feat/derived-access-bp-cm` (message: `feat(portal): add guarded derived BP and client manager access`). **Not merged. Not pushed.** (No remote push attempted — that requires separate authorisation.)
+`3b08e9f0b72deea6d9cfd279b1e147765fc89bf0` on `feat/derived-access-bp-cm` (message: `feat(portal): add guarded derived BP and client manager access`). **Not merged. Not pushed.** (No remote push attempted — that requires separate authorisation.)
 
 ---
 
