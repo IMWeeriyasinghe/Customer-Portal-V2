@@ -9,6 +9,7 @@ from app.models.client import Client
 from app.models.employee import Employee
 from app.models.user import User
 from app.models.view_as import ViewAsSession
+from app.repositories.employees import distinct_current_client_ids_for_employees
 from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.scope import Scope
@@ -56,6 +57,7 @@ def read_me(
         visible_employee_count = (
             db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).count()
         )
+        represented_client_count = visible_client_count
     else:
         visible_client_count = len(scope.visible_client_ids)
         # scope.visible_employee_ids is assignment-relationship-derived only
@@ -71,6 +73,15 @@ def read_me(
             else db.query(Employee.id)
             .filter(Employee.id.in_(scope.visible_employee_ids), Employee.status == ACTIVE_STATUS_CANONICAL)
             .count()
+        )
+        # Contextual metric (never an authorization grant - see
+        # MeOut.represented_client_count's own docstring): distinct CURRENT
+        # clients among the caller's own visible employees. For a Client
+        # User/Manager/Diji CS this normally equals visible_client_count;
+        # it is the only non-zero "Total Clients" signal a pure Business
+        # Partner (visible_client_count=0 by design) has available.
+        represented_client_count = len(
+            distinct_current_client_ids_for_employees(db, scope.visible_employee_ids)
         )
 
     return MeOut(
@@ -89,6 +100,7 @@ def read_me(
         ],
         visible_client_count=visible_client_count,
         visible_employee_count=visible_employee_count,
+        represented_client_count=represented_client_count,
         client_scope_kind=_client_scope_kind(scope),
         is_business_partner=scope.derived_business_partner,
         viewing_as=(

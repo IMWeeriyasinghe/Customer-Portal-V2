@@ -81,6 +81,7 @@ describe("StaffTable", () => {
       is_portal_admin: true,
       client_relationships: [],
       visible_client_count: 2,
+      represented_client_count: 2,
       visible_employee_count: 3,
       client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
@@ -342,6 +343,7 @@ describe("StaffTable", () => {
         { client_id: "c2", assignment_type: "DIJI_CS", manager_scope: null },
       ],
       visible_client_count: 2,
+      represented_client_count: 2,
       visible_employee_count: 3,
       client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
     });
@@ -360,6 +362,7 @@ describe("StaffTable", () => {
       is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
       visible_client_count: 1,
+      represented_client_count: 1,
       visible_employee_count: 2,
       client_scope_kind: "client", is_business_partner: false, viewing_as: null,
     });

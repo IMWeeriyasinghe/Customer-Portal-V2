@@ -34,6 +34,7 @@ vi.mock("@/lib/MeContext", () => ({
       is_portal_admin: mockIsAdmin,
       client_relationships: [],
       visible_client_count: 1,
+      represented_client_count: 1,
       visible_employee_count: 1,
     },
     loading: false,

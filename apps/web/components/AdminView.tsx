@@ -15,6 +15,7 @@ import {
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
+  type DerivedAccessGrant,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
@@ -250,6 +251,7 @@ export function AdminView() {
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
+  const [derivedGrants, setDerivedGrants] = useState<DerivedAccessGrant[]>([]);
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
@@ -416,8 +418,9 @@ export function AdminView() {
       api.listAuditEvents(headers),
       api.listSyncRuns(headers),
       api.listAuditTimeline(headers),
+      api.listDerivedAccessGrants(headers),
     ])
-      .then(([u, c, emp, r, pre, ann, a, s, t]) => {
+      .then(([u, c, emp, r, pre, ann, a, s, t, dg]) => {
         setUsers(u);
         setClients(c);
         setEmployees(emp);
@@ -427,6 +430,7 @@ export function AdminView() {
         setAuditEvents(a);
         setSyncRuns(s);
         setAuditTimeline(t);
+        setDerivedGrants(dg);
         setError(null);
       })
       .catch((err) => {
@@ -1709,7 +1713,7 @@ export function AdminView() {
                 onChange={setViewAsUserId}
                 options={[
                   { value: "", label: "Select…" },
-                  ...userPickerOptions(users, (userId) => roleSummaryForUser(userId, relationships)),
+                  ...userPickerOptions(users, (userId) => roleSummaryForUser(userId, relationships, derivedGrants)),
                 ]}
                 placeholder="Select…"
                 menuWidth={360}
@@ -1921,9 +1925,12 @@ function userPickerOptions(users: AdminUser[], extra?: (userId: string) => strin
   });
 }
 
-function roleSummaryForUser(userId: string, relationships: Relationship[]): string {
+function roleSummaryForUser(
+  userId: string,
+  relationships: Relationship[],
+  derivedGrants: DerivedAccessGrant[] = []
+): string {
   const active = relationships.filter((r) => r.user_id === userId && r.status === "ACTIVE");
-  if (active.length === 0) return "No active client relationship";
   const labels = active.map((r) => {
     if (r.assignment_type === "CLIENT_MANAGER") {
       const scope = r.manager_scope === "TEAM_SCOPED" ? "team-scoped" : "client-wide";
@@ -1933,6 +1940,26 @@ function roleSummaryForUser(userId: string, relationships: Relationship[]): stri
     if (r.assignment_type === "CLIENT_USER") return `Client User at ${r.client_name}`;
     return `${r.assignment_type} at ${r.client_name}`;
   });
+
+  // Derived grants (app/services/derived_access.py) never produce a
+  // user_client_assignments row, so a pure derived Business Partner or
+  // Client Manager has zero entries in `relationships` above - without
+  // this, the picker would mislabel them "No active client relationship"
+  // even though they have a full, real effective scope (View-As uses
+  // exactly that scope - see get_effective_user/compute_scope, not this
+  // label, which is purely informational).
+  const derivedActive = derivedGrants.filter((g) => g.user_id === userId && g.status === "ACTIVE");
+  const bpCount = derivedActive.filter((g) => g.kind === "BUSINESS_PARTNER").length;
+  if (bpCount > 0) {
+    labels.push(`Business Partner (derived) — ${bpCount} employee${bpCount === 1 ? "" : "s"}`);
+  }
+  for (const g of derivedActive) {
+    if (g.kind === "CLIENT_MANAGER") {
+      labels.push(`Client Manager (derived, team-scoped) at ${g.client_name ?? "unknown client"}`);
+    }
+  }
+
+  if (labels.length === 0) return "No active relationship";
   return labels.length > 2 ? `${labels.slice(0, 2).join(", ")} +${labels.length - 2} more` : labels.join(", ");
 }
 

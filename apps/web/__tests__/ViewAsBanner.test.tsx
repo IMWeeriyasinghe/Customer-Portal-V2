@@ -27,7 +27,8 @@ vi.mock("@/lib/MeContext", () => ({
     me: mockViewingAs
       ? {
           user_id: "u1", email: "target@example.com", display_name: "Target", is_portal_admin: false,
-          client_relationships: [], visible_client_count: 0, visible_employee_count: 0,
+          client_relationships: [], visible_client_count: 0,
+      represented_client_count: 0, visible_employee_count: 0,
           client_scope_kind: "client", is_business_partner: false, viewing_as: mockViewingAs,
         }
       : null,

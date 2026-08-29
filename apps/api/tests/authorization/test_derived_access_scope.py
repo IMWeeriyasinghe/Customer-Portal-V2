@@ -120,7 +120,18 @@ def test_bp_can_coexist_with_a_direct_diji_cs_role(seeded):
     assert scope.derived_business_partner is True
 
 
-def test_bp_staff_detail_hides_the_employees_client_and_second_relationship(seeded, client_factory):
+def test_bp_staff_detail_shows_every_current_client_for_a_scoped_employee(seeded, client_factory):
+    """
+    Dev derived-access UX/authorization corrections (Issue 1): a Business
+    Partner has NO client-level scope at all (visible_client_ids is
+    always empty for a pure BP - see scope.py), so there is nothing to
+    filter an already-authorized employee's own CURRENT client context
+    against. Every current assignment for a BP-visible employee is shown
+    - including a second, otherwise-unrelated one - never silently
+    dropped to blank/"not yet assigned". This does NOT grant the BP
+    anything beyond that one employee: a co-worker at either client
+    remains invisible (see test_bp_cannot_see_a_reports_co_worker).
+    """
     db = seeded["db"]
     bp_user = seeded["users"]["no_relationship"]
     report = seeded["employees"]["a1"]
@@ -136,9 +147,22 @@ def test_bp_staff_detail_hides_the_employees_client_and_second_relationship(seed
     resp = client_factory("no_relationship").get(f"/api/v1/staff/{report.id}")
     assert resp.status_code == 200
     body = resp.json()
-    # the BP sees the person, but no client relationship rows are exposed
     assert body["display_name"] == report.display_name
-    assert body.get("client_relationships", []) == []
+    seen_clients = {r["client_id"] for r in body["client_relationships"]}
+    assert seen_clients == {str(seeded["clients"]["a"].id), str(seeded["clients"]["c"].id)}
+    assert body["client_id"] is not None  # a "primary" pick is present, not blank
+
+    # /staff list: one row per visible CURRENT assignment, not a
+    # duplicated/blank employee row.
+    listing = client_factory("no_relationship").get("/api/v1/staff?limit=500").json()
+    rows_for_report = [r for r in listing if r["employee_id"] == str(report.id)]
+    expected_clients = {str(seeded["clients"]["a"].id), str(seeded["clients"]["c"].id)}
+    assert {r["client_id"] for r in rows_for_report} == expected_clients
+
+    # A co-worker at either of those same clients remains fully invisible -
+    # the BP's scope is this one employee only, never their clients.
+    coworker = seeded["employees"]["a2"]
+    assert client_factory("no_relationship").get(f"/api/v1/staff/{coworker.id}").status_code == 404
 
 
 # --------------------------------------------------------------------------
@@ -244,6 +268,38 @@ def test_me_reports_business_partner_and_derived_source(seeded, client_factory):
     assert cm_rels[0]["manager_scope"] == "TEAM_SCOPED"
 
 
+def test_bp_represented_client_count_is_distinct_current_clients_not_authorization(seeded, client_factory):
+    """
+    Dev derived-access UX/authorization corrections (Issue 3): a pure BP
+    has visible_client_count=0 by design, but /me must still report a
+    meaningful "Total Clients" number via the separate
+    represented_client_count field - the distinct CURRENT clients across
+    the BP's own scoped employees, counted once each even with two
+    employees at the same client, and NEVER added to visible_client_ids/
+    client_relationships (contextual only, not an authorization grant).
+    """
+    db = seeded["db"]
+    bp_user = seeded["users"]["no_relationship"]
+    _bp_grant(db, bp_user, seeded["employees"]["a1"])  # client A
+    _bp_grant(db, bp_user, seeded["employees"]["a2"])  # client A too - same client, no double count
+    _bp_grant(db, bp_user, seeded["employees"]["b1"])  # client B
+
+    body = client_factory("no_relationship").get("/api/v1/me").json()
+    assert body["visible_client_count"] == 0
+    assert body["represented_client_count"] == 2
+    assert body["client_relationships"] == []
+    assert body["client_scope_kind"] == "employee"
+
+
+def test_represented_client_count_defaults_to_visible_client_count_for_direct_roles(seeded, client_factory):
+    """For a real client-relationship role, represented_client_count is
+    computed the same way and is not a regression risk on its own -
+    normally equal to visible_client_count."""
+    body = client_factory("client_user_a").get("/api/v1/me").json()
+    assert body["visible_client_count"] == 1
+    assert body["represented_client_count"] == 1
+
+
 # --------------------------------------------------------------------------
 # Scoped endpoints honour derived access
 # --------------------------------------------------------------------------
@@ -270,7 +326,26 @@ def test_staff_leave_and_photo_endpoints_are_scoped_by_a_bp_grant(seeded, client
     assert c.get(f"/api/v1/staff/{coworker.id}").status_code == 404
     assert c.get(f"/api/v1/staff/{coworker.id}/leave-balances").status_code == 404
     assert c.get(f"/api/v1/staff/{coworker.id}/photo").status_code == 404
-    assert c.get("/api/v1/leave/team-balances").status_code == 200
+
+    # Dev derived-access UX/authorization corrections (Issue 2): the bulk
+    # /leave/team-balances endpoint must actually CONTAIN the scoped BP
+    # employee's balance - not just 200 with an empty list. The seeded
+    # leave snapshot for `report` carries a non-null client_id
+    # (client_a), which is exactly the shape that silently vanished
+    # before the fix (a BP has zero visible_client_ids, so the
+    # client-based "defense in depth" filter used to blank out every row
+    # with a non-null client_id for a pure BP).
+    team_balances = c.get("/api/v1/leave/team-balances")
+    assert team_balances.status_code == 200
+    balance_rows = team_balances.json()
+    assert any(row["employee_id"] == str(report.id) for row in balance_rows)
+    assert all(row["employee_id"] != str(coworker.id) for row in balance_rows)
+
+    recent_requests = c.get("/api/v1/leave/recent-requests")
+    assert recent_requests.status_code == 200
+    request_rows = recent_requests.json()
+    assert any(row["employee_id"] == str(report.id) for row in request_rows)
+    assert all(row["employee_id"] != str(coworker.id) for row in request_rows)
 
 
 def test_view_as_applies_the_targets_derived_scope(seeded, client_factory):
@@ -334,3 +409,51 @@ def test_admin_can_suppress_a_grant_and_it_removes_effective_access(seeded, clie
     detail = admin_client.get(f"/api/v1/admin/users/{target.id}").json()
     assert detail["suppressions"][0]["reason"] == "left the team early"
     assert any(g["suppressed"] for g in detail["derived_grants"])
+
+
+def test_admin_grant_listing_serializes_real_bp_and_cm_grants(seeded, client_factory):
+    """
+    Regression test for a real Dev bug: DerivedAccessSuppression.is_active
+    == true() (SQLAlchemy's true(), MSSQL-safe) vs .is_(True) (compiles to
+    an invalid `IS 1` on SQL Server - "Incorrect syntax near '1'";
+    SQLite/tests tolerate it silently, which is exactly why this slipped
+    through before). Exercises every shape admin.py's _derived_grants_out
+    must serialize correctly: a BP grant (client_id NULL, manager_scope
+    NULL) and a team-scoped CM grant (employee_id NULL, manager_scope
+    set), both the unfiltered and filtered ('user_id=', 'include_revoked=')
+    listing endpoints, and GET /admin/users/{id}'s embedded derived_grants.
+    """
+    db = seeded["db"]
+    bp_user = seeded["users"]["no_relationship"]
+    report = seeded["employees"]["a1"]
+    cm_user = seeded["users"]["diji_bp"]
+    client = seeded["clients"]["a"]
+    _bp_grant(db, bp_user, report)
+    _cm_grant(db, cm_user, client)
+    admin_client = client_factory("admin")
+
+    resp = admin_client.get("/api/v1/admin/derived-access-grants")
+    assert resp.status_code == 200
+    grants = {g["kind"]: g for g in resp.json()}
+    assert grants["BUSINESS_PARTNER"]["client_id"] is None
+    assert grants["BUSINESS_PARTNER"]["employee_id"] == str(report.id)
+    assert grants["BUSINESS_PARTNER"]["manager_scope"] is None
+    assert grants["CLIENT_MANAGER"]["employee_id"] is None
+    assert grants["CLIENT_MANAGER"]["client_id"] == str(client.id)
+    assert grants["CLIENT_MANAGER"]["manager_scope"] == "TEAM_SCOPED"
+    for g in grants.values():
+        assert g["status"] == "ACTIVE"
+        # This file's autouse fixture turns DERIVED_ACCESS_READ_ENABLED on.
+        assert g["applied"] is True
+        assert g["not_applied_reason"] is None
+
+    filtered = admin_client.get(f"/api/v1/admin/derived-access-grants?user_id={bp_user.id}")
+    assert filtered.status_code == 200
+    assert {g["kind"] for g in filtered.json()} == {"BUSINESS_PARTNER"}
+
+    active_only = admin_client.get("/api/v1/admin/derived-access-grants?include_revoked=false")
+    assert active_only.status_code == 200
+    assert len(active_only.json()) == 2
+
+    detail = admin_client.get(f"/api/v1/admin/users/{bp_user.id}").json()
+    assert detail["derived_grants"][0]["kind"] == "BUSINESS_PARTNER"

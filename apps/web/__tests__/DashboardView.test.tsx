@@ -63,6 +63,7 @@ describe("DashboardView", () => {
           { client_id: "c2", assignment_type: "CLIENT_MANAGER", manager_scope: "CLIENT_WIDE" },
         ],
         visible_client_count: 2,
+      represented_client_count: 2,
         visible_employee_count: 4,
         client_scope_kind: "client", is_business_partner: false, viewing_as: null,
       },
@@ -99,7 +100,8 @@ describe("DashboardView", () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
     mockMeState.current.me = {
       user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-      client_relationships: [], visible_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+      client_relationships: [], visible_client_count: 5,
+      represented_client_count: 5, visible_employee_count: 42, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -114,7 +116,8 @@ describe("DashboardView", () => {
     mockMeState.current.me = {
       user_id: "u1", email: "cs@example.com", display_name: "CS", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "DIJI_CS", manager_scope: null }],
-      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
+      visible_client_count: 1,
+      represented_client_count: 1, visible_employee_count: 4, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -128,7 +131,8 @@ describe("DashboardView", () => {
     mockMeState.current.me = {
       user_id: "u1", email: "cu@example.com", display_name: "CU", is_portal_admin: false,
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_USER", manager_scope: null }],
-      visible_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+      visible_client_count: 1,
+      represented_client_count: 1, visible_employee_count: 4, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -137,11 +141,12 @@ describe("DashboardView", () => {
     expect(screen.queryByText("Client(s) you have access to")).not.toBeInTheDocument();
   });
 
-  it("omits the client-count card entirely for a Diji BP user (employee-scoped, no client relationships)", async () => {
+  it("shows 'Represented Clients: 0' as an explicit empty state for a Diji BP with zero represented clients", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
     mockMeState.current.me = {
       user_id: "u1", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
-      client_relationships: [], visible_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", is_business_partner: false, viewing_as: null,
+      client_relationships: [], visible_client_count: 0,
+      represented_client_count: 0, visible_employee_count: 1, client_scope_kind: "employee", is_business_partner: false, viewing_as: null,
     };
 
     render(<DashboardView />);
@@ -150,6 +155,26 @@ describe("DashboardView", () => {
     expect(screen.queryByText("Client(s) you have access to")).not.toBeInTheDocument();
     expect(screen.queryByText("Total clients")).not.toBeInTheDocument();
     expect(screen.queryByText("Assigned Clients")).not.toBeInTheDocument();
+    // Dev derived-access UX/authorization corrections (Issue 3): a pure BP
+    // still gets a Total-Clients-equivalent card - "Represented Clients" -
+    // showing 0 explicitly, never hidden entirely (visible_client_count
+    // alone would always read 0 for a BP by design).
+    expect(screen.getByText("Represented Clients")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+  });
+
+  it("shows the distinct represented-client count (not visible_client_count) for a Diji BP with scoped employees", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [] });
+    mockMeState.current.me = {
+      user_id: "u1", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
+      client_relationships: [], visible_client_count: 0,
+      represented_client_count: 2, visible_employee_count: 3, client_scope_kind: "employee", is_business_partner: true, viewing_as: null,
+    };
+
+    render(<DashboardView />);
+
+    await waitFor(() => expect(screen.getByText("Represented Clients")).toBeInTheDocument());
+    expect(screen.getByText("2")).toBeInTheDocument();
   });
 
   it("shows the empty-news state when there are no active news items", async () => {

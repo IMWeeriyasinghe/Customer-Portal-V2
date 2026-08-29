@@ -1102,12 +1102,28 @@ function ReqSortTh({
 // Recent Requests (business-preferred order, UAT remediation).
 
 function AnalyticsSection({ teamRows, requests }: { teamRows: TeamBalanceRow[]; requests: RecentRequestRow[] }) {
+  const { me } = useMe();
   const balanceByType = useMemo(() => balanceSummaryByType(teamRows), [teamRows]);
   const statusCounts = useMemo(() => statusBreakdown(requests), [requests]);
   const capacity = useMemo(() => capacityPlanning30d(requests), [requests]);
   const trend = useMemo(() => monthlyLeaveRequestTrend(requests), [requests]);
   const clientCounts = useMemo(() => clientRequestBreakdown(requests), [requests]);
   const typeDistribution = useMemo(() => leaveTypeDistribution(requests), [requests]);
+  // Client Breakdown only earns its place when the caller's EFFECTIVE
+  // authorized/represented client scope spans more than one client - a
+  // one-client Client Manager (or a Business Partner whose employees all
+  // sit at a single represented client) gets nothing from a "breakdown"
+  // of exactly one bar. Uses the caller's own scope from /me, never the
+  // total number of clients in the database (Portal Admin's
+  // visible_client_count is already every active client, so this widget
+  // naturally still shows for Admin without special-casing). Applied to
+  // every non-admin role consistently, not just Client Manager.
+  const effectiveClientCount = me
+    ? me.client_scope_kind === "employee"
+      ? me.represented_client_count
+      : me.visible_client_count
+    : 0;
+  const showClientBreakdown = effectiveClientCount > 1;
 
   return (
     <section className="mt-8" aria-label="Leave analytics">
@@ -1153,16 +1169,18 @@ function AnalyticsSection({ teamRows, requests }: { teamRows: TeamBalanceRow[]; 
           <TrendBars points={trend} />
         </AnalyticsCard>
 
-        <AnalyticsCard title="Client Breakdown" empty={clientCounts.length === 0}>
-          <BarList
-            items={clientCounts.map((c) => ({
-              label: c.clientName,
-              value: c.count,
-              color: colorForType(c.clientName),
-              formatted: String(c.count),
-            }))}
-          />
-        </AnalyticsCard>
+        {showClientBreakdown && (
+          <AnalyticsCard title="Client Breakdown" empty={clientCounts.length === 0}>
+            <BarList
+              items={clientCounts.map((c) => ({
+                label: c.clientName,
+                value: c.count,
+                color: colorForType(c.clientName),
+                formatted: String(c.count),
+              }))}
+            />
+          </AnalyticsCard>
+        )}
 
         <AnalyticsCard title="Leave Type Distribution" empty={typeDistribution.length === 0}>
           <BarList

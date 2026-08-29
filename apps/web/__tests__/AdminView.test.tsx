@@ -76,6 +76,7 @@ vi.mock("@/lib/api", () => ({
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
+    listDerivedAccessGrants: vi.fn(),
   },
 }));
 
@@ -98,7 +99,8 @@ describe("AdminView", () => {
     mockMeState.current = {
       me: {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
-        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+        client_relationships: [], visible_client_count: 0,
+      represented_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
       },
       loading: false,
       error: null,
@@ -112,6 +114,7 @@ describe("AdminView", () => {
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
     vi.mocked(api.listAuditTimeline).mockResolvedValue([]);
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
+    vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
     vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
@@ -337,6 +340,27 @@ describe("AdminView", () => {
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
+  it("the Impersonation picker labels a derived-only Business Partner by their real scope, not 'No active client relationship' (Dev derived-access UX corrections, Issue 5)", async () => {
+    vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([
+      {
+        id: "g1", user_id: "u2", kind: "BUSINESS_PARTNER", client_id: null, client_name: null,
+        employee_id: "e1", employee_display_name: "Nadia Silva", manager_scope: null, status: "ACTIVE",
+        source: "BAMBOOHR_REPORTS_TO", source_key: "derived:bp:u2:e1",
+        first_derived_at: "2026-08-28T00:00:00", last_verified_at: "2026-08-28T00:00:00", revoked_at: null,
+        suppressed: false, applied: true, not_applied_reason: null,
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<AdminView />);
+    await selectCategory(user, "Impersonation");
+
+    await user.click(screen.getByRole("combobox", { name: "View-As: target user" }));
+    const listbox = await screen.findByRole("listbox", { name: "View-As: target user" });
+    expect(within(listbox).getByText(/Business Partner \(derived\)/)).toBeInTheDocument();
+    expect(within(listbox).queryByText("No active client relationship")).not.toBeInTheDocument();
+  });
+
   it("triggering a sync shows the resulting step counts", async () => {
     vi.mocked(api.triggerSync).mockResolvedValue({
       id: "sr1", correlation_id: "corr-1", status: "SUCCESS", mode: "DRY_RUN",
@@ -522,7 +546,8 @@ describe("AdminView", () => {
     mockMeState.current = {
       me: {
         user_id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false,
-        client_relationships: [], visible_client_count: 0, visible_employee_count: 0, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
+        client_relationships: [], visible_client_count: 0,
+      represented_client_count: 0, visible_employee_count: 0, client_scope_kind: "assigned", is_business_partner: false, viewing_as: null,
       },
       loading: false,
       error: null,

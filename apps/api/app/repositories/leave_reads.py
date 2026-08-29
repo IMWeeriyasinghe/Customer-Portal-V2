@@ -141,10 +141,17 @@ def list_current_team_balances(
     if not scope.is_portal_admin:
         # Defense in depth: a snapshot's own client_id (when set) must also
         # be one the caller can see, even though employee-level scoping
-        # already implies this in practice.
+        # already implies this in practice. A derived Business Partner has
+        # zero visible_client_ids by design (scope.py's _apply_derived_grants)
+        # - their authorization is entirely employee-level, so this
+        # client-based check must not apply to their own scoped employees'
+        # rows (it would otherwise blank out all of their leave data even
+        # though the employee-level filter above already authorized it).
         visible_clients = scope.visible_client_ids
         query = query.filter(
-            (LeaveBalanceSnapshot.client_id.is_(None)) | (LeaveBalanceSnapshot.client_id.in_(visible_clients))
+            (LeaveBalanceSnapshot.client_id.is_(None))
+            | (LeaveBalanceSnapshot.client_id.in_(visible_clients))
+            | (LeaveBalanceSnapshot.employee_id.in_(scope.bp_derived_employee_ids))
         )
 
     return query.order_by(Employee.display_name).all()
@@ -202,8 +209,14 @@ def list_scoped_leave_requests(
     if employee_ids is not None:
         query = query.filter(LeaveRequest.employee_id.in_(employee_ids))
     if not scope.is_portal_admin:
+        # See list_current_team_balances' identical comment: a derived
+        # Business Partner has no visible_client_ids, so this client-based
+        # defense-in-depth must not blank out their own scoped employees'
+        # requests.
         query = query.filter(
-            (LeaveRequest.client_id.is_(None)) | (LeaveRequest.client_id.in_(scope.visible_client_ids))
+            (LeaveRequest.client_id.is_(None))
+            | (LeaveRequest.client_id.in_(scope.visible_client_ids))
+            | (LeaveRequest.employee_id.in_(scope.bp_derived_employee_ids))
         )
     if since is not None:
         query = query.filter(LeaveRequest.start_date >= since)

@@ -65,6 +65,22 @@ class Scope:
     # in /api/v1/me - the BP branch never adds a client, so a pure BP
     # otherwise looks identical to "no relationship".
     derived_business_partner: bool = False
+    # Employee ids visible ONLY through a derived BUSINESS_PARTNER grant -
+    # i.e. via app/services/derived_access.py, never via a client-scoped
+    # relationship. A BP has zero entries in visible_client_ids by design
+    # (see _apply_derived_grants below), so the usual "is this employee's
+    # client one of my visible clients" gate used elsewhere to stop
+    # cross-client leakage via a shared employee (docs: "a Client A-only
+    # user must never learn Anna's Client B relationship") would otherwise
+    # also hide a BP's OWN employees' client context - there is no
+    # meaningful "visible client" concept for a BP to gate against.
+    # Consumers (repositories/employees.py's client-relationship lookups,
+    # repositories/leave_reads.py's leave queries) treat membership in
+    # this set as authorization to show that employee's own current
+    # client/leave data without an additional visible_client_ids check -
+    # this never grants anything beyond what the employee-level grant
+    # already authorizes (no other employee, no client-wide access).
+    bp_derived_employee_ids: set[uuid.UUID] = field(default_factory=set)
 
     def can_see_client(self, client_id: uuid.UUID) -> bool:
         return self.is_portal_admin or client_id in self.visible_client_ids
@@ -211,6 +227,7 @@ def _apply_derived_grants(
             )
         elif grant.kind == KIND_BUSINESS_PARTNER and grant.employee_id is not None:
             scope.visible_employee_ids.add(grant.employee_id)
+            scope.bp_derived_employee_ids.add(grant.employee_id)
             scope.derived_business_partner = True
 
 

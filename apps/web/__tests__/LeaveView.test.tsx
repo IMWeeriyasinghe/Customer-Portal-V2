@@ -97,6 +97,7 @@ vi.mock("@/lib/api", () => ({
 
 import { api } from "@/lib/api";
 import { LeaveView } from "@/components/LeaveView";
+import { MeProvider } from "@/lib/MeContext";
 
 describe("LeaveView (Leave Management Dashboard)", () => {
   beforeEach(() => {
@@ -108,6 +109,7 @@ describe("LeaveView (Leave Management Dashboard)", () => {
       is_portal_admin: true,
       client_relationships: [],
       visible_client_count: 1,
+      represented_client_count: 1,
       visible_employee_count: 2,
       client_scope_kind: "all", is_business_partner: false, viewing_as: null,
     });
@@ -173,6 +175,52 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     // Only Tharindu's "requested" row should remain in the Recent Requests table.
     expect(within(recentSection).queryAllByText("Nadia Silva")).toHaveLength(0);
     expect(within(recentSection).getByText("Tharindu Perera")).toBeInTheDocument();
+  });
+
+  // LeaveView/AnalyticsSection read `me` via lib/MeContext's useMe(), which
+  // only ever has real data inside a <MeProvider> - the other tests in
+  // this file never wrap one, so `me` is always the context's null
+  // default there (irrelevant to what they assert). These three tests
+  // specifically exercise `me`-driven behaviour, so they wrap explicitly
+  // and wait for the mocked api.getMe() to actually resolve before
+  // asserting on its effect.
+  it("hides the Client Breakdown widget for a one-client effective scope (Dev derived-access UX corrections, Issue 4)", async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u2", email: "cm@example.com", display_name: "CM", is_portal_admin: false,
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" }],
+      visible_client_count: 1, represented_client_count: 1, visible_employee_count: 2,
+      client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+    });
+    render(<MeProvider><LeaveView /></MeProvider>);
+    await waitFor(() => expect(api.getMe).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Client Breakdown")).not.toBeInTheDocument();
+  });
+
+  it("shows the Client Breakdown widget once effective scope spans more than one client", async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u3", email: "cm2@example.com", display_name: "CM2", is_portal_admin: false,
+      client_relationships: [
+        { client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" },
+        { client_id: "c2", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" },
+      ],
+      visible_client_count: 2, represented_client_count: 2, visible_employee_count: 2,
+      client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+    });
+    render(<MeProvider><LeaveView /></MeProvider>);
+    await waitFor(() => expect(screen.getByText("Client Breakdown")).toBeInTheDocument());
+  });
+
+  it("hides the Client Breakdown widget for a Business Partner with a single represented client", async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      user_id: "u4", email: "bp@example.com", display_name: "BP", is_portal_admin: false,
+      client_relationships: [], visible_client_count: 0, represented_client_count: 1,
+      visible_employee_count: 2, client_scope_kind: "employee", is_business_partner: true, viewing_as: null,
+    });
+    render(<MeProvider><LeaveView /></MeProvider>);
+    await waitFor(() => expect(api.getMe).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Client Breakdown")).not.toBeInTheDocument();
   });
 
   it("shows an empty state when there is no team balance data at all", async () => {

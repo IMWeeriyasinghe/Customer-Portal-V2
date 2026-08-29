@@ -146,6 +146,14 @@ export interface Me {
   client_relationships: ClientRelationship[];
   visible_client_count: number;
   visible_employee_count: number;
+  // Distinct CURRENT clients represented by the caller's visible
+  // employees - contextual only, never a client-level authorization
+  // grant. Equals visible_client_count in practice for a Client User/
+  // Manager/Diji CS; it's the only non-zero "Total Clients" signal a pure
+  // Business Partner (visible_client_count=0 by design) has. Never use
+  // this to enable a client_id filter - it is not scope the caller can
+  // act on.
+  represented_client_count: number;
   // Role/assignment-type derived label bucket, never cardinality-derived
   // - "all" (Portal Admin), "assigned" (Diji CS), "client" (Client User/
   // Client Manager, any relationship count), "employee" (Business Partner).

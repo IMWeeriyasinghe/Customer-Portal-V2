@@ -8,7 +8,56 @@ required test-role targets using the existing seeded relationships.
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
+from app.models.derived_access import (
+    DERIVED_MANAGER_SCOPE,
+    GRANT_ACTIVE,
+    KIND_BUSINESS_PARTNER,
+    KIND_CLIENT_MANAGER,
+    SOURCE_CLIENT_DETAILS,
+    SOURCE_REPORTS_TO,
+    DerivedAccessGrant,
+)
 from app.models.view_as import ViewAsSession
+
+NOW = datetime(2026, 8, 28, tzinfo=UTC)
+
+
+def _bp_grant(db, user, employee):
+    db.add(
+        DerivedAccessGrant(
+            user_id=user.id, entra_object_id=user.entra_object_id or "", kind=KIND_BUSINESS_PARTNER,
+            employee_id=employee.id, status=GRANT_ACTIVE, source=SOURCE_REPORTS_TO,
+            source_key=f"derived:bp:{user.id}:{employee.id}", first_derived_at=NOW, last_verified_at=NOW,
+        )
+    )
+    db.commit()
+
+
+def _cm_grant(db, user, client):
+    db.add(
+        DerivedAccessGrant(
+            user_id=user.id, entra_object_id=user.entra_object_id or "", kind=KIND_CLIENT_MANAGER,
+            client_id=client.id, manager_scope=DERIVED_MANAGER_SCOPE, status=GRANT_ACTIVE,
+            source=SOURCE_CLIENT_DETAILS, source_key=f"derived:cm:{user.id}:{client.id}",
+            first_derived_at=NOW, last_verified_at=NOW,
+        )
+    )
+    db.commit()
+
+
+@pytest.fixture
+def derived_access_flags_on(monkeypatch):
+    """Opt-in (not autouse) - only the new derived-View-As tests need the
+    kill switches on; every other test in this file exercises direct
+    relationships only."""
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("DERIVED_ACCESS_READ_ENABLED", "true")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def _start_view_as(admin_client, target_user_id: str, reason: str = "UAT verification"):
@@ -186,25 +235,44 @@ def test_view_as_diji_cs(client_factory, seeded):
     }
 
 
-def test_view_as_diji_bp(client_factory, seeded):
-    """employee_bp_assignments was removed entirely - a user seeded as
-    "diji_bp" has no relationship mechanism at all and is scoped to
-    nothing, same as any other unrelated user."""
+def test_view_as_diji_bp_is_rejected_scope_less(client_factory, seeded):
+    """
+    employee_bp_assignments was removed entirely - a user seeded as
+    "diji_bp" has no relationship mechanism at all and no effective
+    scope. Fail-closed target-eligibility (Dev derived-access UX/auth
+    corrections) now rejects starting View-As for a genuinely scope-less
+    target outright, rather than silently starting a session that shows
+    nothing.
+    """
     admin_client = client_factory("admin")
-    session = _start_view_as(admin_client, str(seeded["users"]["diji_bp"].id))
-    assert _scoped_names(admin_client, session["session_key"]) == set()
+    resp = admin_client.post(
+        "/api/v1/admin/view-as",
+        json={"target_user_id": str(seeded["users"]["diji_bp"].id), "reason": "trying anyway"},
+    )
+    assert resp.status_code == 400
+    assert "no effective portal scope" in resp.json()["detail"]
 
 
-def test_view_as_no_active_relationship(client_factory, seeded):
+def test_view_as_no_active_relationship_is_rejected_scope_less(client_factory, seeded):
     admin_client = client_factory("admin")
-    session = _start_view_as(admin_client, str(seeded["users"]["no_relationship"].id))
-    assert _scoped_names(admin_client, session["session_key"]) == set()
+    resp = admin_client.post(
+        "/api/v1/admin/view-as",
+        json={"target_user_id": str(seeded["users"]["no_relationship"].id), "reason": "trying anyway"},
+    )
+    assert resp.status_code == 400
+    assert "no effective portal scope" in resp.json()["detail"]
 
 
-def test_view_as_revoked_relationship(client_factory, seeded):
+def test_view_as_revoked_relationship_is_rejected_scope_less(client_factory, seeded):
+    """A REVOKED-only relationship contributes nothing to compute_scope,
+    so this target is scope-less too and is rejected the same way."""
     admin_client = client_factory("admin")
-    session = _start_view_as(admin_client, str(seeded["users"]["revoked_client_user_a"].id))
-    assert _scoped_names(admin_client, session["session_key"]) == set()
+    resp = admin_client.post(
+        "/api/v1/admin/view-as",
+        json={"target_user_id": str(seeded["users"]["revoked_client_user_a"].id), "reason": "trying anyway"},
+    )
+    assert resp.status_code == 400
+    assert "no effective portal scope" in resp.json()["detail"]
 
 
 def test_view_as_another_portal_admin(client_factory, seeded):
@@ -226,3 +294,79 @@ def test_view_as_another_portal_admin(client_factory, seeded):
     # The target IS a real admin, so the effective scope is genuinely
     # global too - not an escalation, since that's their real access.
     assert "Amaya Wickrama" in {row["display_name"] for row in resp.json()}
+
+
+# --- Dev derived-access UX/authorization corrections: View-As for a -------
+# --- derived-only target (no direct user_client_assignments row) ----------
+
+
+def test_view_as_derived_business_partner_uses_target_bp_scope(client_factory, seeded, derived_access_flags_on):
+    """
+    A derived-only Business Partner (no direct client relationship at
+    all) must be a valid View-As target, and the effective scope while
+    viewing them must be exactly their derived BP scope - not the
+    admin's own, and not rejected as "no active client relationship".
+    """
+    db = seeded["db"]
+    bp_user = seeded["users"]["no_relationship"]
+    report = seeded["employees"]["a1"]
+    _bp_grant(db, bp_user, report)
+
+    admin_client = client_factory("admin")
+    session = _start_view_as(admin_client, str(bp_user.id))
+    assert _scoped_names(admin_client, session["session_key"]) == {"Nadia Silva"}
+
+    me_while_viewing = admin_client.get(
+        "/api/v1/me", headers={"X-View-As-Session": session["session_key"]}
+    ).json()
+    assert me_while_viewing["is_portal_admin"] is False
+    assert me_while_viewing["is_business_partner"] is True
+    assert me_while_viewing["client_scope_kind"] == "employee"
+
+
+def test_view_as_derived_client_manager_uses_target_cm_scope(client_factory, seeded, derived_access_flags_on):
+    """A derived-only (team-scoped) Client Manager must be a valid View-As
+    target and show exactly their derived CM scope."""
+    db = seeded["db"]
+    cm_user = seeded["users"]["diji_bp"]
+    client_a = seeded["clients"]["a"]
+    _cm_grant(db, cm_user, client_a)
+
+    admin_client = client_factory("admin")
+    session = _start_view_as(admin_client, str(cm_user.id))
+
+    me_while_viewing = admin_client.get(
+        "/api/v1/me", headers={"X-View-As-Session": session["session_key"]}
+    ).json()
+    assert me_while_viewing["is_portal_admin"] is False
+    assert len(me_while_viewing["client_relationships"]) == 1
+    assert me_while_viewing["client_relationships"][0]["source"] == "DERIVED_BAMBOOHR"
+    assert me_while_viewing["client_relationships"][0]["client_id"] == str(client_a.id)
+
+
+def test_view_as_rejects_inactive_target(client_factory, seeded):
+    target = seeded["users"]["client_user_a"]
+    target.is_active = False
+    seeded["db"].commit()
+
+    admin_client = client_factory("admin")
+    resp = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target.id), "reason": "trying anyway"}
+    )
+    assert resp.status_code == 400
+    assert "not active" in resp.json()["detail"]
+
+
+def test_view_as_rejects_quarantined_target(client_factory, seeded, derived_access_flags_on):
+    """A quarantined identity is rejected even though it otherwise has a
+    real direct relationship - fail-closed takes priority."""
+    target = seeded["users"]["client_user_a"]
+    target.derived_access_quarantined_at = datetime.now(UTC)
+    seeded["db"].commit()
+
+    admin_client = client_factory("admin")
+    resp = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target.id), "reason": "trying anyway"}
+    )
+    assert resp.status_code == 400
+    assert "quarantined" in resp.json()["detail"]

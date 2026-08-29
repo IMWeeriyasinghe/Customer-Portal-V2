@@ -709,7 +709,7 @@ export function DashboardView() {
         <section className="dash-summary-band" aria-label="Your access summary">
           <div className="dash-summary-track grid grid-cols-1 gap-2 sm:grid-cols-3">
           {clientCountCardLabel(me) && (
-            <SummaryCard value={me.visible_client_count} label={clientCountCardLabel(me)!} icon="🏢" accent="#f97316" delayIndex={0} />
+            <SummaryCard value={clientCountCardValue(me)} label={clientCountCardLabel(me)!} icon="🏢" accent="#f97316" delayIndex={0} />
           )}
           <Link href="/staff" className="block">
             <SummaryCard
@@ -925,8 +925,11 @@ function NewsLatestRail({ items, reducedMotion }: { items: Announcement[]; reduc
  * derived - a Client Manager with several relationships still gets the
  * "client" wording, never "Assigned Clients" (which is Diji CS-only).
  * Returns null when the card adds no value (a single-client "client"-kind
- * user, or a Business Partner employee-kind user with no client relationships at
- * all) rather than a redundant "1 total client" card.
+ * user) rather than a redundant "1 total client" card. A Business Partner
+ * ("employee" kind) always gets a card - even a distinct-represented-
+ * client count of 0 is shown explicitly (an empty state, never a hidden
+ * card) since visible_client_count alone would always read 0 for a BP by
+ * design (see me.represented_client_count's own docstring).
  */
 function clientCountCardLabel(me: Me): string | null {
   switch (me.client_scope_kind) {
@@ -935,11 +938,22 @@ function clientCountCardLabel(me: Me): string | null {
     case "assigned":
       return "Assigned Clients";
     case "employee":
-      return null;
+      return "Represented Clients";
     case "client":
     default:
       return me.visible_client_count === 1 ? null : "Client(s) you have access to";
   }
+}
+
+/**
+ * The count shown by the Total Clients card - visible_client_count for
+ * every direct-relationship role, but represented_client_count (distinct
+ * CURRENT clients among the BP's own scoped employees - contextual only,
+ * never an authorization grant) for a Business Partner, whose
+ * visible_client_count is always 0 by design.
+ */
+function clientCountCardValue(me: Me): number {
+  return me.client_scope_kind === "employee" ? me.represented_client_count : me.visible_client_count;
 }
 
 function SummaryCard({

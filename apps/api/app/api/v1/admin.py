@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_no_active_view_as, require_portal_admin
@@ -84,7 +85,6 @@ from app.schemas.admin import (
 )
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
-from app.services.html_sanitize import rich_text_to_plain
 from app.services.derived_access import (
     find_orphaned_derived_access,
     reconcile_all,
@@ -93,8 +93,9 @@ from app.services.derived_access import (
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
+from app.services.html_sanitize import rich_text_to_plain
 from app.services.provisioning import PORTAL_ADMIN_ROLE
-from app.services.scope import Scope
+from app.services.scope import Scope, compute_scope
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
@@ -167,6 +168,39 @@ def start_view_as(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found")
     if target.id == admin.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
+
+    # Fail-closed target-eligibility checks. Eligibility is based on the
+    # target's EFFECTIVE portal scope (compute_scope - same function every
+    # authenticated request uses), never solely on whether a direct
+    # user_client_assignments row exists: a derived-only Business Partner
+    # or Client Manager (app/services/derived_access.py) has a full, real
+    # effective scope with zero rows in that table, and must remain
+    # eligible. A target with a malformed identity (blank normalized
+    # email), inactive, or currently identity-quarantined is rejected
+    # outright; a Portal Admin target is always eligible (their "scope" is
+    # unbounded access represented by is_portal_admin, not a populated
+    # set - see compute_scope's own early return); everyone else is
+    # rejected only if compute_scope finds genuinely nothing (no direct
+    # relationship, no derived grant) to view.
+    if not target.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Target user is not active")
+    if not target.email_normalized:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Target user has a malformed identity")
+    if target.derived_access_quarantined_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Target user's derived access is currently quarantined"
+        )
+    if not target.is_portal_admin:
+        target_scope = compute_scope(db, target)
+        has_effective_scope = bool(
+            target_scope.client_relationships
+            or target_scope.visible_employee_ids
+            or target_scope.visible_client_ids
+        )
+        if not has_effective_scope:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Target user has no effective portal scope"
+            )
 
     # One active session per admin at a time - prevents chained/stacked
     # impersonation and keeps the audit trail unambiguous.
@@ -326,7 +360,7 @@ def _derived_grants_out(
     active_suppression_keys = {
         row[0]
         for row in db.query(DerivedAccessSuppression.suppression_key)
-        .filter(DerivedAccessSuppression.is_active.is_(True))
+        .filter(DerivedAccessSuppression.is_active == true())
         .all()
     }
     out = []

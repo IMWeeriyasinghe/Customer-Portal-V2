@@ -37,6 +37,23 @@ class MeOut(BaseModel):
     client_relationships: list[ClientRelationshipOut]
     visible_client_count: int
     visible_employee_count: int
+    # Distinct CURRENT clients represented by the caller's visible
+    # employees (app/repositories/employees.py's
+    # distinct_current_client_ids_for_employees) - contextual visibility
+    # only, NEVER a client-level authorization grant. For a Client
+    # User/Manager/Diji CS, this is normally the same number as
+    # visible_client_count (their visible employees are drawn FROM their
+    # visible clients); it exists as its own field so a Business Partner -
+    # who has visible_client_count=0 by design, since BP scope is purely
+    # employee-level - can still show a meaningful "how many clients do my
+    # people work at" dashboard metric without conflating it with
+    # visible_client_count's authorization meaning. Deliberately a
+    # separate field rather than overloading visible_client_count, to
+    # avoid confusing contextual visibility with client-level
+    # authorization - a frontend must never treat this as scope it can
+    # act on (e.g. never use it to enable a client_id filter the caller
+    # isn't actually authorized for).
+    represented_client_count: int = 0
     # Semantic role/assignment-type bucket for dashboard labeling (UAT
     # Round 3 §4) - "all" (Portal Admin), "assigned" (Diji CS, regardless
     # of how many clients that grants), "client" (Client User/Client

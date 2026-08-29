@@ -69,7 +69,14 @@ def visible_client_relationships_for_employee(
         .filter(EmployeeClientAssignment.employee_id == employee_id, EmployeeClientAssignment.status == "CURRENT")
         .group_by(EmployeeClientAssignment.client_id, Client.name, Client.is_internal_bench, Client.classification)
     )
-    if not scope.is_portal_admin:
+    # A derived Business Partner has zero visible_client_ids by design (see
+    # scope.py's _apply_derived_grants) - their authorization is entirely
+    # employee-level, so there is no "visible client" set to gate against
+    # for their own employees. Show every one of a BP-derived employee's
+    # CURRENT client assignments unfiltered; every other caller keeps the
+    # existing visible_client_ids gate (prevents a Client-A-only user from
+    # learning a shared employee's Client-B relationship).
+    if not scope.is_portal_admin and employee_id not in scope.bp_derived_employee_ids:
         if not scope.visible_client_ids:
             return []
         query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
@@ -97,41 +104,82 @@ def visible_client_relationships_for_employees(
     if not employee_ids:
         return {}
 
-    query = (
-        db.query(
-            EmployeeClientAssignment.employee_id,
-            EmployeeClientAssignment.client_id,
-            Client.name,
-            Client.is_internal_bench,
-            Client.classification,
-            func.min(EmployeeClientAssignment.id),
+    def _base_query(ids: set[uuid.UUID]):
+        return (
+            db.query(
+                EmployeeClientAssignment.employee_id,
+                EmployeeClientAssignment.client_id,
+                Client.name,
+                Client.is_internal_bench,
+                Client.classification,
+                func.min(EmployeeClientAssignment.id),
+            )
+            .join(Client, Client.id == EmployeeClientAssignment.client_id)
+            .filter(
+                EmployeeClientAssignment.employee_id.in_(ids),
+                EmployeeClientAssignment.status == "CURRENT",
+            )
+            .group_by(
+                EmployeeClientAssignment.employee_id,
+                EmployeeClientAssignment.client_id,
+                Client.name,
+                Client.is_internal_bench,
+                Client.classification,
+            )
         )
-        .join(Client, Client.id == EmployeeClientAssignment.client_id)
-        .filter(
-            EmployeeClientAssignment.employee_id.in_(employee_ids),
-            EmployeeClientAssignment.status == "CURRENT",
-        )
-        .group_by(
-            EmployeeClientAssignment.employee_id,
-            EmployeeClientAssignment.client_id,
-            Client.name,
-            Client.is_internal_bench,
-            Client.classification,
-        )
-    )
-    if not scope.is_portal_admin:
-        if not scope.visible_client_ids:
-            return {}
-        query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
 
-    rows = query.order_by(EmployeeClientAssignment.employee_id, Client.name).all()
+    rows: list[tuple] = []
+    if scope.is_portal_admin:
+        rows = _base_query(employee_ids).all()
+    else:
+        # Split: BP-derived employees get every CURRENT client assignment
+        # unfiltered (a BP has no visible_client_ids to gate against - see
+        # visible_client_relationships_for_employee's docstring above);
+        # everyone else keeps the existing visible_client_ids gate.
+        bp_only_ids = employee_ids & scope.bp_derived_employee_ids
+        other_ids = employee_ids - scope.bp_derived_employee_ids
+        if bp_only_ids:
+            rows += _base_query(bp_only_ids).all()
+        if other_ids and scope.visible_client_ids:
+            rows += _base_query(other_ids).filter(
+                EmployeeClientAssignment.client_id.in_(scope.visible_client_ids)
+            ).all()
 
     result: dict[uuid.UUID, list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]] = {}
     for employee_id, client_id, client_name, is_bench, classification, assignment_id in rows:
         result.setdefault(employee_id, []).append(
             (client_id, client_name, is_bench, classification, assignment_id)
         )
+    for employee_id in result:
+        result[employee_id].sort(key=lambda row: row[1])
     return result
+
+
+def distinct_current_client_ids_for_employees(db: Session, employee_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """
+    Distinct client ids with at least one CURRENT employee-client
+    assignment among the given employees - no scope/client-visibility
+    filtering of its own (the caller passes an already-authorized
+    employee id set, e.g. Scope.visible_employee_ids). Used for a
+    Business Partner's dashboard "represented clients" metric
+    (app/api/v1/me.py) - contextual visibility derived purely through the
+    BP's own employee-level grants, never a client-level authorization
+    grant in its own right (Internal Bench is included here exactly like
+    any other client - this is display context, not a client_relationships
+    entry or a visible_client_ids addition).
+    """
+    if not employee_ids:
+        return set()
+    rows = (
+        db.query(EmployeeClientAssignment.client_id)
+        .filter(
+            EmployeeClientAssignment.employee_id.in_(employee_ids),
+            EmployeeClientAssignment.status == "CURRENT",
+        )
+        .distinct()
+        .all()
+    )
+    return {row[0] for row in rows}
 
 
 def current_client_for_employee(
