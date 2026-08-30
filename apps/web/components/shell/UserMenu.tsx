@@ -7,20 +7,39 @@ import { useMsalProfilePhoto } from "@/lib/useMsalProfilePhoto";
 import { Avatar } from "../ui/Avatar";
 import { ChevronDownIcon, SignOutIcon } from "./icons";
 
-/** A single, best-effort role label - only shown when every relationship agrees, per the brief's "where it can be determined accurately". */
+/**
+ * A single, best-effort role label. Portal Admin is exclusive. Otherwise,
+ * collects a friendly label per distinct client_relationships assignment_type
+ * PLUS "Business Partner" when is_business_partner is set - a derived BP
+ * (app/services/derived_access.py) never gets a client_relationships entry
+ * (scope.py's BP branch is employee-level only), so it has its own separate
+ * signal on `me` that must be folded in here, not just the relationships
+ * list (the old DIJI_BP map entry below was dead code - that assignment_type
+ * was removed with employee_bp_assignments; Business Partner has been a
+ * derived, non-relationship concept ever since).
+ *
+ * Precedence, fixed for determinism: Portal Admin (exclusive) > join every
+ * applicable label below with " + " in this order > no label at all for a
+ * genuine no-relationship, non-BP user. A user with more than one role
+ * (e.g. a direct Client Manager who is ALSO a derived BP) gets a combined
+ * label rather than silently showing nothing.
+ */
 function roleLabel(me: ReturnType<typeof useMe>["me"]): string | null {
   if (!me) return null;
   if (me.is_portal_admin) return "Portal Admin";
-  const types = new Set(me.client_relationships.map((r) => r.assignment_type));
-  if (types.size !== 1) return null;
-  const type = [...types][0];
+
   const FRIENDLY: Record<string, string> = {
-    CLIENT_USER: "Client User",
     CLIENT_MANAGER: "Client Manager",
     DIJI_CS: "Diji CS",
-    DIJI_BP: "Business Partner",
+    CLIENT_USER: "Client User",
   };
-  return FRIENDLY[type] ?? null;
+  const ORDER = ["CLIENT_MANAGER", "DIJI_CS", "CLIENT_USER"] as const;
+  const types = new Set(me.client_relationships.map((r) => r.assignment_type));
+
+  const labels = ORDER.filter((t) => types.has(t)).map((t) => FRIENDLY[t]);
+  if (me.is_business_partner) labels.push("Business Partner");
+
+  return labels.length > 0 ? labels.join(" + ") : null;
 }
 
 export function UserMenu() {

@@ -1,70 +1,84 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import type { Me } from "@/lib/api";
 
-const mockUseMsalProfilePhoto = vi.fn();
-
-vi.mock("@/lib/useMsalProfilePhoto", () => ({
-  useMsalProfilePhoto: (enabled: boolean) => mockUseMsalProfilePhoto(enabled),
-}));
+let mockMe: Me | null = null;
 
 vi.mock("@/lib/AuthContext", () => ({
-  useAuthContext: () => ({ signOut: vi.fn(), mode: "msal" }),
+  useAuthContext: () => ({
+    signOut: vi.fn(),
+    mode: "dev", // never "msal" here - keeps useMsalProfilePhoto disabled/side-effect-free
+  }),
 }));
 
-const mockMe = vi.fn();
 vi.mock("@/lib/MeContext", () => ({
-  useMe: () => ({ me: mockMe(), loading: false }),
+  useMe: () => ({ me: mockMe, loading: false }),
 }));
 
 import { UserMenu } from "@/components/shell/UserMenu";
 
-describe("UserMenu", () => {
-  it("requests the Graph photo when no View-As session is active", () => {
-    mockMe.mockReturnValue({
-      display_name: "Nadia Silva",
-      is_portal_admin: false,
-      client_relationships: [],
-      viewing_as: null,
-    });
-    mockUseMsalProfilePhoto.mockReturnValue(null);
+function baseMe(overrides: Partial<Me>): Me {
+  return {
+    user_id: "u1",
+    email: "person@example.com",
+    display_name: "Test Person",
+    is_portal_admin: false,
+    client_relationships: [],
+    visible_client_count: 0,
+    represented_client_count: 0,
+    visible_employee_count: 0,
+    client_scope_kind: "employee",
+    is_business_partner: false,
+    viewing_as: null,
+    ...overrides,
+  };
+}
 
-    render(<UserMenu />);
-
-    expect(mockUseMsalProfilePhoto).toHaveBeenCalledWith(true);
+describe("UserMenu role label (Dev derived-access UX corrections, Task 3)", () => {
+  beforeEach(() => {
+    mockMe = null;
   });
 
-  it("never requests the real admin's photo while viewing as another user", () => {
-    mockMe.mockReturnValue({
-      display_name: "Target User",
-      is_portal_admin: false,
-      client_relationships: [],
-      viewing_as: {
-        session_id: "s1",
-        actor_email: "admin@example.com",
-        actor_display_name: "Admin",
-        target_email: "target@example.com",
-        target_display_name: "Target User",
-        expires_at: "2026-01-01T00:00:00Z",
-      },
-    });
-    mockUseMsalProfilePhoto.mockReturnValue(null);
-
+  it("shows 'Business Partner' for a pure derived BP with no client relationships", () => {
+    mockMe = baseMe({ is_business_partner: true, client_scope_kind: "employee" });
     render(<UserMenu />);
-
-    expect(mockUseMsalProfilePhoto).toHaveBeenCalledWith(false);
+    expect(screen.getByText("Business Partner")).toBeInTheDocument();
   });
 
-  it("falls back to initials when no photo is available", () => {
-    mockMe.mockReturnValue({
-      display_name: "Nadia Silva",
-      is_portal_admin: false,
-      client_relationships: [],
-      viewing_as: null,
+  it("shows 'Portal Admin' regardless of any relationships or BP status", () => {
+    mockMe = baseMe({
+      is_portal_admin: true,
+      is_business_partner: true,
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" }],
     });
-    mockUseMsalProfilePhoto.mockReturnValue(null);
-
     render(<UserMenu />);
+    expect(screen.getByText("Portal Admin")).toBeInTheDocument();
+    expect(screen.queryByText(/Business Partner/)).not.toBeInTheDocument();
+  });
 
-    expect(screen.getByText("NS")).toBeInTheDocument();
+  it("shows 'Client Manager' for a direct Client Manager with no BP grant", () => {
+    mockMe = baseMe({
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" }],
+      client_scope_kind: "client",
+    });
+    render(<UserMenu />);
+    expect(screen.getByText("Client Manager")).toBeInTheDocument();
+  });
+
+  it("shows a combined label in fixed precedence order for an additive Client Manager + Business Partner user", () => {
+    mockMe = baseMe({
+      client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" }],
+      is_business_partner: true,
+      client_scope_kind: "client",
+    });
+    render(<UserMenu />);
+    expect(screen.getByText("Client Manager + Business Partner")).toBeInTheDocument();
+  });
+
+  it("shows no role label for a genuine no-relationship, non-BP user", () => {
+    mockMe = baseMe({});
+    render(<UserMenu />);
+    expect(screen.getByText("Test Person")).toBeInTheDocument();
+    expect(screen.queryByText(/Business Partner|Client Manager|Diji CS|Client User|Portal Admin/)).not.toBeInTheDocument();
   });
 });

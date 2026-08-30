@@ -166,4 +166,16 @@ describe("AppShell", () => {
     await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
     expect(mockSignOut).toHaveBeenCalledTimes(1);
   });
+
+  it("the brand/logo links to Dashboard from every page (Dev derived-access UX corrections, Task 4)", () => {
+    mockPathname = "/leave";
+    render(<AppShell>content</AppShell>);
+    const brandLink = screen.getByRole("link", {
+      name: "Dijital Team Customer Portal - go to Dashboard",
+    });
+    expect(brandLink).toHaveAttribute("href", "/");
+    // No nested interactive element inside the brand link.
+    expect(within(brandLink).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(brandLink).queryByRole("link")).not.toBeInTheDocument();
+  });
 });

@@ -282,6 +282,11 @@ const DASHBOARD_UI_STYLES = `
     gap: .8rem;
   }
   .dashboard-alive .dash-news-cluster.dash-news-cluster-solo { grid-template-columns: minmax(0, 1fr); }
+  /* Three-up hero row: hero / supporting filmstrip / compact "Latest" list
+     - only used when a Latest list is actually present (Task 2). */
+  .dashboard-alive .dash-news-cluster.dash-news-cluster-with-latest {
+    grid-template-columns: minmax(0, 1.3fr) minmax(14rem, .68fr) minmax(13rem, .6fr);
+  }
   .dashboard-alive .dash-news-filmstrip {
     display: grid;
     min-width: 0;
@@ -416,6 +421,48 @@ const DASHBOARD_UI_STYLES = `
   .dashboard-alive .dash-news-rail-item:hover { transform: translateY(-2px); border-color: rgba(249,115,22,.28); background: #fff; }
   .dashboard-alive .dash-scroll-cue { color: #9a3412; font-size: .68rem; font-weight: 750; }
 
+  /* Compact "Latest" list - the third hero-row column (Task 2), a plain
+     vertical title+date list in a bordered card. Distinct from
+     .dash-news-rail above (that one is the full-width horizontal-scroll
+     fallback, still used when there is no room for a third column at
+     all - see the responsive collapse). */
+  .dashboard-alive .dash-news-latest-list {
+    display: flex;
+    height: 100%;
+    min-height: 6.2rem;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: .82rem;
+    background: linear-gradient(155deg, #fff, #fffaf5);
+    border: 1px solid rgba(226,232,240,.9);
+  }
+  .dashboard-alive .dash-news-latest-list-head {
+    padding: .75rem .9rem .5rem;
+  }
+  .dashboard-alive .dash-news-latest-list-items {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: .55rem;
+    padding: 0 .9rem .85rem;
+    overflow-y: auto;
+  }
+  .dashboard-alive .dash-news-latest-list-item + .dash-news-latest-list-item {
+    padding-top: .55rem;
+    border-top: 1px solid rgba(226,232,240,.7);
+  }
+
+  /* Image-led grid for everything beyond hero+supporting+latest-list
+     (Task 2) - reuses the same visual card treatment as
+     .dash-news-support, just laid out as a responsive grid instead of a
+     single-column filmstrip. */
+  .dashboard-alive .dash-news-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: .8rem;
+  }
+  .dashboard-alive .dash-news-grid .dash-news-support { min-height: 10rem; }
+
   @keyframes dash-spin { to { transform: rotate(360deg); } }
   @keyframes dash-drift {
     0%, 100% { transform: translate(0, 0); }
@@ -431,7 +478,8 @@ const DASHBOARD_UI_STYLES = `
     .dashboard-alive .dash-hero-content { min-height: 18rem; }
   }
   @media (max-width: 1023px) {
-    .dashboard-alive .dash-news-cluster { grid-template-columns: minmax(0, 1fr); }
+    .dashboard-alive .dash-news-cluster,
+    .dashboard-alive .dash-news-cluster.dash-news-cluster-with-latest { grid-template-columns: minmax(0, 1fr); }
     .dashboard-alive .dash-news-filmstrip {
       grid-auto-flow: column;
       grid-auto-columns: minmax(15rem, 72vw);
@@ -469,12 +517,15 @@ const DASHBOARD_UI_STYLES = `
     }
   }
 `;
-// Editorial composition thresholds (UAT Round 3 §3 dashboard redesign):
-// news[0] is always the dominant lead story; the next few are compact
-// supporting stories; anything beyond that is a title+date-only rail
-// entry. Never padded with placeholders - a short list simply omits the
-// slots it doesn't have content for.
-const MAX_SUPPORTING_STORIES = 3;
+// Editorial composition thresholds (Dev/UAT dashboard parity, Task 2):
+// news[0] is always the dominant lead story; the next two are compact
+// image-led supporting stories beside it; the two after that are a
+// compact title+date "Latest" list in a third column; anything beyond
+// that renders as a grid of image-led cards below. Never padded with
+// placeholders - a short list simply omits the slots it doesn't have
+// content for.
+const MAX_SUPPORTING_STORIES = 2;
+const MAX_LATEST_LIST_ITEMS = 2;
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
@@ -774,22 +825,35 @@ function formatNewsDate(iso: string): string {
 }
 
 /**
- * Editorial News & Updates composition (UAT Round 3 §3 dashboard
- * redesign, primary deliverable) - a dominant lead story, a few
- * supporting image-led stories, and a horizontal Latest filmstrip,
- * combining strong editorial hierarchy with compact discovery. Adapts to the
- * actual item count rather than padding with placeholders: 1 item is
- * lead-only, a handful is lead+supporting with no rail, many items get
- * the full lead/supporting/rail composition.
+ * Editorial News & Updates composition (Dev/UAT dashboard parity, Task 2)
+ * - a dominant lead story, up to two supporting image-led stories beside
+ * it, a compact "Latest" title+date list in a third column, and anything
+ * left over rendered as an image-led grid below - combining strong
+ * editorial hierarchy with compact discovery and full-item visibility (no
+ * items are ever demoted to a text-only rail once there's room to show
+ * them as cards). Adapts to the actual item count rather than padding
+ * with placeholders: 1 item is lead-only, a handful is lead+supporting
+ * with no third column, many items get the full lead/supporting/latest/
+ * grid composition. On narrow viewports the three-column hero row
+ * collapses to one column (see the max-width: 1023px rule) and every
+ * section simply stacks vertically in the same order.
  */
 function NewsEditorialGrid({ news, reducedMotion }: { news: Announcement[]; reducedMotion: boolean }) {
   const [lead, ...rest] = news;
   const supporting = rest.slice(0, MAX_SUPPORTING_STORIES);
-  const rail = rest.slice(MAX_SUPPORTING_STORIES);
+  const afterSupporting = rest.slice(MAX_SUPPORTING_STORIES);
+  const latestList = afterSupporting.slice(0, MAX_LATEST_LIST_ITEMS);
+  const grid = afterSupporting.slice(MAX_LATEST_LIST_ITEMS);
+
+  const clusterClass = [
+    "dash-news-cluster",
+    supporting.length === 0 && latestList.length === 0 ? "dash-news-cluster-solo" : "",
+    latestList.length > 0 ? "dash-news-cluster-with-latest" : "",
+  ].filter(Boolean).join(" ");
 
   return (
     <div className="dash-news-layout mt-4 space-y-3">
-      <div className={`dash-news-cluster ${supporting.length === 0 ? "dash-news-cluster-solo" : ""}`}>
+      <div className={clusterClass}>
         <NewsLead item={lead} reducedMotion={reducedMotion} />
         {supporting.length > 0 && (
           <div className={`dash-news-filmstrip dash-news-filmstrip-${supporting.length}`} aria-label="More top stories">
@@ -798,8 +862,15 @@ function NewsEditorialGrid({ news, reducedMotion }: { news: Announcement[]; redu
             ))}
           </div>
         )}
+        {latestList.length > 0 && <NewsLatestList items={latestList} />}
       </div>
-      {rail.length > 0 && <NewsLatestRail items={rail} reducedMotion={reducedMotion} />}
+      {grid.length > 0 && (
+        <div className="dash-news-grid" aria-label="More stories">
+          {grid.map((item, i) => (
+            <NewsSupporting key={item.id} item={item} reducedMotion={reducedMotion} delayMs={(i + 1) * 40} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -887,35 +958,39 @@ function NewsSupporting({
   );
 }
 
-function NewsLatestRail({ items, reducedMotion }: { items: Announcement[]; reducedMotion: boolean }) {
+/**
+ * The third hero-row column (Task 2) - a compact, plain-text (never rich
+ * HTML - these are quick-scan title+date rows, not editorial copy)
+ * title+date list for the 1-2 stories that don't earn a full image card.
+ * Every remaining item beyond this always gets a real image card in
+ * NewsEditorialGrid's .dash-news-grid below, never demoted further.
+ */
+function NewsLatestList({ items }: { items: Announcement[] }) {
   return (
-    <aside aria-label="Latest news">
-      <div className={`dt-card dash-news-rail ${reducedMotion ? "" : "dt-fade-in"}`}>
-        <div className="dash-news-rail-head">
-          <h3 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-secondary)" }}>Latest</h3>
-          <span className="dash-scroll-cue">Scroll for more →</span>
-        </div>
-        <ul className="dash-news-rail-list">
-          {items.map((item) => (
-            <li key={item.id} className="dash-news-rail-item">
-              {item.cta_url ? (
-                <a href={item.cta_url} target="_blank" rel="noreferrer" className="block hover:underline">
-                  <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                    {richTextToPlain(item.title)}
-                  </p>
-                </a>
-              ) : (
+    <aside aria-label="Latest news" className="dash-news-latest-list">
+      <div className="dash-news-latest-list-head">
+        <h3 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-secondary)" }}>Latest</h3>
+      </div>
+      <ul className="dash-news-latest-list-items">
+        {items.map((item) => (
+          <li key={item.id} className="dash-news-latest-list-item">
+            {item.cta_url ? (
+              <a href={item.cta_url} target="_blank" rel="noreferrer" className="block hover:underline">
                 <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
                   {richTextToPlain(item.title)}
                 </p>
-              )}
-              <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                {formatNewsDate(item.published_at)}
+              </a>
+            ) : (
+              <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {richTextToPlain(item.title)}
               </p>
-            </li>
-          ))}
-        </ul>
-      </div>
+            )}
+            <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              {formatNewsDate(item.published_at)}
+            </p>
+          </li>
+        ))}
+      </ul>
     </aside>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useAuthContext } from "@/lib/AuthContext";
 import { MenuIcon } from "./icons";
 import { UserMenu } from "./UserMenu";
@@ -45,7 +46,17 @@ export function TopHeader({
           </button>
         )}
 
-        <div className="flex min-w-0 items-center gap-3">
+        {/* The whole brand block is a single link to Dashboard (Task 4) -
+            next/link for client-side navigation (never a full reload, never
+            drops auth/View-As state - the same pattern already used by
+            DashboardView's "View Assigned Staff"/"View Leave" links,
+            Sidebar, and MobileDrawer). A plain <a>, so no nested-interactive-
+            element concern with the Image/spans inside it. */}
+        <Link
+          href="/"
+          aria-label="Dijital Team Customer Portal - go to Dashboard"
+          className="flex min-w-0 items-center gap-3 rounded-md focus-visible:outline-2"
+        >
           <Image
             src="/logo.webp"
             alt="Dijital Team"
@@ -61,7 +72,7 @@ export function TopHeader({
           >
             Customer Portal
           </span>
-        </div>
+        </Link>
 
         <div className="min-w-2 flex-1" />
 

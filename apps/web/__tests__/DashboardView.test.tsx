@@ -238,28 +238,54 @@ describe("DashboardView", () => {
     expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
   });
 
-  it("renders lead + supporting + Latest rail once there are more items than fit as supporting", async () => {
+  it("renders lead + 2 supporting cards + a 2-item Latest list + an image grid for everything else (Dev/UAT dashboard parity, Task 2)", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({
       hero: [],
       news: [
         newsItem("n1", "Lead Story"),
         newsItem("n2", "Support One"),
         newsItem("n3", "Support Two"),
-        newsItem("n4", "Support Three"),
-        newsItem("n5", "Rail Item One"),
-        newsItem("n6", "Rail Item Two"),
+        newsItem("n4", "Latest One"),
+        newsItem("n5", "Latest Two"),
+        newsItem("n6", "Grid Item"),
       ],
     });
 
     render(<DashboardView />);
     await waitFor(() => expect(screen.getByText("Lead Story")).toBeInTheDocument());
-    expect(screen.getByText("Support Three")).toBeInTheDocument();
 
-    const rail = screen.getByLabelText("Latest news");
-    expect(rail.textContent).toContain("Rail Item One");
-    expect(rail.textContent).toContain("Rail Item Two");
-    // The rail is title+date only - no subtitle duplicated there.
-    expect(rail.textContent).not.toContain("Rail Item One subtitle");
+    // Exactly 2 supporting cards beside the hero.
+    const filmstrip = screen.getByLabelText("More top stories");
+    expect(filmstrip.textContent).toContain("Support One");
+    expect(filmstrip.textContent).toContain("Support Two");
+    expect(filmstrip.textContent).not.toContain("Latest One");
+
+    // Exactly 2 items in the compact "Latest" list, title+date only (no
+    // subtitle, no image) - never a plain-text rail for anything beyond.
+    const latest = screen.getByLabelText("Latest news");
+    expect(latest.textContent).toContain("Latest One");
+    expect(latest.textContent).toContain("Latest Two");
+    expect(latest.textContent).not.toContain("Latest One subtitle");
+    expect(latest.textContent).not.toContain("Grid Item");
+
+    // Everything beyond hero+supporting+latest gets a real image-led card
+    // in the grid, never demoted to the plain-text list.
+    const grid = screen.getByLabelText("More stories");
+    expect(grid.textContent).toContain("Grid Item");
+    expect(grid.textContent).toContain("Grid Item subtitle");
+  });
+
+  it("omits the Latest-list column (2-column hero row) when there are only enough items for lead + supporting", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({
+      hero: [],
+      news: [newsItem("n1", "Lead Story"), newsItem("n2", "Support One"), newsItem("n3", "Support Two")],
+    });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByText("Lead Story")).toBeInTheDocument());
+    expect(screen.getByText("Support Two")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("More stories")).not.toBeInTheDocument();
   });
 
   it("shows the empty state, not a hand-rolled dashed box, when there are zero news items", async () => {
