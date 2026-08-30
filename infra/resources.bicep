@@ -219,8 +219,12 @@ module apiApp 'modules/webApp.bicep' = {
     // does not auto-activate the built virtualenv for a custom startup
     // command, so an unprefixed "gunicorn ..." runs against the system
     // Python and fails with "ModuleNotFoundError: No module named 'uvicorn'"
-    // (confirmed live on UAT's first deploy). Apply the same prefix to prod.
-    appCommandLine: 'antenv/bin/gunicorn app.main:app --worker-class uvicorn.workers.UvicornWorker --workers 2 --bind 0.0.0.0:8000 --timeout 120'
+    // (confirmed live on UAT's first deploy). "--chdir /home/site/wwwroot"
+    // is also required (UAT's live app setting carries it; this template
+    // previously omitted it, which is a real template/live drift caught
+    // during the prod rollout - fixed here so the template matches what
+    // actually works).
+    appCommandLine: 'antenv/bin/gunicorn --chdir /home/site/wwwroot app.main:app --worker-class uvicorn.workers.UvicornWorker --workers 2 --bind 0.0.0.0:8000 --timeout 120'
     healthCheckPath: '/health/live'
     alwaysOn: true
     enableSystemIdentity: true
@@ -277,7 +281,13 @@ module webApp 'modules/webApp.bicep' = {
       // "simplify" this back to entraRequiredScope.
       { name: 'NEXT_PUBLIC_ENTRA_API_SCOPE', value: '${entraAcceptedAudiences}/${entraRequiredScope}' }
       { name: 'PORT', value: '8080' }
-      { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'true' }
+      // 'false': the frontend is deployed as a pre-built Next.js standalone
+      // bundle (node_modules already vendored) - Oryx re-running npm
+      // install/build against that package hangs/is wrong. UAT's live app
+      // setting already carries 'false' (patched there after hitting this
+      // exact hang); this template previously said 'true', a template/live
+      // drift caught during the prod rollout - fixed here to match.
+      { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
       { name: 'WEBSITE_HTTPLOGGING_RETENTION_DAYS', value: '7' }
     ], enableAppInsights ? [
       { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.?outputs.connectionString ?? '' }

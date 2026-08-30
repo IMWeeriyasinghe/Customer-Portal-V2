@@ -28,14 +28,19 @@ dist/
 appsettings*.json
 
 # Database + backups (local SQLite dev DBs and their point-in-time copies
-# are never source of truth - Azure SQL is; see docs/DEPLOYMENT_WORKFLOW.md)
+# are never source of truth - Azure SQL is; see docs/DEPLOYMENT_WORKFLOW.md).
+# Covers the current backup families: dev.db.bak-<label>-<date>,
+# dev-live.db.bak_<timestamp>, apps/api/data/*.db and *.db.bak*.
 *.db
 *.db-*
 *.db.bak*
 *.sqlite
+*.sqlite*
 *.sqlite3
 *.bak
+*.bak*
 *.backup
+*.backup*
 
 # Deployment artifacts (built zips/tarballs are produced per-deploy, never
 # committed - see docs/DEPLOYMENT_WORKFLOW.md)
