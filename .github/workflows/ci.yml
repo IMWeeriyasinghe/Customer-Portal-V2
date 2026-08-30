@@ -1,0 +1,84 @@
+name: CI
+
+# Validates every pull request and every push to the protected branches.
+# Unit tests only - no Azure credentials, no real secrets, no BambooHR,
+# no production database. See CONTRIBUTING.md / docs/DEPLOYMENT_WORKFLOW.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (pytest / ruff / alembic)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff
+        run: python -m ruff check .
+
+      - name: Alembic single-head check
+        run: |
+          heads="$(python -m alembic heads 2>/dev/null | grep -c '(head)')"
+          echo "alembic heads: $heads"
+          test "$heads" -eq 1
+
+      - name: Pytest
+        run: python -m pytest -q
+
+  frontend:
+    name: Frontend (vitest / tsc / eslint / next build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Vitest
+        run: npx vitest run --pool=forks
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: ESLint
+        run: npx eslint .
+
+      - name: Next.js production build
+        # A syntactically-valid non-loopback https origin just to satisfy
+        # next.config.ts's guard; this bundle is never deployed.
+        env:
+          NEXT_PUBLIC_API_BASE_URL: https://ci-build-check.example.com
+          NEXT_PUBLIC_ENTRA_TENANT_ID: 00000000-0000-0000-0000-000000000000
+          NEXT_PUBLIC_ENTRA_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+          NEXT_PUBLIC_ENTRA_API_SCOPE: api://00000000-0000-0000-0000-000000000000/access_as_user
+        run: npx next build

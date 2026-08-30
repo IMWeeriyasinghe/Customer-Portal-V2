@@ -144,6 +144,14 @@ docker build -t diji-customer-portal-api:<git-commit-sha> apps/api
 docker build -t diji-customer-portal-web:<git-commit-sha> apps/web
 ```
 
+## Contributing & releases
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — branch model (`main` / `develop` / `feature/*` / `fix/*`), PR expectations, test gates, migration rules, secret handling.
+- [`AGENTS.md`](AGENTS.md) — instructions for AI coding agents working in this repo.
+- [`docs/DEPLOYMENT_WORKFLOW.md`](docs/DEPLOYMENT_WORKFLOW.md) — PR → Dev → UAT → Production promotion, CI gates, rollback.
+- [`docs/ENVIRONMENT_RELEASES.md`](docs/ENVIRONMENT_RELEASES.md) — the authoritative record of which commit is running in each environment.
+- CI (`.github/workflows/ci.yml`) runs backend (`pytest` / `ruff` / alembic single-head) and frontend (`vitest` / `tsc` / `eslint` / `next build`) on every PR and on pushes to `main` / `develop`. No Azure credentials or real secrets.
+
 ## Handover documentation
 
 - [`docs/REPOSITORY_INVENTORY.md`](docs/REPOSITORY_INVENTORY.md) — legacy and new-project paths, reuse/discard findings.

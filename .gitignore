@@ -7,6 +7,8 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+coverage.xml
+htmlcov/
 
 # Node / Next.js
 node_modules/
@@ -20,15 +22,39 @@ dist/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.pfx
+appsettings*.json
 
-# Database
+# Database + backups (local SQLite dev DBs and their point-in-time copies
+# are never source of truth - Azure SQL is; see docs/DEPLOYMENT_WORKFLOW.md)
 *.db
-*.db.bak_*
+*.db-*
+*.db.bak*
+*.sqlite
 *.sqlite3
+*.bak
+*.backup
+
+# Deployment artifacts (built zips/tarballs are produced per-deploy, never
+# committed - see docs/DEPLOYMENT_WORKFLOW.md)
+*.zip
+*.tar
+*.tar.gz
+deployment-artifacts/
+
+# Browser / network captures (may contain bearer tokens or PII)
+*.har
 
 # Locally-stored Content Management uploads (dev/UAT only - production
 # uses Azure Blob Storage, see docs/DELIVERY_STATUS.md)
 apps/api/data/media/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
 
 # OS / editor
 .DS_Store
@@ -39,7 +65,10 @@ Thumbs.db
 # Build artifacts
 build/
 coverage/
+
+# Agent / machine-specific working files
 .claude/
+.codex/
 
 # Local dev server logs
 *.log

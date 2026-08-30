@@ -1,0 +1,33 @@
+# Instructions for coding agents
+
+This repo is worked on by both people and AI coding agents. Follow these rules.
+
+## Before editing anything
+
+1. **Inventory the repo state.** Run `git status`, `git branch -a`, `git tag`, `git worktree list`, `git log --all --graph --oneline -30`. This repo routinely has several long-lived branches and more than one worktree checked out.
+2. **Identify the authoritative commit.** It is the tip of `develop` (latest integrated Dev source) unless told otherwise. `main` is the reviewed release baseline. Experimental branches (e.g. a `deploy/*` spike) are **not** authoritative and must not be merged in "to include everything".
+3. **Check for user-owned changes.** If a worktree has modified/untracked files you did not create, leave them alone. Never assume the currently checked-out branch is the one you should build on.
+
+## Never do
+
+- `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git push --force`, or delete/rename a shared branch.
+- Overwrite newer work using an older environment's artifact (e.g. redeploying a zip pulled from a running App Service). Diff the commits and port the specific change.
+- Print, log, or commit a credential, bearer token, connection string, Key Vault secret value, `.env` file, `*.har`, local `*.db`, or database backup. If you need a DB connection for a migration, use `sqlcmd --authentication-method ActiveDirectoryAzCli` (no secret) rather than resolving the Key Vault reference.
+- Deploy to any environment other than the one you were explicitly authorized for. Default authorization is **Dev only**.
+- Mark work complete without evidence (test output, build output, live health check, deployment id).
+
+## Always do
+
+- Search with `rg` (ripgrep), not `grep -r`.
+- Keep changes targeted. Match the surrounding code's style, comment density, and idioms.
+- Migrations: guarded and cross-dialect (SQLite + Azure SQL). One Alembic head. `op.batch_alter_table` for schema changes. A non-reversible `downgrade()` raises `RuntimeError`.
+- Run the focused tests for what you touched, then the full suite for that side (`pytest` / `vitest`), plus `tsc`, `eslint`, `ruff`, and `next build` as applicable — see `CONTRIBUTING.md`.
+- After a deployment, update `docs/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
+- When something genuinely blocks you (paused/quota-exhausted resource, missing credential, ambiguous authoritative branch, a step that needs paid resources or new authority), **stop and report it** rather than guessing or forcing past it.
+
+## Environment shape (for context)
+
+- `apps/web` — Next.js (App Router, TypeScript). `NEXT_PUBLIC_*` vars are inlined at build time, so it is a **separate build per environment**.
+- `apps/api` — FastAPI + SQLAlchemy 2.x. Azure SQL (`mssql+pyodbc`) in Dev/UAT/Prod; SQLite locally/CI. Migrations are applied by an operator, never on app startup.
+- Azure: Linux App Services (Python 3.13 Oryx build for the API, Next standalone zip for the web), Azure SQL Serverless (auto-pauses; can hit a monthly free-tier cap and stay paused until month rollover), Key Vault for secrets, Blob Storage for uploaded media in UAT/Prod.
+- The BambooHR sync scheduler runs inside the API process on a cron interval; a DB lock prevents overlapping runs.
