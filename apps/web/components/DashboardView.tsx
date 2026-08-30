@@ -276,29 +276,31 @@ const DASHBOARD_UI_STYLES = `
   }
 
   .dashboard-alive .dash-news-layout { position: relative; z-index: 2; }
-  .dashboard-alive .dash-news-cluster {
-    display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(17rem, .8fr);
-    gap: .8rem;
-  }
-  .dashboard-alive .dash-news-cluster.dash-news-cluster-solo { grid-template-columns: minmax(0, 1fr); }
-  /* Three-up hero row: hero / supporting filmstrip / compact "Latest" list
-     - only used when a Latest list is actually present (Task 2). */
-  .dashboard-alive .dash-news-cluster.dash-news-cluster-with-latest {
-    grid-template-columns: minmax(0, 1.3fr) minmax(14rem, .68fr) minmax(13rem, .6fr);
-  }
-  .dashboard-alive .dash-news-filmstrip {
-    display: grid;
-    min-width: 0;
-    grid-auto-flow: row;
-    gap: .65rem;
-  }
-  .dashboard-alive .dash-news-filmstrip-1 { grid-template-rows: minmax(0, 1fr); }
-  .dashboard-alive .dash-news-filmstrip-2 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  .dashboard-alive .dash-news-filmstrip-3 { grid-template-rows: repeat(3, minmax(0, 1fr)); }
 
-  .dashboard-alive .dash-news-lead,
-  .dashboard-alive .dash-news-support {
+  /* [ tile grid: featured = 2x2, others = 1x1 ]  |  [ Latest rail ] */
+  .dashboard-alive .dash-news-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem);
+    gap: .9rem;
+    align-items: start;
+  }
+  .dashboard-alive .dash-news-grid.dash-news-grid--norail { grid-template-columns: minmax(0, 1fr); }
+
+  .dashboard-alive .dash-news-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 10.5rem;
+    gap: .7rem;
+    min-width: 0;
+  }
+  .dashboard-alive .dash-news-tiles .dash-news-feature {
+    grid-column: span 2;
+    grid-row: span 2;
+  }
+
+  /* Shared image-led surface for the featured story + the compact tiles */
+  .dashboard-alive .dash-news-feature,
+  .dashboard-alive .dash-news-card {
     position: relative;
     isolation: isolate;
     overflow: hidden;
@@ -306,12 +308,31 @@ const DASHBOARD_UI_STYLES = `
     background: linear-gradient(135deg, #3b1606, #9a3412 46%, #f97316);
     color: #fff;
     box-shadow: 0 14px 34px rgba(69,26,3,.12);
-    transition: transform 190ms ease, box-shadow 190ms ease;
+    transition: transform 190ms ease, box-shadow 190ms ease, outline-color 150ms ease;
   }
-  .dashboard-alive .dash-news-lead { min-height: 20rem; border-radius: 1rem; }
-  .dashboard-alive .dash-news-support { min-height: 6.2rem; border-radius: .82rem; }
-  .dashboard-alive .dash-news-lead:hover,
-  .dashboard-alive .dash-news-support:hover { transform: translateY(-3px); box-shadow: 0 19px 42px rgba(69,26,3,.17); }
+  .dashboard-alive .dash-news-feature { min-height: 19rem; border-radius: 1rem; }
+  .dashboard-alive .dash-news-feature:hover { transform: translateY(-3px); box-shadow: 0 20px 44px rgba(69,26,3,.18); }
+
+  .dashboard-alive .dash-news-card {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    text-align: left;
+    border-radius: .82rem;
+    box-shadow: 0 10px 24px rgba(69,26,3,.12);
+    cursor: pointer;
+  }
+  .dashboard-alive .dash-news-card:hover { transform: translateY(-3px); box-shadow: 0 18px 38px rgba(69,26,3,.18); }
+  .dashboard-alive .dash-news-feature:focus-visible,
+  .dashboard-alive .dash-news-card:focus-visible,
+  .dashboard-alive .dash-news-navbtn:focus-visible,
+  .dashboard-alive .dash-news-navdot:focus-visible,
+  .dashboard-alive .dash-news-rail-item:focus-visible {
+    outline: 3px solid var(--dt-brand-orange);
+    outline-offset: 2px;
+  }
+
   .dashboard-alive .dash-news-media {
     position: absolute;
     z-index: -2;
@@ -321,8 +342,23 @@ const DASHBOARD_UI_STYLES = `
     object-fit: cover;
     transition: transform 700ms cubic-bezier(.2,.7,.2,1), filter 400ms ease;
   }
-  .dashboard-alive .dash-news-lead:hover .dash-news-media,
-  .dashboard-alive .dash-news-support:hover .dash-news-media { transform: scale(1.035); filter: saturate(1.06); }
+  .dashboard-alive .dash-news-feature:hover .dash-news-media,
+  .dashboard-alive .dash-news-card:hover .dash-news-media { transform: scale(1.04); filter: saturate(1.06); }
+  /* Branded fallback shown when a post has no image */
+  .dashboard-alive .dash-news-media--fallback {
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(120% 90% at 85% 12%, rgba(255,255,255,.16), transparent 55%),
+      linear-gradient(135deg, #3b1606, #9a3412 46%, #f97316);
+  }
+  .dashboard-alive .dash-news-monogram {
+    font-family: var(--font-quicksand), var(--font-geist-sans), sans-serif;
+    font-weight: 700;
+    font-size: clamp(1.6rem, 5vw, 2.6rem);
+    color: rgba(255,255,255,.28);
+    letter-spacing: -.02em;
+  }
   .dashboard-alive .dash-news-overlay {
     position: absolute;
     z-index: -1;
@@ -335,6 +371,16 @@ const DASHBOARD_UI_STYLES = `
     flex-direction: column;
     justify-content: flex-end;
     padding: 1.25rem;
+  }
+  .dashboard-alive .dash-news-card-body {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: .3rem;
+    padding: .8rem .85rem;
   }
   .dashboard-alive .dash-news-date {
     display: inline-flex;
@@ -350,14 +396,30 @@ const DASHBOARD_UI_STYLES = `
     text-transform: uppercase;
     backdrop-filter: blur(5px);
   }
-  .dashboard-alive .dash-news-summary {
+  .dashboard-alive .dash-news-card .dash-news-date { font-size: .6rem; padding: .2rem .45rem; }
+  .dashboard-alive .dash-news-feature-title {
+    margin-top: .5rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.15;
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
   }
-  .dashboard-alive .dash-news-support .dash-news-summary { -webkit-line-clamp: 2; }
-  .dashboard-alive .dash-news-support .dash-news-body { padding: .85rem 1rem; }
+  .dashboard-alive .dash-news-card-title {
+    margin-top: .35rem;
+    font-size: .9rem;
+    font-weight: 650;
+    line-height: 1.25;
+  }
+  .dashboard-alive .dash-news-summary {
+    margin-top: .5rem;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
   .dashboard-alive .dash-news-link {
     display: inline-flex;
     align-items: center;
@@ -368,100 +430,106 @@ const DASHBOARD_UI_STYLES = `
     font-size: .76rem;
     font-weight: 800;
   }
+  .dashboard-alive .dash-news-card .dash-news-link { margin-top: .4rem; font-size: .68rem; }
   .dashboard-alive .dash-news-link span { transition: transform 160ms ease; }
   .dashboard-alive .dash-news-link:hover span { transform: translate(2px,-2px); }
 
-  .dashboard-alive .dash-news-rail {
-    overflow: hidden;
-    border-radius: 1rem;
-    background: linear-gradient(155deg, #fff, #fffaf5);
-  }
-  .dashboard-alive .dash-news-rail-head {
+  /* Featured-story carousel controls */
+  .dashboard-alive .dash-news-nav {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: .9rem 1rem;
-    border-bottom: 1px solid rgba(249,115,22,.12);
+    gap: .6rem;
+    margin-top: .95rem;
+  }
+  .dashboard-alive .dash-news-navbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.28);
+    background: rgba(2,6,23,.34);
+    color: #fff;
+    font-size: 1rem;
+    line-height: 1;
+    transition: background 160ms ease, transform 160ms ease;
+  }
+  .dashboard-alive .dash-news-navbtn:hover { background: rgba(2,6,23,.55); transform: translateY(-1px); }
+  .dashboard-alive .dash-news-playbtn { margin-left: auto; font-size: .8rem; }
+  .dashboard-alive .dash-news-navdots { display: flex; gap: .4rem; }
+  .dashboard-alive .dash-news-navdot {
+    width: .5rem;
+    height: .5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255,255,255,.4);
+    transition: background 160ms ease, transform 160ms ease;
+  }
+  .dashboard-alive .dash-news-navdot.is-active { background: #fff; transform: scale(1.18); }
+  .dashboard-alive .dash-news-navcount {
+    font-size: .72rem;
+    font-weight: 750;
+    letter-spacing: .04em;
+    color: rgba(255,255,255,.85);
+  }
+
+  /* Latest rail - vertical index + quick navigation, light tokens (no dark theme) */
+  .dashboard-alive .dash-news-rail {
+    align-self: start;
+    overflow: hidden;
+    border: 1px solid var(--dt-border-base);
+    border-radius: 1rem;
+    background: linear-gradient(155deg, #fff, #fffaf5);
+    box-shadow: var(--dt-shadow-card);
+  }
+  .dashboard-alive .dash-news-rail-head {
+    padding: .8rem 1rem;
+    border-bottom: 1px solid rgba(249,115,22,.14);
     background: linear-gradient(90deg, rgba(255,247,237,.9), rgba(255,255,255,.8));
   }
   .dashboard-alive .dash-news-rail-list {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(15rem, 1fr);
-    gap: .65rem;
-    overflow-x: auto;
-    padding: .75rem;
-    scroll-padding-inline: .75rem;
-    scroll-snap-type: x proximity;
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    margin: 0;
+    padding: .5rem;
+    max-height: 27rem;
+    overflow-y: auto;
+    list-style: none;
     scrollbar-width: thin;
     scrollbar-color: rgba(249,115,22,.35) transparent;
   }
-  .dashboard-alive .dash-news-rail-list::-webkit-scrollbar { height: 5px; }
+  .dashboard-alive .dash-news-rail-list::-webkit-scrollbar { width: 5px; height: 5px; }
   .dashboard-alive .dash-news-rail-list::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(249,115,22,.32); }
   .dashboard-alive .dash-news-rail-item {
     position: relative;
-    min-height: 6.2rem;
-    padding: .85rem .85rem .8rem 1.5rem;
-    border: 1px solid rgba(226,232,240,.9);
-    border-radius: .78rem;
-    background: rgba(255,255,255,.86);
-    scroll-snap-align: start;
-    transition: background 160ms ease, transform 160ms ease, border-color 160ms ease;
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: .1rem;
+    padding: .55rem .6rem .55rem 1.15rem;
+    border: 1px solid transparent;
+    border-radius: .6rem;
+    background: transparent;
+    text-align: left;
+    transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
   }
   .dashboard-alive .dash-news-rail-item::before {
     content: "";
     position: absolute;
-    left: .75rem;
-    top: 1.15rem;
-    width: .42rem;
-    height: .42rem;
+    left: .5rem;
+    top: .92rem;
+    width: .4rem;
+    height: .4rem;
     border-radius: 999px;
     background: linear-gradient(135deg, #c81e1e, #f97316);
   }
-  .dashboard-alive .dash-news-rail-item:hover { transform: translateY(-2px); border-color: rgba(249,115,22,.28); background: #fff; }
-  .dashboard-alive .dash-scroll-cue { color: #9a3412; font-size: .68rem; font-weight: 750; }
-
-  /* Compact "Latest" list - the third hero-row column (Task 2), a plain
-     vertical title+date list in a bordered card. Distinct from
-     .dash-news-rail above (that one is the full-width horizontal-scroll
-     fallback, still used when there is no room for a third column at
-     all - see the responsive collapse). */
-  .dashboard-alive .dash-news-latest-list {
-    display: flex;
-    height: 100%;
-    min-height: 6.2rem;
-    flex-direction: column;
-    overflow: hidden;
-    border-radius: .82rem;
-    background: linear-gradient(155deg, #fff, #fffaf5);
-    border: 1px solid rgba(226,232,240,.9);
-  }
-  .dashboard-alive .dash-news-latest-list-head {
-    padding: .75rem .9rem .5rem;
-  }
-  .dashboard-alive .dash-news-latest-list-items {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: .55rem;
-    padding: 0 .9rem .85rem;
-    overflow-y: auto;
-  }
-  .dashboard-alive .dash-news-latest-list-item + .dash-news-latest-list-item {
-    padding-top: .55rem;
-    border-top: 1px solid rgba(226,232,240,.7);
-  }
-
-  /* Image-led grid for everything beyond hero+supporting+latest-list
-     (Task 2) - reuses the same visual card treatment as
-     .dash-news-support, just laid out as a responsive grid instead of a
-     single-column filmstrip. */
-  .dashboard-alive .dash-news-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
-    gap: .8rem;
-  }
-  .dashboard-alive .dash-news-grid .dash-news-support { min-height: 10rem; }
+  .dashboard-alive .dash-news-rail-item:hover { background: #fff; border-color: rgba(249,115,22,.25); transform: translateY(-1px); }
+  .dashboard-alive .dash-news-rail-item.is-selected { background: var(--dt-pill-active-bg); border-color: var(--dt-pill-active-border); }
+  .dashboard-alive .dash-news-rail-title { font-size: .82rem; font-weight: 600; color: var(--dt-text-primary); }
+  .dashboard-alive .dash-news-rail-date { font-size: .7rem; color: var(--dt-text-muted); }
 
   @keyframes dash-spin { to { transform: rotate(360deg); } }
   @keyframes dash-drift {
@@ -477,24 +545,26 @@ const DASHBOARD_UI_STYLES = `
     .dashboard-alive .dash-hero,
     .dashboard-alive .dash-hero-content { min-height: 18rem; }
   }
-  @media (max-width: 1023px) {
-    .dashboard-alive .dash-news-cluster,
-    .dashboard-alive .dash-news-cluster.dash-news-cluster-with-latest { grid-template-columns: minmax(0, 1fr); }
-    .dashboard-alive .dash-news-filmstrip {
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(15rem, 72vw);
-      grid-template-rows: none !important;
+  /* Tablet: rail drops below the tile grid and becomes a horizontal strip. */
+  @media (max-width: 1100px) {
+    .dashboard-alive .dash-news-grid,
+    .dashboard-alive .dash-news-grid.dash-news-grid--norail { grid-template-columns: minmax(0, 1fr); }
+    .dashboard-alive .dash-news-rail-list {
+      flex-direction: row;
+      max-height: none;
       overflow-x: auto;
-      padding: .1rem .05rem .45rem;
-      scroll-snap-type: x mandatory;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(249,115,22,.35) transparent;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
     }
-    .dashboard-alive .dash-news-support { min-height: 10rem; scroll-snap-align: start; }
+    .dashboard-alive .dash-news-rail-item { min-width: 13rem; scroll-snap-align: start; }
+  }
+  /* Narrow: 2 columns, featured spans the full width and two rows. */
+  @media (max-width: 720px) {
+    .dashboard-alive .dash-news-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5rem; }
+    .dashboard-alive .dash-news-tiles .dash-news-feature { grid-column: 1 / -1; grid-row: span 2; }
   }
   @media (max-width: 639px) {
     .dashboard-alive .dash-news-shell { padding: .75rem; }
-    .dashboard-alive .dash-news-lead { min-height: 17rem; }
     .dashboard-alive .dash-summary-track {
       display: grid;
       grid-auto-flow: column;
@@ -506,7 +576,13 @@ const DASHBOARD_UI_STYLES = `
       scrollbar-width: thin;
     }
     .dashboard-alive .dash-summary-track > * { scroll-snap-align: start; }
-    .dashboard-alive .dash-news-support { min-height: 10.5rem; }
+  }
+  /* Mobile: single column; featured stays taller (2 rows), tiles stack. */
+  @media (max-width: 460px) {
+    .dashboard-alive .dash-news-shell { padding: .75rem; }
+    .dashboard-alive .dash-news-tiles { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 10rem; }
+    .dashboard-alive .dash-news-tiles .dash-news-feature { grid-column: 1 / -1; grid-row: span 2; }
+    .dashboard-alive .dash-news-feature-title { font-size: 1.3rem; -webkit-line-clamp: 3; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -517,15 +593,17 @@ const DASHBOARD_UI_STYLES = `
     }
   }
 `;
-// Editorial composition thresholds (Dev/UAT dashboard parity, Task 2):
-// news[0] is always the dominant lead story; the next two are compact
-// image-led supporting stories beside it; the two after that are a
-// compact title+date "Latest" list in a third column; anything beyond
-// that renders as a grid of image-led cards below. Never padded with
-// placeholders - a short list simply omits the slots it doesn't have
-// content for.
-const MAX_SUPPORTING_STORIES = 2;
-const MAX_LATEST_LIST_ITEMS = 2;
+// News & Updates composition (UAT parity): the featured tile is a
+// 7-second auto-advancing carousel through every news post; up to
+// MAX_NEWS_TILES compact tiles fill the rest of the 3-column tile grid
+// beside/below it; anything past that lands in the "Latest" rail (which
+// doubles as quick navigation - clicking a rail item or a compact tile
+// promotes it into the featured slot). Never padded with placeholders.
+const NEWS_ROTATE_MS = 7000;
+const MAX_NEWS_TILES = 6;
+// Show individual dot indicators up to this many posts; beyond it the
+// featured carousel shows a compact "N / total" counter instead.
+const NEWS_DOTS_MAX = 7;
 
 export function DashboardView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
@@ -825,169 +903,306 @@ function formatNewsDate(iso: string): string {
 }
 
 /**
- * Editorial News & Updates composition (Dev/UAT dashboard parity, Task 2)
- * - a dominant lead story, up to two supporting image-led stories beside
- * it, a compact "Latest" title+date list in a third column, and anything
- * left over rendered as an image-led grid below - combining strong
- * editorial hierarchy with compact discovery and full-item visibility (no
- * items are ever demoted to a text-only rail once there's room to show
- * them as cards). Adapts to the actual item count rather than padding
- * with placeholders: 1 item is lead-only, a handful is lead+supporting
- * with no third column, many items get the full lead/supporting/latest/
- * grid composition. On narrow viewports the three-column hero row
- * collapses to one column (see the max-width: 1023px rule) and every
- * section simply stacks vertically in the same order.
+ * News & Updates composition (UAT parity). The featured tile is a
+ * NEWS_ROTATE_MS auto-advancing carousel cycling through every news post;
+ * the rest fill a 3-column tile grid (featured spans 2x2) up to
+ * MAX_NEWS_TILES compact cards, with any overflow going to the "Latest"
+ * rail. The rail and the compact cards double as navigation - selecting
+ * one promotes it into the featured slot. Selection is tracked by item
+ * id (stable across list changes), not index.
+ *
+ * The autoplay timer:
+ *  - runs only when there is more than one post, motion is allowed, and
+ *    neither the pointer/focus pause nor the explicit pause is engaged;
+ *  - skips a tick while the tab is hidden (no visible jump on return);
+ *  - is a single interval, re-created only when its inputs change, and
+ *    always cleared on unmount / when it stops being eligible;
+ *  - keeps the currently selected post if it still exists.
  */
 function NewsEditorialGrid({ news, reducedMotion }: { news: Announcement[]; reducedMotion: boolean }) {
-  const [lead, ...rest] = news;
-  const supporting = rest.slice(0, MAX_SUPPORTING_STORIES);
-  const afterSupporting = rest.slice(MAX_SUPPORTING_STORIES);
-  const latestList = afterSupporting.slice(0, MAX_LATEST_LIST_ITEMS);
-  const grid = afterSupporting.slice(MAX_LATEST_LIST_ITEMS);
+  const [selectedId, setSelectedId] = useState<string>(() => news[0]?.id ?? "");
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [explicitPaused, setExplicitPaused] = useState(false);
 
-  const clusterClass = [
-    "dash-news-cluster",
-    supporting.length === 0 && latestList.length === 0 ? "dash-news-cluster-solo" : "",
-    latestList.length > 0 ? "dash-news-cluster-with-latest" : "",
-  ].filter(Boolean).join(" ");
+  // Keep the selection valid if the news list changes underneath us.
+  useEffect(() => {
+    setSelectedId((current) => (news.some((n) => n.id === current) ? current : news[0]?.id ?? ""));
+  }, [news]);
+
+  const activeIndex = Math.max(0, news.findIndex((n) => n.id === selectedId));
+  const featured = news[activeIndex] ?? news[0];
+  const canRotate = news.length > 1;
+
+  const goToIndex = (i: number) => {
+    if (!canRotate) return;
+    const next = ((i % news.length) + news.length) % news.length;
+    setSelectedId(news[next].id);
+  };
+
+  const idsKey = news.map((n) => n.id).join(",");
+  const autoplayActive = canRotate && !reducedMotion && !hoverPaused && !explicitPaused;
+
+  useEffect(() => {
+    if (!autoplayActive) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setSelectedId((current) => {
+        const r = news.findIndex((n) => n.id === current);
+        return news[(Math.max(0, r) + 1) % news.length].id;
+      });
+    }, NEWS_ROTATE_MS);
+    return () => window.clearInterval(timer);
+    // idsKey stands in for `news` identity; goToIndex/setState are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoplayActive, idsKey]);
+
+  const others = news.filter((n) => n.id !== featured?.id);
+  const tiles = others.slice(0, MAX_NEWS_TILES);
+  const railItems = others.slice(MAX_NEWS_TILES);
 
   return (
-    <div className="dash-news-layout mt-4 space-y-3">
-      <div className={clusterClass}>
-        <NewsLead item={lead} reducedMotion={reducedMotion} />
-        {supporting.length > 0 && (
-          <div className={`dash-news-filmstrip dash-news-filmstrip-${supporting.length}`} aria-label="More top stories">
-            {supporting.map((item, i) => (
-              <NewsSupporting key={item.id} item={item} reducedMotion={reducedMotion} delayMs={(i + 1) * 40} />
-            ))}
-          </div>
-        )}
-        {latestList.length > 0 && <NewsLatestList items={latestList} />}
-      </div>
-      {grid.length > 0 && (
-        <div className="dash-news-grid" aria-label="More stories">
-          {grid.map((item, i) => (
-            <NewsSupporting key={item.id} item={item} reducedMotion={reducedMotion} delayMs={(i + 1) * 40} />
+    <div className="dash-news-layout mt-4">
+      <div className={`dash-news-grid ${railItems.length === 0 ? "dash-news-grid--norail" : ""}`}>
+        <div
+          className="dash-news-tiles"
+          onMouseEnter={() => setHoverPaused(true)}
+          onMouseLeave={() => setHoverPaused(false)}
+          onFocusCapture={() => setHoverPaused(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoverPaused(false);
+          }}
+        >
+          <NewsFeatureCard
+            item={featured}
+            reducedMotion={reducedMotion}
+            position={canRotate ? { index: activeIndex, total: news.length } : null}
+            onPrev={() => goToIndex(activeIndex - 1)}
+            onNext={() => goToIndex(activeIndex + 1)}
+            onSelectIndex={goToIndex}
+            autoplay={
+              canRotate && !reducedMotion
+                ? { playing: !explicitPaused, onToggle: () => setExplicitPaused((p) => !p) }
+                : null
+            }
+          />
+          {tiles.map((item) => (
+            <NewsCompactCard
+              key={item.id}
+              item={item}
+              reducedMotion={reducedMotion}
+              onSelect={() => setSelectedId(item.id)}
+            />
           ))}
         </div>
-      )}
+        {railItems.length > 0 && (
+          <NewsLatestRail
+            items={railItems}
+            reducedMotion={reducedMotion}
+            activeId={featured?.id ?? ""}
+            onSelect={setSelectedId}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
-function NewsLead({ item, reducedMotion }: { item: Announcement; reducedMotion: boolean }) {
+function NewsMedia({ item }: { item: Announcement }) {
+  if (item.image_url) {
+    return <AuthenticatedImage src={item.image_url} alt={item.alt_text || ""} className="dash-news-media" />;
+  }
   return (
-    <article className={`dash-news-lead ${reducedMotion ? "" : "dt-rise-in"}`}>
-      {item.image_url && <AuthenticatedImage src={item.image_url} alt={item.alt_text || ""} className="dash-news-media" />}
+    <div className="dash-news-media dash-news-media--fallback" aria-hidden="true">
+      <span className="dash-news-monogram">d.</span>
+    </div>
+  );
+}
+
+function NewsFeatureCard({
+  item,
+  reducedMotion,
+  position,
+  onPrev,
+  onNext,
+  onSelectIndex,
+  autoplay,
+}: {
+  item: Announcement;
+  reducedMotion: boolean;
+  position: { index: number; total: number } | null;
+  onPrev: () => void;
+  onNext: () => void;
+  onSelectIndex: (i: number) => void;
+  autoplay: { playing: boolean; onToggle: () => void } | null;
+}) {
+  const showDots = position !== null && position.total <= NEWS_DOTS_MAX;
+  return (
+    <article
+      className={`dash-news-feature ${reducedMotion ? "" : "dt-rise-in"}`}
+      aria-label="Featured story"
+      aria-roledescription={position ? "carousel" : undefined}
+      onKeyDown={
+        position
+          ? (e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                onPrev();
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                onNext();
+              }
+            }
+          : undefined
+      }
+    >
+      <NewsMedia item={item} />
       <div className="dash-news-overlay" aria-hidden="true" />
       <div className="dash-news-body">
-          <p className="dash-news-date">
-            {formatNewsDate(item.published_at)}
-          </p>
+        <p className="dash-news-date">{formatNewsDate(item.published_at)}</p>
+        <RichText as="h3" html={item.title} className="dt-rich dash-news-feature-title text-white" />
+        {item.subtitle && (
           <RichText
-            as="h3"
-            html={item.title}
-            className="dt-rich mt-2 max-w-3xl text-2xl font-bold leading-tight text-white sm:text-3xl"
+            as="p"
+            html={item.subtitle}
+            className="dt-rich dash-news-summary max-w-2xl text-sm leading-relaxed text-white/80"
           />
-          {item.subtitle && (
-            <RichText
-              as="p"
-              html={item.subtitle}
-              className="dt-rich dash-news-summary mt-2 max-w-2xl text-sm leading-relaxed text-white/80"
-            />
-          )}
-          {item.cta_label && item.cta_url && (
-            <a
-              href={item.cta_url}
-              target="_blank"
-              rel="noreferrer"
-              className="dash-news-link"
-            >
-              {item.cta_label} <span aria-hidden="true">↗</span>
-            </a>
-          )}
+        )}
+        {item.cta_label && item.cta_url && (
+          <a href={item.cta_url} target="_blank" rel="noreferrer" className="dash-news-link">
+            {item.cta_label} <span aria-hidden="true">↗</span>
+          </a>
+        )}
+        {position && (
+          <div className="dash-news-nav">
+            <button type="button" className="dash-news-navbtn" aria-label="Previous story" onClick={onPrev}>
+              ‹
+            </button>
+            {showDots ? (
+              <div className="dash-news-navdots" role="group" aria-label="Choose story">
+                {Array.from({ length: position.total }).map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`dash-news-navdot ${i === position.index ? "is-active" : ""}`}
+                    aria-label={`Go to story ${i + 1}`}
+                    aria-current={i === position.index ? "true" : undefined}
+                    onClick={() => onSelectIndex(i)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <span className="dash-news-navcount" aria-live="polite">
+                {position.index + 1} / {position.total}
+              </span>
+            )}
+            <button type="button" className="dash-news-navbtn" aria-label="Next story" onClick={onNext}>
+              ›
+            </button>
+            {autoplay && (
+              <button
+                type="button"
+                className="dash-news-navbtn dash-news-playbtn"
+                aria-label={autoplay.playing ? "Pause story rotation" : "Resume story rotation"}
+                aria-pressed={!autoplay.playing}
+                onClick={autoplay.onToggle}
+              >
+                {autoplay.playing ? "❚❚" : "▶"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );
 }
 
-function NewsSupporting({
+function NewsCompactCard({
   item,
   reducedMotion,
-  delayMs,
+  onSelect,
 }: {
   item: Announcement;
   reducedMotion: boolean;
-  delayMs: number;
+  onSelect: () => void;
 }) {
   return (
-    <article
-      className={`dash-news-support ${reducedMotion ? "" : "dt-rise-in"}`}
-      style={reducedMotion ? undefined : { animationDelay: `${delayMs}ms` }}
+    <div
+      role="button"
+      tabIndex={0}
+      className={`dash-news-card ${reducedMotion ? "" : "dt-fade-in"}`}
+      aria-label={`Feature story: ${richTextToPlain(item.title)}`}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
     >
-      {item.image_url && <AuthenticatedImage src={item.image_url} alt={item.alt_text || ""} className="dash-news-media" />}
+      <NewsMedia item={item} />
       <div className="dash-news-overlay" aria-hidden="true" />
-      <div className="dash-news-body">
-        <p className="dash-news-date">
-          {formatNewsDate(item.published_at)}
-        </p>
+      <div className="dash-news-card-body">
+        <p className="dash-news-date">{formatNewsDate(item.published_at)}</p>
         <RichText
-          as="h3"
+          as="span"
           html={item.title}
-          className="dt-rich mt-2 text-base font-semibold leading-snug text-white"
+          className="dt-rich dt-rich-clamp dash-news-card-title text-white"
         />
-        {item.subtitle && (
-          <RichText
-            as="p"
-            html={item.subtitle}
-            className="dt-rich dash-news-summary mt-1 text-xs leading-relaxed text-white/75"
-          />
-        )}
         {item.cta_label && item.cta_url && (
           <a
             href={item.cta_url}
             target="_blank"
             rel="noreferrer"
             className="dash-news-link"
+            onClick={(e) => e.stopPropagation()}
           >
             {item.cta_label} <span aria-hidden="true">↗</span>
           </a>
         )}
       </div>
-    </article>
+    </div>
   );
 }
 
 /**
- * The third hero-row column (Task 2) - a compact, plain-text (never rich
- * HTML - these are quick-scan title+date rows, not editorial copy)
- * title+date list for the 1-2 stories that don't earn a full image card.
- * Every remaining item beyond this always gets a real image card in
- * NewsEditorialGrid's .dash-news-grid below, never demoted further.
+ * The "Latest" rail beside the tile grid - a vertical index of every post
+ * that didn't fit the tile grid, doubling as quick navigation (selecting
+ * one promotes it into the featured carousel slot). On tablet/mobile it
+ * reflows into a horizontal strip (see the max-width: 1100px rule).
  */
-function NewsLatestList({ items }: { items: Announcement[] }) {
+function NewsLatestRail({
+  items,
+  reducedMotion,
+  activeId,
+  onSelect,
+}: {
+  items: Announcement[];
+  reducedMotion: boolean;
+  activeId: string;
+  onSelect: (id: string) => void;
+}) {
   return (
-    <aside aria-label="Latest news" className="dash-news-latest-list">
-      <div className="dash-news-latest-list-head">
-        <h3 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-secondary)" }}>Latest</h3>
+    <aside aria-label="Latest news" className={`dash-news-rail ${reducedMotion ? "" : "dt-fade-in"}`}>
+      <div className="dash-news-rail-head">
+        <h3
+          className="text-sm font-semibold uppercase tracking-wide"
+          style={{ color: "var(--dt-text-secondary)" }}
+        >
+          Latest
+        </h3>
       </div>
-      <ul className="dash-news-latest-list-items">
+      <ul className="dash-news-rail-list">
         {items.map((item) => (
-          <li key={item.id} className="dash-news-latest-list-item">
-            {item.cta_url ? (
-              <a href={item.cta_url} target="_blank" rel="noreferrer" className="block hover:underline">
-                <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                  {richTextToPlain(item.title)}
-                </p>
-              </a>
-            ) : (
-              <p className="text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {richTextToPlain(item.title)}
-              </p>
-            )}
-            <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-              {formatNewsDate(item.published_at)}
-            </p>
+          <li key={item.id}>
+            <button
+              type="button"
+              className={`dash-news-rail-item ${item.id === activeId ? "is-selected" : ""}`}
+              aria-pressed={item.id === activeId}
+              onClick={() => onSelect(item.id)}
+            >
+              <span className="dash-news-rail-title">{richTextToPlain(item.title)}</span>
+              <span className="dash-news-rail-date">{formatNewsDate(item.published_at)}</span>
+            </button>
           </li>
         ))}
       </ul>

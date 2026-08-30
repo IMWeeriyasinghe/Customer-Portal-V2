@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
 
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
@@ -70,6 +70,13 @@ describe("DashboardView", () => {
       loading: false,
       error: null,
     };
+  });
+
+  // Guarantee no fake-timer / global-stub state leaks into the next test
+  // even if a timer-based test throws before its own cleanup line.
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("renders the hero announcement and news items when present", async () => {
@@ -230,62 +237,202 @@ describe("DashboardView", () => {
     };
   }
 
-  it("renders a lead-only layout with no supporting/rail sections for a single news item", async () => {
+  function manyNews(n: number) {
+    return Array.from({ length: n }, (_, i) => newsItem(`n${i + 1}`, `Story ${i + 1}`));
+  }
+
+  it("renders a single featured tile with no carousel controls and no rail for one news item (UAT parity)", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: [newsItem("n1", "Only Story")] });
 
     render(<DashboardView />);
     await waitFor(() => expect(screen.getByText("Only Story")).toBeInTheDocument());
+
+    const featured = screen.getByLabelText("Featured story");
+    expect(featured).not.toHaveAttribute("aria-roledescription", "carousel");
+    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /story rotation/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next story" })).not.toBeInTheDocument();
+  });
+
+  it("renders the featured carousel + up to 6 compact tiles + a Latest rail for the remainder (UAT parity)", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(9) });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
+
+    const featured = screen.getByLabelText("Featured story");
+    expect(featured).toHaveAttribute("aria-roledescription", "carousel");
+    // Story 1 is featured; Stories 2-7 are the 6 compact tiles; 8-9 land in the rail.
+    expect(featured.textContent).toContain("Story 1");
+    const tiles = screen.getAllByRole("button", { name: /^Feature story:/ });
+    expect(tiles).toHaveLength(6);
+    expect(tiles.map((t) => t.textContent).join(" ")).toContain("Story 7");
+
+    const rail = screen.getByLabelText("Latest news");
+    expect(rail.textContent).toContain("Story 8");
+    expect(rail.textContent).toContain("Story 9");
+    expect(rail.textContent).not.toContain("Story 7");
+
+    // <=7 posts show dots; 9 posts show the compact "N / total" counter.
+    expect(screen.getByText("1 / 9")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Choose story" })).not.toBeInTheDocument();
+  });
+
+  it("shows individual dot indicators (not a counter) when there are 7 or fewer posts (UAT parity)", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(4) });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
+
+    const dotGroup = screen.getByRole("group", { name: "Choose story" });
+    expect(dotGroup.querySelectorAll("button")).toHaveLength(4);
+    expect(dotGroup.querySelector(".dash-news-navdot.is-active")).toHaveAttribute("aria-label", "Go to story 1");
+    // 4 items -> featured (Story 1) + 3 compact tiles, no rail.
+    expect(screen.getAllByRole("button", { name: /^Feature story:/ })).toHaveLength(3);
     expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
   });
 
-  it("renders lead + 2 supporting cards + a 2-item Latest list + an image grid for everything else (Dev/UAT dashboard parity, Task 2)", async () => {
-    vi.mocked(api.getDashboard).mockResolvedValue({
-      hero: [],
-      news: [
-        newsItem("n1", "Lead Story"),
-        newsItem("n2", "Support One"),
-        newsItem("n3", "Support Two"),
-        newsItem("n4", "Latest One"),
-        newsItem("n5", "Latest Two"),
-        newsItem("n6", "Grid Item"),
-      ],
-    });
+  // The carousel-behaviour tests run on REAL timers for determinism: the
+  // News auto-rotation interval is a real window.setInterval, so its
+  // presence / teardown is asserted with spies (deterministic), and the
+  // one end-to-end auto-advance check simply waits out a real 7s tick.
+  async function renderNews(count: number) {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(count) });
+    render(<DashboardView />);
+    await screen.findByLabelText("Featured story");
+  }
+  const featuredText = () => screen.getByLabelText("Featured story").textContent ?? "";
+  const activeDotLabel = () =>
+    screen
+      .getByRole("group", { name: "Choose story" })
+      .querySelector(".dash-news-navdot.is-active")
+      ?.getAttribute("aria-label");
+
+  it("the featured tile auto-advances on its own (real 7s tick) (UAT parity)", async () => {
+    await renderNews(3);
+    expect(featuredText()).toContain("Story 1");
+
+    // One real rotation interval elapses -> next post is featured.
+    await waitFor(() => expect(featuredText()).toContain("Story 2"), { timeout: 10000 });
+    // ...and it keeps going.
+    await waitFor(() => expect(featuredText()).toContain("Story 3"), { timeout: 10000 });
+  }, 30000);
+
+  it("previous / next controls change the featured post and update the pagination state, wrapping around (UAT parity)", async () => {
+    await renderNews(4);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next story" }));
+    await waitFor(() => expect(featuredText()).toContain("Story 2"));
+    expect(activeDotLabel()).toBe("Go to story 2");
+
+    // Previous from the first item wraps to the last.
+    fireEvent.click(screen.getByRole("button", { name: "Previous story" }));
+    await waitFor(() => expect(featuredText()).toContain("Story 1"));
+    fireEvent.click(screen.getByRole("button", { name: "Previous story" }));
+    await waitFor(() => expect(featuredText()).toContain("Story 4"));
+    expect(activeDotLabel()).toBe("Go to story 4");
+  }, 15000);
+
+  it("the pause control tears down the rotation timer and toggles state; resume rebuilds it (UAT parity)", async () => {
+    const setSpy = vi.spyOn(window, "setInterval");
+    const clearSpy = vi.spyOn(window, "clearInterval");
+    await renderNews(3);
+
+    // Running by default: the 7s rotation interval is registered, control
+    // offers "Pause".
+    expect(setSpy).toHaveBeenCalledWith(expect.any(Function), 7000);
+    expect(screen.getByRole("button", { name: "Pause story rotation" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+
+    // Pause -> interval torn down, control flips to "Resume" (pressed),
+    // and no new rotation interval is registered while paused.
+    setSpy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Pause story rotation" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Resume story rotation" })).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      )
+    );
+    expect(setSpy).not.toHaveBeenCalledWith(expect.any(Function), 7000);
+
+    // Resume -> a fresh rotation interval is registered again.
+    fireEvent.click(screen.getByRole("button", { name: "Resume story rotation" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Pause story rotation" })).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      )
+    );
+    expect(setSpy).toHaveBeenCalledWith(expect.any(Function), 7000);
+
+    setSpy.mockRestore();
+    clearSpy.mockRestore();
+  }, 15000);
+
+  it("clicking a compact tile promotes it into the featured slot (UAT parity)", async () => {
+    await renderNews(4);
+
+    const tileForStory3 = screen
+      .getAllByRole("button", { name: /^Feature story:/ })
+      .find((el) => el.textContent?.includes("Story 3"));
+    expect(tileForStory3).toBeTruthy();
+    fireEvent.click(tileForStory3!);
+
+    await waitFor(() => expect(featuredText()).toContain("Story 3"), { timeout: 5000 });
+    // The now-featured story is no longer offered as a compact tile.
+    expect(
+      screen.getAllByRole("button", { name: /^Feature story:/ }).map((t) => t.textContent).join(" ")
+    ).not.toContain("Story 3");
+  }, 15000);
+
+  it("does not register a rotation timer under prefers-reduced-motion, and hides the pause control (UAT parity)", async () => {
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal("matchMedia", matchMediaMock);
+    const setSpy = vi.spyOn(window, "setInterval");
+    await renderNews(3);
+
+    // Autoplay effect returns early under reduced motion - the 7s
+    // rotation interval is never registered, and no play/pause control is
+    // offered - but manual navigation stays available.
+    expect(setSpy).not.toHaveBeenCalledWith(expect.any(Function), 7000);
+    expect(screen.queryByRole("button", { name: /story rotation/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next story" })).toBeInTheDocument();
+    // And it does not move on its own across a real rotation interval.
+    await new Promise((r) => setTimeout(r, 250));
+    expect(featuredText()).toContain("Story 1");
+
+    setSpy.mockRestore();
+  }, 15000);
+
+  it("clears the News auto-rotation timer on unmount (no post-unmount timer work)", async () => {
+    await renderNews(3);
+    const clearSpy = vi.spyOn(window, "clearInterval");
+
+    cleanup();
+    expect(clearSpy).toHaveBeenCalled();
+
+    clearSpy.mockRestore();
+  }, 15000);
+
+  it("preserves role-aware dashboard metric cards alongside the reworked News section", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(9) });
 
     render(<DashboardView />);
-    await waitFor(() => expect(screen.getByText("Lead Story")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
 
-    // Exactly 2 supporting cards beside the hero.
-    const filmstrip = screen.getByLabelText("More top stories");
-    expect(filmstrip.textContent).toContain("Support One");
-    expect(filmstrip.textContent).toContain("Support Two");
-    expect(filmstrip.textContent).not.toContain("Latest One");
-
-    // Exactly 2 items in the compact "Latest" list, title+date only (no
-    // subtitle, no image) - never a plain-text rail for anything beyond.
-    const latest = screen.getByLabelText("Latest news");
-    expect(latest.textContent).toContain("Latest One");
-    expect(latest.textContent).toContain("Latest Two");
-    expect(latest.textContent).not.toContain("Latest One subtitle");
-    expect(latest.textContent).not.toContain("Grid Item");
-
-    // Everything beyond hero+supporting+latest gets a real image-led card
-    // in the grid, never demoted to the plain-text list.
-    const grid = screen.getByLabelText("More stories");
-    expect(grid.textContent).toContain("Grid Item");
-    expect(grid.textContent).toContain("Grid Item subtitle");
-  });
-
-  it("omits the Latest-list column (2-column hero row) when there are only enough items for lead + supporting", async () => {
-    vi.mocked(api.getDashboard).mockResolvedValue({
-      hero: [],
-      news: [newsItem("n1", "Lead Story"), newsItem("n2", "Support One"), newsItem("n3", "Support Two")],
-    });
-
-    render(<DashboardView />);
-    await waitFor(() => expect(screen.getByText("Lead Story")).toBeInTheDocument());
-    expect(screen.getByText("Support Two")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("More stories")).not.toBeInTheDocument();
+    // The represented-client / team-member metric cards from the prior
+    // closure work are untouched by the News rework.
+    expect(screen.getByText("Active Team Members in Your Scope")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText("News & updates")).toBeInTheDocument();
   });
 
   it("shows the empty state, not a hand-rolled dashed box, when there are zero news items", async () => {

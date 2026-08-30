@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import {
@@ -247,6 +248,7 @@ const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
   const { me, loading: meLoading, error: meError } = useMe();
+  const router = useRouter();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
@@ -1721,10 +1723,23 @@ export function AdminView() {
                     : { email: candidate.email_normalized },
                   viewAsReason.trim()
                 );
+                // Order matters: the session key is stored/activated first
+                // (it also persists to sessionStorage - lib/useAuth.ts), so
+                // the Dashboard we navigate to below immediately sends
+                // X-View-As-Session and renders under the target's scope
+                // with the banner visible. Only reached on success - a
+                // failed startViewAs throws out of here, runAction shows
+                // the error, and no navigation / partial state occurs.
                 if (session.session_key) setViewAsKey(session.session_key);
                 setActiveViewAsSession(session);
                 setViewAsReason("");
                 setViewAsTarget("");
+                // Skip the intermediate Admin "Access denied" a non-admin
+                // target would hit - go straight to the Dashboard under the
+                // impersonated identity. Client-side nav preserves the
+                // View-As session; Exit View-As restores the admin as
+                // normal.
+                router.push("/");
               });
             }}
             className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"

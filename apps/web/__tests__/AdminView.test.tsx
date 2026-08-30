@@ -9,6 +9,11 @@ import userEvent from "@testing-library/user-event";
 const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
 
 const mockSetViewAsKey = vi.fn();
+const mockRouterPush = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
+}));
 
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
@@ -412,7 +417,70 @@ describe("AdminView", () => {
       )
     );
     expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-xyz");
-    await waitFor(() => expect(screen.getByText(/Previewing \(not yet signed in\)/)).toBeInTheDocument());
+    // Task 2: after a successful prospective start, redirect to the
+    // Dashboard - and the session key is stored BEFORE navigating.
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
+    expect(mockSetViewAsKey.mock.invocationCallOrder[0]).toBeLessThan(
+      mockRouterPush.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("starting view-as on an already-provisioned user redirects to the Dashboard (Task 2)", async () => {
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+      {
+        email_normalized: "cs@example.com", display_name: "CS Person", target_user_id: "u2",
+        has_logged_in: true, roles: ["CLIENT_MANAGER"], eligible: true, ineligible_reason: null,
+        represented_employee_count: 3, represented_client_count: 1,
+      },
+    ]);
+    vi.mocked(api.startViewAs).mockResolvedValue({
+      id: "vs2", actor_user_id: "u1", target_user_id: "u2", target_kind: "PROVISIONED",
+      target_email: "cs@example.com", target_display_name: "CS Person", is_prospective: false,
+      reason: "support #7", started_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(), ended_at: null,
+      session_key: "raw-key-prov",
+    });
+
+    const user = userEvent.setup();
+    render(<AdminView />);
+    await selectCategory(user, "Impersonation");
+
+    await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+    await user.click(await screen.findByRole("option", { name: /CS Person/ }));
+    await user.type(screen.getByPlaceholderText(/support ticket/), "support #7");
+    await user.click(screen.getByRole("button", { name: "Start view-as" }));
+
+    await waitFor(() =>
+      expect(api.startViewAs).toHaveBeenCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7")
+    );
+    expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-prov");
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
+  });
+
+  it("a failed view-as start shows the error and does NOT navigate or store a key (Task 2)", async () => {
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+      {
+        email_normalized: "cs@example.com", display_name: "CS Person", target_user_id: "u2",
+        has_logged_in: true, roles: ["CLIENT_MANAGER"], eligible: true, ineligible_reason: null,
+        represented_employee_count: 3, represented_client_count: 1,
+      },
+    ]);
+    vi.mocked(api.startViewAs).mockRejectedValue(new ApiError(400, "Target user has no effective portal scope"));
+
+    const user = userEvent.setup();
+    render(<AdminView />);
+    await selectCategory(user, "Impersonation");
+
+    await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+    await user.click(await screen.findByRole("option", { name: /CS Person/ }));
+    await user.type(screen.getByPlaceholderText(/support ticket/), "support #7");
+    await user.click(screen.getByRole("button", { name: "Start view-as" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Target user has no effective portal scope/)).toBeInTheDocument()
+    );
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(mockSetViewAsKey).not.toHaveBeenCalled();
   });
 
   it("shows the ineligible reason and disables submit for an ineligible candidate (Task 5)", async () => {
