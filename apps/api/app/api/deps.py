@@ -15,9 +15,14 @@ from app.core.security import (
 from app.models.audit import AuditEvent
 from app.models.preassignment import STATUS_APPROVED, STATUS_PENDING, PortalPreassignment
 from app.models.user import User
-from app.models.view_as import ViewAsSession
+from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.services.audit import record_audit_event
-from app.services.derived_access import DERIVED_ACCESS_STALE_AFTER, reconcile_user
+from app.services.derived_access import (
+    DERIVED_ACCESS_STALE_AFTER,
+    PROSPECTIVE_SCOPE_USER_ID,
+    compute_prospective_scope,
+    reconcile_user,
+)
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.view_as_security import session_key_matches
@@ -235,6 +240,14 @@ def get_effective_user(
     route that depends on Scope via get_scope() automatically becomes
     View-As-aware, with the authenticated identity (current_user) still
     available separately wherever audit attribution is needed.
+
+    A PROSPECTIVE session (Task 5) has no `users` row to resolve - there is
+    deliberately no branch for it here: session.target_user_id is NULL, so
+    the query below matches nothing and this correctly falls back to
+    current_user (the real admin) for identity/audit plumbing, exactly as
+    the "no valid session" case does. get_scope() below is what actually
+    substitutes the prospective scope for such a session - never this
+    function, which never returns a fabricated/placeholder User row.
     """
     if session is None:
         return current_user
@@ -244,8 +257,26 @@ def get_effective_user(
 
 def get_scope(
     effective_user: User = Depends(get_effective_user),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
     db: Session = Depends(get_db),
 ) -> Scope:
+    """
+    Ordinarily just compute_scope(effective_user). A PROSPECTIVE View-As
+    session (Task 5 - previewing a legitimate BP/CM/pre-assigned identity
+    before their first login) instead computes the scope straight from the
+    source relationship via compute_prospective_scope(), since there is no
+    `users` row/derived_access_grants for get_effective_user to resolve.
+
+    Fail-closed: if the previewed identity's source relationship has
+    disappeared since the session started (e.g. an admin removed the
+    pre-assignment mid-preview), this returns an empty, non-admin scope -
+    never silently falls back to the admin's own broad scope.
+    """
+    if session is not None and session.target_kind == TARGET_KIND_PROSPECTIVE:
+        result = compute_prospective_scope(db, session.prospective_email_normalized or "")
+        if result.eligible and result.scope is not None:
+            return result.scope
+        return Scope(user_id=PROSPECTIVE_SCOPE_USER_ID, is_portal_admin=False)
     return compute_scope(db, effective_user)
 
 

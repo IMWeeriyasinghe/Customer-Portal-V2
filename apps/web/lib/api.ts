@@ -136,10 +136,17 @@ export interface ViewingAs {
   target_email: string;
   target_display_name: string;
   expires_at: string;
+  // True for a Task 5 pre-login preview (the target has never signed in -
+  // there is no real `users` row behind this session). The banner must
+  // render a visually distinct "Preview - not yet signed in" state,
+  // never identical to an ordinary View-As session.
+  is_prospective: boolean;
 }
 
 export interface Me {
-  user_id: string;
+  // Null only while viewing_as.is_prospective is true - a preview target
+  // has never signed in, so no real user id exists for it yet.
+  user_id: string | null;
   email: string;
   display_name: string;
   is_portal_admin: boolean;
@@ -536,9 +543,15 @@ export interface SyncRun {
 export interface ViewAsSession {
   id: string;
   actor_user_id: string;
-  target_user_id: string;
+  // Null only for a PROSPECTIVE session (target_kind below) - a never-
+  // logged-in preview target has no `users` row yet.
+  target_user_id: string | null;
+  target_kind: "PROVISIONED" | "PROSPECTIVE";
   target_email: string;
   target_display_name: string;
+  // True for a Task 5 pre-login preview - mirrors target_kind but kept as
+  // its own boolean so callers don't need to string-compare target_kind.
+  is_prospective: boolean;
   reason: string;
   started_at: string;
   expires_at: string;
@@ -546,6 +559,21 @@ export interface ViewAsSession {
   // Present only in the response to startViewAs - never persisted, never
   // included in any other response (GET /admin/view-as/active omits it).
   session_key?: string;
+}
+
+export interface ViewAsCandidate {
+  email_normalized: string;
+  display_name: string | null;
+  // Set only when this email already resolves to a real `users` row -
+  // starting a session on this candidate then passes targetUserId; one
+  // without it passes targetEmail (a PROSPECTIVE preview).
+  target_user_id: string | null;
+  has_logged_in: boolean;
+  roles: string[];
+  eligible: boolean;
+  ineligible_reason: string | null;
+  represented_employee_count: number;
+  represented_client_count: number;
 }
 
 export interface Preassignment {
@@ -759,12 +787,24 @@ export const api = {
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
   triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
     apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),
-  startViewAs: (auth: AuthHeaders, targetUserId: string, reason: string) =>
+  // Exactly one of target.userId / target.email must be set - a userId
+  // always starts an ordinary PROVISIONED session; an email starts a
+  // PROVISIONED session too if it already resolves to a real user, or a
+  // PROSPECTIVE preview (Task 5) otherwise. Mirrors POST /admin/view-as's
+  // own "exactly one" validation.
+  startViewAs: (auth: AuthHeaders, target: { userId?: string; email?: string }, reason: string) =>
     apiFetch<ViewAsSession>("/api/v1/admin/view-as", auth, {
       method: "POST",
-      body: { target_user_id: targetUserId, reason },
+      body: { target_user_id: target.userId ?? null, target_email: target.email ?? null, reason },
     }),
   endViewAs: (auth: AuthHeaders, sessionId: string) =>
     apiFetch<void>(`/api/v1/admin/view-as/${sessionId}`, auth, { method: "DELETE" }),
   getActiveViewAs: (auth: AuthHeaders) => apiFetch<ViewAsSession | null>("/api/v1/admin/view-as/active", auth),
+  // Task 5 - the searchable union of already-provisioned users and
+  // never-logged-in BP/CM/pre-assigned identities eligible for preview.
+  // `q` is optional client-side-equivalent server-side filtering (matches
+  // email or display name); omit to fetch the full list once, the same
+  // pattern already used for `users`/`relationships`/`derivedGrants`.
+  listViewAsCandidates: (auth: AuthHeaders, q?: string) =>
+    apiFetch<ViewAsCandidate[]>(`/api/v1/admin/view-as/candidates${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),
 };

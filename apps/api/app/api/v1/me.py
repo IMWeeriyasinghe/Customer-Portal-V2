@@ -8,7 +8,7 @@ from app.models.assignment import DIJI_CS
 from app.models.client import Client
 from app.models.employee import Employee
 from app.models.user import User
-from app.models.view_as import ViewAsSession
+from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.repositories.employees import distinct_current_client_ids_for_employees
 from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
@@ -84,11 +84,29 @@ def read_me(
             distinct_current_client_ids_for_employees(db, scope.visible_employee_ids)
         )
 
+    # A PROSPECTIVE session (Task 5) has no `users` row for
+    # get_effective_user to resolve, so it falls back to the real admin
+    # (current_user IS real_user in that case) - deliberately never shown
+    # as the response identity. The prospective identity's own
+    # email/display-name (recorded on the session at start time) are used
+    # instead, with user_id left null.
+    is_prospective = active_view_as is not None and active_view_as.target_kind == TARGET_KIND_PROSPECTIVE
+    if is_prospective:
+        resolved_user_id = None
+        resolved_email = active_view_as.prospective_email_normalized or ""
+        resolved_display_name = active_view_as.prospective_display_name or resolved_email
+        resolved_is_portal_admin = False  # prospective PORTAL_ADMIN preview is unsupported (Task 5)
+    else:
+        resolved_user_id = current_user.id
+        resolved_email = current_user.email
+        resolved_display_name = current_user.display_name
+        resolved_is_portal_admin = current_user.is_portal_admin
+
     return MeOut(
-        user_id=current_user.id,
-        email=current_user.email,
-        display_name=current_user.display_name,
-        is_portal_admin=current_user.is_portal_admin,
+        user_id=resolved_user_id,
+        email=resolved_email,
+        display_name=resolved_display_name,
+        is_portal_admin=resolved_is_portal_admin,
         client_relationships=[
             ClientRelationshipOut(
                 client_id=r.client_id,
@@ -108,9 +126,10 @@ def read_me(
                 session_id=active_view_as.id,
                 actor_email=real_user.email,
                 actor_display_name=real_user.display_name,
-                target_email=current_user.email,
-                target_display_name=current_user.display_name,
+                target_email=resolved_email,
+                target_display_name=resolved_display_name,
                 expires_at=active_view_as.expires_at.isoformat(),
+                is_prospective=is_prospective,
             )
             if active_view_as is not None
             else None

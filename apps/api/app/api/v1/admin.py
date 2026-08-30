@@ -20,6 +20,7 @@ from app.models.assignment import (
 )
 from app.models.audit import AuditEvent
 from app.models.client import Client
+from app.models.client_manager import ClientManager
 from app.models.derived_access import (
     GRANT_ACTIVE,
     DerivedAccessGrant,
@@ -31,10 +32,11 @@ from app.models.preassignment import (
     STATUS_PENDING,
     STATUS_REJECTED,
     SUPPORTED_MODES,
+    PortalPreassignment,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
-from app.models.view_as import ViewAsSession
+from app.models.view_as import TARGET_KIND_PROSPECTIVE, TARGET_KIND_PROVISIONED, ViewAsSession
 from app.repositories.announcements_admin import (
     create_announcement,
     delete_announcement,
@@ -86,6 +88,8 @@ from app.schemas.admin import (
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
+    compute_prospective_scope,
+    email_is_ambiguous,
     find_orphaned_derived_access,
     reconcile_all,
     reconcile_user,
@@ -94,7 +98,7 @@ from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.html_sanitize import rich_text_to_plain
-from app.services.provisioning import PORTAL_ADMIN_ROLE
+from app.services.provisioning import PORTAL_ADMIN_ROLE, normalize_email
 from app.services.scope import Scope, compute_scope
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
@@ -108,16 +112,33 @@ VIEW_AS_SESSION_TTL_MINUTES = 30
 
 
 class StartViewAsRequest(BaseModel):
-    target_user_id: uuid.UUID
+    # Exactly one of these two must be set (enforced in start_view_as, not
+    # by pydantic validation, so a single clear HTTPException can name
+    # both possible violations - "neither" and "both").
+    target_user_id: uuid.UUID | None = None
+    # A never-logged-in identity to preview (Task 5 - prospective
+    # preview). If this email already resolves to a real `users` row, the
+    # session is started as an ordinary PROVISIONED session against that
+    # row (never a parallel prospective path for someone who already has a
+    # real identity) - this is also how a real Portal Admin remains
+    # previewable exactly as today.
+    target_email: str | None = None
     reason: str
 
 
 class ViewAsSessionOut(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID
-    target_user_id: uuid.UUID
+    # Null only for a PROSPECTIVE session (target_kind below) - there is no
+    # `users` row for a never-logged-in identity yet.
+    target_user_id: uuid.UUID | None
+    target_kind: str
     target_email: str
     target_display_name: str
+    # True for a Task 5 PROSPECTIVE preview - the frontend banner must
+    # render a visually distinct "Preview - not yet signed in" state,
+    # never identical to a real View-As session.
+    is_prospective: bool
     reason: str
     started_at: datetime
     expires_at: datetime
@@ -129,13 +150,24 @@ class ViewAsSessionOut(BaseModel):
     session_key: str | None = None
 
 
-def _view_as_out(session: ViewAsSession, target: User, *, session_key: str | None = None) -> ViewAsSessionOut:
+def _view_as_out(
+    session: ViewAsSession, target: User | None, *, session_key: str | None = None
+) -> ViewAsSessionOut:
+    is_prospective = session.target_kind == TARGET_KIND_PROSPECTIVE
+    if is_prospective:
+        target_email = session.prospective_email_normalized or ""
+        target_display_name = session.prospective_display_name or target_email
+    else:
+        target_email = target.email if target is not None else ""
+        target_display_name = target.display_name if target is not None else ""
     return ViewAsSessionOut(
         id=session.id,
         actor_user_id=session.actor_user_id,
         target_user_id=session.target_user_id,
-        target_email=target.email,
-        target_display_name=target.display_name,
+        target_kind=session.target_kind,
+        target_email=target_email,
+        target_display_name=target_display_name,
+        is_prospective=is_prospective,
         reason=session.reason,
         started_at=session.started_at,
         expires_at=session.expires_at,
@@ -144,44 +176,24 @@ def _view_as_out(session: ViewAsSession, target: User, *, session_key: str | Non
     )
 
 
-@router.post("/view-as", response_model=ViewAsSessionOut, status_code=status.HTTP_201_CREATED)
-def start_view_as(
-    payload: StartViewAsRequest,
-    admin: User = Depends(require_portal_admin),
-    db: Session = Depends(get_db),
-) -> ViewAsSessionOut:
+def _assert_provisioned_target_eligible(db: Session, target: User) -> None:
     """
-    Starts a real, server-enforced View-As session (UAT Round 3 §6). The
-    authenticated actor always remains the Portal Admin — this never
-    mutates the caller's own identity, only records a server-side session
-    that app/api/deps.py's get_effective_user()/get_scope() consult to
-    compute an *effective* scope on top of the admin's own, for requests
-    that present the returned session_key.
+    Fail-closed target-eligibility checks shared by both ways of reaching a
+    PROVISIONED session: target_user_id given directly, or target_email
+    resolving to an existing `users` row. Eligibility is based on the
+    target's EFFECTIVE portal scope (compute_scope - same function every
+    authenticated request uses), never solely on whether a direct
+    user_client_assignments row exists: a derived-only Business Partner or
+    Client Manager (app/services/derived_access.py) has a full, real
+    effective scope with zero rows in that table, and must remain
+    eligible. A target with a malformed identity (blank normalized email),
+    inactive, or currently identity-quarantined is rejected outright; a
+    Portal Admin target is always eligible (their "scope" is unbounded
+    access represented by is_portal_admin, not a populated set - see
+    compute_scope's own early return); everyone else is rejected only if
+    compute_scope finds genuinely nothing (no direct relationship, no
+    derived grant) to view.
     """
-    if not payload.reason.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="A reason is required to start view-as"
-        )
-
-    target = db.query(User).filter(User.id == payload.target_user_id).first()
-    if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found")
-    if target.id == admin.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
-
-    # Fail-closed target-eligibility checks. Eligibility is based on the
-    # target's EFFECTIVE portal scope (compute_scope - same function every
-    # authenticated request uses), never solely on whether a direct
-    # user_client_assignments row exists: a derived-only Business Partner
-    # or Client Manager (app/services/derived_access.py) has a full, real
-    # effective scope with zero rows in that table, and must remain
-    # eligible. A target with a malformed identity (blank normalized
-    # email), inactive, or currently identity-quarantined is rejected
-    # outright; a Portal Admin target is always eligible (their "scope" is
-    # unbounded access represented by is_portal_admin, not a populated
-    # set - see compute_scope's own early return); everyone else is
-    # rejected only if compute_scope finds genuinely nothing (no direct
-    # relationship, no derived grant) to view.
     if not target.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Target user is not active")
     if not target.email_normalized:
@@ -202,6 +214,82 @@ def start_view_as(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Target user has no effective portal scope"
             )
 
+
+_PROSPECTIVE_INELIGIBLE_MESSAGES = {
+    "blank_or_malformed_email": "Enter a valid email address",
+    "ambiguous_identity": "This email matches more than one existing identity",
+    "portal_admin_preview_unsupported": "Portal Admin preview is not supported before first login",
+    "no_effective_scope": (
+        "This identity has no eligible Business Partner, Client Manager, or pre-assigned access to preview"
+    ),
+}
+
+
+@router.post("/view-as", response_model=ViewAsSessionOut, status_code=status.HTTP_201_CREATED)
+def start_view_as(
+    payload: StartViewAsRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> ViewAsSessionOut:
+    """
+    Starts a real, server-enforced View-As session (UAT Round 3 §6). The
+    authenticated actor always remains the Portal Admin — this never
+    mutates the caller's own identity, only records a server-side session
+    that app/api/deps.py's get_effective_user()/get_scope() consult to
+    compute an *effective* scope on top of the admin's own, for requests
+    that present the returned session_key.
+
+    Task 5 (prospective preview): target_email lets an Admin preview a
+    legitimate Business Partner/Client Manager/pre-assigned identity's
+    eventual scope before they have ever signed in - target_user_id and
+    target_email are mutually exclusive. An email that already resolves to
+    a `users` row is never treated as prospective (see
+    _assert_provisioned_target_eligible) - it always starts an ordinary
+    PROVISIONED session, exactly as target_user_id would.
+    """
+    if not payload.reason.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="A reason is required to start view-as"
+        )
+    if bool(payload.target_user_id) == bool(payload.target_email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide exactly one of target_user_id or target_email",
+        )
+
+    target: User | None = None
+    prospective_email_normalized: str | None = None
+    prospective_display_name: str | None = None
+
+    if payload.target_user_id is not None:
+        target = db.query(User).filter(User.id == payload.target_user_id).first()
+        if not target:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found")
+        if target.id == admin.id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
+        _assert_provisioned_target_eligible(db, target)
+    else:
+        normalized = normalize_email(payload.target_email or "")
+        existing_user = (
+            db.query(User).filter(User.email_normalized == normalized).first() if normalized else None
+        )
+        if existing_user is not None:
+            target = existing_user
+            if target.id == admin.id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
+            _assert_provisioned_target_eligible(db, target)
+        else:
+            result = compute_prospective_scope(db, normalized)
+            if not result.eligible:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=_PROSPECTIVE_INELIGIBLE_MESSAGES.get(
+                        result.ineligible_reason or "", "Target is not eligible for preview"
+                    ),
+                )
+            prospective_email_normalized = normalized
+            prospective_display_name = result.display_name
+
     # One active session per admin at a time - prevents chained/stacked
     # impersonation and keeps the audit trail unambiguous.
     existing = (
@@ -217,9 +305,13 @@ def start_view_as(
 
     now = datetime.now(UTC)
     raw_key = generate_session_key()
+    is_prospective = target is None
     session = ViewAsSession(
         actor_user_id=admin.id,
-        target_user_id=target.id,
+        target_user_id=target.id if target is not None else None,
+        target_kind=TARGET_KIND_PROSPECTIVE if is_prospective else TARGET_KIND_PROVISIONED,
+        prospective_email_normalized=prospective_email_normalized,
+        prospective_display_name=prospective_display_name,
         reason=payload.reason.strip(),
         started_at=now,
         expires_at=now + timedelta(minutes=VIEW_AS_SESSION_TTL_MINUTES),
@@ -236,9 +328,13 @@ def start_view_as(
         actor_user_id=admin.id,
         action="view_as.start",
         correlation_id=str(session.id),
-        target_type="user",
-        target_id=str(target.id),
-        details={"reason": session.reason, "expires_at": session.expires_at.isoformat()},
+        target_type="user" if target is not None else "prospective_identity",
+        target_id=str(target.id) if target is not None else (prospective_email_normalized or ""),
+        details={
+            "reason": session.reason,
+            "expires_at": session.expires_at.isoformat(),
+            "prospective": is_prospective,
+        },
     )
 
     return _view_as_out(session, target, session_key=raw_key)
@@ -268,8 +364,12 @@ def end_view_as(
             actor_user_id=admin.id,
             action="view_as.end",
             correlation_id=str(session.id),
-            target_type="user",
-            target_id=str(session.target_user_id),
+            target_type="user" if session.target_kind == TARGET_KIND_PROVISIONED else "prospective_identity",
+            target_id=(
+                str(session.target_user_id)
+                if session.target_user_id is not None
+                else (session.prospective_email_normalized or "")
+            ),
         )
 
 
@@ -295,10 +395,163 @@ def get_active_view_as(
     expires_at = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=UTC)
     if expires_at <= now:
         return None
+    if session.target_kind == TARGET_KIND_PROSPECTIVE:
+        return _view_as_out(session, None)
     target = db.query(User).filter(User.id == session.target_user_id).first()
     if target is None:
         return None
     return _view_as_out(session, target)
+
+
+class ViewAsCandidateOut(BaseModel):
+    """One row in the Task 5 pre-login View-As picker (AdminView.tsx)."""
+
+    email_normalized: str
+    display_name: str | None
+    # Set only when this email already resolves to a real `users` row - a
+    # candidate with this set starts an ordinary PROVISIONED session, one
+    # without it starts a PROSPECTIVE preview.
+    target_user_id: uuid.UUID | None
+    has_logged_in: bool
+    roles: list[str]
+    eligible: bool
+    ineligible_reason: str | None
+    represented_employee_count: int
+    represented_client_count: int
+
+
+@router.get("/view-as/candidates", response_model=list[ViewAsCandidateOut])
+def list_view_as_candidates(
+    q: str = Query(default="", max_length=320),
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+) -> list[ViewAsCandidateOut]:
+    """
+    Normalized-email union of: already-provisioned `users` rows, BP-eligible
+    `employees.manager_email` values, active `client_managers` emails, and
+    PENDING/APPROVED `portal_preassignments` for the supported non-admin
+    roles (CLIENT_USER/CLIENT_MANAGER/DIJI_CS) - a PORTAL_ADMIN-intended
+    preassignment is excluded from this list entirely (per the approved
+    review correction: prospective Portal Admin preview is not supported),
+    which keeps the picker free of admin-preview noise rather than merely
+    marking those rows ineligible. Eligibility/counts reuse the exact same
+    functions the real PROVISIONED/PROSPECTIVE start_view_as path uses, so
+    what the picker shows always matches what starting a session on that
+    row would actually do.
+    """
+    roles_by_email: dict[str, set[str]] = {}
+
+    def _add_role(email: str | None, role: str) -> None:
+        normalized = normalize_email(email or "")
+        if normalized:
+            roles_by_email.setdefault(normalized, set()).add(role)
+
+    for (email,) in (
+        db.query(Employee.manager_email)
+        .filter(
+            Employee.manager_email.isnot(None),
+            Employee.manager_email != "",
+            (Employee.status == ACTIVE_STATUS_CANONICAL)
+            | (Employee.employment_lifecycle_state == FUTURE_STARTER),
+        )
+        .distinct()
+        .all()
+    ):
+        _add_role(email, "BUSINESS_PARTNER")
+
+    for (email,) in (
+        db.query(ClientManager.manager_email_normalized)
+        .filter(ClientManager.is_active == true(), ClientManager.manager_email_normalized != "")
+        .distinct()
+        .all()
+    ):
+        _add_role(email, "CLIENT_MANAGER")
+
+    for email, role in (
+        db.query(PortalPreassignment.email_normalized, PortalPreassignment.intended_role)
+        .filter(
+            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
+            PortalPreassignment.intended_role.in_((CLIENT_USER, CLIENT_MANAGER, DIJI_CS)),
+        )
+        .distinct()
+        .all()
+    ):
+        _add_role(email, role)
+
+    for u in db.query(User).filter(User.email_normalized != "").all():
+        roles_by_email.setdefault(u.email_normalized, set())
+
+    results: list[ViewAsCandidateOut] = []
+    for email in sorted(roles_by_email):
+        roles = roles_by_email[email]
+        existing_user = (
+            db.query(User)
+            .filter(User.email_normalized == email)
+            .order_by(User.created_at)
+            .first()
+        )
+
+        if existing_user is not None:
+            display_name = existing_user.display_name or None
+            target_user_id: uuid.UUID | None = existing_user.id
+            has_logged_in = True
+            emp_count = client_count = 0
+            if existing_user.is_portal_admin:
+                roles.add("PORTAL_ADMIN")
+                eligible, ineligible_reason = True, None
+            elif email_is_ambiguous(db, email):
+                eligible, ineligible_reason = False, "ambiguous_identity"
+            elif not existing_user.is_active:
+                eligible, ineligible_reason = False, "inactive"
+            elif existing_user.derived_access_quarantined_at is not None:
+                eligible, ineligible_reason = False, "quarantined"
+            else:
+                target_scope = compute_scope(db, existing_user)
+                eligible = bool(
+                    target_scope.client_relationships
+                    or target_scope.visible_employee_ids
+                    or target_scope.visible_client_ids
+                )
+                ineligible_reason = None if eligible else "no_effective_scope"
+                emp_count = len(target_scope.visible_employee_ids)
+                client_count = len(target_scope.visible_client_ids)
+        else:
+            target_user_id = None
+            has_logged_in = False
+            prospective = compute_prospective_scope(db, email)
+            display_name = prospective.display_name
+            eligible = prospective.eligible
+            ineligible_reason = prospective.ineligible_reason
+            emp_count = client_count = 0
+            if eligible and prospective.scope is not None:
+                if prospective.is_business_partner:
+                    roles.add("BUSINESS_PARTNER")
+                if prospective.is_client_manager:
+                    roles.add("CLIENT_MANAGER")
+                emp_count = len(prospective.scope.visible_employee_ids)
+                client_count = len(prospective.scope.visible_client_ids)
+
+        if q:
+            q_lower = q.strip().lower()
+            haystack = f"{email} {display_name or ''}".lower()
+            if q_lower not in haystack:
+                continue
+
+        results.append(
+            ViewAsCandidateOut(
+                email_normalized=email,
+                display_name=display_name,
+                target_user_id=target_user_id,
+                has_logged_in=has_logged_in,
+                roles=sorted(roles),
+                eligible=eligible,
+                ineligible_reason=ineligible_reason,
+                represented_employee_count=emp_count,
+                represented_client_count=client_count,
+            )
+        )
+
+    return results
 
 
 # ---------------------------------------------------------------------------

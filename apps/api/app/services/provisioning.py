@@ -148,6 +148,34 @@ def _refresh_identity(db: Session, user: User, *, email: str, normalized: str, d
     return changed
 
 
+def resolve_preassignment_client_hint(db: Session, preassignment: PortalPreassignment) -> Client | None:
+    """
+    Resolves a preassignment's client_id_hint to a real, active Client row,
+    or None if the role isn't client-based, the hint is blank/malformed, or
+    it doesn't resolve. Shared, read-only logic used by both
+    _activate_preassignment (the real activation path, below) and
+    app/services/derived_access.py::compute_prospective_scope (the
+    pre-login View-As preview, Task 5) - the two must stay in lockstep so a
+    prospective preview and the eventual real first login agree exactly.
+    Deliberately excludes PORTAL_ADMIN (no client is ever involved) - the
+    caller decides separately whether that role applies.
+    """
+    if preassignment.intended_role not in _ACTIVATABLE_CLIENT_ROLES:
+        # Anything else (e.g. a stray DIJI_BP, or PORTAL_ADMIN) needs
+        # handling the caller does itself - never guessed here.
+        return None
+    if not preassignment.client_id_hint:
+        return None
+    # client_id_hint is a plain String(64), not an FK - a malformed value
+    # is a real possibility. Parse before querying (a plain str against a
+    # native Uuid column raises).
+    try:
+        hint_id = uuid.UUID(preassignment.client_id_hint)
+    except (ValueError, AttributeError):
+        return None
+    return db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
+
+
 def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
     """
     Applies the intended role/relationship. Does NOT touch preassignment
@@ -163,28 +191,12 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
         user.is_portal_admin = True
         return
 
-    if preassignment.intended_role not in _ACTIVATABLE_CLIENT_ROLES:
-        # Anything else (e.g. a stray DIJI_BP) needs an employee_id the
-        # preassignment record does not carry - left to an explicit admin
-        # action, never guessed here.
-        return
-
-    if not preassignment.client_id_hint:
-        return
-
-    # client_id_hint is a plain String(64), not an FK - a malformed value
-    # is a real possibility. Parse before querying (a plain str against a
-    # native Uuid column raises).
-    try:
-        hint_id = uuid.UUID(preassignment.client_id_hint)
-    except (ValueError, AttributeError):
-        return
-
-    client = db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
+    client = resolve_preassignment_client_hint(db, preassignment)
     if not client:
-        # Unresolvable/inactive hint: the intent is consumed (status will
-        # be marked CONVERTED by the caller) but NO relationship is
-        # created - an admin grants it manually if still wanted.
+        # Unresolvable/inactive hint, or a non-client-based role: the
+        # intent is consumed (status will be marked CONVERTED by the
+        # caller) but NO relationship is created - an admin grants it
+        # manually if still wanted.
         return
 
     # A pre-assignment can only ever produce a CLIENT_WIDE manager (the
@@ -202,6 +214,27 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
     )
 
 
+def find_matching_preassignment(db: Session, email_normalized: str) -> PortalPreassignment | None:
+    """
+    The most recent PENDING/APPROVED preassignment for a normalized email,
+    or None. Shared query used by _maybe_convert_preassignment (real first
+    login, below) and compute_prospective_scope (pre-login View-As preview,
+    Task 5) - kept identical so a preview sees exactly the preassignment
+    that would actually convert on first login.
+    """
+    if not email_normalized:
+        return None
+    return (
+        db.query(PortalPreassignment)
+        .filter(
+            PortalPreassignment.email_normalized == email_normalized,
+            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
+        )
+        .order_by(PortalPreassignment.created_at.desc())
+        .first()
+    )
+
+
 def _maybe_convert_preassignment(db: Session, user: User) -> bool:
     """
     Converts a matching PENDING/APPROVED preassignment for this user
@@ -211,15 +244,7 @@ def _maybe_convert_preassignment(db: Session, user: User) -> bool:
     if not user.email_normalized:
         return False
 
-    preassignment = (
-        db.query(PortalPreassignment)
-        .filter(
-            PortalPreassignment.email_normalized == user.email_normalized,
-            PortalPreassignment.status.in_((STATUS_PENDING, STATUS_APPROVED)),
-        )
-        .order_by(PortalPreassignment.created_at.desc())
-        .first()
-    )
+    preassignment = find_matching_preassignment(db, user.email_normalized)
     if not preassignment:
         return False
 

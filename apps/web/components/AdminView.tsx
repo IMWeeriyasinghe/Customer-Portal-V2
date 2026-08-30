@@ -15,11 +15,11 @@ import {
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
-  type DerivedAccessGrant,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
   type SyncRun,
+  type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
 import { config } from "@/lib/config";
@@ -251,7 +251,14 @@ export function AdminView() {
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
-  const [derivedGrants, setDerivedGrants] = useState<DerivedAccessGrant[]>([]);
+  // Task 5 - searchable union of already-provisioned users and never-
+  // logged-in BP/CM/pre-assigned identities eligible for View-As preview.
+  // This replaced the earlier bulk derivedGrants fetch + roleSummaryForUser
+  // as the Impersonation picker's data source (the candidates endpoint
+  // already folds derived-grant/role info in server-side); per-user
+  // derived grants for the Access & Relationships detail panel still come
+  // from api.getAdminUserDetail's own `derived_grants` field, unaffected.
+  const [viewAsCandidates, setViewAsCandidates] = useState<ViewAsCandidate[]>([]);
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
@@ -303,8 +310,9 @@ export function AdminView() {
   const [annStagedImageUrl, setAnnStagedImageUrl] = useState<string | null>(null);
   const [annStagedAttachmentUrl, setAnnStagedAttachmentUrl] = useState<string | null>(null);
 
-  // View-as form
-  const [viewAsUserId, setViewAsUserId] = useState("");
+  // View-as form. viewAsTarget is a ViewAsCandidate's email_normalized
+  // (its unique picker key - a prospective candidate has no user id yet).
+  const [viewAsTarget, setViewAsTarget] = useState("");
   const [viewAsReason, setViewAsReason] = useState("");
   const [activeViewAsSession, setActiveViewAsSession] = useState<ViewAsSession | null>(null);
 
@@ -418,9 +426,9 @@ export function AdminView() {
       api.listAuditEvents(headers),
       api.listSyncRuns(headers),
       api.listAuditTimeline(headers),
-      api.listDerivedAccessGrants(headers),
+      api.listViewAsCandidates(headers),
     ])
-      .then(([u, c, emp, r, pre, ann, a, s, t, dg]) => {
+      .then(([u, c, emp, r, pre, ann, a, s, t, vac]) => {
         setUsers(u);
         setClients(c);
         setEmployees(emp);
@@ -430,7 +438,7 @@ export function AdminView() {
         setAuditEvents(a);
         setSyncRuns(s);
         setAuditTimeline(t);
-        setDerivedGrants(dg);
+        setViewAsCandidates(vac);
         setError(null);
       })
       .catch((err) => {
@@ -1669,9 +1677,17 @@ export function AdminView() {
         </p>
 
         {activeViewAsSession ? (
-          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+          <div
+            className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm"
+            style={
+              activeViewAsSession.is_prospective
+                ? { borderColor: "#c7d2fe", background: "#e0e7ff" }
+                : { borderColor: "#fde68a", background: "#fffbeb" }
+            }
+          >
             <span>
-              Viewing as <strong>{activeViewAsSession.target_display_name || activeViewAsSession.target_email}</strong> (
+              <strong>{activeViewAsSession.is_prospective ? "Previewing (not yet signed in)" : "Viewing as"}</strong>{" "}
+              <strong>{activeViewAsSession.target_display_name || activeViewAsSession.target_email}</strong> (
               {activeViewAsSession.target_email}) — expires{" "}
               {new Date(activeViewAsSession.expires_at).toLocaleTimeString(undefined, {
                 hour: "2-digit",
@@ -1688,35 +1704,40 @@ export function AdminView() {
               }
               className="text-red-700 underline"
             >
-              End view-as
+              {activeViewAsSession.is_prospective ? "End preview" : "End view-as"}
             </button>
           </div>
         ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!viewAsUserId || !viewAsReason.trim()) return;
+              const candidate = viewAsCandidates.find((c) => c.email_normalized === viewAsTarget);
+              if (!candidate || !candidate.eligible || !viewAsReason.trim()) return;
               runAction(async () => {
-                const session = await api.startViewAs(headers, viewAsUserId, viewAsReason.trim());
+                const session = await api.startViewAs(
+                  headers,
+                  candidate.target_user_id
+                    ? { userId: candidate.target_user_id }
+                    : { email: candidate.email_normalized },
+                  viewAsReason.trim()
+                );
                 if (session.session_key) setViewAsKey(session.session_key);
                 setActiveViewAsSession(session);
                 setViewAsReason("");
+                setViewAsTarget("");
               });
             }}
             className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
             style={{ borderColor: "var(--dt-border-base)" }}
           >
-            <Field label="Target user">
+            <Field label="Target person">
               <Combobox
-                label="View-As: target user"
-                value={viewAsUserId}
-                onChange={setViewAsUserId}
-                options={[
-                  { value: "", label: "Select…" },
-                  ...userPickerOptions(users, (userId) => roleSummaryForUser(userId, relationships, derivedGrants)),
-                ]}
-                placeholder="Select…"
-                menuWidth={360}
+                label="View-As: target person"
+                value={viewAsTarget}
+                onChange={setViewAsTarget}
+                options={[{ value: "", label: "Select…" }, ...viewAsCandidateOptions(viewAsCandidates)]}
+                placeholder="Search by name, email, or role…"
+                menuWidth={420}
               />
             </Field>
             <Field label="Reason (mandatory)">
@@ -1728,11 +1749,31 @@ export function AdminView() {
                 placeholder="e.g. support ticket #123"
               />
             </Field>
-            <button type="submit" disabled={!viewAsUserId || !viewAsReason.trim()} className={primaryBtnCls}>
-              Start view-as
+            <button
+              type="submit"
+              disabled={
+                !viewAsTarget ||
+                !viewAsReason.trim() ||
+                !viewAsCandidates.find((c) => c.email_normalized === viewAsTarget)?.eligible
+              }
+              className={primaryBtnCls}
+            >
+              {viewAsCandidates.find((c) => c.email_normalized === viewAsTarget)?.target_user_id
+                ? "Start view-as"
+                : "Start preview"}
             </button>
           </form>
         )}
+        {viewAsTarget &&
+          (() => {
+            const candidate = viewAsCandidates.find((c) => c.email_normalized === viewAsTarget);
+            if (!candidate || candidate.eligible) return null;
+            return (
+              <p className="mt-2 text-sm text-red-700">
+                Not eligible: {ineligibleReasonLabel(candidate.ineligible_reason)}
+              </p>
+            );
+          })()}
       </section>
 
       {/* ---------------- Sync runs ---------------- */}
@@ -1925,42 +1966,55 @@ function userPickerOptions(users: AdminUser[], extra?: (userId: string) => strin
   });
 }
 
-function roleSummaryForUser(
-  userId: string,
-  relationships: Relationship[],
-  derivedGrants: DerivedAccessGrant[] = []
-): string {
-  const active = relationships.filter((r) => r.user_id === userId && r.status === "ACTIVE");
-  const labels = active.map((r) => {
-    if (r.assignment_type === "CLIENT_MANAGER") {
-      const scope = r.manager_scope === "TEAM_SCOPED" ? "team-scoped" : "client-wide";
-      return `Client Manager (${scope}) at ${r.client_name}`;
-    }
-    if (r.assignment_type === "DIJI_CS") return `Diji CS at ${r.client_name}`;
-    if (r.assignment_type === "CLIENT_USER") return `Client User at ${r.client_name}`;
-    return `${r.assignment_type} at ${r.client_name}`;
+const ROLE_BADGE_LABELS: Record<string, string> = {
+  BUSINESS_PARTNER: "Business Partner",
+  CLIENT_MANAGER: "Client Manager",
+  CLIENT_USER: "Client User",
+  DIJI_CS: "Diji CS",
+  PORTAL_ADMIN: "Portal Admin",
+};
+
+const INELIGIBLE_REASON_LABELS: Record<string, string> = {
+  blank_or_malformed_email: "invalid email",
+  ambiguous_identity: "email matches more than one identity",
+  portal_admin_preview_unsupported: "Portal Admin preview is not supported before first login",
+  no_effective_scope: "no eligible Business Partner, Client Manager, or pre-assigned access",
+  inactive: "account is deactivated",
+  quarantined: "identity is currently quarantined",
+};
+
+function ineligibleReasonLabel(reason: string | null): string {
+  if (!reason) return "not eligible";
+  return INELIGIBLE_REASON_LABELS[reason] ?? reason;
+}
+
+/**
+ * Task 5 - builds Combobox options from the pre-login View-As candidates
+ * union (GET /admin/view-as/candidates): already-provisioned users AND
+ * never-logged-in Business Partner/Client Manager/pre-assigned identities,
+ * in one searchable list. Role badges and a "Not signed in yet" marker are
+ * folded into the sublabel (Combobox has no per-option badge slot); an
+ * ineligible candidate stays selectable (so its reason can be shown / the
+ * picker never looks broken) but the submit button is disabled for it -
+ * see the ineligible-reason message rendered under the field.
+ */
+function viewAsCandidateOptions(candidates: ViewAsCandidate[]): ComboboxOption[] {
+  return candidates.map((c) => {
+    const hasName = Boolean(c.display_name && c.display_name.trim() && c.display_name !== c.email_normalized);
+    const roleBadges = c.roles.map((r) => ROLE_BADGE_LABELS[r] ?? r).join(" + ");
+    const parts = [
+      hasName ? c.email_normalized : null,
+      roleBadges || null,
+      c.has_logged_in ? null : "Not signed in yet",
+      c.eligible ? null : `Not eligible (${ineligibleReasonLabel(c.ineligible_reason)})`,
+    ].filter(Boolean);
+    return {
+      value: c.email_normalized,
+      label: hasName ? c.display_name! : c.email_normalized,
+      sublabel: parts.join(" · ") || undefined,
+      searchText: `${c.display_name ?? ""} ${c.email_normalized} ${c.roles.join(" ")}`,
+    };
   });
-
-  // Derived grants (app/services/derived_access.py) never produce a
-  // user_client_assignments row, so a pure derived Business Partner or
-  // Client Manager has zero entries in `relationships` above - without
-  // this, the picker would mislabel them "No active client relationship"
-  // even though they have a full, real effective scope (View-As uses
-  // exactly that scope - see get_effective_user/compute_scope, not this
-  // label, which is purely informational).
-  const derivedActive = derivedGrants.filter((g) => g.user_id === userId && g.status === "ACTIVE");
-  const bpCount = derivedActive.filter((g) => g.kind === "BUSINESS_PARTNER").length;
-  if (bpCount > 0) {
-    labels.push(`Business Partner (derived) — ${bpCount} employee${bpCount === 1 ? "" : "s"}`);
-  }
-  for (const g of derivedActive) {
-    if (g.kind === "CLIENT_MANAGER") {
-      labels.push(`Client Manager (derived, team-scoped) at ${g.client_name ?? "unknown client"}`);
-    }
-  }
-
-  if (labels.length === 0) return "No active relationship";
-  return labels.length > 2 ? `${labels.slice(0, 2).join(", ")} +${labels.length - 2} more` : labels.join(", ");
 }
 
 function announcementStatus(a: PortalAnnouncementAdmin): "Scheduled" | "Live" | "Expired" | "Inactive" {

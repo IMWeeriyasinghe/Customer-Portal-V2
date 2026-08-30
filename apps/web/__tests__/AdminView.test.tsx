@@ -8,6 +8,8 @@ import userEvent from "@testing-library/user-event";
 // admin console..." flash mid-interaction in these tests.
 const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
 
+const mockSetViewAsKey = vi.fn();
+
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
     headers: fakeAuthHeaders,
@@ -18,6 +20,8 @@ vi.mock("@/lib/AuthContext", () => ({
     devEmail: null,
     selectDevIdentity: vi.fn(),
     entraConfigured: true,
+    viewAsKey: null,
+    setViewAsKey: mockSetViewAsKey,
   }),
 }));
 
@@ -77,6 +81,10 @@ vi.mock("@/lib/api", () => ({
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
     listDerivedAccessGrants: vi.fn(),
+    listViewAsCandidates: vi.fn(),
+    startViewAs: vi.fn(),
+    endViewAs: vi.fn(),
+    getActiveViewAs: vi.fn(),
   },
 }));
 
@@ -115,6 +123,8 @@ describe("AdminView", () => {
     vi.mocked(api.listAuditTimeline).mockResolvedValue([]);
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
+    vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
     vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
@@ -340,14 +350,17 @@ describe("AdminView", () => {
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
-  it("the Impersonation picker labels a derived-only Business Partner by their real scope, not 'No active client relationship' (Dev derived-access UX corrections, Issue 5)", async () => {
-    vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([
+  it("the Impersonation picker shows a Business Partner role badge for a derived-only target, provisioned or not yet signed in (Task 5)", async () => {
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([
       {
-        id: "g1", user_id: "u2", kind: "BUSINESS_PARTNER", client_id: null, client_name: null,
-        employee_id: "e1", employee_display_name: "Nadia Silva", manager_scope: null, status: "ACTIVE",
-        source: "BAMBOOHR_REPORTS_TO", source_key: "derived:bp:u2:e1",
-        first_derived_at: "2026-08-28T00:00:00", last_verified_at: "2026-08-28T00:00:00", revoked_at: null,
-        suppressed: false, applied: true, not_applied_reason: null,
+        email_normalized: "cs@example.com", display_name: "CS Person", target_user_id: "u2",
+        has_logged_in: true, roles: ["BUSINESS_PARTNER"], eligible: true, ineligible_reason: null,
+        represented_employee_count: 1, represented_client_count: 0,
+      },
+      {
+        email_normalized: "future.bp@example.com", display_name: null, target_user_id: null,
+        has_logged_in: false, roles: ["BUSINESS_PARTNER"], eligible: true, ineligible_reason: null,
+        represented_employee_count: 1, represented_client_count: 0,
       },
     ]);
 
@@ -355,10 +368,75 @@ describe("AdminView", () => {
     render(<AdminView />);
     await selectCategory(user, "Impersonation");
 
-    await user.click(screen.getByRole("combobox", { name: "View-As: target user" }));
-    const listbox = await screen.findByRole("listbox", { name: "View-As: target user" });
-    expect(within(listbox).getByText(/Business Partner \(derived\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+    const listbox = await screen.findByRole("listbox", { name: "View-As: target person" });
+    // Both candidates carry a Business Partner role badge, never the
+    // stale "No active client relationship" label.
+    expect(within(listbox).getAllByText(/Business Partner/)).toHaveLength(2);
     expect(within(listbox).queryByText("No active client relationship")).not.toBeInTheDocument();
+    // Only the never-logged-in candidate gets the distinct marker.
+    expect(within(listbox).getByText(/Not signed in yet/)).toBeInTheDocument();
+  });
+
+  it("starting view-as on a never-logged-in candidate calls startViewAs with targetEmail, never targetUserId (Task 5)", async () => {
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+      {
+        email_normalized: "future.bp@example.com", display_name: "Future BP", target_user_id: null,
+        has_logged_in: false, roles: ["BUSINESS_PARTNER"], eligible: true, ineligible_reason: null,
+        represented_employee_count: 1, represented_client_count: 0,
+      },
+    ]);
+    vi.mocked(api.startViewAs).mockResolvedValue({
+      id: "vs1", actor_user_id: "u1", target_user_id: null, target_kind: "PROSPECTIVE",
+      target_email: "future.bp@example.com", target_display_name: "Future BP", is_prospective: true,
+      reason: "checking access", started_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(), ended_at: null,
+      session_key: "raw-key-xyz",
+    });
+
+    const user = userEvent.setup();
+    render(<AdminView />);
+    await selectCategory(user, "Impersonation");
+
+    await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+    await user.click(await screen.findByRole("option", { name: /Future BP/ }));
+    await user.type(screen.getByPlaceholderText(/support ticket/), "checking access");
+    expect(screen.getByRole("button", { name: "Start preview" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start preview" }));
+
+    await waitFor(() =>
+      expect(api.startViewAs).toHaveBeenCalledWith(
+        fakeAuthHeaders,
+        { email: "future.bp@example.com" },
+        "checking access"
+      )
+    );
+    expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-xyz");
+    await waitFor(() => expect(screen.getByText(/Previewing \(not yet signed in\)/)).toBeInTheDocument());
+  });
+
+  it("shows the ineligible reason and disables submit for an ineligible candidate (Task 5)", async () => {
+    vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+      {
+        email_normalized: "future.admin@example.com", display_name: null, target_user_id: null,
+        has_logged_in: false, roles: [], eligible: false,
+        ineligible_reason: "portal_admin_preview_unsupported",
+        represented_employee_count: 0, represented_client_count: 0,
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<AdminView />);
+    await selectCategory(user, "Impersonation");
+
+    await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+    await user.click(await screen.findByRole("option", { name: /future\.admin@example\.com/ }));
+    await user.type(screen.getByPlaceholderText(/support ticket/), "trying anyway");
+
+    expect(
+      screen.getByText(/Not eligible: Portal Admin preview is not supported before first login/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Start/ })).toBeDisabled();
   });
 
   it("triggering a sync shows the resulting step counts", async () => {

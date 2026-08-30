@@ -27,10 +27,21 @@ class ViewingAsOut(BaseModel):
     target_email: str
     target_display_name: str
     expires_at: str
+    # True for a Task 5 PROSPECTIVE preview session (an Admin previewing a
+    # legitimate BP/CM/pre-assigned identity's eventual access before they
+    # have ever signed in) - False for an ordinary, already-provisioned
+    # PROVISIONED View-As target. The frontend banner must render a
+    # visually distinct "Preview - not yet signed in" state for this,
+    # never identical to a real View-As session.
+    is_prospective: bool = False
 
 
 class MeOut(BaseModel):
-    user_id: uuid.UUID
+    # Null only for a PROSPECTIVE preview session (Task 5) - the previewed
+    # identity has never signed in, so no `users` row/id exists for it yet.
+    # Always non-null for a real authenticated caller or a PROVISIONED
+    # View-As target.
+    user_id: uuid.UUID | None
     email: str
     display_name: str
     is_portal_admin: bool

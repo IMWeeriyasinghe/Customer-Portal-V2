@@ -37,6 +37,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, true
 from sqlalchemy.orm import Session
 
+from app.models.assignment import CLIENT_MANAGER, CLIENT_WIDE
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
@@ -65,6 +66,19 @@ from app.repositories.derived_access import (
 )
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
+from app.services.provisioning import (
+    PORTAL_ADMIN_ROLE,
+    find_matching_preassignment,
+    resolve_preassignment_client_hint,
+)
+from app.services.scope import (
+    RELATIONSHIP_SOURCE_DERIVED,
+    RELATIONSHIP_SOURCE_PORTAL,
+    ClientRelationship,
+    Scope,
+    _bamboo_client_manager_employee_ids,
+    _current_employee_ids_for_client,
+)
 
 # A narrow reconcile older than this is considered stale and re-run on the
 # next authenticated request (app/api/deps.py). Kept deliberately short so
@@ -671,3 +685,146 @@ def find_orphaned_derived_access(db: Session, *, sample: int = 25) -> dict:
         "cm_grant_no_current_junction": _pack(cm_no_current_junction),
         "suppression_without_grant": _pack(suppression_without_grant),
     }
+
+
+# --------------------------------------------------------------------------
+# Prospective (pre-login) scope preview - Task 5
+# --------------------------------------------------------------------------
+
+# A prospective identity has no `users` row, so Scope.user_id (a required,
+# non-nullable field) is filled with the nil UUID rather than left unset.
+# Callers must never persist or audit against this value as if it were a
+# real user id - it exists only so Scope's normal shape/consumers work
+# unmodified against a prospective preview.
+PROSPECTIVE_SCOPE_USER_ID = uuid.UUID(int=0)
+
+
+@dataclass
+class ProspectiveScopeResult:
+    """
+    Result of previewing a not-yet-logged-in identity's eventual scope
+    (app/api/v1/admin.py's POST /admin/view-as, target_kind=PROSPECTIVE).
+
+    eligible=False means no supported source relationship resolves for this
+    email - the caller must refuse to start a prospective View-As session
+    in that case (never returned as a fake empty-but-eligible scope, which
+    would look identical to a genuine scope-less portal user).
+    """
+
+    eligible: bool
+    ineligible_reason: str | None = None
+    display_name: str | None = None
+    scope: Scope | None = None
+    is_business_partner: bool = False
+    is_client_manager: bool = False
+
+
+def compute_prospective_scope(
+    db: Session, email_normalized: str, *, display_name_hint: str | None = None
+) -> ProspectiveScopeResult:
+    """
+    Computes what a never-logged-in identity's Scope WOULD be on their
+    first real login, straight from the authoritative source relationships
+    - never from a `users` row or derived_access_grants (neither exists yet
+    for a prospective identity). Reuses the exact same pure desired-state
+    functions the real reconciler uses (_desired_bp_employee_ids,
+    _desired_cm_client_ids, _bamboo_client_manager_employee_ids) and the
+    exact same preassignment resolution the real first-login path uses
+    (app/services/provisioning.py::find_matching_preassignment /
+    resolve_preassignment_client_hint) - this equality is what the Task 5
+    parity tests assert (prospective preview == real first login for the
+    same source relationship).
+
+    Fail-closed, same posture as the real reconciler:
+    - blank/malformed email -> ineligible.
+    - ambiguous email (>=2 provisioned users already share it) -> ineligible
+      (deliberately conservative: a prospective preview must never guess
+      which of two identities is meant).
+    - a PORTAL_ADMIN-only preassignment -> ineligible
+      (ineligible_reason="portal_admin_preview_unsupported"), per the
+      approved review correction. This never touches the real,
+      already-provisioned Portal Admin path - an email that already
+      resolves to a `users` row is routed by app/api/v1/admin.py through
+      the ordinary PROVISIONED session before this function is ever
+      called, so a genuine admin's own View-As-ability is unaffected.
+    - no source relationship resolves at all -> ineligible
+      (ineligible_reason="no_effective_scope").
+    """
+    normalized = _normalize(email_normalized)
+    if not normalized or _is_malformed_email(normalized):
+        return ProspectiveScopeResult(eligible=False, ineligible_reason="blank_or_malformed_email")
+
+    if email_is_ambiguous(db, normalized):
+        return ProspectiveScopeResult(eligible=False, ineligible_reason="ambiguous_identity")
+
+    scope = Scope(user_id=PROSPECTIVE_SCOPE_USER_ID, is_portal_admin=False)
+
+    bp_employee_ids = _desired_bp_employee_ids(db, normalized)
+    is_bp = bool(bp_employee_ids)
+    if is_bp:
+        scope.visible_employee_ids |= bp_employee_ids
+        scope.bp_derived_employee_ids |= bp_employee_ids
+        scope.derived_business_partner = True
+
+    bench_client_ids = _bench_client_ids(db)
+    cm_client_ids = _desired_cm_client_ids(db, normalized) - bench_client_ids
+    is_cm = bool(cm_client_ids)
+    for client_id in cm_client_ids:
+        scope.client_relationships.append(
+            ClientRelationship(
+                client_id=client_id,
+                assignment_type=CLIENT_MANAGER,
+                manager_scope="TEAM_SCOPED",
+                source=RELATIONSHIP_SOURCE_DERIVED,
+            )
+        )
+        scope.visible_client_ids.add(client_id)
+        scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
+            db, email_normalized=normalized, client_id=client_id
+        )
+
+    preassignment_admin_only = False
+    preassignment = find_matching_preassignment(db, normalized)
+    if preassignment is not None:
+        if preassignment.intended_role == PORTAL_ADMIN_ROLE:
+            # Never resolved into is_portal_admin=True here - explicitly
+            # out of scope for prospective preview (approved correction). A
+            # BP/CM relationship found above (if any) is still returned;
+            # only the PORTAL_ADMIN grant itself is withheld.
+            preassignment_admin_only = True
+        else:
+            client = resolve_preassignment_client_hint(db, preassignment)
+            if client is not None and client.id not in bench_client_ids:
+                manager_scope = CLIENT_WIDE if preassignment.intended_role == CLIENT_MANAGER else None
+                scope.client_relationships.append(
+                    ClientRelationship(
+                        client_id=client.id,
+                        assignment_type=preassignment.intended_role,
+                        manager_scope=manager_scope,
+                        source=RELATIONSHIP_SOURCE_PORTAL,
+                    )
+                )
+                scope.visible_client_ids.add(client.id)
+                scope.visible_employee_ids |= _current_employee_ids_for_client(db, client.id)
+
+    has_effective_scope = bool(
+        scope.visible_employee_ids or scope.visible_client_ids or scope.client_relationships
+    )
+    if not has_effective_scope:
+        if preassignment_admin_only:
+            return ProspectiveScopeResult(
+                eligible=False,
+                ineligible_reason="portal_admin_preview_unsupported",
+                display_name=display_name_hint,
+            )
+        return ProspectiveScopeResult(
+            eligible=False, ineligible_reason="no_effective_scope", display_name=display_name_hint
+        )
+
+    return ProspectiveScopeResult(
+        eligible=True,
+        display_name=display_name_hint,
+        scope=scope,
+        is_business_partner=is_bp,
+        is_client_manager=is_cm,
+    )

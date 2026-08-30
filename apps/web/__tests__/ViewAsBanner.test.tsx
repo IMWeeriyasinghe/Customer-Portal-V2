@@ -12,6 +12,7 @@ let mockViewingAs: {
   target_email: string;
   target_display_name: string;
   expires_at: string;
+  is_prospective?: boolean;
 } | null = null;
 
 vi.mock("@/lib/AuthContext", () => ({
@@ -91,6 +92,19 @@ describe("ViewAsBanner", () => {
 
     await waitFor(() => expect(mockEndViewAs).toHaveBeenCalledWith(expect.anything(), "s1"));
     expect(mockSetViewAsKey).toHaveBeenCalledWith(null);
+  });
+
+  it("shows a distinct 'Preview - not yet signed in' state for a prospective session (Task 5)", () => {
+    mockViewingAs = {
+      session_id: "s2", actor_email: "admin@example.com", actor_display_name: "Admin",
+      target_email: "future.bp@example.com", target_display_name: "Future BP",
+      expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      is_prospective: true,
+    };
+    render(<ViewAsBanner />);
+    expect(screen.getByText(/Preview — not yet signed in/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Viewing as/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Exit preview/ })).toBeInTheDocument();
   });
 
   it("clears the key even if the endViewAs call fails (already expired server-side)", async () => {
