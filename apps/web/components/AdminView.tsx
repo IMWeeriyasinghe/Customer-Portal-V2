@@ -876,7 +876,15 @@ export function AdminView() {
                 <ul className="mt-2 space-y-1.5 text-sm">
                   {auditEvents.slice(0, 5).map((event) => (
                     <li key={event.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate" style={{ color: "var(--dt-text-secondary)" }}>{event.action}</span>
+                      <span className="truncate" title={`${event.actor_label} · ${event.action_label}${event.target_label ? ` · ${event.target_label}` : ""}`}>
+                        <span style={{ color: "var(--dt-text-secondary)" }}>{event.action_label}</span>
+                        {event.target_label && (
+                          <span style={{ color: "var(--dt-text-muted)" }}> — {event.target_label}</span>
+                        )}
+                        <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          by {event.actor_label}
+                        </span>
+                      </span>
                       <span className="shrink-0 text-xs" style={{ color: "var(--dt-text-muted)" }}>
                         {new Date(event.created_at).toLocaleString()}
                       </span>
@@ -1951,7 +1959,7 @@ export function AdminView() {
               "—"
             ),
             formatDurationSeconds(entry.duration_seconds),
-            `${entry.target_type}:${entry.target_id}`,
+            entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—"),
           ])}
           emptyMessage="No audit activity yet."
         />

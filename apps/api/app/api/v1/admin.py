@@ -16,11 +16,13 @@ from app.core.db import get_db
 from app.core.protected_admin import is_protected_identity
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
+from app.models.announcement import PortalAnnouncement
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
     DIJI_CS,
     STATUS_REVOKED,
+    ManagerEmployeeAssignment,
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
@@ -1129,6 +1131,120 @@ def _actor_labels_by_id(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID
     return {row.id: (row.display_name or row.email) for row in rows}
 
 
+_TARGET_TYPE_LABELS: dict[str, str] = {
+    "derived_access_config": "Derived Access configuration",
+    "derived_access_suppression": "Derived Access suppression",
+    "manager_employee_assignment": "Team assignment",
+    "portal_preassignment": "Pending access assignment",
+    "portal_announcement": "Announcement",
+    "sync_run": "BambooHR sync run",
+    "user_client_assignment": "Client assignment",
+    "system": "System",
+}
+
+
+def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """
+    One batched set of lookups (never N+1, one query per entity kind
+    present in `pairs` rather than per row) resolving each audit/timeline
+    row's (target_type, target_id) into a human-readable label - "Aslam
+    Marikkar (aslam.marikkar@dijitalteam.com)" instead of the raw
+    "user:b1349cb7-...". Every entity kind record_audit_event actually
+    writes as a target is covered; anything else - or a row whose target
+    has since been deleted - is left for _target_label's fallback, which
+    still never shows a bare unlabelled id.
+    """
+    labels: dict[tuple[str, str], str] = {}
+
+    def _uuids_for(target_type: str) -> set[uuid.UUID]:
+        ids: set[uuid.UUID] = set()
+        for t, raw_id in pairs:
+            if t == target_type and raw_id:
+                try:
+                    ids.add(uuid.UUID(raw_id))
+                except (ValueError, TypeError):
+                    pass
+        return ids
+
+    user_ids = _uuids_for("user")
+    if user_ids:
+        for row in db.query(User.id, User.display_name, User.email).filter(User.id.in_(user_ids)).all():
+            name = row.display_name or row.email
+            labels[("user", str(row.id))] = (
+                f"{name} ({row.email})" if row.display_name and row.display_name != row.email else name
+            )
+
+    employee_ids = _uuids_for("employee")
+    if employee_ids:
+        for row in db.query(Employee.id, Employee.display_name).filter(Employee.id.in_(employee_ids)).all():
+            labels[("employee", str(row.id))] = row.display_name or "Unnamed employee"
+
+    uca_ids = _uuids_for("user_client_assignment")
+    if uca_ids:
+        rows = (
+            db.query(UserClientAssignment.id, User.display_name, User.email, Client.name)
+            .join(User, User.id == UserClientAssignment.user_id)
+            .join(Client, Client.id == UserClientAssignment.client_id)
+            .filter(UserClientAssignment.id.in_(uca_ids))
+            .all()
+        )
+        for uca_id, display_name, email, client_name in rows:
+            labels[("user_client_assignment", str(uca_id))] = f"{display_name or email} → {client_name}"
+
+    mea_ids = _uuids_for("manager_employee_assignment")
+    if mea_ids:
+        rows = (
+            db.query(ManagerEmployeeAssignment.id, Employee.display_name)
+            .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
+            .filter(ManagerEmployeeAssignment.id.in_(mea_ids))
+            .all()
+        )
+        for mea_id, emp_name in rows:
+            labels[("manager_employee_assignment", str(mea_id))] = emp_name or "Unnamed employee"
+
+    preassignment_ids = _uuids_for("portal_preassignment")
+    if preassignment_ids:
+        rows = (
+            db.query(PortalPreassignment.id, PortalPreassignment.email, PortalPreassignment.intended_role)
+            .filter(PortalPreassignment.id.in_(preassignment_ids))
+            .all()
+        )
+        for pid, email, role in rows:
+            labels[("portal_preassignment", str(pid))] = f"{email} ({role})"
+
+    announcement_ids = _uuids_for("portal_announcement")
+    if announcement_ids:
+        rows = (
+            db.query(PortalAnnouncement.id, PortalAnnouncement.title)
+            .filter(PortalAnnouncement.id.in_(announcement_ids))
+            .all()
+        )
+        for aid, title in rows:
+            labels[("portal_announcement", str(aid))] = title or "Untitled announcement"
+
+    return labels
+
+
+def _target_label(target_type: str, target_id: str, resolved: dict[tuple[str, str], str]) -> str | None:
+    """
+    The human-readable label for one audit/timeline row's target.
+    Prefers a DB-resolved name (see _resolve_target_labels); falls back to
+    a friendly type name + short id for anything unresolved, so the UI
+    never shows a bare "target_type:uuid" string. Returns None only when
+    there is no target at all.
+    """
+    if not target_type:
+        return None
+    label = resolved.get((target_type, target_id))
+    if label:
+        return label
+    if target_type == "prospective_identity":
+        # target_id IS the not-yet-provisioned email, not a UUID.
+        return f"{target_id} (not yet signed in)" if target_id else "Prospective user"
+    base = _TARGET_TYPE_LABELS.get(target_type, target_type.replace("_", " ").title())
+    return f"{base} ({target_id[:8]})" if target_id else base
+
+
 def _humanize_action_label(action: str) -> str:
     """Light generic humanization for any action not explicitly special-cased - not a full mapping table."""
     if action == "sync_run.trigger":
@@ -1145,15 +1261,18 @@ def list_audit_events(
 ) -> list[AuditEventOut]:
     rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(min(limit, 500)).all()
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows})
     return [
         AuditEventOut(
             id=r.id,
             actor_user_id=r.actor_user_id,
             actor_label=actor_labels.get(r.actor_user_id, "Unknown user"),
             action=r.action,
+            action_label=_humanize_action_label(r.action),
             correlation_id=r.correlation_id,
             target_type=r.target_type,
             target_id=r.target_id,
+            target_label=_target_label(r.target_type, r.target_id, target_labels),
             details=r.details,
             created_at=r.created_at,
         )
@@ -1161,7 +1280,9 @@ def list_audit_events(
     ]
 
 
-def _audit_event_to_timeline_entry(r: AuditEvent, actor_label: str) -> AuditTimelineEntryOut:
+def _audit_event_to_timeline_entry(
+    r: AuditEvent, actor_label: str, target_label: str | None
+) -> AuditTimelineEntryOut:
     """
     A real AuditEvent row, as-is - never duplicated with a synthesized
     entry for its own SyncRun (manual sync-run.trigger events are excluded
@@ -1187,6 +1308,7 @@ def _audit_event_to_timeline_entry(r: AuditEvent, actor_label: str) -> AuditTime
         correlation_id=r.correlation_id,
         target_type=r.target_type,
         target_id=r.target_id,
+        target_label=target_label,
         duration_seconds=None,
         details=r.details,
     )
@@ -1203,6 +1325,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
     are already represented by their real AuditEvent row from
     _audit_event_to_timeline_entry above.
     """
+    target_label = _target_label("sync_run", str(run.id), {})
     if run.completed_at is None:
         return AuditTimelineEntryOut(
             id=f"sync:{run.id}",
@@ -1217,6 +1340,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             correlation_id=run.correlation_id,
             target_type="sync_run",
             target_id=str(run.id),
+            target_label=target_label,
             duration_seconds=None,
             details={},
         )
@@ -1236,6 +1360,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             correlation_id=run.correlation_id,
             target_type="sync_run",
             target_id=str(run.id),
+            target_label=target_label,
             duration_seconds=duration_seconds,
             details={},
         )
@@ -1257,6 +1382,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
         correlation_id=run.correlation_id,
         target_type="sync_run",
         target_id=str(run.id),
+        target_label=target_label,
         duration_seconds=duration_seconds,
         details={"sanitized_error": sanitized_error} if sanitized_error else {},
     )
@@ -1287,9 +1413,15 @@ def list_audit_timeline(
     )
 
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows})
 
     entries = [
-        _audit_event_to_timeline_entry(r, actor_labels.get(r.actor_user_id, "Unknown user")) for r in audit_rows
+        _audit_event_to_timeline_entry(
+            r,
+            actor_labels.get(r.actor_user_id, "Unknown user"),
+            _target_label(r.target_type, r.target_id, target_labels),
+        )
+        for r in audit_rows
     ]
     entries.extend(_scheduled_sync_run_to_timeline_entry(run) for run in scheduled_runs)
 

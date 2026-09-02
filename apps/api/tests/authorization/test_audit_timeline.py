@@ -170,3 +170,62 @@ def test_audit_timeline_surfaces_only_the_already_sanitized_error_text(client_fa
 
     assert failed_entry["details"] == {"sanitized_error": already_sanitized}
     assert set(failed_entry["details"].keys()) == {"sanitized_error"}
+
+
+def test_audit_events_target_label_resolves_a_user_target_to_a_name(client_factory, seeded):
+    """
+    The Target column must never show a bare "user:<uuid>" - it should
+    resolve to the target's display name (or email, when no display name
+    is on file), matching what the actor_label lookup already does.
+    """
+    admin = client_factory("admin")
+    target = seeded["users"]["client_user_a"]
+
+    resp = admin.patch(f"/api/v1/admin/users/{target.id}/portal-admin", json={"is_portal_admin": True})
+    assert resp.status_code == 200
+
+    events = admin.get("/api/v1/admin/audit-events").json()
+    entry = next(e for e in events if e["action"] == "user.portal_admin_granted")
+    assert entry["target_type"] == "user"
+    assert entry["target_id"] == str(target.id)
+    # client_user_a has no display_name in the seed fixture - falls back to email.
+    assert entry["target_label"] == target.email
+    assert entry["action_label"] == "User Portal Admin Granted"
+
+
+def test_audit_timeline_target_label_resolves_a_user_target_to_a_name(client_factory, seeded):
+    admin = client_factory("admin")
+    target = seeded["users"]["client_user_a"]
+    admin.patch(f"/api/v1/admin/users/{target.id}/portal-admin", json={"is_portal_admin": True})
+
+    entries = admin.get("/api/v1/admin/audit-timeline").json()
+    entry = next(e for e in entries if e["target_type"] == "user" and e["target_id"] == str(target.id))
+    assert entry["target_label"] == target.email
+
+
+def test_audit_target_label_falls_back_to_a_friendly_type_name_when_unresolvable(client_factory, seeded):
+    """
+    A target row that no longer exists (or a target_type this endpoint
+    doesn't specifically resolve) must still get a readable label - never
+    the bare raw "target_type:uuid" string the UI used to show.
+    """
+    from app.services.audit import record_audit_event
+
+    db = seeded["db"]
+    admin_user = seeded["users"]["admin"]
+    ghost_id = uuid.uuid4()
+    record_audit_event(
+        db,
+        actor_user_id=admin_user.id,
+        action="user.portal_admin_revoked",
+        correlation_id=str(ghost_id),
+        target_type="user",
+        target_id=str(ghost_id),
+    )
+
+    admin = client_factory("admin")
+    events = admin.get("/api/v1/admin/audit-events").json()
+    entry = next(e for e in events if e["target_id"] == str(ghost_id))
+    assert entry["target_label"] is not None
+    assert str(ghost_id) not in entry["target_label"]  # never a bare raw uuid
+    assert entry["target_label"].startswith("User (")
