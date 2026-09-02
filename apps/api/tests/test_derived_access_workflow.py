@@ -23,6 +23,7 @@ from app.models.derived_access_config import (
 )
 from app.services.derived_access_config import DerivedAccessTransitionError, get_or_create_config
 from app.services.derived_access_workflow import (
+    _stored_reconcile_summary,
     activate,
     emergency_rollback,
     pause,
@@ -71,6 +72,45 @@ def test_reconcile_all_while_active_does_not_change_phase(db_session):
     activate(db_session, actor_user_id=ACTOR)
     reconcile_all_users(db_session, actor_user_id=ACTOR)
     assert get_or_create_config(db_session).phase == PHASE_ACTIVE
+
+
+def test_stored_reconcile_summary_drops_identity_lists():
+    step_result = {
+        "status": "applied",
+        "users_reconciled": 3,
+        "created": 1,
+        "revoked": 0,
+        "ambiguous_identities_skipped": ["a@x.com", "b@x.com"],
+        "unmatched_source_identities": ["c@x.com"],
+        "quarantined_identities": [],
+        "errors": ["boom"],
+    }
+    stored = _stored_reconcile_summary(step_result)
+    # no identity-bearing list survives
+    assert "ambiguous_identities_skipped" not in stored
+    assert "unmatched_source_identities" not in stored
+    assert "errors" not in stored
+    # counts are kept
+    assert stored["ambiguous_identities_skipped_count"] == 2
+    assert stored["unmatched_source_identities_count"] == 1
+    assert stored["quarantined_identities_count"] == 0
+    assert stored["errors_count"] == 1
+    # scalar fields untouched
+    assert stored["users_reconciled"] == 3
+    assert stored["created"] == 1
+
+
+def test_reconcile_all_persists_only_counts_in_the_row(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    stored = get_or_create_config(db_session).last_reconcile_result
+    for key in (
+        "ambiguous_identities_skipped",
+        "unmatched_source_identities",
+        "quarantined_identities",
+        "malformed_source_identities_skipped",
+        "errors",
+    ):
+        assert key not in stored, f"{key} (identity strings) must not be persisted"
 
 
 # --------------------------------------------------------------------------
@@ -127,6 +167,15 @@ def test_disable_auto_maintenance_is_always_allowed(db_session):
     assert row.auto_maintenance_enabled is False
 
 
+def test_set_auto_maintenance_is_a_noop_when_unchanged(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    activate(db_session, actor_user_id=ACTOR)
+    set_auto_maintenance(db_session, actor_user_id=ACTOR, enabled=True)
+    before = len(_actions(db_session))
+    set_auto_maintenance(db_session, actor_user_id=ACTOR, enabled=True)  # already on
+    assert len(_actions(db_session)) == before
+
+
 # --------------------------------------------------------------------------
 # Pause / re-activate - grants are preserved, no re-reconcile needed
 # --------------------------------------------------------------------------
@@ -142,11 +191,41 @@ def test_pause_then_reactivate_without_reconcile(db_session):
     assert "derived_access_config.pause" in _actions(db_session)
 
 
+def test_pause_clears_auto_maintenance_and_reactivate_does_not_restore_it(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    activate(db_session, actor_user_id=ACTOR)
+    set_auto_maintenance(db_session, actor_user_id=ACTOR, enabled=True)
+
+    paused = pause(db_session, actor_user_id=ACTOR)
+    assert paused.phase == PHASE_PAUSED
+    assert paused.auto_maintenance_enabled is False  # cleared by pause
+
+    reactivated = activate(db_session, actor_user_id=ACTOR)
+    assert reactivated.phase == PHASE_ACTIVE
+    # Automatic maintenance is a deliberate post-Activate step every time -
+    # it is NOT silently re-armed by reactivating.
+    assert reactivated.auto_maintenance_enabled is False
+
+
 def test_pause_when_not_active_is_a_noop(db_session):
     reconcile_all_users(db_session, actor_user_id=ACTOR)
     pause(db_session, actor_user_id=ACTOR)
     assert get_or_create_config(db_session).phase == PHASE_RECONCILED
     assert "derived_access_config.pause" not in _actions(db_session)
+
+
+def test_reconcile_all_while_paused_keeps_paused(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    activate(db_session, actor_user_id=ACTOR)
+    pause(db_session, actor_user_id=ACTOR)
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    assert get_or_create_config(db_session).phase == PHASE_PAUSED
+
+
+def test_reconcile_all_while_reconciled_keeps_reconciled(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    assert get_or_create_config(db_session).phase == PHASE_RECONCILED
 
 
 # --------------------------------------------------------------------------
@@ -170,3 +249,62 @@ def test_emergency_rollback_is_idempotent(db_session):
     emergency_rollback(db_session, actor_user_id=ACTOR)
     emergency_rollback(db_session, actor_user_id=ACTOR)
     assert _actions(db_session).count("derived_access_config.emergency_rollback") == 1
+
+
+def test_emergency_rollback_from_new_is_a_silent_noop(db_session):
+    row = emergency_rollback(db_session, actor_user_id=ACTOR)
+    assert row.phase == PHASE_NEW
+    assert row.auto_maintenance_enabled is False
+    assert "derived_access_config.emergency_rollback" not in _actions(db_session)
+
+
+def test_emergency_rollback_from_reconciled_is_a_silent_noop(db_session):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    row = emergency_rollback(db_session, actor_user_id=ACTOR)
+    assert row.phase == PHASE_RECONCILED
+    assert "derived_access_config.emergency_rollback" not in _actions(db_session)
+
+
+# --------------------------------------------------------------------------
+# Emergency disable env override refuses state-forward transitions
+# --------------------------------------------------------------------------
+
+
+def _emergency_settings():
+    from app.core.config import Settings
+
+    return Settings(
+        environment="test", database_url="sqlite:///:memory:", derived_access_emergency_disable=True
+    )
+
+
+def test_activate_is_refused_while_emergency_disabled(db_session, monkeypatch):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    monkeypatch.setattr(
+        "app.services.derived_access_workflow.get_settings", _emergency_settings
+    )
+    with pytest.raises(DerivedAccessTransitionError):
+        activate(db_session, actor_user_id=ACTOR)
+    assert get_or_create_config(db_session).phase == PHASE_RECONCILED
+
+
+def test_enable_auto_maintenance_is_refused_while_emergency_disabled(db_session, monkeypatch):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    activate(db_session, actor_user_id=ACTOR)
+    monkeypatch.setattr(
+        "app.services.derived_access_workflow.get_settings", _emergency_settings
+    )
+    with pytest.raises(DerivedAccessTransitionError):
+        set_auto_maintenance(db_session, actor_user_id=ACTOR, enabled=True)
+
+
+def test_pause_and_rollback_still_work_while_emergency_disabled(db_session, monkeypatch):
+    reconcile_all_users(db_session, actor_user_id=ACTOR)
+    activate(db_session, actor_user_id=ACTOR)
+    monkeypatch.setattr(
+        "app.services.derived_access_workflow.get_settings", _emergency_settings
+    )
+    paused = pause(db_session, actor_user_id=ACTOR)
+    assert paused.phase == PHASE_PAUSED
+    rolled = emergency_rollback(db_session, actor_user_id=ACTOR)
+    assert rolled.phase == PHASE_PAUSED

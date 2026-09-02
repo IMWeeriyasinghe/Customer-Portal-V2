@@ -22,6 +22,7 @@ from app.models.derived_access_config import (
 )
 from app.services.derived_access_config import (
     DISPLAY_ACTIVE,
+    DISPLAY_ERROR,
     DISPLAY_PAUSED,
     DISPLAY_RECONCILIATION_REQUIRED,
     get_display_state,
@@ -74,6 +75,27 @@ def test_no_row_read_only_flag_is_honoured_independently(db_session):
     assert eff.read_enabled is True
     assert eff.sync_reconcile_enabled is False
     assert eff.login_reconcile_enabled is False
+    assert eff.source == "deployment_default"
+
+
+def test_no_row_keeps_the_three_legacy_flags_independent(db_session):
+    # Pre-feature behaviour: the sync-reconcile stage has always been
+    # gated separately from read. With no row, that independence is
+    # preserved verbatim - only the cosmetic phase/auto fields are a
+    # best-effort projection (they may look inconsistent for a mixed set,
+    # which is documented and transient until the migration runs).
+    eff = resolve_effective_config(
+        db_session,
+        _settings(
+            derived_access_read_enabled=False,
+            derived_access_sync_reconcile_enabled=True,
+            derived_access_login_reconcile_enabled=False,
+        ),
+    )
+    assert eff.read_enabled is False
+    assert eff.sync_reconcile_enabled is True
+    assert eff.login_reconcile_enabled is False
+    assert eff.source == "deployment_default"
 
 
 # --------------------------------------------------------------------------
@@ -97,9 +119,18 @@ def test_row_new_forces_everything_off_even_with_flags_on(db_session):
 
 def test_row_reconciled_is_still_off_until_activated(db_session):
     _row(db_session, phase=PHASE_RECONCILED)
-    eff = resolve_effective_config(db_session, _settings())
-    assert eff.read_enabled is False
+    eff = resolve_effective_config(
+        db_session,
+        _settings(
+            derived_access_read_enabled=True,
+            derived_access_sync_reconcile_enabled=True,
+            derived_access_login_reconcile_enabled=True,
+        ),
+    )
+    assert (eff.read_enabled, eff.sync_reconcile_enabled, eff.login_reconcile_enabled) == (False, False, False)
     assert eff.source == "database"
+    assert eff.phase == PHASE_RECONCILED
+    assert eff.auto_maintenance_enabled is False
 
 
 def test_row_active_without_auto_reads_but_does_not_auto_maintain(db_session):
@@ -108,12 +139,17 @@ def test_row_active_without_auto_reads_but_does_not_auto_maintain(db_session):
     assert eff.read_enabled is True
     assert eff.sync_reconcile_enabled is False
     assert eff.login_reconcile_enabled is False
+    assert eff.source == "database"
+    assert eff.phase == PHASE_ACTIVE
+    assert eff.auto_maintenance_enabled is False
 
 
 def test_row_active_with_auto_enables_all_three(db_session):
     _row(db_session, phase=PHASE_ACTIVE, auto=True)
     eff = resolve_effective_config(db_session, _settings())
     assert (eff.read_enabled, eff.sync_reconcile_enabled, eff.login_reconcile_enabled) == (True, True, True)
+    assert eff.source == "database"
+    assert eff.auto_maintenance_enabled is True
 
 
 def test_row_paused_forces_everything_off(db_session):
@@ -179,3 +215,15 @@ def test_display_state_labels(db_session):
     db_session.query(DerivedAccessConfig).update({"phase": PHASE_PAUSED})
     db_session.commit()
     assert get_display_state(resolve_effective_config(db_session, _settings())) == DISPLAY_PAUSED
+
+
+def test_display_state_reconciled_row_is_reconciliation_required(db_session):
+    _row(db_session, phase=PHASE_RECONCILED)
+    eff = resolve_effective_config(db_session, _settings())
+    assert get_display_state(eff) == DISPLAY_RECONCILIATION_REQUIRED
+
+
+def test_display_state_unrecognised_phase_is_error(db_session):
+    _row(db_session, phase="BOGUS_PHASE")
+    eff = resolve_effective_config(db_session, _settings())
+    assert get_display_state(eff) == DISPLAY_ERROR

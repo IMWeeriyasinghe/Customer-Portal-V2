@@ -1569,9 +1569,15 @@ def reconcile_user_derived_access(
     dry_run=false: materialises grants for one user ("Refresh this user's
     BambooHR access"). Always available to a Portal Admin - it is a
     targeted maintenance action, deliberately decoupled from the guided
-    workflow's phase and from automatic maintenance. A grant it creates
-    still only affects authorization once derived access is Active (see
-    resolve_effective_config). The one hard block is the
+    workflow's phase and from automatic maintenance. Whenever a
+    derived_access_config row exists (i.e. after migration c4d6e8a0b2f3
+    has run - every deployed environment), a grant it creates has NO
+    effect on authorization until the row's phase is ACTIVE, because
+    resolve_effective_config only reports read_enabled while ACTIVE. The
+    one legacy state where a freshly materialised grant would take effect
+    immediately is no row present AND DERIVED_ACCESS_READ_ENABLED=True -
+    which is exactly today's Dev behaviour and is unreachable once the
+    migration has run. The one hard block is the
     DERIVED_ACCESS_EMERGENCY_DISABLE override, which nothing may bypass.
     """
     target = db.query(User).filter(User.id == user_id).first()

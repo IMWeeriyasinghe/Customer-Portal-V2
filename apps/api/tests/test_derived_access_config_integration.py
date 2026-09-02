@@ -3,6 +3,7 @@ End-to-end: when a derived_access_config row is present it - not the
 DERIVED_ACCESS_* deployment settings - is what compute_scope() honours on
 the request hot path. The legacy settings only apply when no row exists.
 """
+import uuid
 from datetime import UTC, datetime
 
 from app.core.config import Settings
@@ -12,9 +13,15 @@ from app.models.derived_access import (
     SOURCE_REPORTS_TO,
     DerivedAccessGrant,
 )
-from app.models.derived_access_config import PHASE_ACTIVE, PHASE_PAUSED, DerivedAccessConfig
+from app.models.derived_access_config import (
+    PHASE_ACTIVE,
+    PHASE_PAUSED,
+    PHASE_RECONCILED,
+    DerivedAccessConfig,
+)
 from app.models.employee import Employee
 from app.models.user import User
+from app.services.derived_access_workflow import activate, pause
 from app.services.scope import compute_scope
 
 
@@ -85,3 +92,23 @@ def test_emergency_disable_beats_an_active_row_on_the_hot_path(db_session):
     settings = _settings(derived_access_read_enabled=True, derived_access_emergency_disable=True)
     scope = compute_scope(db_session, user, settings=settings)
     assert scope.visible_employee_ids == set()
+
+
+def test_pause_then_reactivate_restores_scope_without_a_reconcile(db_session):
+    """The grant is materialised once; pausing hides it from compute_scope
+    and reactivating brings it back with NO reconcile in between - the
+    grant row is never touched by pause/activate."""
+    user, emp = _user_with_bp_grant(db_session)
+    # simulate a prior successful "Reconcile all users"
+    db_session.add(DerivedAccessConfig(id="singleton", phase=PHASE_RECONCILED, auto_maintenance_enabled=False))
+    db_session.commit()
+    actor = uuid.uuid4()
+
+    activate(db_session, actor_user_id=actor)
+    assert compute_scope(db_session, user, settings=_settings()).visible_employee_ids == {emp.id}
+
+    pause(db_session, actor_user_id=actor)
+    assert compute_scope(db_session, user, settings=_settings()).visible_employee_ids == set()
+
+    activate(db_session, actor_user_id=actor)  # no reconcile between pause and here
+    assert compute_scope(db_session, user, settings=_settings()).visible_employee_ids == {emp.id}

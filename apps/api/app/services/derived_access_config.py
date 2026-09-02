@@ -112,6 +112,19 @@ def resolve_effective_config(
         # No migration has run yet in this database (or a test built its
         # own schema without it) - fall back to the pre-existing env-var
         # behaviour so nothing regresses.
+        #
+        # The three effective flags are passed straight through, kept
+        # INDEPENDENT exactly as they were before this feature (the sync
+        # and login reconcile stages have always been gated separately).
+        # The `phase` / `auto_maintenance_enabled` fields here are a
+        # best-effort projection for display only; for a mixed flag set
+        # (e.g. read off but sync on) they can look internally
+        # inconsistent with the effective booleans. That state is
+        # transient - it only exists between this code going live and
+        # migration c4d6e8a0b2f3 running, after which the database branch
+        # below (always internally consistent) takes over. The migration's
+        # data step refuses a mixed sync/login set, so no seeded row can
+        # carry the inconsistency forward.
         return EffectiveDerivedAccessConfig(
             read_enabled=settings.derived_access_read_enabled,
             sync_reconcile_enabled=settings.derived_access_sync_reconcile_enabled,
