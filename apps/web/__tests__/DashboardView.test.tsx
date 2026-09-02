@@ -254,28 +254,68 @@ describe("DashboardView", () => {
     expect(screen.queryByRole("button", { name: "Next story" })).not.toBeInTheDocument();
   });
 
-  it("renders the featured carousel + up to 6 compact tiles + a Latest rail for the remainder (UAT parity)", async () => {
-    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(9) });
+  it("renders the featured carousel + up to 8 supporting tiles + a Latest rail for the remainder (UAT parity)", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(11) });
 
     render(<DashboardView />);
     await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
 
     const featured = screen.getByLabelText("Featured story");
     expect(featured).toHaveAttribute("aria-roledescription", "carousel");
-    // Story 1 is featured; Stories 2-7 are the 6 compact tiles; 8-9 land in the rail.
+    // Story 1 is featured; Stories 2-9 are the 8 supporting tiles; 10-11 land in the rail.
     expect(featured.textContent).toContain("Story 1");
     const tiles = screen.getAllByRole("button", { name: /^Feature story:/ });
-    expect(tiles).toHaveLength(6);
-    expect(tiles.map((t) => t.textContent).join(" ")).toContain("Story 7");
+    expect(tiles).toHaveLength(8);
+    // Supporting tiles are Stories 2-9, in publish order, without gaps, and
+    // never repeat the featured Story 1.
+    expect(tiles.map((t) => (t.textContent ?? "").match(/Story (\d+)/)?.[1]))
+      .toEqual(["2", "3", "4", "5", "6", "7", "8", "9"]);
 
     const rail = screen.getByLabelText("Latest news");
-    expect(rail.textContent).toContain("Story 8");
-    expect(rail.textContent).toContain("Story 9");
-    expect(rail.textContent).not.toContain("Story 7");
+    expect(rail.textContent).toContain("Story 10");
+    expect(rail.textContent).toContain("Story 11");
+    expect(rail.textContent).not.toContain("Story 9");
 
-    // <=7 posts show dots; 9 posts show the compact "N / total" counter.
-    expect(screen.getByText("1 / 9")).toBeInTheDocument();
+    // <=7 posts show dots; 11 posts show the compact "N / total" counter.
+    expect(screen.getByText("1 / 11")).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Choose story" })).not.toBeInTheDocument();
+  });
+
+  it("renders exactly 8 supporting tiles and no rail when there are exactly 9 news items", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(9) });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
+
+    expect(screen.getAllByRole("button", { name: /^Feature story:/ })).toHaveLength(8);
+    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
+  });
+
+  it("renders only the available supporting tiles with no placeholder cards when fewer than 8 are eligible", async () => {
+    // 6 items -> featured (Story 1) + 5 supporting tiles, no rail, no blanks.
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(6) });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
+
+    const tiles = screen.getAllByRole("button", { name: /^Feature story:/ });
+    expect(tiles).toHaveLength(5);
+    expect(tiles.map((t) => (t.textContent ?? "").match(/Story (\d+)/)?.[1]))
+      .toEqual(["2", "3", "4", "5", "6"]);
+    expect(screen.queryByLabelText("Latest news")).not.toBeInTheDocument();
+  });
+
+  it("never shows the same news item in both the featured slot and a supporting tile", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue({ hero: [], news: manyNews(10) });
+
+    render(<DashboardView />);
+    await waitFor(() => expect(screen.getByLabelText("Featured story")).toBeInTheDocument());
+
+    const featuredNum = (screen.getByLabelText("Featured story").textContent ?? "").match(/Story (\d+)/)?.[1];
+    const tileNums = screen.getAllByRole("button", { name: /^Feature story:/ })
+      .map((t) => (t.textContent ?? "").match(/Story (\d+)/)?.[1]);
+    expect(tileNums).not.toContain(featuredNum);
+    expect(new Set(tileNums).size).toBe(tileNums.length); // no duplicate tiles
   });
 
   it("shows individual dot indicators (not a counter) when there are 7 or fewer posts (UAT parity)", async () => {
