@@ -5,10 +5,9 @@ Manager** capability. Replaces controlling the feature through hidden
 Azure App Service settings with an **auditable, database-backed**
 operational config and a **backend-enforced guided workflow**.
 
-> This document covers the **engine** (config table, precedence resolver,
-> workflow state machine — PR "derived-access-config-engine"). The Portal
-> Admin HTTP endpoints and the "Derived Access" Admin UI section are
-> documented alongside them in the follow-up change.
+Two parts: the **engine** (config table, precedence resolver, workflow
+state machine) and the **admin surface** (HTTP endpoints + the "Derived
+Access Control Centre" panel under Admin → Access & Relationships).
 
 ---
 
@@ -135,3 +134,43 @@ Additive. Downgrade drops the table.
 Turning UAT / Production on is now a Portal Admin action in the Control
 Centre (Preview → Reconcile → Activate), not an App Service settings
 edit.
+
+---
+
+## 6. Admin surface
+
+### Endpoints (all `require_portal_admin`; the mutating ones also
+`require_no_active_view_as`)
+
+| Method + path | Action |
+|---|---|
+| `GET  /api/v1/admin/derived-access/status` | Plain-English status, technical detail, and the `can_*` availability hints. Read-only. |
+| `POST /api/v1/admin/derived-access/preview` | Step 1 — dry-run. Returns the proposed changes; writes nothing (wrapped in a rolled-back SAVEPOINT). |
+| `POST /api/v1/admin/derived-access/reconcile` | Step 2 — "Reconcile all users". Materialises grants; `NEW → RECONCILED` on first success. |
+| `POST /api/v1/admin/derived-access/activate` | Step 4 — Activate. Body `{ "confirmation": "…" }`; in Production the value must equal `ACTIVATE DERIVED ACCESS IN PRODUCTION` or the call is `400`. Out-of-order (before a reconcile) is `403`. |
+| `POST /api/v1/admin/derived-access/pause` | Pause. Keeps grants, clears automatic maintenance. |
+| `POST /api/v1/admin/derived-access/auto-maintenance` | Step 5 — body `{ "enabled": bool }`. Enabling requires phase `ACTIVE` (`403` otherwise); disabling always allowed. |
+| `POST /api/v1/admin/derived-access/emergency-rollback` | Break-glass — Pause + automatic maintenance off. Safe from any phase. |
+
+A `DerivedAccessTransitionError` from the workflow layer becomes `403`.
+The guided order and the Production phrase are enforced **server-side**;
+the UI only greys buttons out using the `can_*` hints.
+
+### UI
+
+`Admin → Access & Relationships → Derived Access Control Centre`
+(`DerivedAccessSection` in `apps/web/components/AdminView.tsx`):
+
+- A status chip — **Active** / **Paused** / **Reconciliation required** /
+  **Error** — plus phase, read state, automatic-maintenance state, the
+  effective sync/login-reconcile flags, config source, environment, and
+  the last-reconcile time.
+- Buttons: *Preview changes*, *Reconcile all users*, *Activate derived
+  access*, *Pause derived access*, *Enable / Turn off automatic
+  maintenance*, *Emergency rollback* — each enabled only when its `can_*`
+  hint is set.
+- Activating in Production opens a prompt for the confirmation phrase;
+  the entered text is sent to the endpoint, which re-checks it.
+- An emergency-disable (`DERIVED_ACCESS_EMERGENCY_DISABLE`) banner shows
+  when the env override is set, and Activate / automatic maintenance are
+  blocked.

@@ -6,7 +6,11 @@ from pydantic import BaseModel
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_no_active_view_as, require_portal_admin
+from app.api.deps import (
+    get_active_view_as_session,
+    require_no_active_view_as,
+    require_portal_admin,
+)
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.protected_admin import is_protected_identity
@@ -71,7 +75,10 @@ from app.schemas.admin import (
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
     CreateSuppressionRequest,
+    DerivedAccessActionResultOut,
+    DerivedAccessActivateRequest,
     DerivedAccessGrantOut,
+    DerivedAccessStatusOut,
     DerivedAccessSuppressionOut,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
@@ -83,10 +90,12 @@ from app.schemas.admin import (
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
+    SetAutoMaintenanceRequest,
     SyncRunOut,
     UpdateAnnouncementRequest,
     UserClientAssignmentOut,
 )
+from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
@@ -96,7 +105,11 @@ from app.services.derived_access import (
     reconcile_all,
     reconcile_user,
 )
-from app.services.derived_access_config import resolve_effective_config
+from app.services.derived_access_config import (
+    get_display_state,
+    get_or_create_config,
+    resolve_effective_config,
+)
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
@@ -1637,6 +1650,226 @@ def derived_access_orphans(
 ) -> dict:
     """Read-only. Derived grants/suppressions that can never provide effective access."""
     return find_orphaned_derived_access(db)
+
+
+# ---------------------------------------------------------------------------
+# Derived Access Control Centre - the guided workflow surface
+# (Preview -> Reconcile all users -> Review -> Activate -> Automatic
+# maintenance) plus Pause / Emergency rollback. Every transition is
+# enforced in app/services/derived_access_workflow.py; these endpoints
+# only translate a DerivedAccessTransitionError into 403 and shape the
+# response. See docs/DERIVED_ACCESS_CONTROL_CENTRE.md.
+# ---------------------------------------------------------------------------
+
+ACTIVATE_CONFIRMATION_PHRASE = "ACTIVATE DERIVED ACCESS IN PRODUCTION"
+
+
+def _is_production(settings: Settings) -> bool:
+    return settings.environment == "prod"
+
+
+def _derived_access_status_out(
+    db: Session, settings: Settings, *, view_as_active: bool = False
+) -> DerivedAccessStatusOut:
+    row = get_or_create_config(db)
+    effective = resolve_effective_config(db, settings)
+    emergency = settings.derived_access_emergency_disable
+    phase = row.phase
+    # Guided-workflow availability (the backend still enforces each rule;
+    # this only lets the UI grey buttons out). Every mutating action is
+    # additionally blocked while the caller has an active View-As session
+    # (require_no_active_view_as -> 403), so fold that in here too.
+    blocked = view_as_active
+    # Reconcile stays available even under an emergency disable - it never
+    # grants effective access on its own, and refreshing grant state
+    # before clearing the override is a legitimate step (matches
+    # derived_access_workflow._refuse_if_emergency_disabled's docstring).
+    can_reconcile = not blocked
+    can_activate = (not blocked) and (not emergency) and phase in ("RECONCILED", "PAUSED")
+    can_pause = (not blocked) and phase == "ACTIVE"
+    can_enable_auto = (
+        (not blocked) and (not emergency) and phase == "ACTIVE" and not row.auto_maintenance_enabled
+    )
+    can_rollback = (not blocked) and (phase == "ACTIVE" or row.auto_maintenance_enabled)
+    return DerivedAccessStatusOut(
+        display_state=get_display_state(effective),
+        phase=phase,
+        auto_maintenance_enabled=row.auto_maintenance_enabled,
+        read_enabled=effective.read_enabled,
+        sync_reconcile_enabled=effective.sync_reconcile_enabled,
+        login_reconcile_enabled=effective.login_reconcile_enabled,
+        config_source=effective.source,
+        emergency_disable_active=emergency,
+        environment=settings.environment,
+        view_as_active=view_as_active,
+        activation_confirmation_phrase=(
+            ACTIVATE_CONFIRMATION_PHRASE if _is_production(settings) else ""
+        ),
+        last_reconcile_at=row.last_reconcile_at,
+        last_reconcile_actor_id=row.last_reconcile_actor_id,
+        last_reconcile_summary=row.last_reconcile_result or {},
+        can_preview=not blocked,
+        can_reconcile=can_reconcile,
+        can_activate=can_activate,
+        can_pause=can_pause,
+        can_enable_auto_maintenance=can_enable_auto,
+        can_emergency_rollback=can_rollback,
+    )
+
+
+def _run_workflow_action(fn):
+    """Invoke a derived_access_workflow.* call, mapping its
+    DerivedAccessTransitionError to 403 (an out-of-order guided step)."""
+    try:
+        return fn()
+    except derived_access_workflow.DerivedAccessTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.get("/derived-access/status", response_model=DerivedAccessStatusOut)
+def derived_access_status(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    view_as_session: ViewAsSession | None = Depends(get_active_view_as_session),
+) -> DerivedAccessStatusOut:
+    """Plain-English status of the derived Business Partner / Client
+    Manager capability, plus the technical detail and which guided-workflow
+    actions are currently available. Read-only, so it is reachable during
+    a View-As session (unlike the actions) - but it reports
+    view_as_active + zeroed can_* so the UI greys the buttons out."""
+    return _derived_access_status_out(db, settings, view_as_active=view_as_session is not None)
+
+
+@router.post("/derived-access/preview", response_model=DerivedAccessActionResultOut)
+def derived_access_preview(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 1 - dry-run reconciliation. Zero writes: reports the grants
+    and revocations that would happen and any ambiguous/unmatched
+    identities. Never changes the config row."""
+    result = derived_access_workflow.preview(db)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        reconcile_result=result,
+        message="Preview only - nothing was changed.",
+    )
+
+
+@router.post("/derived-access/reconcile", response_model=DerivedAccessActionResultOut)
+def derived_access_reconcile(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 2 - 'Reconcile all users'. Materialises grants for real
+    (create / verify / revoke). Idempotent. First success moves the
+    workflow from NEW to RECONCILED, which is what makes Activate
+    possible."""
+    result = _run_workflow_action(
+        lambda: derived_access_workflow.reconcile_all_users(db, actor_user_id=admin.id)
+    )
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        reconcile_result=result,
+        message="Reconciliation applied.",
+    )
+
+
+@router.post("/derived-access/activate", response_model=DerivedAccessActionResultOut)
+def derived_access_activate(
+    payload: DerivedAccessActivateRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 4 - Activate. compute_scope() starts honouring reconciled
+    grants. Blocked until at least one successful reconcile
+    (phase != NEW). In Production, the request body must carry the exact
+    confirmation phrase."""
+    if _is_production(settings) and payload.confirmation.strip() != ACTIVATE_CONFIRMATION_PHRASE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Production activation requires the confirmation phrase "
+                f"{ACTIVATE_CONFIRMATION_PHRASE!r}."
+            ),
+        )
+    _run_workflow_action(lambda: derived_access_workflow.activate(db, actor_user_id=admin.id))
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Derived access is now active.",
+    )
+
+
+@router.post("/derived-access/pause", response_model=DerivedAccessActionResultOut)
+def derived_access_pause(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Pause. Grants stop being used by authorization without being
+    deleted; automatic maintenance is also switched off. Reactivating
+    later restores the same grants with no re-reconcile."""
+    derived_access_workflow.pause(db, actor_user_id=admin.id)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Derived access is paused. Existing grants are kept.",
+    )
+
+
+@router.post("/derived-access/auto-maintenance", response_model=DerivedAccessActionResultOut)
+def derived_access_auto_maintenance(
+    payload: SetAutoMaintenanceRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 5 - turn automatic maintenance (reconcile during BambooHR sync
+    and at login) on or off. Enabling requires derived access to already
+    be Active. Disabling is always allowed."""
+    _run_workflow_action(
+        lambda: derived_access_workflow.set_auto_maintenance(
+            db, actor_user_id=admin.id, enabled=payload.enabled
+        )
+    )
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message=(
+            "Automatic maintenance enabled."
+            if payload.enabled
+            else "Automatic maintenance disabled."
+        ),
+    )
+
+
+@router.post("/derived-access/emergency-rollback", response_model=DerivedAccessActionResultOut)
+def derived_access_emergency_rollback(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Break-glass. Immediately Pause and switch automatic maintenance
+    off. Never deletes grants or audit history. Safe from any phase."""
+    derived_access_workflow.emergency_rollback(db, actor_user_id=admin.id)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Emergency rollback applied - derived access is paused and automatic maintenance is off.",
+    )
 
 
 # ---------------------------------------------------------------------------
