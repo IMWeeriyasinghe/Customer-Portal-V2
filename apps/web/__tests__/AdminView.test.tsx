@@ -52,8 +52,14 @@ vi.mock("@/lib/MeContext", () => ({
 }));
 
 const mockUsers = [
-  { id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true, is_active: true },
-  { id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true },
+  {
+    id: "u1", email: "admin@example.com", display_name: "Admin",
+    is_portal_admin: true, is_active: true, is_protected: false,
+  },
+  {
+    id: "u2", email: "cs@example.com", display_name: "CS Person",
+    is_portal_admin: false, is_active: true, is_protected: false,
+  },
 ];
 
 vi.mock("@/lib/api", () => ({
@@ -68,6 +74,7 @@ vi.mock("@/lib/api", () => ({
     listAdminUsers: vi.fn(),
     getAdminUserDetail: vi.fn(),
     patchUserActive: vi.fn(),
+    setUserPortalAdmin: vi.fn(),
     listAdminClients: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
@@ -200,6 +207,7 @@ describe("AdminView", () => {
   it("clicking a user email expands the detail row", async () => {
     vi.mocked(api.getAdminUserDetail).mockResolvedValue({
       id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true,
+      is_protected: false,
       entra_object_id: "cs-oid",
       relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" }],
       derived_grants: [],
@@ -219,7 +227,10 @@ describe("AdminView", () => {
   });
 
   it("deactivating a user asks for confirmation before calling the API", async () => {
-    vi.mocked(api.patchUserActive).mockResolvedValue({ id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: false });
+    vi.mocked(api.patchUserActive).mockResolvedValue({
+      id: "u2", email: "cs@example.com", display_name: "CS Person",
+      is_portal_admin: false, is_active: false, is_protected: false,
+    });
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
@@ -248,6 +259,89 @@ describe("AdminView", () => {
 
     expect(window.confirm).toHaveBeenCalled();
     expect(api.patchUserActive).not.toHaveBeenCalled();
+  });
+
+  it("promoting a user to Portal Admin asks for confirmation and calls the API", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+      id: "u2", email: "cs@example.com", display_name: "CS Person",
+      is_portal_admin: true, is_active: true, is_protected: false,
+    });
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "cs@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Make Portal Admin"));
+
+    expect(window.confirm).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u2", true)
+    );
+  });
+
+  it("removing a user's Portal Admin access asks for confirmation and calls the API", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+      id: "u1", email: "admin@example.com", display_name: "Admin",
+      is_portal_admin: false, is_active: true, is_protected: false,
+    });
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    expect(window.confirm).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u1", false)
+    );
+  });
+
+  it("a protected Portal Administrator shows a lock badge and no admin-access/deactivate controls", async () => {
+    vi.mocked(api.listAdminUsers).mockResolvedValue([
+      {
+        id: "u3", email: "owner@dijitalteam.com", display_name: "System Owner",
+        is_portal_admin: true, is_active: true, is_protected: true,
+      },
+      ...mockUsers,
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "owner@dijitalteam.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "owner@dijitalteam.com" }).closest("tr")!;
+    expect(within(row).getByText("Protected Portal Administrator")).toBeInTheDocument();
+    expect(within(row).queryByText("Remove Admin Access")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Make Portal Admin")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Deactivate")).not.toBeInTheDocument();
+  });
+
+  it("a 403 from the API surfaces as an action error without changing the table", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockRejectedValue(
+      new ApiError(403, "This Portal Administrator is protected and cannot be demoted.")
+    );
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    await waitFor(() =>
+      expect(screen.getByText("This Portal Administrator is protected and cannot be demoted.")).toBeInTheDocument()
+    );
   });
 
   it("never produces a React controlled/uncontrolled input warning across create, edit-with-missing-fields, and reset", async () => {

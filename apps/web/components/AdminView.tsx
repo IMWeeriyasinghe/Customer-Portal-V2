@@ -942,23 +942,56 @@ export function AdminView() {
                         </button>
                       </td>
                       <td className="px-4 py-2">{u.display_name || "—"}</td>
-                      <td className="px-4 py-2">{u.is_portal_admin ? "Yes" : "No"}</td>
+                      <td className="px-4 py-2">
+                        {u.is_portal_admin ? "Yes" : "No"}
+                        {u.is_protected && (
+                          <span
+                            className="ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+                            style={{ background: "var(--dt-surface-100)", color: "var(--dt-text-muted)" }}
+                            title="Protected Portal Administrator — cannot be demoted, deactivated or deleted"
+                          >
+                            <span aria-hidden="true">🔒</span> Protected Portal Administrator
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            confirmedAction(
-                              u.is_active
-                                ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
-                                : `Reactivate ${u.email}?`,
-                              () => api.patchUserActive(headers, u.id, !u.is_active)
-                            )
-                          }
-                          className={u.is_active ? "text-red-700 underline" : "text-emerald-700 underline"}
-                        >
-                          {u.is_active ? "Deactivate" : "Activate"}
-                        </button>
+                        <div className="flex flex-wrap gap-3">
+                          {u.is_protected ? (
+                            <span className="text-xs text-slate-400">Access protected</span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  confirmedAction(
+                                    u.is_portal_admin
+                                      ? `Remove Portal Administrator access from ${u.email}?`
+                                      : `Make ${u.email} a Portal Administrator? They will have full administrative access.`,
+                                    () => api.setUserPortalAdmin(headers, u.id, !u.is_portal_admin)
+                                  )
+                                }
+                                className={u.is_portal_admin ? "text-red-700 underline" : "text-orange-700 underline"}
+                              >
+                                {u.is_portal_admin ? "Remove Admin Access" : "Make Portal Admin"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  confirmedAction(
+                                    u.is_active
+                                      ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
+                                      : `Reactivate ${u.email}?`,
+                                    () => api.patchUserActive(headers, u.id, !u.is_active)
+                                  )
+                                }
+                                className={u.is_active ? "text-red-700 underline" : "text-emerald-700 underline"}
+                              >
+                                {u.is_active ? "Deactivate" : "Activate"}
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     {expandedUserId === u.id && (

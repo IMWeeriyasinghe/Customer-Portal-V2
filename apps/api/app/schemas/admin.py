@@ -31,6 +31,9 @@ class AdminUserOut(BaseModel):
     display_name: str
     is_portal_admin: bool
     is_active: bool
+    # Permanently protected system owner - cannot be demoted, deactivated
+    # or deleted, and this flag cannot be cleared by another admin.
+    is_protected: bool = False
 
 
 class AdminUserRelationshipOut(BaseModel):
@@ -115,6 +118,10 @@ class AdminUserDetailOut(AdminUserOut):
 
 class PatchUserActiveRequest(BaseModel):
     is_active: bool
+
+
+class PatchUserPortalAdminRequest(BaseModel):
+    is_portal_admin: bool
 
 
 class AdminClientOut(BaseModel):
