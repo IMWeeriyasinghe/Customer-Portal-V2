@@ -209,6 +209,33 @@ describe("AdminView", () => {
     expect(screen.getByText("Diji CS")).toBeInTheDocument();
   });
 
+  it("Recent admin activity shows who did what to whom, never a raw target id", async () => {
+    vi.mocked(api.listAuditEvents).mockResolvedValue([
+      {
+        id: "e1",
+        actor_user_id: "u1",
+        actor_label: "Madushanka Weeriyasinghe",
+        action: "user.portal_admin_revoked",
+        action_label: "Portal Admin Revoked",
+        correlation_id: "corr-1",
+        target_type: "user",
+        target_id: "b1349cb7-08f9-421b-aea2-79505b40c257",
+        target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
+        details: {},
+        created_at: "2026-09-03T02:20:00Z",
+      },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByText("Recent admin activity")).toBeInTheDocument());
+
+    expect(screen.getByText("Portal Admin Revoked")).toBeInTheDocument();
+    expect(screen.getByText(/Aslam Marikkar \(aslam\.marikkar@dijitalteam\.com\)/)).toBeInTheDocument();
+    expect(screen.getByText(/by Madushanka Weeriyasinghe/)).toBeInTheDocument();
+    // The raw "user:<uuid>" shape must never appear anywhere on the page.
+    expect(screen.queryByText(/user:b1349cb7/)).not.toBeInTheDocument();
+  });
+
   it("shows a Portal source badge for every relationship in the table", async () => {
     vi.mocked(api.listRelationships).mockResolvedValue([
       {
@@ -757,6 +784,7 @@ describe("AdminView", () => {
         correlation_id: "corr-sched",
         target_type: "sync_run",
         target_id: "11111111-2222-3333-4444-555555555555",
+        target_label: "BambooHR sync run (11111111)",
         duration_seconds: 73,
         details: {},
       },
@@ -773,6 +801,7 @@ describe("AdminView", () => {
         correlation_id: null,
         target_type: "user",
         target_id: "u2",
+        target_label: "CS Person (cs@example.com)",
         duration_seconds: null,
         details: {},
       },
@@ -798,6 +827,11 @@ describe("AdminView", () => {
     expect(screen.getByText("Success")).toBeInTheDocument();
     // The ordinary audit event (source === null) renders sensibly, no crash, no literal "null".
     expect(screen.queryByText("null")).not.toBeInTheDocument();
+    // Target column shows the resolved label, never the raw "type:id" shape.
+    expect(auditPanel.getByText("BambooHR sync run (11111111)")).toBeInTheDocument();
+    expect(auditPanel.getByText("CS Person (cs@example.com)")).toBeInTheDocument();
+    expect(auditPanel.queryByText(/^user:/)).not.toBeInTheDocument();
+    expect(auditPanel.queryByText(/^sync_run:/)).not.toBeInTheDocument();
   });
 
   it("Audit Log tab shows an empty state when the timeline has no entries", async () => {

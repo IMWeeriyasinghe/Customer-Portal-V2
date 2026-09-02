@@ -25,6 +25,9 @@ export type ApiErrorCode =
   | "unknown_dev_user"
   | "account_deactivated"
   | "missing_bearer_token"
+  // The database is coming back from an idle auto-pause (Azure SQL
+  // serverless) - genuinely transient, safe to retry after a few seconds.
+  | "database_resuming"
   | "unknown";
 
 export class ApiError extends Error {
@@ -513,10 +516,17 @@ export interface Relationship {
 export interface AuditEvent {
   id: string;
   actor_user_id: string;
+  actor_label: string;
   action: string;
+  // Human-readable form of `action`, e.g. "Portal Admin Revoked".
+  action_label: string;
   correlation_id: string;
   target_type: string;
   target_id: string;
+  // Human-readable form of (target_type, target_id), e.g. "Aslam
+  // Marikkar (aslam.marikkar@dijitalteam.com)" instead of a raw id.
+  // null only when the event has no target at all.
+  target_label: string | null;
   details: Record<string, unknown>;
   created_at: string;
 }
@@ -542,6 +552,9 @@ export interface AuditTimelineEntry {
   correlation_id: string | null;
   target_type: string;
   target_id: string;
+  // Human-readable form of (target_type, target_id) - see AuditEvent's
+  // own target_label. null only when the entry has no target at all.
+  target_label: string | null;
   duration_seconds: number | null;
   details: Record<string, unknown>;
 }

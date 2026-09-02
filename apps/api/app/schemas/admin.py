@@ -205,9 +205,17 @@ class AuditEventOut(BaseModel):
     actor_user_id: uuid.UUID
     actor_label: str
     action: str
+    # Human-readable form of `action` (e.g. "Portal Admin Revoked" for
+    # "user.portal_admin_revoked") - same humanization AuditTimelineEntryOut
+    # already used, now also on the plain event list/Overview widget.
+    action_label: str
     correlation_id: str
     target_type: str
     target_id: str
+    # Human-readable form of (target_type, target_id) - e.g. "Aslam
+    # Marikkar (aslam.marikkar@dijitalteam.com)" instead of the raw
+    # "user:b1349cb7-...". None only when the event has no target at all.
+    target_label: str | None = None
     details: dict
     created_at: datetime
 
@@ -246,6 +254,9 @@ class AuditTimelineEntryOut(BaseModel):
     correlation_id: str | None
     target_type: str
     target_id: str
+    # Human-readable form of (target_type, target_id) - see
+    # AuditEventOut.target_label. None only when the entry has no target.
+    target_label: str | None = None
     duration_seconds: float | None
     details: dict
 
