@@ -42,6 +42,7 @@ from app.integrations.bamboo.client import BambooHRClient, BambooHRError, saniti
 from app.integrations.bamboo.source import build_sync_input
 from app.models.sync import SOURCE_SCHEDULED
 from app.models.user import User
+from app.services.derived_access_config import resolve_effective_config
 from app.services.sync.db_retry import call_with_db_resume_retry, is_transient_azure_sql_error
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
@@ -157,7 +158,9 @@ def run_scheduled_sync() -> None:
             if mode == MODE_LIVE:
                 sync_input.actor_user_id = _resolve_scheduled_actor(db)
             sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
-            sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
+            sync_input.derived_access_reconcile_enabled = resolve_effective_config(
+                db, settings
+            ).sync_reconcile_enabled
 
             logger.info("Scheduled BambooHR sync started (pid=%s): mode=%s.", pid, mode)
             result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_SCHEDULED)
