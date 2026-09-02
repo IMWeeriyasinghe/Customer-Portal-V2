@@ -78,8 +78,8 @@ from app.schemas.admin import (
     PatchPreassignmentRequest,
     PatchSuppressionRequest,
     PatchUserActiveRequest,
-    PatchUserPortalAdminRequest,
     PatchUserClientAssignmentRequest,
+    PatchUserPortalAdminRequest,
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
@@ -96,6 +96,7 @@ from app.services.derived_access import (
     reconcile_all,
     reconcile_user,
 )
+from app.services.derived_access_config import resolve_effective_config
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
@@ -595,7 +596,7 @@ def _derived_grants_out(
     if not grants:
         return []
     settings = settings or get_settings()
-    read_enabled = settings.derived_access_read_enabled
+    read_enabled = resolve_effective_config(db, settings).read_enabled
     client_ids = {g.client_id for g in grants if g.client_id}
     employee_ids = {g.employee_id for g in grants if g.employee_id}
     user_ids = {g.user_id for g in grants}
@@ -1565,20 +1566,31 @@ def reconcile_user_derived_access(
     """
     dry_run=true (default): safe diagnostic - computes the proposed change
     for one user and writes nothing. Always available.
-    dry_run=false: materialises grants for one user. Requires
-    DERIVED_ACCESS_SYNC_RECONCILE_ENABLED (the "materialisation is
-    authorised in this environment" switch) - otherwise 403.
+    dry_run=false: materialises grants for one user ("Refresh this user's
+    BambooHR access"). Always available to a Portal Admin - it is a
+    targeted maintenance action, deliberately decoupled from the guided
+    workflow's phase and from automatic maintenance. Whenever a
+    derived_access_config row exists (i.e. after migration c4d6e8a0b2f3
+    has run - every deployed environment), a grant it creates has NO
+    effect on authorization until the row's phase is ACTIVE, because
+    resolve_effective_config only reports read_enabled while ACTIVE. The
+    one legacy state where a freshly materialised grant would take effect
+    immediately is no row present AND DERIVED_ACCESS_READ_ENABLED=True -
+    which is exactly today's Dev behaviour and is unreachable once the
+    migration has run. The one hard block is the
+    DERIVED_ACCESS_EMERGENCY_DISABLE override, which nothing may bypass.
     """
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    if not dry_run and not settings.derived_access_sync_reconcile_enabled:
+    if not dry_run and settings.derived_access_emergency_disable:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "Materialising derived access is disabled here. Set "
-                "DERIVED_ACCESS_SYNC_RECONCILE_ENABLED, or call with dry_run=true for a diagnostic."
+                "Derived access is under an emergency disable (DERIVED_ACCESS_EMERGENCY_DISABLE). "
+                "Clear that environment override before materialising any derived grant. "
+                "Call with dry_run=true for a read-only diagnostic in the meantime."
             ),
         )
 
@@ -1904,7 +1916,9 @@ def trigger_sync_run(
 
         sync_input.actor_user_id = admin.id
         sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
-        sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
+        sync_input.derived_access_reconcile_enabled = resolve_effective_config(
+            db, settings
+        ).sync_reconcile_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
         result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)

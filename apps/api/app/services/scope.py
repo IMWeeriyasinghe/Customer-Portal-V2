@@ -38,6 +38,7 @@ from app.models.derived_access import (
 )
 from app.models.employee import EmployeeClientAssignment
 from app.models.user import User
+from app.services.derived_access_config import resolve_effective_config
 
 # ClientRelationship.source values: a portal/admin grant vs an
 # automatically derived BambooHR-relationship grant.
@@ -174,8 +175,11 @@ def _apply_derived_grants(
     Additively folds in ACTIVE materialized derived grants
     (app/services/derived_access.py).
 
-    Gated: does nothing unless settings.derived_access_read_enabled is
-    True. Also does nothing while the user is identity-quarantined
+    Gated: does nothing unless the effective config (database-backed
+    operational config if present, else the deployment-default
+    DERIVED_ACCESS_READ_ENABLED setting - see
+    app/services/derived_access_config.py) says read is enabled. Also
+    does nothing while the user is identity-quarantined
     (derived_access_quarantined_at set) - direct admin/pre-assignment
     grants are unaffected either way.
 
@@ -194,7 +198,7 @@ def _apply_derived_grants(
     A derived relationship to an internal-bench / needs-review client is
     dropped (defense in depth - reconciliation already excludes these).
     """
-    if not settings.derived_access_read_enabled:
+    if not resolve_effective_config(db, settings).read_enabled:
         return
     if user.derived_access_quarantined_at is not None:
         # Identity is not currently trustworthy - never serve derived

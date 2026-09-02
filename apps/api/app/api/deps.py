@@ -23,6 +23,7 @@ from app.services.derived_access import (
     compute_prospective_scope,
     reconcile_user,
 )
+from app.services.derived_access_config import resolve_effective_config
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.view_as_security import session_key_matches
@@ -66,10 +67,14 @@ def _maybe_reconcile_derived_access(db: Session, user: User, settings: Settings)
     """
     Best-effort narrow reconcile on an authenticated request.
 
-    - Gated by DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED. When off, this does
-      nothing at all - no derived grant is created/verified/revoked on a
-      login. An identity quarantine set earlier (by provisioning, when the
-      verified email changed or a duplicate was seen) still stands, so
+    - Gated by the effective derived-access config's login_reconcile flag
+      (database-backed operational config if a row exists - phase==ACTIVE
+      AND auto_maintenance_enabled - else the deployment-default
+      DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED setting; see
+      app/services/derived_access_config.py). When off, this does nothing
+      at all - no derived grant is created/verified/revoked on a login. An
+      identity quarantine set earlier (by provisioning, when the verified
+      email changed or a duplicate was seen) still stands, so
       compute_scope() keeps ignoring that user's derived grants regardless.
     - A reconcile failure never turns a valid login into a 500. A
       transient exception on an otherwise-stable identity is rolled back
@@ -81,7 +86,7 @@ def _maybe_reconcile_derived_access(db: Session, user: User, settings: Settings)
       correct: the persisted quarantine only survives when it was set at
       the actual identity event.
     """
-    if not settings.derived_access_login_reconcile_enabled:
+    if not resolve_effective_config(db, settings).login_reconcile_enabled:
         return
     if not _should_reconcile_derived_access(db, user):
         return

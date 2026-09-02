@@ -18,10 +18,13 @@ router = APIRouter(tags=["config"])
 class PublicConfigOut(BaseModel):
     environment: str
     dev_auth_enabled: bool
-    # Non-sensitive derived-access kill switches (all default off). The
-    # frontend uses derived_access_read_enabled to decide whether to
-    # present derived Business Partner / Client Manager access as
-    # effective vs stored-but-inactive.
+    # Non-sensitive derived-access DEPLOYMENT-DEFAULT flags (all default
+    # off). These report the static env-var posture only - the live,
+    # operator-controlled state (database-backed operational config, see
+    # app/services/derived_access_config.py) is exposed to a signed-in
+    # Portal Admin through the authenticated Derived Access admin endpoint,
+    # never from this unauthenticated pre-sign-in endpoint (which is kept
+    # database-free on purpose).
     derived_access_read_enabled: bool
     derived_access_login_reconcile_enabled: bool
     derived_access_sync_reconcile_enabled: bool

@@ -103,6 +103,15 @@ class Settings(BaseSettings):
     # employee/client/assignment/leave sync is unaffected. An explicit
     # admin dry-run diagnostic path stays available regardless.
     derived_access_sync_reconcile_enabled: bool = False
+    # Break-glass kill switch, independent of everything else in this
+    # section. When True, derived Business Partner / Client Manager access
+    # is fully OFF (read, sync-reconcile, login-reconcile) regardless of
+    # the three flags above AND regardless of the database-backed
+    # operational config (app/services/derived_access_config.py) - a
+    # database row can never re-enable derived access while this is set.
+    # Intended for an emergency where a fast, source-controlled-only
+    # rollback is needed without depending on database access at all.
+    derived_access_emergency_disable: bool = False
 
     # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
     # (https://www.officeholidays.com/ics/sri-lanka) through a Power
