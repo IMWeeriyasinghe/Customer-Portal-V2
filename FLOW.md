@@ -176,6 +176,12 @@ Fail-closed rules:
 - An inactive, expired, or revoked relationship grants no access.
 - A client identifier supplied by the browser never expands the authenticated scope.
 - BambooHR `supervisorEId` may propose a BP candidate but must not silently grant access.
+  **(Superseded 2026-09-02 — see `docs/DERIVED_ACCESS_ROLLOUT.md` §1: the owner has confirmed
+  BambooHR "Reports To" / Reporting Manager / Supervisor == Portal Business Partner, so a
+  resolved Reports-To identity now derives employee-level BP access directly, materialised
+  behind default-off kill switches, fully audited, and independently revocable via admin
+  suppression. Client Manager remains a separate, team-scoped BambooHR Client Details
+  relationship.)**
 - Email may help match/preassign a user, but Entra object ID is the trusted identity after login.
 - Temporary Graph or BambooHR failures must not erase previously verified access data.
 - No admin impersonation through query-string flags or client-side variables.

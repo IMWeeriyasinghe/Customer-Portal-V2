@@ -47,6 +47,14 @@ param bambooCompanyDomain string = ''
 param bambooSyncSchedulerEnabled bool = true
 param enableBambooSyncWrites bool = false
 
+// Derived Business Partner / Client Manager access kill switches (see
+// docs/DERIVED_ACCESS_ROLLOUT.md). Default OFF; approved target is `true`
+// for all three per environment, flipped as each environment's staged
+// activation completes and is verified.
+param derivedAccessReadEnabled bool = false
+param derivedAccessLoginReconcileEnabled bool = false
+param derivedAccessSyncReconcileEnabled bool = false
+
 var tags = {
   Environment: toUpper(environmentName)
   Application: 'DijiCustomerPortalNext'
@@ -96,6 +104,9 @@ module resources 'resources.bicep' = {
     bambooCompanyDomain: bambooCompanyDomain
     bambooSyncSchedulerEnabled: bambooSyncSchedulerEnabled
     enableBambooSyncWrites: enableBambooSyncWrites
+    derivedAccessReadEnabled: derivedAccessReadEnabled
+    derivedAccessLoginReconcileEnabled: derivedAccessLoginReconcileEnabled
+    derivedAccessSyncReconcileEnabled: derivedAccessSyncReconcileEnabled
   }
 }
 

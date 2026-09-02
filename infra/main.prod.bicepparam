@@ -72,3 +72,21 @@ param allowedOrigins = 'https://app-dt-next-customer-portal-web-prod.azurewebsit
 param bambooCompanyDomain = 'dijitalteam'
 param bambooSyncSchedulerEnabled = true
 param enableBambooSyncWrites = true
+
+// Derived Business Partner / Client Manager access — see
+// docs/DERIVED_ACCESS_ROLLOUT.md.
+// Approved business rule (owner, 2026-09-02): BambooHR "Reports To" /
+// Reporting Manager / Supervisor == Portal Business Partner; BP access
+// is derived from that relationship (employee-level only). Client
+// Manager stays a separate BambooHR Client Details relationship, team-
+// scoped.
+// Approved rollout target for every environment: `true` for all three.
+// Current Production runtime values are `false` (verified 2026-09-02);
+// each flips as Production's staged activation completes and is verified,
+// and only after UAT has passed:
+//   1) DERIVED_ACCESS_SYNC_RECONCILE_ENABLED  -> after a reviewed dry-run + one LIVE sync
+//   2) DERIVED_ACCESS_READ_ENABLED            -> after materialised-scope verification
+//   3) DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED -> after login-reconcile verification
+param derivedAccessReadEnabled = false
+param derivedAccessLoginReconcileEnabled = false
+param derivedAccessSyncReconcileEnabled = false

@@ -68,6 +68,28 @@ param apiBaseUrl = 'https://app-dt-next-customer-portal-api-uat.azurewebsites.ne
 param allowedOrigins = 'https://app-dt-next-customer-portal-web-uat.azurewebsites.net'
 
 // BambooHR — writes stay disabled until the Phase 11 approval gate
+// NOTE (2026-09-02): live UAT app setting ENABLE_BAMBOO_SYNC_WRITES is
+// currently `true` (scheduled LIVE syncs are running every 6h) — this
+// param has drifted from the running config and should be reconciled by
+// the owner separately; not changed here to keep this PR scoped to the
+// derived-access rollout.
 param bambooCompanyDomain = 'dijitalteam'
 param bambooSyncSchedulerEnabled = true
 param enableBambooSyncWrites = false
+
+// Derived Business Partner / Client Manager access — see
+// docs/DERIVED_ACCESS_ROLLOUT.md.
+// Approved business rule (owner, 2026-09-02): BambooHR "Reports To" /
+// Reporting Manager / Supervisor == Portal Business Partner; BP access
+// is derived from that relationship (employee-level only). Client
+// Manager stays a separate BambooHR Client Details relationship, team-
+// scoped.
+// Approved rollout target for every environment: `true` for all three.
+// Current UAT runtime values are `false` (verified 2026-09-02); each
+// flips as UAT's staged activation completes and is verified:
+//   1) DERIVED_ACCESS_SYNC_RECONCILE_ENABLED  -> after a reviewed dry-run + one LIVE sync
+//   2) DERIVED_ACCESS_READ_ENABLED            -> after materialised-scope verification
+//   3) DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED -> after login-reconcile verification
+param derivedAccessReadEnabled = false
+param derivedAccessLoginReconcileEnabled = false
+param derivedAccessSyncReconcileEnabled = false

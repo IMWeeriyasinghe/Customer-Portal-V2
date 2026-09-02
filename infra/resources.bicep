@@ -111,6 +111,25 @@ param bambooSyncSchedulerEnabled bool = true
 @description('Whether BambooHR sync writes are enabled. Must stay false until the Phase 11 write-approval gate is satisfied.')
 param enableBambooSyncWrites bool = false
 
+// ---------- Derived access (Business Partner / Client Manager) feature flags ----------
+// Three independent, default-OFF kill switches (see
+// apps/api/app/core/config.py and docs/DERIVED_ACCESS_ROLLOUT.md).
+// Deploying the code changes nothing until an environment explicitly
+// opts in. Approved rollout target is `true` for all three in every
+// environment; each flag is flipped per environment as its staged
+// activation (dry-run -> sync-reconcile -> read -> login-reconcile)
+// completes and is verified. Dev already runs all three `true` (set
+// manually; Dev is not deployed from this template). Source-of-truth
+// per-environment values live in main.<env>.bicepparam.
+@description('compute_scope() honours derived Business Partner / Client Manager grants. Default false.')
+param derivedAccessReadEnabled bool = false
+
+@description('Reconcile a user\'s derived access on login (and gate the admin non-dry-run per-user reconcile). Default false.')
+param derivedAccessLoginReconcileEnabled bool = false
+
+@description('Run the derived-access reconcile stage inside a BambooHR sync (scheduled + manual). Default false.')
+param derivedAccessSyncReconcileEnabled bool = false
+
 var tags = {
   Environment: toUpper(environmentName)
   Application: 'DijiCustomerPortalNext'
@@ -248,6 +267,9 @@ module apiApp 'modules/webApp.bicep' = {
       { name: 'BAMBOO_API_KEY', value: '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName=bamboo-api-key)' }
       { name: 'ENABLE_BAMBOO_SYNC_WRITES', value: string(enableBambooSyncWrites) }
       { name: 'BAMBOO_SYNC_SCHEDULER_ENABLED', value: string(bambooSyncSchedulerEnabled) }
+      { name: 'DERIVED_ACCESS_READ_ENABLED', value: string(derivedAccessReadEnabled) }
+      { name: 'DERIVED_ACCESS_LOGIN_RECONCILE_ENABLED', value: string(derivedAccessLoginReconcileEnabled) }
+      { name: 'DERIVED_ACCESS_SYNC_RECONCILE_ENABLED', value: string(derivedAccessSyncReconcileEnabled) }
       { name: 'CONTENT_STORAGE_BACKEND', value: 'azure' }
       { name: 'AZURE_STORAGE_ACCOUNT_NAME', value: storageAccountName }
       { name: 'AZURE_STORAGE_CONTAINER_NAME', value: blobContainerName }

@@ -11,10 +11,13 @@ Authoritative source of truth for role/relationship access, per FLOW.md §5, §1
 | Client Manager (client-wide) | `user_client_assignments` row, `assignment_type=CLIENT_MANAGER`, `manager_scope=CLIENT_WIDE`, `status=ACTIVE` | Current employees of the assigned client(s) |
 | Client Manager (team-scoped) | `user_client_assignments` row, `assignment_type=CLIENT_MANAGER`, `manager_scope=TEAM_SCOPED`, `status=ACTIVE`, plus explicit `manager_employee_assignments` rows | Only the explicit employees listed; zero team members = zero employees, never the whole client |
 | Diji CS | `user_client_assignments` row, `assignment_type=DIJI_CS`, `status=ACTIVE` | Current employees of the assigned client(s) |
-| Diji BP | `employee_bp_assignments` row, `status=ACTIVE` | Only the explicitly assigned employee(s) |
+| Business Partner (derived) | `derived_access_grants` row, `kind=BUSINESS_PARTNER`, `status=ACTIVE`, `source=BAMBOOHR_REPORTS_TO` — materialised where `employees.manager_email` (BambooHR "Reports To") matches the caller's verified email. Read only when `DERIVED_ACCESS_READ_ENABLED` and the user is not quarantined. | Exactly those employees (employee-level only) — never their client, co-workers, or a second client relationship. See `docs/DERIVED_ACCESS_ROLLOUT.md`. |
+| Client Manager (derived) | `derived_access_grants` row, `kind=CLIENT_MANAGER`, `manager_scope=TEAM_SCOPED`, `status=ACTIVE`, `source=BAMBOOHR_CLIENT_DETAILS` — from the BambooHR Client Details client-manager junctions. Same flag / quarantine gate. | The client + exactly the currently-linked employees (resolved live). Never client-wide, never a whole-client fallback. |
 | Authenticated, no relationship | A `users` row exists (provisioned on first Entra login) but no active relationship of any kind | Empty scope — visible_client_ids and visible_employee_ids are both empty sets |
 
-A user may hold multiple relationships simultaneously (e.g. Client User for one client and Diji BP for an employee at another); `compute_scope` unions every active relationship's contribution.
+A user may hold multiple relationships simultaneously (e.g. Client User for one client and a derived Business Partner for a reporting line at another); `compute_scope` unions every active relationship's contribution.
+
+> **Note (2026-09-02):** the former `employee_bp_assignments` table was dropped (migration `b3c4d5e6f7a8`). Business Partner is now the derived concept above. See `docs/DERIVED_ACCESS_ROLLOUT.md` for the approved business rule (BambooHR "Reports To" == Portal Business Partner) and the per-environment flag state.
 
 ## Local identity verification (dev-only)
 

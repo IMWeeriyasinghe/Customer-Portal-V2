@@ -4,6 +4,14 @@
 **Scope:** local Development codebase + local Development databases only. **Nothing deployed.** No live BambooHR write. No Azure/Entra change. Migration head moves `2f7a3e8f2f3b → c1d2e3f4a5b6`.
 **Status:** implementation + local verification complete. **Stops here for review before any Azure Dev deployment.**
 
+> **Update 2026-09-02.** This record is historical (Dev-only). The feature has since been
+> deployed to Dev, UAT and Production (all at `8688fe9`), is live in Dev, and the
+> business owner has approved the rule **BambooHR "Reports To" == Portal Business Partner**
+> and a rollout to UAT and Production. The authoritative model, per-environment flag state,
+> staged activation runbook and rollback are now in **`docs/DERIVED_ACCESS_ROLLOUT.md`**.
+> "UAT and Production remain out of scope / require separate authorisation" below is
+> superseded by that document.
+
 ---
 
 ## 1. Executive summary

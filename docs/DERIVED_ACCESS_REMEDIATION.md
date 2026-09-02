@@ -3,6 +3,12 @@
 **Branch:** `feat/derived-access-bp-cm`. Local Dev only. **Nothing deployed. No Azure SQL / Entra / infra change. No live BambooHR sync.**
 Migration head: `2f7a3e8f2f3b → c1d2e3f4a5b6 → c2d3e4f5a6b7` (single head).
 
+> **Update 2026-09-02.** Historical (Dev-only) record. The feature is now deployed to all
+> three environments (`8688fe9`, head `e2f3a4b5c6d7`), live in Dev, and approved for a UAT +
+> Production rollout. The "UAT and Production are out of scope and need their own separate
+> authorisations later" statement in §19 is superseded by **`docs/DERIVED_ACCESS_ROLLOUT.md`**,
+> which carries the approved model, per-environment flag state and the staged runbook.
+
 ---
 
 ## 1. Executive summary

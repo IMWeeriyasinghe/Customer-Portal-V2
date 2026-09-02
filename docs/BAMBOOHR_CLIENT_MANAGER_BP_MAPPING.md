@@ -137,6 +137,16 @@ claim new work.
 
 ## 6. Effective-BP and effective-Client-Manager resolution — design decision
 
+> **RESOLVED 2026-09-02.** The owner has confirmed the business rule
+> **BambooHR "Reports To" / Reporting Manager / Supervisor == Portal Business Partner**
+> (see `docs/DERIVED_ACCESS_ROLLOUT.md` §1). The "stop short of an automatic tier-2 live
+> grant" position below is therefore superseded: a resolved Reports-To identity now derives
+> employee-level BP access directly, and the BambooHR Client Details client-manager junctions
+> derive a team-scoped Client Manager relationship directly — both materialised as
+> `derived_access_grants` behind three default-off kill switches, fully audited, and
+> independently revocable via admin suppression (`derived_access_suppressions`). Open
+> question §9 #1 is resolved by this decision. The text below is kept for historical context.
+
 The brief's proposed precedence:
 ```
 1. Active, explicitly approved portal override, when one exists.
@@ -234,5 +244,6 @@ or not yet built):
 ## 9. Genuine open questions for the business owner
 
 1. **Should a resolved Reports To / Client Manager identity ever auto-grant live scope**, or should it always require an admin-approved preassignment (this pass's default, matching `FLOW.md:178` and the legacy precedent)? See §6.
+   **RESOLVED 2026-09-02 (owner):** yes — it auto-derives, behind default-off kill switches, audited and revocable. BambooHR "Reports To" == Portal Business Partner. See `docs/DERIVED_ACCESS_ROLLOUT.md`.
 2. **Should the candidate-derivation-to-preassignment-proposal function be built this cycle** (mirroring legacy's `derive_diji_bp_candidates`/`derive_client_manager_candidates`, now that the underlying data is correct), or deferred? The data is ready; the proposal-generation code is not yet written.
 3. Carried forward from `docs/ROLE_RELATIONSHIP_ARCHITECTURE.md`: whether one employee may have more than one simultaneously active Diji BP (relevant now that real Reports To data will make this concretely observable rather than theoretical).
