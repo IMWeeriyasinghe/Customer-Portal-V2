@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_scope
 from app.core.db import get_db
 from app.repositories.employees import (
-    client_managers_for_client,
+    client_managers_for_employee_client,
     get_visible_employee,
     list_visible_employees,
     visible_client_relationships_for_employee,
@@ -199,16 +199,19 @@ def get_staff_detail(
         manager_employee_number=employee.manager_employee_number,
         bamboo_employee_id=employee.bamboo_employee_id,
         manager_bamboo_id=employee.manager_bamboo_id,
-        # Client Assignment section (Task 4/5) - managers for THIS
-        # request's own selected client only, never another client even
-        # for a multi-client employee. primary is already the one
-        # scope-validated relationship this response is about (either
-        # the explicitly-requested client_id, or the first of the full
-        # list for a backward-compatible caller that omitted client_id).
+        # Client Assignment section (Task 4/5) - ONLY the Client Manager(s)
+        # actually linked to THIS employee's CURRENT assignment(s) at the
+        # selected client (via employee_client_assignment_managers), never
+        # every manager registered for the client. primary is already the
+        # one scope-validated relationship this response is about (either
+        # the explicitly-requested client_id, or the first of the full list
+        # for a backward-compatible caller that omitted client_id), and
+        # employee has passed get_visible_employee - so both args are
+        # already scope-safe.
         client_managers=(
             [
                 ClientManagerOut(id=m.id, name=m.manager_name, email=m.manager_email, phone=m.manager_phone)
-                for m in client_managers_for_client(db, primary.client_id)
+                for m in client_managers_for_employee_client(db, employee.id, primary.client_id)
             ]
             if primary
             else []

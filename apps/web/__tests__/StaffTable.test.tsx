@@ -427,4 +427,51 @@ describe("StaffTable", () => {
 
     await waitFor(() => expect(screen.getByText(/session has expired/i)).toBeInTheDocument());
   });
+
+  describe("detail panel - Assigned Client Manager section", () => {
+    async function openNadiaPanel() {
+      render(<StaffTable />);
+      await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
+      await userEvent.setup().click(screen.getByText("Nadia Silva"));
+      return screen.findByRole("region", { name: "Team member details" });
+    }
+
+    it("uses the singular heading and shows the one linked manager", async () => {
+      vi.mocked(api.getStaffDetail).mockResolvedValue({
+        ...mockDetail,
+        client_managers: [{ id: "m1", name: "Detail Panel Manager A", email: "cm.detail.a@example.com", phone: "+94 71 000 0010" }],
+      });
+
+      const panel = await openNadiaPanel();
+      await waitFor(() => expect(within(panel).getByText("Assigned Client Manager")).toBeInTheDocument());
+      expect(within(panel).queryByText("Assigned Client Managers")).not.toBeInTheDocument();
+      expect(within(panel).getByText("Detail Panel Manager A")).toBeInTheDocument();
+      expect(within(panel).getByText(/cm\.detail\.a@example\.com/)).toBeInTheDocument();
+    });
+
+    it("uses the plural heading and lists every linked manager", async () => {
+      vi.mocked(api.getStaffDetail).mockResolvedValue({
+        ...mockDetail,
+        client_managers: [
+          { id: "m1", name: "Detail Panel Manager A", email: "cm.detail.a@example.com", phone: "" },
+          { id: "m2", name: "Detail Panel Manager B", email: "cm.detail.b@example.com", phone: "" },
+        ],
+      });
+
+      const panel = await openNadiaPanel();
+      await waitFor(() => expect(within(panel).getByText("Assigned Client Managers")).toBeInTheDocument());
+      expect(within(panel).getByText("Detail Panel Manager A")).toBeInTheDocument();
+      expect(within(panel).getByText("Detail Panel Manager B")).toBeInTheDocument();
+    });
+
+    it("shows the empty state when no manager is linked", async () => {
+      vi.mocked(api.getStaffDetail).mockResolvedValue({ ...mockDetail, client_managers: [] });
+
+      const panel = await openNadiaPanel();
+      await waitFor(() => expect(within(panel).getByText("No Client Manager assigned")).toBeInTheDocument());
+      // Singular heading label is still rendered; plural is not.
+      expect(within(panel).getByText("Assigned Client Manager")).toBeInTheDocument();
+      expect(within(panel).queryByText("Assigned Client Managers")).not.toBeInTheDocument();
+    });
+  });
 });

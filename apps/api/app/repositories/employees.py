@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.upsert_rules import remove_empty_values
 from app.models.client import Client
-from app.models.client_manager import ClientManager
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
@@ -325,5 +325,52 @@ def client_managers_for_client(db: Session, client_id: uuid.UUID) -> list["Clien
         db.query(ClientManager)
         .filter(ClientManager.client_id == client_id, ClientManager.is_active == true())
         .order_by(ClientManager.manager_name, ClientManager.manager_email)
+        .all()
+    )
+
+
+def client_managers_for_employee_client(
+    db: Session, employee_id: uuid.UUID, client_id: uuid.UUID
+) -> list["ClientManager"]:
+    """
+    The ACTIVE Client Manager contact(s) linked to THIS employee's CURRENT
+    assignment(s) at THIS client, via the employee_client_assignment_managers
+    junction (is_current links only) - the per-employee relationship, not
+    client_managers_for_client's client-wide list. This is what the Assigned
+    Team detail panel's "Assigned Client Manager(s)" section shows: only the
+    manager(s) actually attached to the selected employee, never every
+    manager registered for the client.
+
+    Aggregates across every CURRENT employee_client_assignment for the
+    (employee, client) pair and returns each distinct manager once, so the
+    result is deterministic even in the transient state where sync has not
+    yet deduped a doubled CURRENT assignment
+    (app/services/sync/stages.py::_dedupe_current_assignments_by_client).
+
+    The caller (get_staff_detail) passes an employee_id and client_id it has
+    already validated against the requesting user's authorized scope, so this
+    performs no authorization check of its own, exactly like every other
+    plain-filter repository query in this module. Ordered by manager_name,
+    manager_email for stable, deterministic output.
+    """
+    return (
+        db.query(ClientManager)
+        .join(
+            EmployeeClientAssignmentManager,
+            EmployeeClientAssignmentManager.client_manager_id == ClientManager.id,
+        )
+        .join(
+            EmployeeClientAssignment,
+            EmployeeClientAssignment.id == EmployeeClientAssignmentManager.employee_client_assignment_id,
+        )
+        .filter(
+            EmployeeClientAssignment.employee_id == employee_id,
+            EmployeeClientAssignment.client_id == client_id,
+            EmployeeClientAssignment.status == "CURRENT",
+            EmployeeClientAssignmentManager.is_current == true(),
+            ClientManager.is_active == true(),
+        )
+        .order_by(ClientManager.manager_name, ClientManager.manager_email)
+        .distinct()
         .all()
     )

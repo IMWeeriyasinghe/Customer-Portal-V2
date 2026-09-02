@@ -45,7 +45,7 @@ from app.models.assignment import (
     STATUS_REVOKED,
     TEAM_SCOPED,
 )
-from app.models.client_manager import ClientManager
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 
 
 @pytest.fixture()
@@ -120,15 +120,18 @@ def seeded():
     db.add_all([emp_a1, emp_a2, emp_b1, emp_b2, emp_c1])
     db.flush()
 
+    eca_a1 = EmployeeClientAssignment(employee_id=emp_a1.id, client_id=client_a.id, source_key="k1", status="CURRENT", start_date=date(2024, 1, 1))
+    eca_a2 = EmployeeClientAssignment(employee_id=emp_a2.id, client_id=client_a.id, source_key="k2", status="CURRENT", start_date=date(2024, 1, 1))
     db.add_all(
         [
-            EmployeeClientAssignment(employee_id=emp_a1.id, client_id=client_a.id, source_key="k1", status="CURRENT", start_date=date(2024, 1, 1)),
-            EmployeeClientAssignment(employee_id=emp_a2.id, client_id=client_a.id, source_key="k2", status="CURRENT", start_date=date(2024, 1, 1)),
+            eca_a1,
+            eca_a2,
             EmployeeClientAssignment(employee_id=emp_b1.id, client_id=client_b.id, source_key="k3", status="CURRENT", start_date=date(2024, 1, 1)),
             EmployeeClientAssignment(employee_id=emp_b2.id, client_id=client_b.id, source_key="k4", status="CURRENT", start_date=date(2024, 1, 1)),
             EmployeeClientAssignment(employee_id=emp_c1.id, client_id=client_c.id, source_key="k5", status="CURRENT", start_date=date(2024, 1, 1)),
         ]
     )
+    db.flush()
     db.add(ManagerEmployeeAssignment(user_client_assignment_id=team_manager_assignment.id, employee_id=emp_b1.id))
     # diji_bp is kept as a plain seeded user with no active relationship at
     # all - employee_bp_assignments (the table that used to grant it
@@ -140,6 +143,13 @@ def seeded():
     emp_a1.manager_email = "bp.manager@example.com"
 
     now = datetime.now(UTC)
+    # client_manager_a: an ACTIVE client-level manager for client_a with NO
+    # per-employee junction. Kept junction-free on purpose - several
+    # prospective-scope / view-as-candidate tests use "cm.acme@example.com"
+    # as a not-yet-logged-in manager identity and control its junctions
+    # themselves. For the detail-panel tests it plays the role of "an active
+    # manager of this client who is NOT linked to the selected employee" and
+    # must therefore never appear in that employee's panel.
     client_manager_a = ClientManager(
         client_id=client_a.id,
         manager_name="Acme Client Manager",
@@ -152,7 +162,72 @@ def seeded():
         last_seen_at=now,
         last_synced_at=now,
     )
-    db.add(client_manager_a)
+    # Two managers used only by the Assigned Team detail-panel tests, with
+    # dedicated emails that no scope/prospective test resolves against.
+    client_manager_detail_a = ClientManager(
+        client_id=client_a.id,
+        manager_name="Detail Panel Manager A",
+        manager_email="cm.detail.a@example.com",
+        manager_email_normalized="cm.detail.a@example.com",
+        manager_phone="+94 71 000 0010",
+        source_key="clientdetail:acme:detail-a",
+        is_active=True,
+        first_seen_at=now,
+        last_seen_at=now,
+        last_synced_at=now,
+    )
+    client_manager_detail_b = ClientManager(
+        client_id=client_a.id,
+        manager_name="Detail Panel Manager B",
+        manager_email="cm.detail.b@example.com",
+        manager_email_normalized="cm.detail.b@example.com",
+        manager_phone="+94 71 000 0011",
+        source_key="clientdetail:acme:detail-b",
+        is_active=True,
+        first_seen_at=now,
+        last_seen_at=now,
+        last_synced_at=now,
+    )
+    db.add_all([client_manager_a, client_manager_detail_a, client_manager_detail_b])
+    db.flush()
+
+    # Per-employee junctions (the relationship the detail panel now reads):
+    #   emp_a1 -> client_manager_detail_a only            (single-manager)
+    #   emp_a2 -> client_manager_detail_a + _detail_b     (multi-manager)
+    #   emp_c1 -> none                                    (empty state)
+    # client_manager_a is an active client_a manager linked to NEITHER, so
+    # it proves a same-client manager is excluded unless junction-linked.
+    db.add_all(
+        [
+            EmployeeClientAssignmentManager(
+                employee_client_assignment_id=eca_a1.id,
+                client_manager_id=client_manager_detail_a.id,
+                source="BAMBOO_HR",
+                source_key=f"{eca_a1.id}:{client_manager_detail_a.id}",
+                is_current=True,
+                first_seen_at=now,
+                last_seen_at=now,
+            ),
+            EmployeeClientAssignmentManager(
+                employee_client_assignment_id=eca_a2.id,
+                client_manager_id=client_manager_detail_a.id,
+                source="BAMBOO_HR",
+                source_key=f"{eca_a2.id}:{client_manager_detail_a.id}",
+                is_current=True,
+                first_seen_at=now,
+                last_seen_at=now,
+            ),
+            EmployeeClientAssignmentManager(
+                employee_client_assignment_id=eca_a2.id,
+                client_manager_id=client_manager_detail_b.id,
+                source="BAMBOO_HR",
+                source_key=f"{eca_a2.id}:{client_manager_detail_b.id}",
+                is_current=True,
+                first_seen_at=now,
+                last_seen_at=now,
+            ),
+        ]
+    )
 
     leave_type = LeaveType(bamboo_type_id="88", name="Leave", units="hours")
     db.add(leave_type)
@@ -205,7 +280,12 @@ def seeded():
             "revoked_client_user_a": revoked_client_user_a,
         },
         "employees": {"a1": emp_a1, "a2": emp_a2, "b1": emp_b1, "b2": emp_b2, "c1": emp_c1},
-        "client_managers": {"a": client_manager_a},
+        "employee_client_assignments": {"a1": eca_a1, "a2": eca_a2},
+        "client_managers": {
+            "a": client_manager_a,
+            "detail_a": client_manager_detail_a,
+            "detail_b": client_manager_detail_b,
+        },
     }
 
     yield data
