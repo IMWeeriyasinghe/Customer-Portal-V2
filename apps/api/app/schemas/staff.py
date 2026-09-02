@@ -68,15 +68,17 @@ class ClientRelationshipOut(BaseModel):
 
 class ClientManagerOut(BaseModel):
     """
-    An ACTIVE BambooHR-sourced Client Manager contact for the SELECTED
-    employee-client assignment's own client - app/models/client_manager.py's
-    ClientManager table, populated from the authoritative Client Details
+    An ACTIVE BambooHR-sourced Client Manager contact LINKED TO THIS
+    EMPLOYEE's CURRENT assignment(s) at the selected client, via the
+    employee_client_assignment_managers junction - NOT every manager
+    registered for the client. app/models/client_manager.py's ClientManager
+    table, populated from the authoritative Client Details
     "Manager name/email/phone" fields during sync (including multi-value
     fields - see app/integrations/bamboo/client_manager_parsing.py).
     Never inferred from the employee's Reports-To (manager_name/
     manager_email) fields, and never read from employee_client_assignments
-    (those columns were removed). See
-    app/repositories/employees.py's client_managers_for_client.
+    scalar columns (those were removed). See
+    app/repositories/employees.py's client_managers_for_employee_client.
     """
 
     id: uuid.UUID
@@ -118,9 +120,11 @@ class StaffDetail(StaffListItem):
     # deterministic "primary" pick from this same list, for callers that
     # only render a single client column.
     client_relationships: list[ClientRelationshipOut] = []
-    # The ACTIVE BambooHR-sourced Client Manager contact(s) for THIS
-    # request's own selected client only (may be zero, one, or several -
-    # a client can have multiple concurrent managers). Never fabricated/
-    # inferred from manager_name/manager_email above, and never includes
-    # another client's managers even for a multi-client employee.
+    # The ACTIVE BambooHR-sourced Client Manager contact(s) LINKED TO THIS
+    # employee's CURRENT assignment(s) at the selected client, via the
+    # employee_client_assignment_managers junction (may be zero, one, or
+    # several - an employee can have multiple concurrent managers). NOT the
+    # client-wide list of every manager registered for the client. Never
+    # fabricated/inferred from manager_name/manager_email above, and never
+    # includes another client's managers even for a multi-client employee.
     client_managers: list[ClientManagerOut] = []

@@ -1010,10 +1010,11 @@ function StaffDetailPanel({
               {/* Client Assignment - the current selected client
                   relationship (Task 6: this panel always opens scoped to
                   one specific row/relationship, never the employee's
-                  other relationships) together with every ACTIVE
-                  BambooHR-sourced Client Manager contact for that same
-                  client (zero, one, or several - never inferred from
-                  Business Partner above). */}
+                  other relationships) together with the ACTIVE
+                  BambooHR-sourced Client Manager contact(s) LINKED TO THIS
+                  employee's assignment at that client (zero, one, or
+                  several - not the client-wide manager list, and never
+                  inferred from Business Partner above). */}
               <DetailSection title="Client Assignment">
                 <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
                   Client
@@ -1030,11 +1031,11 @@ function StaffDetailPanel({
                 </div>
 
                 <p className="mt-3 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                  Client Managers
+                  {detail.client_managers.length > 1 ? "Assigned Client Managers" : "Assigned Client Manager"}
                 </p>
                 <div className="mt-1">
                   {detail.client_managers.length === 0 ? (
-                    <p style={{ color: "var(--dt-text-muted)" }}>No client managers assigned</p>
+                    <p style={{ color: "var(--dt-text-muted)" }}>No Client Manager assigned</p>
                   ) : (
                     <ul className="space-y-2">
                       {detail.client_managers.map((m) => (
