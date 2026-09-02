@@ -6,16 +6,28 @@
 |---|---|
 | Document title | Customer Portal V2 — User Manual |
 | Product name | Diji Customer Portal (Customer Portal V2) |
-| Version | 1.0 (Draft) |
+| Version | 1.1 (Distribution ready) |
 | Release date | 2026-09-02 |
 | Document owner | Madushanka Weeriyasinghe — Dijital Team |
 | Intended audience | Standard portal users, Client Managers, Business Partners, Diji CS users, Portal Administrators, first-line support staff |
-| Status | **Draft — pending completion of the authenticated screenshot set** (see Section 16, "Screenshot index", for exactly which images are outstanding) |
+| Status | **Distribution ready** — every planned screenshot is now included (see Section 16, "Screenshot index") |
 | Last updated | 2026-09-02 |
 
 > This document is the maintainable source of the User Manual. Word and PDF
 > copies generated from it are handover copies for stakeholders who cannot
 > open Markdown directly — this file is always the one to edit.
+
+> **Screenshot provenance note:** Figures 3.1 and 13.1 (the sign-in screens)
+> were captured from the live, verified UAT environment. Every other
+> screenshot in this edition (Figures 4.1–12.1) was captured from a local
+> development instance running the same released application code and UI,
+> signed in with **synthetic, fictitious test identities and demo data**
+> seeded for this purpose (fake names, `@*.example` addresses, and clearly
+> labelled placeholder companies/announcements) — **no real client, employee,
+> or personal information appears in any screenshot in this document.** The
+> local-only "Dev mode" identity-switcher banner used to reach these screens
+> has been hidden from every capture; it never appears in the real
+> Dev/UAT/Production portal.
 
 ---
 
@@ -26,6 +38,7 @@ application for viewing staffing, leave, and organisational information
 about the people assigned to your account or team.
 
 **What it provides:**
+
 - A dashboard summarising your team and recent company news.
 - A list of the employees assigned to you, with role-appropriate detail.
 - Leave balance and leave-request information for your team.
@@ -105,10 +118,9 @@ Once signed in, every page shares the same header and navigation.
 
 **Screenshot: annotated navigation**
 
-> Screenshot pending authenticated operator capture
-
-*Planned Figure 4.1 — the header and left navigation with numbered
-callouts, once captured, will show:*
+![Customer Portal V2 header and left navigation, with numbered callouts 1 through 7](assets/user-manual/04a-navigation-annotated.png)
+*Figure 4.1 — the header and left navigation, signed in as a synthetic Portal
+Administrator test identity (demo data only). The numbered callouts show:*
 
 | # | Element | What it does |
 |---|---|---|
@@ -131,11 +143,14 @@ The Dashboard is what you land on immediately after signing in.
 
 **Screenshot: full Dashboard**
 
-> Screenshot pending authenticated operator capture
+![Customer Portal V2 Dashboard, showing the hero announcement, summary cards, and News & Updates section](assets/user-manual/02-dashboard-overview.png)
+*Figure 5.1 — the Dashboard for a Client Manager test identity, showing the
+hero banner, summary cards, and the News & Updates section (demo data only).*
 
 **Screenshot: News & Updates carousel**
 
-> Screenshot pending authenticated operator capture
+![Close-up of the News & Updates section, showing the featured story and story tiles](assets/user-manual/03-news-carousel.png)
+*Figure 5.2 — a closer view of the News & Updates section described above.*
 
 ### What's on the Dashboard
 
@@ -175,11 +190,16 @@ applicable, plus Portal Administrators.
 
 **Screenshot: Assigned Team list**
 
-> Screenshot pending authenticated operator capture
+![Customer Portal V2 Assigned Team list, showing a searchable, filterable employee table](assets/user-manual/04-assigned-team.png)
+*Figure 6.1 — the Assigned Team list for a Client Manager test identity
+(demo data only). Real employee lists reflect your own authorised scope.*
 
 **Screenshot: employee details panel**
 
-> Screenshot pending authenticated operator capture
+![Employee details panel open alongside the Assigned Team list, showing contact, personal, client-assignment, and work-details sections](assets/user-manual/05-employee-details.png)
+*Figure 6.2 — the details panel opened for a selected team member (demo
+data only), showing the kind of information available: contact details,
+client assignment, work pattern, and leave balances.*
 
 ### Using the page
 
@@ -221,12 +241,13 @@ authorised scope. See Section 9.
 
 ## 7. Leave
 
-**Screenshot: Leave overview (redacted)**
+**Screenshot: Leave overview**
 
-> Screenshot pending authenticated operator capture — when captured, ensure
-> employee names/photos are blurred or a test identity with placeholder
-> data is used, per this document's redaction standard (Section "Screenshot
-> quality check").
+![Customer Portal V2 Leave page, showing summary cards and a leave-balances-by-team-member table](assets/user-manual/06-leave-overview.png)
+*Figure 7.1 — the Leave page for a Client Manager test identity, showing
+summary cards and the team leave-balances table. No redaction was needed —
+a synthetic test identity with placeholder data was used, per this
+document's screenshot-provenance note above.*
 
 ### What you can see
 
@@ -258,7 +279,9 @@ support (Section 14).
 
 **Screenshot: Calendar**
 
-> Screenshot pending authenticated operator capture
+![Customer Portal V2 Calendar page, showing the Sri Lanka public holiday calendar for a month with a list of upcoming holidays](assets/user-manual/07-calendar.png)
+*Figure 8.1 — the Calendar page showing the public-holiday calendar and the
+upcoming-holidays list.*
 
 The Calendar page shows the public-holiday calendar applicable to your
 context (for Sri Lanka-based operations, the relevant national public
@@ -301,7 +324,10 @@ with its own set of tabs/sections.
 
 **Screenshot: Admin overview**
 
-> Screenshot pending authenticated operator capture
+![Customer Portal V2 Admin area, showing the tab row and the Overview panel with status counts](assets/user-manual/08-admin-overview.png)
+*Figure 10.1 — the Admin area's Overview tab for a synthetic Portal
+Administrator test identity, showing the tab row and a quick status
+summary. Which tabs you see may vary slightly as the product evolves.*
 
 ### Understanding the Admin dashboard/options
 
@@ -321,7 +347,10 @@ routine browsing.
 
 **Screenshot: candidate search**
 
-> Screenshot pending authenticated operator capture
+![Impersonation tab with a candidate search box, a filtered dropdown of matching people, and a mandatory reason field](assets/user-manual/09-view-as-candidates.png)
+*Figure 10.2 — searching for a target person by client name. Each option
+shows the person's current relationship, including a "Not signed in yet"
+candidate (demo data only).*
 
 1. Open the Impersonation/View-As tool and search for the person by name
    or email.
@@ -336,11 +365,17 @@ routine browsing.
 
 **Screenshot: View-As active, with banner**
 
-> Screenshot pending authenticated operator capture
+![Dashboard with a persistent "Viewing as" banner across the top, naming the impersonated test identity and an Exit view button](assets/user-manual/10-view-as-active.png)
+*Figure 10.3 — the persistent banner while View-As is active, naming the
+target identity and showing the Exit view control. The rest of the page
+renders exactly as that person would see it (demo data only).*
 
 **Screenshot: exiting View-As**
 
-> Screenshot pending authenticated operator capture
+![The same banner still visible after navigating to a different page, with the Exit view button highlighted](assets/user-manual/11-exit-view-as.png)
+*Figure 10.4 — the banner stays visible across every page while View-As is
+active, including after navigating elsewhere. Select **Exit view** on it at
+any time to immediately return to your own Portal Administrator view.*
 
 While View-As is active, a clearly visible **banner** stays on screen the
 entire time, naming who you are currently viewing as. Select **Exit** on
@@ -360,7 +395,10 @@ runs — when each one started and finished, how it was triggered
 
 **Screenshot: BambooHR sync history**
 
-> Screenshot pending authenticated operator capture
+![Data Synchronization tab showing a manual sync control and a history table of past runs with start/finish times, duration, source, mode, and status](assets/user-manual/12-bamboo-sync-history.png)
+*Figure 10.5 — the Data Synchronization tab, showing the Dry Run/LIVE
+control and a run-history table (illustrative demo entries, not real
+synchronization data).*
 
 ### Manual BambooHR sync — Dry Run versus LIVE
 
@@ -546,7 +584,8 @@ See Section 9 for the full table.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
-| 1.0 (Draft) | 2026-09-02 | Dijital Team (portal engineering) | Initial illustrated User Manual, written against the released application. Two screenshots captured from the live, verified UAT environment (sign-in screen, desktop and mobile); all remaining screenshots are explicit "pending authenticated operator capture" placeholders — see Screenshot index below. |
+| 1.0 (Draft) | 2026-09-02 | Dijital Team (portal engineering) | Initial illustrated User Manual, written against the released application. Two screenshots captured from the live, verified UAT environment (sign-in screen, desktop and mobile); all remaining screenshots were explicit "pending authenticated operator capture" placeholders. |
+| 1.1 (Distribution ready) | 2026-09-02 | Dijital Team (portal engineering) | All twelve remaining screenshots captured and added, completing the set. Captured from a local development instance of the released application, signed in with synthetic/seeded test identities (no real client or employee data) — see the screenshot-provenance note in Section 1. Status changed to Distribution ready. |
 
 ### UAT/administrator URLs (internal testing only — not for end users)
 
@@ -560,31 +599,38 @@ See Section 9 for the full table.
 
 - Leave information is view-only; leave cannot be submitted or amended in
   the portal (Section 7).
-- Several screenshots in this edition are placeholders pending an
-  authenticated operator capture session (see Screenshot index below) —
-  the written instructions are complete and verified against the released
-  application, but the corresponding images are not yet included.
+- Screenshots other than the sign-in screen (Figures 4.1–12.1) were
+  captured from a local development instance using synthetic test
+  identities and seeded demo data, not from a live client environment —
+  see the screenshot-provenance note in Section 1. The application code
+  and UI shown are the same released build used in Dev/UAT/Production;
+  only the local-only "Dev mode" identity-switcher banner (never present
+  in the real portal) was hidden from the captures.
 
 ### Screenshot index
 
 | # | Filename | Status | Section |
 |---|---|---|---|
 | 1 | `01-sign-in.png` | ✅ Captured (UAT, desktop 1440×900) | 3 |
-| 2 | `02-dashboard-overview.png` | ⏳ Pending authenticated operator capture | 5 |
-| 3 | `03-news-carousel.png` | ⏳ Pending authenticated operator capture | 5 |
-| 4 | `04-assigned-team.png` | ⏳ Pending authenticated operator capture | 6 |
-| 5 | `05-employee-details.png` | ⏳ Pending authenticated operator capture | 6 |
-| 6 | `06-leave-overview.png` | ⏳ Pending authenticated operator capture | 7 |
-| 7 | `07-calendar.png` | ⏳ Pending authenticated operator capture | 8 |
-| 8 | `08-admin-overview.png` | ⏳ Pending authenticated operator capture | 10 |
-| 9 | `09-view-as-candidates.png` | ⏳ Pending authenticated operator capture | 10 |
-| 10 | `10-view-as-active.png` | ⏳ Pending authenticated operator capture | 10 |
-| 11 | `11-exit-view-as.png` | ⏳ Pending authenticated operator capture | 10 |
-| 12 | `12-bamboo-sync-history.png` | ⏳ Pending authenticated operator capture | 10 |
+| 2 | `02-dashboard-overview.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 5 |
+| 3 | `03-news-carousel.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 5 |
+| 4 | `04-assigned-team.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 6 |
+| 5 | `05-employee-details.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 6 |
+| 6 | `06-leave-overview.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 7 |
+| 7 | `07-calendar.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 8 |
+| 8 | `08-admin-overview.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 10 |
+| 9 | `09-view-as-candidates.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 10 |
+| 10 | `10-view-as-active.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 10 |
+| 11 | `11-exit-view-as.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 10 |
+| 12 | `12-bamboo-sync-history.png` | ✅ Captured (local dev instance, synthetic identity, desktop 1440×900) | 10 |
 | — | `13-mobile-sign-in.png` | ✅ Captured (UAT, mobile 390×844) — substituted for the originally planned `13-mobile-dashboard.png`, which needs authentication | 13 |
-| — | `04a-navigation-annotated.png` | ⏳ Pending authenticated operator capture (annotated navigation callouts) | 4 |
+| — | `04a-navigation-annotated.png` | ✅ Captured and annotated (local dev instance, synthetic identity, desktop 1440×900) | 4 |
 
-**Twelve of fourteen planned screenshots are pending authenticated capture.**
-They all require a genuine signed-in browser session; per this task's own
-rules, no bearer token was requested or used to fabricate them, and no
-mock-up has been substituted in their place.
+**All fourteen planned screenshots are now included.** Figures 3.1 and 13.1
+come from the live, verified UAT environment. Every other figure was
+captured from a genuine signed-in browser session against a local
+development instance running the same released application, using
+synthetic/seeded test identities and demo data created specifically for
+this purpose — no bearer token was fabricated, no mock-up/design comp was
+substituted, and no real client or employee information appears anywhere
+in this document. See the screenshot-provenance note in Section 1.
