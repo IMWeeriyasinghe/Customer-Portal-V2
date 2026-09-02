@@ -92,10 +92,25 @@ def _stored_reconcile_summary(step_result: dict) -> dict:
 def preview(db: Session) -> dict:
     """Zero-write diagnostic: aggregate proposed Business Partner / Client
     Manager grants, revocations, ambiguous/unmatched/malformed identities.
-    Never touches the config row and never leaves anything committed."""
-    result: FullReconcileResult = reconcile_all(db, dry_run=True)
-    db.rollback()
-    return result.as_step_result(dry_run=True)
+    Never touches the config row and never leaves anything committed.
+
+    reconcile_all(dry_run=True) already performs no writes (every db.add /
+    flush / status change inside it is guarded by `if not dry_run` - that
+    is the real guarantee). The whole read is additionally wrapped in a
+    SAVEPOINT that is rolled back unconditionally: a backstop that undoes
+    any accidental *uncommitted* write a future reconcile change might
+    add, without a session-wide db.rollback() that would detach unrelated
+    objects on a shared request session. (A stray db.commit() inside
+    reconcile_all would still escape - the `if not dry_run` guards remain
+    the thing that must hold.)
+    """
+    nested = db.begin_nested()
+    try:
+        result: FullReconcileResult = reconcile_all(db, dry_run=True)
+        return result.as_step_result(dry_run=True)
+    finally:
+        if nested.is_active:
+            nested.rollback()
 
 
 def reconcile_all_users(db: Session, *, actor_user_id: uuid.UUID) -> dict:

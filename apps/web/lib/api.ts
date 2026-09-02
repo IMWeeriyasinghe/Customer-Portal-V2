@@ -430,6 +430,47 @@ export interface AdminUserDetail extends AdminUser {
   suppressions: DerivedAccessSuppression[];
 }
 
+// --- Derived Access Control Centre ---
+// (docs/DERIVED_ACCESS_CONTROL_CENTRE.md)
+
+export type DerivedAccessDisplayState =
+  | "Active"
+  | "Paused"
+  | "Reconciliation required"
+  | "Error";
+
+export interface DerivedAccessStatus {
+  display_state: DerivedAccessDisplayState;
+  phase: "NEW" | "RECONCILED" | "ACTIVE" | "PAUSED";
+  auto_maintenance_enabled: boolean;
+  read_enabled: boolean;
+  sync_reconcile_enabled: boolean;
+  login_reconcile_enabled: boolean;
+  config_source: "emergency_override" | "database" | "deployment_default";
+  emergency_disable_active: boolean;
+  environment: string;
+  view_as_active: boolean;
+  // The phrase POST /activate needs in Production; "" elsewhere. Drive
+  // the confirmation prompt from this so FE and BE can never drift.
+  activation_confirmation_phrase: string;
+  last_reconcile_at: string | null;
+  last_reconcile_actor_id: string | null;
+  last_reconcile_summary: Record<string, unknown>;
+  can_preview: boolean;
+  can_reconcile: boolean;
+  can_activate: boolean;
+  can_pause: boolean;
+  can_enable_auto_maintenance: boolean;
+  can_emergency_rollback: boolean;
+}
+
+export interface DerivedAccessActionResult {
+  ok: boolean;
+  status: DerivedAccessStatus;
+  reconcile_result: Record<string, unknown> | null;
+  message: string;
+}
+
 export interface AdminClient {
   id: string;
   name: string;
@@ -750,6 +791,30 @@ export const api = {
     }),
   reconcileUserDerivedAccess: (auth: AuthHeaders, userId: string) =>
     apiFetch<ReconcileUserResult>(`/api/v1/admin/users/${userId}/reconcile-derived-access`, auth, {
+      method: "POST",
+    }),
+
+  // --- Derived Access Control Centre (guided workflow) ---
+  getDerivedAccessStatus: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessStatus>("/api/v1/admin/derived-access/status", auth),
+  previewDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/preview", auth, { method: "POST" }),
+  reconcileDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/reconcile", auth, { method: "POST" }),
+  activateDerivedAccess: (auth: AuthHeaders, confirmation?: string) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/activate", auth, {
+      method: "POST",
+      body: { confirmation: confirmation ?? "" },
+    }),
+  pauseDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/pause", auth, { method: "POST" }),
+  setDerivedAccessAutoMaintenance: (auth: AuthHeaders, enabled: boolean) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/auto-maintenance", auth, {
+      method: "POST",
+      body: { enabled },
+    }),
+  emergencyRollbackDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/emergency-rollback", auth, {
       method: "POST",
     }),
 
