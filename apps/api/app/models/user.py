@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -24,6 +25,14 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     display_name: Mapped[str] = mapped_column(String(256), default="")
     is_portal_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Permanently protected system owner (app/core/protected_admin.py). When
+    # set, this user cannot be demoted, deactivated or deleted through the
+    # API or UI, and cannot have this flag cleared by another admin. Kept
+    # set at provisioning time for the known owner identity even if the row
+    # predates this column.
+    is_protected: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_false(), nullable=False
+    )
     # Throttle state for the per-request narrow derived-access
     # reconciliation in app/api/deps.py. NULL => never reconciled (a
     # freshly provisioned user), so the next authenticated request runs it

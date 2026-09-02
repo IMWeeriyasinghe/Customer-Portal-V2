@@ -356,6 +356,9 @@ export interface AdminUser {
   display_name: string;
   is_portal_admin: boolean;
   is_active: boolean;
+  /** Permanently protected system owner - cannot be demoted, deactivated
+   *  or deleted, and this flag cannot be cleared by another admin. */
+  is_protected: boolean;
 }
 
 export interface AdminUserRelationship {
@@ -687,6 +690,11 @@ export const api = {
     apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/active`, auth, {
       method: "PATCH",
       body: { is_active: isActive },
+    }),
+  setUserPortalAdmin: (auth: AuthHeaders, userId: string, isPortalAdmin: boolean) =>
+    apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/portal-admin`, auth, {
+      method: "PATCH",
+      body: { is_portal_admin: isPortalAdmin },
     }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),

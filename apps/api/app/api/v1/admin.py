@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_no_active_view_as, require_portal_admin
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
+from app.core.protected_admin import is_protected_identity
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
 from app.models.assignment import (
@@ -77,6 +78,7 @@ from app.schemas.admin import (
     PatchPreassignmentRequest,
     PatchSuppressionRequest,
     PatchUserActiveRequest,
+    PatchUserPortalAdminRequest,
     PatchUserClientAssignmentRequest,
     PreassignmentOut,
     ReconcileUserResultOut,
@@ -581,6 +583,7 @@ def list_users(
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
             is_portal_admin=u.is_portal_admin, is_active=u.is_active,
+            is_protected=is_protected_identity(u),
         )
         for u in users
     ]
@@ -717,6 +720,7 @@ def get_user_detail(
         display_name=user.display_name,
         is_portal_admin=user.is_portal_admin,
         is_active=user.is_active,
+        is_protected=is_protected_identity(user),
         entra_object_id=user.entra_object_id,
         relationships=[
             AdminUserRelationshipOut(
@@ -754,6 +758,12 @@ def patch_user_active(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    if not payload.is_active and is_protected_identity(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This Portal Administrator is protected and cannot be deactivated.",
+        )
+
     if user.is_active != payload.is_active:
         user.is_active = payload.is_active
         db.commit()
@@ -770,6 +780,90 @@ def patch_user_active(
     return AdminUserOut(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
+        is_protected=is_protected_identity(user),
+    )
+
+
+@router.patch("/users/{user_id}/portal-admin", response_model=AdminUserOut)
+def patch_user_portal_admin(
+    user_id: uuid.UUID,
+    payload: PatchUserPortalAdminRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AdminUserOut:
+    """
+    Promote a portal user to Portal Administrator, or remove that role.
+
+    Backend/DB-enforced safety rules (never only the UI):
+      * The permanently protected system owner cannot be demoted (403).
+      * An admin cannot remove their own Portal Administrator access in
+        the same session (403) - promote another admin first.
+      * The last remaining active Portal Administrator cannot be demoted
+        (403) - the system must never be left with no admin.
+      * Only an active user can be promoted (400).
+    Every change is audited (user.portal_admin_granted / _revoked).
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    granting = payload.is_portal_admin
+
+    if not granting:
+        if is_protected_identity(user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Portal Administrator is protected and cannot be demoted.",
+            )
+        if user.id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You cannot remove your own Portal Administrator access. "
+                    "Promote another administrator first."
+                ),
+            )
+        if user.is_portal_admin:
+            other_active_admins = (
+                db.query(User)
+                .filter(
+                    User.is_portal_admin.is_(True),
+                    User.is_active.is_(True),
+                    User.id != user.id,
+                )
+                .count()
+            )
+            if other_active_admins == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="At least one active Portal Administrator must remain.",
+                )
+    else:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only an active user can be made a Portal Administrator.",
+            )
+
+    if user.is_portal_admin != granting:
+        user.is_portal_admin = granting
+        db.commit()
+        db.refresh(user)
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="user.portal_admin_granted" if granting else "user.portal_admin_revoked",
+            correlation_id=str(user.id),
+            target_type="user",
+            target_id=str(user.id),
+            details={"is_portal_admin": granting},
+        )
+
+    return AdminUserOut(
+        id=user.id, email=user.email, display_name=user.display_name,
+        is_portal_admin=user.is_portal_admin, is_active=user.is_active,
+        is_protected=is_protected_identity(user),
     )
 
 
