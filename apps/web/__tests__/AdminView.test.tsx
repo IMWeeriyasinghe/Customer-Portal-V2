@@ -71,6 +71,7 @@ vi.mock("@/lib/api", () => ({
     }
   },
   api: {
+    getVersion: vi.fn(),
     listAdminUsers: vi.fn(),
     getAdminUserDetail: vi.fn(),
     patchUserActive: vi.fn(),
@@ -181,6 +182,15 @@ describe("AdminView", () => {
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
     });
     vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus());
+    vi.mocked(api.getVersion).mockResolvedValue({
+      application: "Customer Portal V2",
+      version: "2.1.0",
+      git_sha: "abc1234def",
+      build_id: "1",
+      build_time: "2026-09-03T00:00:00Z",
+      environment: "test",
+      migration: "c4d6e8a0b2f3",
+    });
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
@@ -409,6 +419,27 @@ describe("AdminView", () => {
     await waitFor(() =>
       expect(screen.getByText("This Portal Administrator is protected and cannot be demoted.")).toBeInTheDocument()
     );
+  });
+
+  it("a 409 (last active admin) from the API surfaces as an action error without changing the table", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockRejectedValue(
+      new ApiError(409, "At least one active Portal Administrator must remain.")
+    );
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    await waitFor(() =>
+      expect(screen.getByText("At least one active Portal Administrator must remain.")).toBeInTheDocument()
+    );
+    // The table itself is unchanged - still shows the (still-admin) user.
+    expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument();
   });
 
   it("never produces a React controlled/uncontrolled input warning across create, edit-with-missing-fields, and reset", async () => {
@@ -832,6 +863,13 @@ describe("AdminView", () => {
     expect(auditPanel.getByText("CS Person (cs@example.com)")).toBeInTheDocument();
     expect(auditPanel.queryByText(/^user:/)).not.toBeInTheDocument();
     expect(auditPanel.queryByText(/^sync_run:/)).not.toBeInTheDocument();
+    // Timestamp stays on one line - am/pm never wraps to its own line
+    // (the exact day/hour are timezone-dependent in this test runner, so
+    // match only the fixed "HH:MM:SS am/pm" shape and assert the nowrap
+    // class carries the am/pm suffix with it).
+    const timestampCells = auditPanel.getAllByText(/\d{1,2}:\d{2}:\d{2} (am|pm)/);
+    expect(timestampCells.length).toBeGreaterThan(0);
+    for (const cell of timestampCells) expect(cell).toHaveClass("whitespace-nowrap");
   });
 
   it("Audit Log tab shows an empty state when the timeline has no entries", async () => {
@@ -843,15 +881,36 @@ describe("AdminView", () => {
     await waitFor(() => expect(screen.getByText("No audit activity yet.")).toBeInTheDocument());
   });
 
-  it("a failed audit-timeline fetch surfaces an error instead of crashing the page", async () => {
+  it("a failed audit-timeline fetch surfaces a localized error, not a broken page", async () => {
+    // One widget's endpoint failing must not blank the whole Admin page
+    // (Promise.allSettled, not Promise.all) - every other section that did
+    // load stays usable, and only the Audit Log tab shows the failure.
     vi.mocked(api.listAuditTimeline).mockRejectedValue(new ApiError(500, "Server error"));
 
     render(<AdminView />);
 
-    // A failed fetch surfaces a clean error screen instead of crashing or
-    // rendering a raw/undefined value - matches this component's existing
-    // error-handling pattern (any other admin-data fetch failure behaves
-    // the same way, see the `error` state check in AdminView).
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+
+    const user = userEvent.setup();
+    await selectCategory(user, "Audit Log");
+    const auditPanel = within(document.getElementById("admin-audit") as HTMLElement);
+    await waitFor(() => expect(auditPanel.getByText("Server error")).toBeInTheDocument());
+    expect(auditPanel.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("a total load failure (every call rejects) shows the page-level error screen", async () => {
+    const allApiFns = [
+      api.listAdminUsers, api.listAdminClients, api.listAdminEmployees, api.listRelationships,
+      api.listPreassignments, api.listAnnouncementsAdmin, api.listAuditEvents, api.listSyncRuns,
+      api.listAuditTimeline, api.listViewAsCandidates, api.getDerivedAccessStatus, api.getVersion,
+    ];
+    for (const fn of allApiFns) {
+      vi.mocked(fn).mockRejectedValue(new ApiError(500, "Server error"));
+    }
+
+    render(<AdminView />);
+
     await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
   });

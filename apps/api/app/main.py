@@ -17,6 +17,7 @@ from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
 from app.api.v1 import public_config as public_config_router
 from app.api.v1 import staff as staff_router
+from app.api.v1 import version as version_router
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.middleware import CorrelationIdMiddleware
@@ -52,7 +53,7 @@ async def lifespan(_app: FastAPI):
         shutdown_scheduler()
 
 
-app = FastAPI(title="Diji Customer Portal API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Diji Customer Portal API", version=settings.app_version, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -172,6 +173,7 @@ app.include_router(dashboard_router.router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")
+app.include_router(version_router.router, prefix="/api/v1")
 app.include_router(dev_router.router, prefix="/api/v1")
 
 
