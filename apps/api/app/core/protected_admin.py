@@ -24,7 +24,13 @@ validation - never the sole check.
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session
+
+from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, UserRole
 from app.models.user import User
+from app.repositories.rbac import get_role_by_key
 
 # Primary protected identity: the system owner's Entra object id.
 PROTECTED_OWNER_ENTRA_OID = "c917def8-ce81-4a38-a541-6f3fd1f21347"
@@ -74,3 +80,39 @@ def enforce_owner_protection(user: User) -> bool:
         user.is_active = True
         changed = True
     return changed
+
+
+def ensure_protected_owner_role(db: Session, user: User) -> bool:
+    """
+    Ensures the protected owner also holds an active portal_administrator
+    user_roles row, alongside the legacy is_portal_admin boolean
+    enforce_owner_protection() (above) guarantees - the architecture plan's
+    dual-read window keeps both signals true for the owner throughout.
+
+    Idempotent, and never inserts a second row for an existing (user, role)
+    pair: user_roles carries a database UNIQUE constraint on
+    (user_id, role_id) (migration a0b1c2d3e4f5), so a prior revoked grant is
+    reactivated in place. Returns True if it changed anything.
+
+    A no-op (never blocks login) if the RBAC catalogue isn't seeded yet in
+    this environment/schema - is_protected_identity/enforce_owner_protection
+    remain the sole enforcement until it is.
+    """
+    if not is_protected_identity(user):
+        return False
+    role = get_role_by_key(db, ROLE_PORTAL_ADMINISTRATOR)
+    if role is None:
+        return False
+
+    existing = (
+        db.query(UserRole).filter(UserRole.user_id == user.id, UserRole.role_id == role.id).first()
+    )
+    if existing is None:
+        db.add(UserRole(user_id=user.id, role_id=role.id, granted_at=datetime.now(UTC)))
+        return True
+    if existing.revoked_at is not None:
+        existing.revoked_at = None
+        existing.revoked_by_user_id = None
+        existing.granted_at = datetime.now(UTC)
+        return True
+    return False
