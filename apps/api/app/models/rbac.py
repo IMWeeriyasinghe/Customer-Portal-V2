@@ -1,0 +1,275 @@
+"""
+RBAC core: roles, permissions, their edges, and user↔role grants.
+
+This is the granular-authorization layer that replaces the single
+``users.is_portal_admin`` boolean (see
+docs/plans — "Granular Roles, Data Scope & Delegated Administration").
+
+Two planes, kept separate:
+
+* **Function roles** (this module) grant *capabilities* (permission keys).
+* **Data scope** — what rows a user can see — stays relationship-derived
+  (``user_client_assignments`` / ``manager_employee_assignments`` /
+  ``derived_access_grants`` via ``app/services/scope.py``). The only scope a
+  function role contributes is the derived ``ALL_CLIENTS`` / ``UNRESTRICTED``
+  breadth implied by ``org_wide_viewer`` / ``portal_administrator`` — computed,
+  never stored.
+
+The catalogue constants below (``PERMISSION_CATALOGUE``, ``ROLE_CATALOGUE``,
+``ROLE_PERMISSIONS``) are the single source of truth. The Alembic migration
+``a0b1c2d3e4f5_add_rbac_core`` seeds real databases from them; ``seed_rbac_catalogue``
+(``app/repositories/rbac.py``) mirrors them into ``create_all``-built schemas
+(tests, dev seed). A later catalogue change ships as its own migration.
+"""
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.models.base import TimestampMixin, UUIDPKMixin, utcnow
+
+# --------------------------------------------------------------------------- #
+# Role keys                                                                   #
+# --------------------------------------------------------------------------- #
+# The four *assignable* function roles.
+ROLE_ORG_WIDE_VIEWER = "org_wide_viewer"
+ROLE_PORTAL_CONTENT_EDITOR = "portal_content_editor"
+ROLE_PORTAL_OPERATIONS_MANAGER = "portal_operations_manager"
+ROLE_PORTAL_ADMINISTRATOR = "portal_administrator"
+
+FIXED_GRANTABLE_ROLES: tuple[str, ...] = (
+    ROLE_ORG_WIDE_VIEWER,
+    ROLE_PORTAL_CONTENT_EDITOR,
+    ROLE_PORTAL_OPERATIONS_MANAGER,
+    ROLE_PORTAL_ADMINISTRATOR,
+)
+
+# The implicit baseline persona. Resolved in code (compute_permissions) - it is
+# never seeded in ``roles`` and never gets a ``user_roles`` row.
+BASELINE_PERSONA_KEY = "portal_user"
+BASELINE_PERSONA_DISPLAY_NAME = "Portal User"
+
+# --------------------------------------------------------------------------- #
+# Permission keys (resource.action)                                           #
+# --------------------------------------------------------------------------- #
+PERM_DASHBOARD_VIEW = "dashboard.view"
+PERM_STAFF_VIEW = "staff.view"
+PERM_LEAVE_VIEW = "leave.view"
+PERM_CALENDAR_VIEW = "calendar.view"
+PERM_DASHBOARD_CONTENT_VIEW = "dashboard_content.view"
+PERM_DASHBOARD_CONTENT_MANAGE = "dashboard_content.manage"
+PERM_SYNC_VIEW = "sync.view"
+PERM_SYNC_RUN = "sync.run"
+PERM_OPERATIONAL_AUDIT_VIEW = "operational_audit.view"
+PERM_SECURITY_AUDIT_VIEW = "security_audit.view"
+PERM_IMPERSONATION_USE = "impersonation.use"
+PERM_ACCESS_MANAGE = "access.manage"
+PERM_TEAM_ASSIGNMENTS_MANAGE = "team_assignments.manage"
+PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
+PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
+PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
+
+# Held implicitly by every *active authenticated* user (the baseline persona).
+# Breadth is still governed by data scope - a read capability is not data
+# breadth. A user with no relationships / no ALL_CLIENTS role still sees an
+# empty /staff and /leave.
+BASELINE_PERMISSIONS: tuple[str, ...] = (
+    PERM_DASHBOARD_VIEW,
+    PERM_STAFF_VIEW,
+    PERM_LEAVE_VIEW,
+    PERM_CALENDAR_VIEW,
+)
+
+# key -> human description (used by the migration seed and seed_rbac_catalogue).
+PERMISSION_CATALOGUE: dict[str, str] = {
+    PERM_DASHBOARD_VIEW: "View the Dashboard.",
+    PERM_STAFF_VIEW: "View the Assigned Team directory (rows limited by data scope).",
+    PERM_LEAVE_VIEW: "View Leave balances and requests (rows limited by data scope).",
+    PERM_CALENDAR_VIEW: "View the Calendar.",
+    PERM_DASHBOARD_CONTENT_VIEW: "View the Dashboard Content admin list.",
+    PERM_DASHBOARD_CONTENT_MANAGE: "Create, update and delete Dashboard announcements, media and attachments.",
+    PERM_SYNC_VIEW: "View BambooHR synchronization run history and status.",
+    PERM_SYNC_RUN: "Trigger a BambooHR synchronization run.",
+    PERM_OPERATIONAL_AUDIT_VIEW: (
+        "View the operational slice of the audit log "
+        "(sync execution, scheduler health, verification and reconcile results)."
+    ),
+    PERM_SECURITY_AUDIT_VIEW: (
+        "View the full audit log, including identity, access, impersonation and configuration events."
+    ),
+    PERM_IMPERSONATION_USE: "Start and stop View-As sessions (targets limited to the operator's data scope).",
+    PERM_ACCESS_MANAGE: "Manage portal users, client relationships and pre-assignments.",
+    PERM_TEAM_ASSIGNMENTS_MANAGE: "Manage team-scoped manager/employee assignments.",
+    PERM_DERIVED_ACCESS_VIEW: "View derived-access grants, status, orphans and dry-run results.",
+    PERM_DERIVED_ACCESS_MANAGE: "Manage derived-access suppressions, per-user reconcile and phase transitions.",
+    PERM_DATA_EXPLORER_VIEW: "Browse the platform's underlying tables in the read-only Data Explorer.",
+}
+
+ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
+
+# --------------------------------------------------------------------------- #
+# Role catalogue                                                              #
+# --------------------------------------------------------------------------- #
+ROLE_CATALOGUE: dict[str, dict[str, str]] = {
+    ROLE_ORG_WIDE_VIEWER: {
+        "display_name": "Organisation-wide Viewer",
+        "description": (
+            "Manager-equivalent read of Dashboard, Assigned Team, Leave and Calendar across all "
+            "external clients and teams. No Management capability. Excludes internal-bench and "
+            "needs-review clients; date of birth is redacted."
+        ),
+    },
+    ROLE_PORTAL_CONTENT_EDITOR: {
+        "display_name": "Portal Content Editor",
+        "description": (
+            "Manage the Dashboard hero carousel and news content. "
+            "No workforce data breadth unless separately assigned."
+        ),
+    },
+    ROLE_PORTAL_OPERATIONS_MANAGER: {
+        "display_name": "Portal Operations Manager",
+        "description": (
+            "Monitor and trigger BambooHR synchronization, view derived-access state, and read the "
+            "operational audit log. No security audit, no derived-access configuration."
+        ),
+    },
+    ROLE_PORTAL_ADMINISTRATOR: {
+        "display_name": "Portal Administrator",
+        "description": (
+            "Full portal administration. Holds every permission and unrestricted data scope. "
+            "Replaces the legacy is_portal_admin flag."
+        ),
+    },
+}
+
+# role key -> the permissions it grants *in addition to* the implicit baseline.
+# portal_administrator holds every permission (baseline included).
+ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    ROLE_ORG_WIDE_VIEWER: (),
+    ROLE_PORTAL_CONTENT_EDITOR: (
+        PERM_DASHBOARD_CONTENT_VIEW,
+        PERM_DASHBOARD_CONTENT_MANAGE,
+    ),
+    ROLE_PORTAL_OPERATIONS_MANAGER: (
+        PERM_SYNC_VIEW,
+        PERM_SYNC_RUN,
+        PERM_OPERATIONAL_AUDIT_VIEW,
+        PERM_DERIVED_ACCESS_VIEW,
+    ),
+    ROLE_PORTAL_ADMINISTRATOR: ALL_PERMISSIONS,
+}
+
+# Roles whose active membership implies data-scope breadth. Computed in
+# ``compute_scope`` - there is no stored ALL_CLIENTS assignment in v1.
+ROLES_IMPLYING_ALL_CLIENTS: tuple[str, ...] = (
+    ROLE_ORG_WIDE_VIEWER,
+    ROLE_PORTAL_ADMINISTRATOR,
+)
+ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
+
+# Roles whose holders see manager-restricted HR detail (e.g. date of birth).
+# org_wide_viewer is deliberately absent - it gets the manager-equivalent view
+# minus the redacted fields (report §6).
+ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
+
+
+def permissions_for_role_keys(role_keys: set[str] | frozenset[str]) -> set[str]:
+    """Union of granted permissions for a set of role keys (baseline excluded)."""
+    out: set[str] = set()
+    for key in role_keys:
+        out.update(ROLE_PERMISSIONS.get(key, ()))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# ORM models                                                                  #
+# --------------------------------------------------------------------------- #
+class Role(UUIDPKMixin, TimestampMixin, Base):
+    """A fixed, system-defined function role. Not user-creatable in v1."""
+
+    __tablename__ = "roles"
+
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(128), default="")
+    description: Mapped[str] = mapped_column(String(512), default="")
+    is_system: Mapped[bool] = mapped_column(default=True, nullable=False)
+
+
+class Permission(UUIDPKMixin, TimestampMixin, Base):
+    """A single capability, keyed ``resource.action``."""
+
+    __tablename__ = "permissions"
+
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    description: Mapped[str] = mapped_column(String(512), default="")
+
+
+class RolePermission(TimestampMixin, Base):
+    """Edge: a role grants a permission. Composite PK, dialect-portable."""
+
+    __tablename__ = "role_permissions"
+
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class UserRole(UUIDPKMixin, TimestampMixin, Base):
+    """
+    A grant of a function role to a user. Soft-revoke semantics, matching the
+    other relationship tables (``user_client_assignments`` etc.): active ==
+    ``revoked_at IS NULL``.
+
+    Exactly ONE row exists per ``(user_id, role_id)`` pair - enforced by a
+    plain (non-partial) database UNIQUE constraint, portable identically
+    across SQLite and Azure SQL (unlike a WHERE-filtered/partial unique index,
+    which the two dialects express differently - that concern is why
+    ``UserClientAssignment`` deliberately does NOT have a DB constraint and
+    instead allows one closed row per revoke. This table takes the opposite,
+    stricter design: an authorization-grant table must reject a duplicate
+    grant at the database itself, not only in application code that can race
+    or be bypassed by a future code path or manual maintenance).
+
+    Because of that constraint, the lifecycle is UPSERT, never
+    insert-a-new-row-per-event:
+
+    * **first grant** - insert the one row for this ``(user_id, role_id)``.
+    * **revoke** - ``UPDATE`` that same row: set ``revoked_at`` +
+      ``revoked_by_user_id``. Never insert a second row for the pair - the
+      UNIQUE constraint would reject it.
+    * **re-grant after a revoke** - ``UPDATE`` (reactivate) that same row:
+      clear ``revoked_at`` / ``revoked_by_user_id``, refresh ``granted_at`` /
+      ``granted_by_user_id``. Still never an ``INSERT``.
+    * **concurrent duplicate grant** - two racing ``INSERT``s for the same
+      pair: the database's UNIQUE constraint lets exactly one succeed, and the
+      other raises an integrity error; the loser must catch it and fall back
+      to the reactivate-by-``UPDATE`` path above.
+
+    The full grant/revoke *history* is not reconstructable from this table's
+    row history (there is only ever one row) - it lives entirely in the audit
+    log (``role.granted`` / ``role.revoked`` events), which is unaffected by
+    this table's upsert lifecycle.
+    """
+
+    __tablename__ = "user_roles"
+    __table_args__ = (UniqueConstraint("user_id", "role_id", name="uq_user_roles_user_id_role_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    role_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roles.id"), index=True)
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
