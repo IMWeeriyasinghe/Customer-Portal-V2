@@ -22,10 +22,12 @@ import {
   type Preassignment,
   type Relationship,
   type SyncRun,
+  type VersionInfo,
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
-import { config } from "@/lib/config";
+import { buildInfo, config } from "@/lib/config";
+import { formatTimestamp } from "@/lib/datetime";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
   AccessIcon,
@@ -269,10 +271,15 @@ export function AdminView() {
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [auditTimeline, setAuditTimeline] = useState<AuditTimelineEntry[]>([]);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
+  const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
+  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Per-widget load failures (Overview stays usable when one call fails):
+  // key -> human message. Cleared per key on a successful (re)load.
+  const [partialErrors, setPartialErrors] = useState<Record<string, string>>({});
 
   // Relationship grant form
   const [grantUserId, setGrantUserId] = useState("");
@@ -421,39 +428,56 @@ export function AdminView() {
       return;
     }
 
-    Promise.all([
-      api.listAdminUsers(headers),
-      api.listAdminClients(headers),
-      api.listAdminEmployees(headers),
-      api.listRelationships(headers),
-      api.listPreassignments(headers),
-      api.listAnnouncementsAdmin(headers),
-      api.listAuditEvents(headers),
-      api.listSyncRuns(headers),
-      api.listAuditTimeline(headers),
-      api.listViewAsCandidates(headers),
-    ])
-      .then(([u, c, emp, r, pre, ann, a, s, t, vac]) => {
-        setUsers(u);
-        setClients(c);
-        setEmployees(emp);
-        setRelationships(r);
-        setPreassignments(pre);
-        setAnnouncements(ann);
-        setAuditEvents(a);
-        setSyncRuns(s);
-        setAuditTimeline(t);
-        setViewAsCandidates(vac);
-        setError(null);
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) {
-          setAuthError(err);
+    // allSettled, not all: one failed widget's endpoint must not blank the
+    // whole Admin page. Each section keeps its last good value and shows
+    // its own inline error + Retry; a page-level error is used only when
+    // every call fails (or /me itself is broken, handled above).
+    type Loader<T> = {
+      key: string;
+      run: () => Promise<T>;
+      apply: (value: T) => void;
+      label: string;
+    };
+    const loaders: Loader<unknown>[] = [
+      { key: "users", label: "users", run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
+      { key: "clients", label: "clients", run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      { key: "employees", label: "employees", run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
+      { key: "relationships", label: "relationships", run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
+      { key: "preassignments", label: "pre-assignments", run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
+      { key: "announcements", label: "announcements", run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
+      { key: "auditEvents", label: "recent activity", run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
+      { key: "syncRuns", label: "sync runs", run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
+      { key: "auditTimeline", label: "audit log", run: () => api.listAuditTimeline(headers), apply: (v) => setAuditTimeline(v as AuditTimelineEntry[]) },
+      { key: "viewAsCandidates", label: "impersonation candidates", run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
+      { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
+    ];
+
+    Promise.allSettled(loaders.map((l) => l.run())).then((results) => {
+      let anyAuth401: ApiError | null = null;
+      let okCount = 0;
+      const nextPartial: Record<string, string> = {};
+      results.forEach((res, i) => {
+        const l = loaders[i];
+        if (res.status === "fulfilled") {
+          l.apply(res.value);
+          okCount += 1;
         } else {
-          setError(err instanceof ApiError ? err.message : "Could not load admin data");
+          const err = res.reason;
+          if (err instanceof ApiError && err.status === 401) anyAuth401 = err;
+          nextPartial[l.key] = err instanceof ApiError ? err.message : `Could not load ${l.label}`;
         }
-      })
-      .finally(() => setLoading(false));
+      });
+      setPartialErrors(nextPartial);
+      if (anyAuth401) {
+        setAuthError(anyAuth401);
+        setError(null);
+      } else if (okCount === 0) {
+        setError(Object.values(nextPartial)[0] ?? "Could not load admin data");
+      } else {
+        setError(null);
+      }
+      setLoading(false);
+    });
   }
 
   useEffect(() => {
@@ -642,6 +666,24 @@ export function AdminView() {
 
   const pendingPreassignmentCount = preassignments.filter((p) => p.status === "PENDING").length;
 
+  // Frontend build metadata (inlined at build) vs the live API's own
+  // /version. Parity = same semantic version AND same commit. Only warn
+  // when we actually have both sides to compare.
+  const versionMismatch =
+    versionInfo && buildInfo.gitSha && versionInfo.git_sha
+      ? buildInfo.gitSha !== versionInfo.git_sha ||
+        (Boolean(buildInfo.appVersion) && buildInfo.appVersion !== versionInfo.version)
+      : false;
+  const commitParityLabel = !versionInfo
+    ? "API version unknown"
+    : !buildInfo.gitSha || !versionInfo.git_sha
+      ? "Commit metadata incomplete"
+      : versionMismatch
+        ? "Frontend / API mismatch"
+        : "Frontend & API in sync";
+
+  const retryAll = () => refresh();
+
   return (
     <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <style>{ADMIN_UI_STYLES}</style>
@@ -740,6 +782,92 @@ export function AdminView() {
           <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Overview
           </h2>
+
+          {/* Compact status strip: environment / version / commit parity /
+              last sync / derived-access. Neutral chrome, no accent theme. */}
+          <dl
+            className="mt-3 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border px-4 py-3 text-sm"
+            style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+          >
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Environment</dt>
+              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {(versionInfo?.environment || buildInfo.environment || "—").toUpperCase()}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Version</dt>
+              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {versionInfo?.version ? `v${versionInfo.version}` : buildInfo.appVersion ? `v${buildInfo.appVersion}` : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Deployment</dt>
+              <dd className="font-medium" style={{ color: versionMismatch ? "var(--dt-danger, #b45309)" : "var(--dt-text-primary)" }}>
+                {commitParityLabel}
+                {versionInfo?.git_sha ? ` · ${versionInfo.git_sha.slice(0, 7)}` : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Migration</dt>
+              <dd className="font-mono text-xs" style={{ color: "var(--dt-text-secondary)" }}>
+                {versionInfo?.migration ?? "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Last sync</dt>
+              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {partialErrors.syncRuns
+                  ? "Unavailable"
+                  : syncRuns.find((r) => r.status === "SUCCESS")
+                    ? formatTimestamp(syncRuns.find((r) => r.status === "SUCCESS")!.completed_at)
+                    : syncRuns[0]
+                      ? `${friendlyStatus(syncRuns[0].status)} (${friendlyMode(syncRuns[0].mode)})`
+                      : "No runs yet"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Derived access</dt>
+              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {derivedStatusOverview?.display_state ?? "Open Access & Relationships to load"}
+              </dd>
+            </div>
+          </dl>
+
+          {versionMismatch && (
+            <div
+              role="alert"
+              className="mt-3 rounded-lg border px-4 py-3 text-sm"
+              style={{ borderColor: "#f59e0b", background: "#fffbeb", color: "#92400e" }}
+            >
+              <strong>Deployment mismatch.</strong> The loaded frontend and the API report different builds
+              {" "}(frontend {buildInfo.appVersion ? `v${buildInfo.appVersion} · ` : ""}
+              {buildInfo.gitSha ? buildInfo.gitSha.slice(0, 7) : "?"} vs API v{versionInfo?.version} ·{" "}
+              {versionInfo?.git_sha ? versionInfo.git_sha.slice(0, 7) : "?"}). A hard refresh usually resolves a
+              stale frontend; if it persists, a deployment did not complete.
+            </div>
+          )}
+
+          {/* Quick links to the sections an admin most often needs next. */}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {[
+              { label: "Manage Access", cat: "access" as AdminCategoryId },
+              { label: "Team Assignments", cat: "team" as AdminCategoryId },
+              { label: "Data Synchronization", cat: "sync" as AdminCategoryId },
+              { label: "Audit Log", cat: "audit" as AdminCategoryId },
+            ].map((q) => (
+              <button
+                key={q.cat}
+                type="button"
+                onClick={() => setActiveCategory(q.cat)}
+                className="rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:bg-(--dt-surface-50)"
+                style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-secondary)" }}
+              >
+                {q.label} →
+              </button>
+            ))}
+          </div>
+
           <div className="admin-metric-grid mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="dt-card p-4">
               <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
@@ -830,32 +958,41 @@ export function AdminView() {
               <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
                 Active relationships by role
               </p>
-              {(() => {
+              {partialErrors.relationships ? (
+                <WidgetError message={partialErrors.relationships} onRetry={retryAll} />
+              ) : (() => {
+                // Always show the five known roles so a zero reads as a
+                // real "0", not a missing row / empty panel.
                 const active = relationships.filter((r) => r.status === "ACTIVE");
-                const counts: Record<string, number> = {};
+                const counts: Record<string, number> = {
+                  "Client Users": 0,
+                  "Client Managers": 0,
+                  "Diji CS": 0,
+                  "Business Partners": 0,
+                };
                 for (const r of active) {
-                  const key = r.assignment_type === "CLIENT_MANAGER" && r.manager_scope
-                    ? `Client Manager (${r.manager_scope === "TEAM_SCOPED" ? "team-scoped" : "client-wide"})`
-                    : r.assignment_type === "DIJI_CS"
-                      ? "Diji CS"
-                      : r.assignment_type === "CLIENT_USER"
-                        ? "Client User"
-                        : r.assignment_type;
-                  counts[key] = (counts[key] ?? 0) + 1;
+                  if (r.assignment_type === "CLIENT_MANAGER") counts["Client Managers"] += 1;
+                  else if (r.assignment_type === "DIJI_CS") counts["Diji CS"] += 1;
+                  else if (r.assignment_type === "CLIENT_USER") counts["Client Users"] += 1;
+                  else if (r.assignment_type === "BUSINESS_PARTNER") counts["Business Partners"] += 1;
+                  else counts[r.assignment_type] = (counts[r.assignment_type] ?? 0) + 1;
                 }
-                const entries = Object.entries(counts);
-                if (entries.length === 0) {
-                  return (
-                    <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                      No active relationships yet.
-                    </p>
-                  );
-                }
+                const managerScoped = active.filter(
+                  (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED"
+                ).length;
+                const managerWide = counts["Client Managers"] - managerScoped;
                 return (
                   <ul className="mt-2 space-y-1.5 text-sm">
-                    {entries.map(([label, count]) => (
+                    {Object.entries(counts).map(([label, count]) => (
                       <li key={label} className="flex items-center justify-between">
-                        <span style={{ color: "var(--dt-text-secondary)" }}>{label}</span>
+                        <span style={{ color: "var(--dt-text-secondary)" }}>
+                          {label}
+                          {label === "Client Managers" && count > 0 && (
+                            <span style={{ color: "var(--dt-text-muted)" }}>
+                              {" "}({managerWide} client-wide · {managerScoped} team-scoped)
+                            </span>
+                          )}
+                        </span>
                         <span className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{count}</span>
                       </li>
                     ))}
@@ -865,41 +1002,47 @@ export function AdminView() {
             </div>
 
             <div className="dt-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Recent admin activity
-              </p>
-              {auditEvents.length === 0 ? (
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
+                  Recent admin activity
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory("audit")}
+                  className="text-xs underline"
+                  style={{ color: "var(--dt-text-muted)" }}
+                >
+                  Full Audit Log →
+                </button>
+              </div>
+              {partialErrors.auditEvents ? (
+                <WidgetError message={partialErrors.auditEvents} onRetry={retryAll} />
+              ) : auditEvents.length === 0 ? (
                 <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
                   No audit events yet.
                 </p>
               ) : (
-                <ul className="mt-2 space-y-1.5 text-sm">
-                  {auditEvents.slice(0, 5).map((event) => (
-                    <li key={event.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate" title={`${event.actor_label} · ${event.action_label}${event.target_label ? ` · ${event.target_label}` : ""}`}>
-                        <span style={{ color: "var(--dt-text-secondary)" }}>{event.action_label}</span>
-                        {event.target_label && (
-                          <span style={{ color: "var(--dt-text-muted)" }}> — {event.target_label}</span>
-                        )}
+                <ul className="mt-2 divide-y text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
+                  {auditEvents.slice(0, 6).map((event) => (
+                    <li key={event.id} className="flex items-start justify-between gap-3 py-1.5">
+                      <span className="min-w-0">
+                        <span className="block font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                          {event.action_label}
+                        </span>
                         <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                          by {event.actor_label}
+                          {event.target_label ? `${event.target_label} · ` : ""}by {event.actor_label}
                         </span>
                       </span>
-                      <span className="shrink-0 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                        {new Date(event.created_at).toLocaleString()}
+                      <span
+                        className="shrink-0 whitespace-nowrap text-xs"
+                        style={{ color: "var(--dt-text-muted)" }}
+                      >
+                        {formatTimestamp(event.created_at)}
                       </span>
                     </li>
                   ))}
                 </ul>
               )}
-              <button
-                type="button"
-                onClick={() => setActiveCategory("audit")}
-                className="mt-2 text-xs underline"
-                style={{ color: "var(--dt-text-muted)" }}
-              >
-                View Audit Log →
-              </button>
             </div>
           </div>
         </section>
@@ -1246,6 +1389,7 @@ export function AdminView() {
         <DerivedAccessSection
           headers={headers}
           active={activeCategory === SECTION_CATEGORY["admin-derived-access"]}
+          onStatusChange={setDerivedStatusOverview}
         />
       </section>
 
@@ -1913,8 +2057,8 @@ export function AdminView() {
         <Table
           headers={["Started", "Completed", "Duration", "Source", "Mode", "Status", "Run ID"]}
           rows={syncRuns.map((run) => [
-            new Date(run.started_at).toLocaleString(),
-            run.completed_at ? new Date(run.completed_at).toLocaleString() : "—",
+            <span key="s" className="whitespace-nowrap">{formatTimestamp(run.started_at)}</span>,
+            <span key="c" className="whitespace-nowrap">{run.completed_at ? formatTimestamp(run.completed_at) : "—"}</span>,
             formatDurationBetween(run.started_at, run.completed_at),
             friendlySource(run.source),
             friendlyMode(run.mode),
@@ -1943,10 +2087,11 @@ export function AdminView() {
           Every manual admin action alongside automatic BambooHR scheduled synchronization runs, in one
           chronological timeline.
         </p>
+        {partialErrors.auditTimeline && <WidgetError message={partialErrors.auditTimeline} onRetry={retryAll} />}
         <Table
           headers={["When", "Actor", "Action", "Source", "Mode", "Status", "Duration", "Target"]}
           rows={auditTimeline.map((entry) => [
-            new Date(entry.timestamp).toLocaleString(),
+            <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>,
             <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
             entry.action_label,
             friendlySource(entry.source),
@@ -2444,6 +2589,26 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/**
+ * Localised, non-fatal error for a single Overview widget: keeps the rest
+ * of the page usable, states what failed, and offers a retry. Neutral
+ * red-on-white per the admin palette (no blue).
+ */
+function WidgetError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="mt-2 rounded-md border px-3 py-2 text-sm"
+      style={{ borderColor: "#fecaca", background: "#fef2f2", color: "#991b1b" }}
+    >
+      <p>{message}</p>
+      <button type="button" onClick={onRetry} className="mt-1 text-xs font-medium underline">
+        Retry
+      </button>
+    </div>
+  );
+}
+
 function Table({
   headers,
   rows,
@@ -2518,7 +2683,18 @@ function derivedStatusTone(state: DerivedAccessStatus["display_state"]): { bg: s
  * app/api/v1/admin.py - this UI is a convenience, not the gate. See
  * docs/DERIVED_ACCESS_CONTROL_CENTRE.md.
  */
-function DerivedAccessSection({ headers, active }: { headers: AuthHeaders; active: boolean }) {
+function DerivedAccessSection({
+  headers,
+  active,
+  onStatusChange,
+}: {
+  headers: AuthHeaders;
+  active: boolean;
+  // Lifts the latest known status to the Overview tab's status strip -
+  // no separate/duplicate fetch there, just whatever this section (the
+  // single source of truth for derived-access status) has loaded so far.
+  onStatusChange?: (status: DerivedAccessStatus | null) => void;
+}) {
   const [status, setStatus] = useState<DerivedAccessStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -2529,6 +2705,7 @@ function DerivedAccessSection({ headers, active }: { headers: AuthHeaders; activ
 
   function applyResult(res: DerivedAccessActionResult) {
     setStatus(res.status);
+    onStatusChange?.(res.status);
     setNotice(res.message || null);
     setActionError(null);
   }
@@ -2539,6 +2716,7 @@ function DerivedAccessSection({ headers, active }: { headers: AuthHeaders; activ
       .getDerivedAccessStatus(headers)
       .then((s) => {
         setStatus(s);
+        onStatusChange?.(s);
         setLoadError(null);
       })
       .catch((err) => {

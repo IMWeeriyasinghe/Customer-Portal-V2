@@ -32,6 +32,20 @@ ContentStorageBackend = Literal["local", "azure"]
 _API_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_SQLITE_URL = f"sqlite:///{(_API_ROOT / 'dev.db').as_posix()}"
 
+# Repo root holds the single source of truth for the product's semantic
+# version (`VERSION`, e.g. "2.1.0"). It is committed and bumped with code
+# changes - never hand-set per environment. A deploy may override it via
+# the APP_VERSION env var, but the file is the authoritative default so
+# every build of a given commit reports the same version.
+_REPO_ROOT = _API_ROOT.parent
+
+
+def _read_version_file() -> str:
+    try:
+        return (_REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        return "0.0.0"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -149,6 +163,19 @@ class Settings(BaseSettings):
     # production behavior (see docs/DELIVERY_STATUS.md). An operational
     # off-switch, not a "this feature doesn't really exist yet" flag.
     sync_physical_purge_enabled: bool = True
+
+    # --- Build / version metadata (docs: deployment versioning) ----------
+    # app_version defaults to the committed repo-root VERSION file so every
+    # build of a commit reports the same semantic version; a deploy may
+    # still override it via APP_VERSION. git_sha / build_id / build_time
+    # are injected by the build/deploy pipeline (empty on a plain local
+    # run). environment is the existing `environment` setting. None of
+    # these are secret - they are exposed by GET /api/v1/version and shown
+    # in the UI footer.
+    app_version: str = _read_version_file()
+    git_sha: str = ""
+    build_id: str = ""
+    build_time: str = ""
 
     @property
     def allowed_origins_list(self) -> list[str]:

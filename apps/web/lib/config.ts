@@ -16,6 +16,30 @@ export const config = {
   entraApiScope: process.env.NEXT_PUBLIC_ENTRA_API_SCOPE ?? "",
 };
 
+/**
+ * Build/version metadata, inlined at `next build` time by the deploy
+ * pipeline (docs: deployment versioning). `appVersion` falls back to the
+ * repo-root VERSION value carried into the build; the rest are empty on a
+ * plain local run. Nothing here is secret - it is shown in the footer and
+ * compared against GET /api/v1/version to detect a frontend/API mismatch.
+ */
+export const buildInfo = {
+  appVersion: process.env.NEXT_PUBLIC_APP_VERSION ?? "",
+  gitSha: process.env.NEXT_PUBLIC_GIT_SHA ?? "",
+  buildId: process.env.NEXT_PUBLIC_BUILD_ID ?? "",
+  buildTime: process.env.NEXT_PUBLIC_BUILD_TIME ?? "",
+  environment: process.env.NEXT_PUBLIC_ENVIRONMENT ?? "",
+};
+
+/** Short "v2.1.0 · DEV · 77fceaf" style label for the footer. */
+export function shortVersionLabel(): string {
+  const parts: string[] = [];
+  if (buildInfo.appVersion) parts.push(`v${buildInfo.appVersion}`);
+  if (buildInfo.environment) parts.push(buildInfo.environment.replace(/^azure-/, "").toUpperCase());
+  if (buildInfo.gitSha) parts.push(buildInfo.gitSha.slice(0, 7));
+  return parts.join(" · ");
+}
+
 export function isEntraConfigured(): boolean {
   return Boolean(config.entraTenantId && config.entraClientId && config.entraApiScope);
 }

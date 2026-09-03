@@ -696,8 +696,20 @@ export interface DevIdentity {
   relationship_summary: string;
 }
 
+/** GET /api/v1/version - safe deployed-build metadata (no secrets). */
+export interface VersionInfo {
+  application: string;
+  version: string;
+  git_sha: string;
+  build_id: string;
+  build_time: string;
+  environment: string;
+  migration: string | null;
+}
+
 export const api = {
   getPublicConfig: () => apiFetch<PublicConfig>("/api/v1/config", {}),
+  getVersion: () => apiFetch<VersionInfo>("/api/v1/version", {}),
   listDevIdentities: () => apiFetch<DevIdentity[]>("/api/v1/dev/identities", {}),
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),

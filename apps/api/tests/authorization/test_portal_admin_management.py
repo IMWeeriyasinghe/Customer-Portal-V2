@@ -4,14 +4,26 @@ Administrator, with backend-enforced safety rules:
 
   * protected system owner cannot be demoted or deactivated (403)
   * an admin cannot remove their own admin access in-session (403)
-  * the last active admin cannot be demoted (403)
+  * the last active admin cannot be demoted (409 - a state conflict)
   * only an active user can be promoted (400)
+  * an unknown user id is 404
+  * the role change and its audit row are atomic (a failed audit insert
+    rolls the role change back with it)
   * every change is audited
 
-Also covers is_protected surfacing on the users list/detail.
+Also covers is_protected surfacing on the users list/detail, and the
+dialect-safety regression for the live Dev 500 this file's tests exist to
+catch: SQLAlchemy's `.is_(True)` renders `IS 1` on the mssql dialect,
+which is invalid T-SQL (SQL Server's IS only accepts NULL) - the last-
+active-admin count query must use `== true()` instead, exactly like every
+other boolean comparison in this codebase.
 """
 import uuid
 
+from sqlalchemy import true
+from sqlalchemy.dialects import mssql
+
+from app.api.v1 import admin as admin_router
 from app.core.protected_admin import PROTECTED_OWNER_EMAIL_NORMALIZED
 from app.models.audit import AuditEvent
 from app.models.user import User
@@ -123,7 +135,7 @@ def test_cannot_demote_the_last_active_admin(client_factory, seeded):
     """The system must never be left with zero active Portal Admins.
     Setup: `lone` is the only *active* admin; the acting seed admin is
     inactive (still allowed to call in tests). Demoting `lone` would
-    leave no active admin -> 403."""
+    leave no active admin -> 409 (state conflict)."""
     db = seeded["db"]
     lone = _add_user(db, email="lone.admin@dijitalteam.example", is_admin=True)
     seeded["users"]["admin"].is_active = False
@@ -131,7 +143,9 @@ def test_cannot_demote_the_last_active_admin(client_factory, seeded):
     admin = client_factory("admin")
 
     resp = admin.patch(f"/api/v1/admin/users/{lone.id}/portal-admin", json={"is_portal_admin": False})
-    assert resp.status_code == 403
+    # 409, not 403: this is a state conflict (the system would be left
+    # with zero admins), not an authorization failure.
+    assert resp.status_code == 409
     assert "at least one active portal administrator" in resp.json()["detail"].lower()
     db.refresh(lone)
     assert lone.is_portal_admin is True
@@ -176,3 +190,123 @@ def test_promote_is_idempotent(client_factory, seeded):
         AuditEvent.target_id == str(target.id), AuditEvent.action == "user.portal_admin_granted"
     ).count()
     assert grants == 1
+
+
+# ---------------------------------------------------------------------------
+# Regression: live Dev 500 on PATCH .../portal-admin (removing admin access)
+# ---------------------------------------------------------------------------
+
+
+def test_no_is_true_or_is_false_boolean_filters_in_admin_py():
+    """
+    Static guard for the exact root cause of the live Dev 500: SQLAlchemy's
+    `Column.is_(True)` / `.is_(False)` renders `IS 1` / `IS 0` on the mssql
+    dialect - invalid T-SQL (SQL Server's IS only accepts NULL) - and Azure
+    SQL rejected it outright: "Incorrect syntax near '1'. Statement(s)
+    could not be prepared." Confirmed live by running the exact endpoint
+    against the real Dev database. Every boolean filter in this module
+    must use `== true()` (the pattern used everywhere else in this
+    codebase) instead - a source scan catches a reintroduction anywhere in
+    this file, not only in the one query that broke.
+    """
+    import ast
+    import inspect
+    import textwrap
+
+    source = inspect.getsource(admin_router)
+    tree = ast.parse(textwrap.dedent(source))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "is_":
+            arg = node.args[0] if node.args else None
+            is_bool_literal = isinstance(arg, ast.Constant) and isinstance(arg.value, bool)
+            assert not is_bool_literal, (
+                f"Found .is_({arg.value if isinstance(arg, ast.Constant) else '?'}) at line "
+                f"{node.lineno} - renders invalid 'IS 1'/'IS 0' T-SQL on mssql; use == true()/== false()."
+            )
+
+
+def test_last_admin_count_filter_compiles_to_valid_mssql_syntax():
+    """
+    The exact filter shape patch_user_portal_admin now uses, compiled for
+    the mssql dialect - proves it renders `= 1`, never the invalid `IS 1`
+    that broke this endpoint live on Azure SQL.
+    """
+    from sqlalchemy import select
+
+    query = select(User).where(User.is_portal_admin == true(), User.is_active == true())
+    compiled = str(query.compile(dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "IS 1" not in compiled
+    assert "IS 0" not in compiled
+    assert "= 1" in compiled
+
+
+def test_removing_portal_admin_access_succeeds_when_another_admin_remains(client_factory, seeded):
+    """
+    End-to-end proof the live Dev report is fixed: demoting a normal
+    Portal Admin (a stand-in for Aslam Marikkar) while another active
+    admin remains now returns 200, flips is_portal_admin, leaves the
+    account active, and is audited - not the 500 reported live.
+    """
+    db = seeded["db"]
+    target = _add_user(db, email="aslam.marikkar@dijitalteam.example", is_admin=True)
+    _add_user(db, email="second.admin@dijitalteam.example", is_admin=True)
+    admin = client_factory("admin")
+
+    resp = admin.patch(f"/api/v1/admin/users/{target.id}/portal-admin", json={"is_portal_admin": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["is_portal_admin"] is False
+    assert body["is_active"] is True
+
+    db.refresh(target)
+    assert target.is_portal_admin is False
+    assert target.is_active is True
+
+    event = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.target_id == str(target.id), AuditEvent.action == "user.portal_admin_revoked")
+        .one()
+    )
+    assert event.details == {"is_portal_admin": False}
+
+
+# ---------------------------------------------------------------------------
+# Atomicity: role change + audit row land, or roll back, together
+# ---------------------------------------------------------------------------
+
+
+def test_portal_admin_change_rolls_back_if_the_audit_insert_fails(client_factory, seeded, monkeypatch):
+    db = seeded["db"]
+    target = _add_user(db, email="rollback.case@acme.example")
+    _add_user(db, email="third.admin@dijitalteam.example", is_admin=True)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated audit-insert failure")
+
+    monkeypatch.setattr(admin_router, "record_audit_event", _boom)
+    admin = client_factory("admin")
+
+    resp = admin.patch(f"/api/v1/admin/users/{target.id}/portal-admin", json={"is_portal_admin": True})
+    assert resp.status_code == 500  # a genuine, unexpected failure - not silently swallowed
+
+    db.refresh(target)
+    assert target.is_portal_admin is False  # never landed without its audit row
+    assert db.query(AuditEvent).filter(AuditEvent.target_id == str(target.id)).count() == 0
+
+
+def test_active_state_change_rolls_back_if_the_audit_insert_fails(client_factory, seeded, monkeypatch):
+    db = seeded["db"]
+    target = _add_user(db, email="rollback.active@acme.example")
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated audit-insert failure")
+
+    monkeypatch.setattr(admin_router, "record_audit_event", _boom)
+    admin = client_factory("admin")
+
+    resp = admin.patch(f"/api/v1/admin/users/{target.id}/active", json={"is_active": False})
+    assert resp.status_code == 500
+
+    db.refresh(target)
+    assert target.is_active is True  # never landed without its audit row
+    assert db.query(AuditEvent).filter(AuditEvent.target_id == str(target.id)).count() == 0

@@ -782,8 +782,9 @@ def patch_user_active(
 
     if user.is_active != payload.is_active:
         user.is_active = payload.is_active
-        db.commit()
-        db.refresh(user)
+        # Atomic: the state change and its audit row land (or roll back)
+        # together in one transaction - never a changed row with no audit
+        # trail, and never an audit row for a change that didn't stick.
         record_audit_event(
             db,
             actor_user_id=admin.id,
@@ -791,7 +792,10 @@ def patch_user_active(
             correlation_id=str(user.id),
             target_type="user",
             target_id=str(user.id),
+            commit=False,
         )
+        db.commit()
+        db.refresh(user)
 
     return AdminUserOut(
         id=user.id, email=user.email, display_name=user.display_name,
@@ -816,9 +820,13 @@ def patch_user_portal_admin(
       * An admin cannot remove their own Portal Administrator access in
         the same session (403) - promote another admin first.
       * The last remaining active Portal Administrator cannot be demoted
-        (403) - the system must never be left with no admin.
+        (409 - a state conflict: the system must never be left with no
+        admin).
       * Only an active user can be promoted (400).
-    Every change is audited (user.portal_admin_granted / _revoked).
+      * An unknown user id is 404.
+    The role change and its audit row are written atomically in one
+    transaction (user.portal_admin_granted / _revoked): a failure to
+    record the audit event rolls the role change back with it.
     """
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -841,18 +849,23 @@ def patch_user_portal_admin(
                 ),
             )
         if user.is_portal_admin:
+            # NB: `== true()`, never `.is_(True)` - SQLAlchemy renders the
+            # latter as `IS 1` on the mssql dialect, which is invalid
+            # T-SQL (SQL Server's IS only accepts NULL) and 500s on Azure
+            # SQL. `== true()` renders `= 1` and is the pattern used
+            # everywhere else in this codebase.
             other_active_admins = (
                 db.query(User)
                 .filter(
-                    User.is_portal_admin.is_(True),
-                    User.is_active.is_(True),
+                    User.is_portal_admin == true(),
+                    User.is_active == true(),
                     User.id != user.id,
                 )
                 .count()
             )
             if other_active_admins == 0:
                 raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
+                    status_code=status.HTTP_409_CONFLICT,
                     detail="At least one active Portal Administrator must remain.",
                 )
     else:
@@ -864,8 +877,9 @@ def patch_user_portal_admin(
 
     if user.is_portal_admin != granting:
         user.is_portal_admin = granting
-        db.commit()
-        db.refresh(user)
+        # Atomic: role change + audit row in one transaction. If the audit
+        # insert fails, the role change rolls back with it - never a
+        # silently unaudited privilege change.
         record_audit_event(
             db,
             actor_user_id=admin.id,
@@ -874,7 +888,10 @@ def patch_user_portal_admin(
             target_type="user",
             target_id=str(user.id),
             details={"is_portal_admin": granting},
+            commit=False,
         )
+        db.commit()
+        db.refresh(user)
 
     return AdminUserOut(
         id=user.id, email=user.email, display_name=user.display_name,

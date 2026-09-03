@@ -14,8 +14,23 @@ def record_audit_event(
     target_type: str = "",
     target_id: str = "",
     details: dict | None = None,
+    commit: bool = True,
 ) -> AuditEvent:
-    """Append-only audit record (FLOW.md §6/§14). Never updated or deleted after creation."""
+    """
+    Append-only audit record (FLOW.md §6/§14). Never updated or deleted
+    after creation.
+
+    commit=True (default): the audit row is its own committed unit, the
+    long-standing behaviour for callers that have already committed the
+    change they are recording.
+
+    commit=False: the row is added + flushed only, so it commits atomically
+    with the caller's own pending change in a single transaction. Use this
+    whenever the state change and its audit row must both land or both roll
+    back (e.g. a Portal Admin role change) - the caller owns the commit.
+    A flush failure here still surfaces before the caller commits, so the
+    pending state change never lands without its audit row.
+    """
     event = AuditEvent(
         actor_user_id=actor_user_id,
         action=action,
@@ -25,6 +40,9 @@ def record_audit_event(
         details=details or {},
     )
     db.add(event)
-    db.commit()
-    db.refresh(event)
+    if commit:
+        db.commit()
+        db.refresh(event)
+    else:
+        db.flush()
     return event
