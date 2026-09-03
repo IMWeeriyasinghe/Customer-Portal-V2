@@ -124,6 +124,13 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+  /* Absorb any few-pixel horizontal overflow from a stray decorative
+     element / vw-based clamp rather than leaking it to a document-level
+     horizontal scrollbar. `clip` (not `hidden`) does NOT create a scroll
+     container, so the sticky header + sidebar keep working. Any surface
+     that legitimately needs to scroll sideways (wide tables, the admin
+     tab strip) opts in locally with its own `overflow-x: auto`. */
+  overflow-x: clip;
 }
 
 /* Visible focus outline everywhere (FLOW.md §4 rule 6: WCAG-oriented basics). */
