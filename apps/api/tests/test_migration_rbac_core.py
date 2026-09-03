@@ -241,13 +241,23 @@ def test_migration_seed_matches_the_live_app_catalogue(scratch_db):
 
 
 def test_single_alembic_head(scratch_db):
+    """
+    Exactly one head in the whole chain - not necessarily THIS migration's
+    own revision, which stops being the head the moment any later migration
+    is added (an expected, normal event, not a defect - matches the general
+    pattern used by every other test_migration_*.py::test_single_alembic_head
+    in this repo, e.g. test_migration_employee_number.py).
+    """
     r = _alembic("upgrade", _THIS, db_path=scratch_db)
     assert r.returncode == 0, r.stderr
     result = _alembic("heads", db_path=scratch_db)
     assert result.returncode == 0, result.stderr
     heads = [line for line in result.stdout.splitlines() if "(head)" in line]
     assert len(heads) == 1
-    assert _THIS in heads[0]
+
+    history = _alembic("history", db_path=scratch_db)
+    assert history.returncode == 0, history.stderr
+    assert _THIS in history.stdout  # this migration is part of the one chain, not orphaned
 
 
 def test_upgrade_is_idempotent_running_twice_does_not_error(scratch_db):

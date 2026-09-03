@@ -24,6 +24,7 @@ from app.services.derived_access import (
     reconcile_user,
 )
 from app.services.derived_access_config import resolve_effective_config
+from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, compute_permissions
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.view_as_security import session_key_matches
@@ -283,6 +284,25 @@ def get_scope(
             return result.scope
         return Scope(user_id=PROSPECTIVE_SCOPE_USER_ID, is_portal_admin=False)
     return compute_scope(db, effective_user)
+
+
+def get_permissions(
+    effective_user: User = Depends(get_effective_user),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
+    db: Session = Depends(get_db),
+) -> PermissionSet:
+    """
+    View-As-aware permission resolver, mirroring get_scope(): resolved for
+    the effective identity, not the real signed-in admin, so viewing-as a
+    delegated role shows exactly that role's capabilities. A PROSPECTIVE
+    session (Task 5 preview - no `users` row exists for it) has no
+    permissions of its own; only the previewed identity's DATA (via
+    get_scope) is shown, never any capability, since a preview target has
+    never actually been granted anything through this system.
+    """
+    if session is not None and session.target_kind == TARGET_KIND_PROSPECTIVE:
+        return EMPTY_PERMISSION_SET
+    return compute_permissions(db, effective_user)
 
 
 def require_portal_admin(current_user: User = Depends(get_current_user)) -> User:

@@ -2,7 +2,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_active_view_as_session, get_current_user, get_effective_user, get_scope
+from app.api.deps import (
+    get_active_view_as_session,
+    get_current_user,
+    get_effective_user,
+    get_permissions,
+    get_scope,
+)
 from app.core.db import get_db
 from app.models.assignment import DIJI_CS
 from app.models.client import Client
@@ -12,6 +18,7 @@ from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.repositories.employees import distinct_current_client_ids_for_employees
 from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -44,6 +51,7 @@ def read_me(
     current_user: User = Depends(get_effective_user),
     real_user: User = Depends(get_current_user),
     scope: Scope = Depends(get_scope),
+    permission_set: PermissionSet = Depends(get_permissions),
     active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
     db: Session = Depends(get_db),
 ) -> MeOut:
@@ -134,4 +142,6 @@ def read_me(
             if active_view_as is not None
             else None
         ),
+        roles=sorted(permission_set.roles),
+        permissions=sorted(permission_set.permissions),
     )
