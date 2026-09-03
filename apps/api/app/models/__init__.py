@@ -11,6 +11,7 @@ from app.models.derived_access_config import DerivedAccessConfig
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.preassignment import PortalPreassignment
+from app.models.rbac import Permission, Role, RolePermission, UserRole
 from app.models.sync import SyncRun
 from app.models.user import User
 from app.models.view_as import ViewAsSession
@@ -29,10 +30,14 @@ __all__ = [
     "LeaveRequest",
     "LeaveType",
     "ManagerEmployeeAssignment",
+    "Permission",
     "PortalAnnouncement",
     "PortalPreassignment",
+    "Role",
+    "RolePermission",
     "SyncRun",
     "User",
     "UserClientAssignment",
+    "UserRole",
     "ViewAsSession",
 ]
