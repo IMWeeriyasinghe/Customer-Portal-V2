@@ -31,6 +31,9 @@ class AdminUserOut(BaseModel):
     display_name: str
     is_portal_admin: bool
     is_active: bool
+    # Permanently protected system owner - cannot be demoted, deactivated
+    # or deleted, and this flag cannot be cleared by another admin.
+    is_protected: bool = False
 
 
 class AdminUserRelationshipOut(BaseModel):
@@ -117,6 +120,10 @@ class PatchUserActiveRequest(BaseModel):
     is_active: bool
 
 
+class PatchUserPortalAdminRequest(BaseModel):
+    is_portal_admin: bool
+
+
 class AdminClientOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -198,9 +205,17 @@ class AuditEventOut(BaseModel):
     actor_user_id: uuid.UUID
     actor_label: str
     action: str
+    # Human-readable form of `action` (e.g. "Portal Admin Revoked" for
+    # "user.portal_admin_revoked") - same humanization AuditTimelineEntryOut
+    # already used, now also on the plain event list/Overview widget.
+    action_label: str
     correlation_id: str
     target_type: str
     target_id: str
+    # Human-readable form of (target_type, target_id) - e.g. "Aslam
+    # Marikkar (aslam.marikkar@dijitalteam.com)" instead of the raw
+    # "user:b1349cb7-...". None only when the event has no target at all.
+    target_label: str | None = None
     details: dict
     created_at: datetime
 
@@ -239,6 +254,9 @@ class AuditTimelineEntryOut(BaseModel):
     correlation_id: str | None
     target_type: str
     target_id: str
+    # Human-readable form of (target_type, target_id) - see
+    # AuditEventOut.target_label. None only when the entry has no target.
+    target_label: str | None = None
     duration_seconds: float | None
     details: dict
 
@@ -335,3 +353,60 @@ class AnnouncementAdminOut(BaseModel):
     is_active: bool
     start_date: date | None
     end_date: date | None
+
+
+# ---------------------------------------------------------------------------
+# Derived Access Control Centre (see docs/DERIVED_ACCESS_CONTROL_CENTRE.md)
+# ---------------------------------------------------------------------------
+
+
+class DerivedAccessStatusOut(BaseModel):
+    # Plain-English status is the primary display; the rest is technical
+    # detail for the "why"/audit panel.
+    display_state: str  # Active | Paused | Reconciliation required | Error
+    phase: str  # NEW | RECONCILED | ACTIVE | PAUSED (raw state machine)
+    auto_maintenance_enabled: bool
+    read_enabled: bool
+    sync_reconcile_enabled: bool
+    login_reconcile_enabled: bool
+    config_source: str  # emergency_override | database | deployment_default
+    emergency_disable_active: bool
+    environment: str
+    # True when the caller has an active View-As session - every mutating
+    # action is blocked (require_no_active_view_as -> 403), so the can_*
+    # flags below are all False and the UI greys the buttons out.
+    view_as_active: bool = False
+    # The exact phrase POST /activate requires in its body when the server
+    # is Production; "" in every other environment. The UI reads this
+    # rather than hard-coding the string, so the two can never drift.
+    activation_confirmation_phrase: str = ""
+    last_reconcile_at: datetime | None
+    last_reconcile_actor_id: uuid.UUID | None
+    last_reconcile_summary: dict = {}
+    # Which guided-workflow actions are currently allowed, so the UI can
+    # enable/disable buttons without re-deriving the rules (the backend
+    # still enforces them).
+    can_preview: bool
+    can_reconcile: bool
+    can_activate: bool
+    can_pause: bool
+    can_enable_auto_maintenance: bool
+    can_emergency_rollback: bool
+
+
+class DerivedAccessActionResultOut(BaseModel):
+    ok: bool
+    status: DerivedAccessStatusOut
+    # Populated by preview / reconcile only.
+    reconcile_result: dict | None = None
+    message: str = ""
+
+
+class DerivedAccessActivateRequest(BaseModel):
+    # Required to equal ACTIVATE_CONFIRMATION_PHRASE when the server's
+    # environment is Production; ignored elsewhere.
+    confirmation: str = ""
+
+
+class SetAutoMaintenanceRequest(BaseModel):
+    enabled: bool

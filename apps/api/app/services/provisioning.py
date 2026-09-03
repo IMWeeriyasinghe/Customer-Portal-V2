@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
+from app.core.protected_admin import enforce_owner_protection
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
@@ -301,6 +302,19 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
         )
         if _maybe_convert_preassignment(db, existing):
             changed = True
+        # The permanently protected system owner is always an active Portal
+        # Admin, self-healing even if the DB row predates is_protected or
+        # was tampered with. Never demotes/unprotects anyone else.
+        if enforce_owner_protection(existing):
+            changed = True
+            _audit(
+                db,
+                actor_user_id=existing.id,
+                action="user.owner_protection_enforced",
+                target_type="user",
+                target_id=str(existing.id),
+                details={},
+            )
         if changed:
             db.commit()
             db.refresh(existing)
@@ -345,6 +359,18 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
         )
 
     _maybe_convert_preassignment(db, user)
+
+    # The system owner is protected + Portal Admin from their very first
+    # login - never a window where the owner exists without protection.
+    if enforce_owner_protection(user):
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="user.owner_protection_enforced",
+            target_type="user",
+            target_id=str(user.id),
+            details={},
+        )
 
     # derived_access_reconciled_at is left NULL so the first authenticated
     # request runs the narrow derived-access reconcile (app/api/deps.py).

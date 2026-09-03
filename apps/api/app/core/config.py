@@ -32,6 +32,20 @@ ContentStorageBackend = Literal["local", "azure"]
 _API_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_SQLITE_URL = f"sqlite:///{(_API_ROOT / 'dev.db').as_posix()}"
 
+# Repo root holds the single source of truth for the product's semantic
+# version (`VERSION`, e.g. "2.1.0"). It is committed and bumped with code
+# changes - never hand-set per environment. A deploy may override it via
+# the APP_VERSION env var, but the file is the authoritative default so
+# every build of a given commit reports the same version.
+_REPO_ROOT = _API_ROOT.parent
+
+
+def _read_version_file() -> str:
+    try:
+        return (_REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        return "0.0.0"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -103,6 +117,15 @@ class Settings(BaseSettings):
     # employee/client/assignment/leave sync is unaffected. An explicit
     # admin dry-run diagnostic path stays available regardless.
     derived_access_sync_reconcile_enabled: bool = False
+    # Break-glass kill switch, independent of everything else in this
+    # section. When True, derived Business Partner / Client Manager access
+    # is fully OFF (read, sync-reconcile, login-reconcile) regardless of
+    # the three flags above AND regardless of the database-backed
+    # operational config (app/services/derived_access_config.py) - a
+    # database row can never re-enable derived access while this is set.
+    # Intended for an emergency where a fast, source-controlled-only
+    # rollback is needed without depending on database access at all.
+    derived_access_emergency_disable: bool = False
 
     # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
     # (https://www.officeholidays.com/ics/sri-lanka) through a Power
@@ -140,6 +163,19 @@ class Settings(BaseSettings):
     # production behavior (see docs/DELIVERY_STATUS.md). An operational
     # off-switch, not a "this feature doesn't really exist yet" flag.
     sync_physical_purge_enabled: bool = True
+
+    # --- Build / version metadata (docs: deployment versioning) ----------
+    # app_version defaults to the committed repo-root VERSION file so every
+    # build of a commit reports the same semantic version; a deploy may
+    # still override it via APP_VERSION. git_sha / build_id / build_time
+    # are injected by the build/deploy pipeline (empty on a plain local
+    # run). environment is the existing `environment` setting. None of
+    # these are secret - they are exposed by GET /api/v1/version and shown
+    # in the UI footer.
+    app_version: str = _read_version_file()
+    git_sha: str = ""
+    build_id: str = ""
+    build_time: str = ""
 
     @property
     def allowed_origins_list(self) -> list[str]:

@@ -595,12 +595,15 @@ const DASHBOARD_UI_STYLES = `
 `;
 // News & Updates composition (UAT parity): the featured tile is a
 // 7-second auto-advancing carousel through every news post; up to
-// MAX_NEWS_TILES compact tiles fill the rest of the 3-column tile grid
-// beside/below it; anything past that lands in the "Latest" rail (which
-// doubles as quick navigation - clicking a rail item or a compact tile
-// promotes it into the featured slot). Never padded with placeholders.
+// MAX_NEWS_TILES compact supporting tiles fill the rest of the 3-column
+// tile grid beside/below it (2 stacked beside the 2x2 featured tile +
+// two full rows of 3 = exactly 8); anything past that lands in the
+// "Latest" rail (which doubles as quick navigation - clicking a rail
+// item or a compact tile promotes it into the featured slot). Fewer
+// than MAX_NEWS_TILES eligible items render only what exists - never
+// padded with placeholder cards.
 const NEWS_ROTATE_MS = 7000;
-const MAX_NEWS_TILES = 6;
+const MAX_NEWS_TILES = 8;
 // Show individual dot indicators up to this many posts; beyond it the
 // featured carousel shows a compact "N / total" counter instead.
 const NEWS_DOTS_MAX = 7;

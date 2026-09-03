@@ -17,10 +17,12 @@ from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
 from app.api.v1 import public_config as public_config_router
 from app.api.v1 import staff as staff_router
+from app.api.v1 import version as version_router
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.middleware import CorrelationIdMiddleware
 from app.services.scheduler import shutdown_scheduler, start_scheduler
+from app.services.sync.db_retry import is_transient_azure_sql_error
 
 # No log-level configuration existed anywhere in the app before this -
 # every app.* logger (including the BambooHR scheduler's) inherits the
@@ -51,7 +53,7 @@ async def lifespan(_app: FastAPI):
         shutdown_scheduler()
 
 
-app = FastAPI(title="Diji Customer Portal API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Diji Customer Portal API", version=settings.app_version, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -73,9 +75,35 @@ async def catch_unhandled_exceptions(request: Request, call_next):
     """
     try:
         return await call_next(request)
-    except Exception:
+    except Exception as exc:
         correlation_id = getattr(request.state, "correlation_id", None)
         logger.exception("Unhandled exception", extra={"correlation_id": correlation_id})
+        if is_transient_azure_sql_error(exc):
+            # A confirmed-transient Azure SQL serverless auto-pause/resume
+            # signature (same allowlist app/services/sync/db_retry.py's
+            # do_connect retry already uses) surfaced mid-request instead
+            # of at connection-open time - e.g. an already-checked-out
+            # pooled connection getting reset while the request was still
+            # running its later statements. Never blindly retried here
+            # (this middleware wraps the whole request, including any
+            # writes already issued - re-running it could double a side
+            # effect like an audit event), but the caller deserves an
+            # accurate, actionable 503 instead of an opaque 500 that looks
+            # like a real bug. FLOW.md "informative, never silent" -
+            # matches health_ready's own 503-on-DB-unavailable shape.
+            return JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "5"},
+                content={
+                    "detail": {
+                        "error_code": "database_resuming",
+                        "message": (
+                            "The database is waking up after being idle. "
+                            "Please try again in a few seconds."
+                        ),
+                    }
+                },
+            )
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -145,6 +173,7 @@ app.include_router(dashboard_router.router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")
+app.include_router(version_router.router, prefix="/api/v1")
 app.include_router(dev_router.router, prefix="/api/v1")
 
 

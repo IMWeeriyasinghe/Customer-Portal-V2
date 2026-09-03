@@ -6,16 +6,23 @@ from pydantic import BaseModel
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_no_active_view_as, require_portal_admin
+from app.api.deps import (
+    get_active_view_as_session,
+    require_no_active_view_as,
+    require_portal_admin,
+)
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
+from app.core.protected_admin import is_protected_identity
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
+from app.models.announcement import PortalAnnouncement
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
     DIJI_CS,
     STATUS_REVOKED,
+    ManagerEmployeeAssignment,
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
@@ -70,7 +77,10 @@ from app.schemas.admin import (
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
     CreateSuppressionRequest,
+    DerivedAccessActionResultOut,
+    DerivedAccessActivateRequest,
     DerivedAccessGrantOut,
+    DerivedAccessStatusOut,
     DerivedAccessSuppressionOut,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
@@ -78,13 +88,16 @@ from app.schemas.admin import (
     PatchSuppressionRequest,
     PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
+    PatchUserPortalAdminRequest,
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
+    SetAutoMaintenanceRequest,
     SyncRunOut,
     UpdateAnnouncementRequest,
     UserClientAssignmentOut,
 )
+from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
@@ -93,6 +106,11 @@ from app.services.derived_access import (
     find_orphaned_derived_access,
     reconcile_all,
     reconcile_user,
+)
+from app.services.derived_access_config import (
+    get_display_state,
+    get_or_create_config,
+    resolve_effective_config,
 )
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
@@ -581,6 +599,7 @@ def list_users(
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
             is_portal_admin=u.is_portal_admin, is_active=u.is_active,
+            is_protected=is_protected_identity(u),
         )
         for u in users
     ]
@@ -592,7 +611,7 @@ def _derived_grants_out(
     if not grants:
         return []
     settings = settings or get_settings()
-    read_enabled = settings.derived_access_read_enabled
+    read_enabled = resolve_effective_config(db, settings).read_enabled
     client_ids = {g.client_id for g in grants if g.client_id}
     employee_ids = {g.employee_id for g in grants if g.employee_id}
     user_ids = {g.user_id for g in grants}
@@ -717,6 +736,7 @@ def get_user_detail(
         display_name=user.display_name,
         is_portal_admin=user.is_portal_admin,
         is_active=user.is_active,
+        is_protected=is_protected_identity(user),
         entra_object_id=user.entra_object_id,
         relationships=[
             AdminUserRelationshipOut(
@@ -754,10 +774,17 @@ def patch_user_active(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    if not payload.is_active and is_protected_identity(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This Portal Administrator is protected and cannot be deactivated.",
+        )
+
     if user.is_active != payload.is_active:
         user.is_active = payload.is_active
-        db.commit()
-        db.refresh(user)
+        # Atomic: the state change and its audit row land (or roll back)
+        # together in one transaction - never a changed row with no audit
+        # trail, and never an audit row for a change that didn't stick.
         record_audit_event(
             db,
             actor_user_id=admin.id,
@@ -765,11 +792,111 @@ def patch_user_active(
             correlation_id=str(user.id),
             target_type="user",
             target_id=str(user.id),
+            commit=False,
         )
+        db.commit()
+        db.refresh(user)
 
     return AdminUserOut(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
+        is_protected=is_protected_identity(user),
+    )
+
+
+@router.patch("/users/{user_id}/portal-admin", response_model=AdminUserOut)
+def patch_user_portal_admin(
+    user_id: uuid.UUID,
+    payload: PatchUserPortalAdminRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AdminUserOut:
+    """
+    Promote a portal user to Portal Administrator, or remove that role.
+
+    Backend/DB-enforced safety rules (never only the UI):
+      * The permanently protected system owner cannot be demoted (403).
+      * An admin cannot remove their own Portal Administrator access in
+        the same session (403) - promote another admin first.
+      * The last remaining active Portal Administrator cannot be demoted
+        (409 - a state conflict: the system must never be left with no
+        admin).
+      * Only an active user can be promoted (400).
+      * An unknown user id is 404.
+    The role change and its audit row are written atomically in one
+    transaction (user.portal_admin_granted / _revoked): a failure to
+    record the audit event rolls the role change back with it.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    granting = payload.is_portal_admin
+
+    if not granting:
+        if is_protected_identity(user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Portal Administrator is protected and cannot be demoted.",
+            )
+        if user.id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You cannot remove your own Portal Administrator access. "
+                    "Promote another administrator first."
+                ),
+            )
+        if user.is_portal_admin:
+            # NB: `== true()`, never `.is_(True)` - SQLAlchemy renders the
+            # latter as `IS 1` on the mssql dialect, which is invalid
+            # T-SQL (SQL Server's IS only accepts NULL) and 500s on Azure
+            # SQL. `== true()` renders `= 1` and is the pattern used
+            # everywhere else in this codebase.
+            other_active_admins = (
+                db.query(User)
+                .filter(
+                    User.is_portal_admin == true(),
+                    User.is_active == true(),
+                    User.id != user.id,
+                )
+                .count()
+            )
+            if other_active_admins == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="At least one active Portal Administrator must remain.",
+                )
+    else:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only an active user can be made a Portal Administrator.",
+            )
+
+    if user.is_portal_admin != granting:
+        user.is_portal_admin = granting
+        # Atomic: role change + audit row in one transaction. If the audit
+        # insert fails, the role change rolls back with it - never a
+        # silently unaudited privilege change.
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="user.portal_admin_granted" if granting else "user.portal_admin_revoked",
+            correlation_id=str(user.id),
+            target_type="user",
+            target_id=str(user.id),
+            details={"is_portal_admin": granting},
+            commit=False,
+        )
+        db.commit()
+        db.refresh(user)
+
+    return AdminUserOut(
+        id=user.id, email=user.email, display_name=user.display_name,
+        is_portal_admin=user.is_portal_admin, is_active=user.is_active,
+        is_protected=is_protected_identity(user),
     )
 
 
@@ -1021,6 +1148,120 @@ def _actor_labels_by_id(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID
     return {row.id: (row.display_name or row.email) for row in rows}
 
 
+_TARGET_TYPE_LABELS: dict[str, str] = {
+    "derived_access_config": "Derived Access configuration",
+    "derived_access_suppression": "Derived Access suppression",
+    "manager_employee_assignment": "Team assignment",
+    "portal_preassignment": "Pending access assignment",
+    "portal_announcement": "Announcement",
+    "sync_run": "BambooHR sync run",
+    "user_client_assignment": "Client assignment",
+    "system": "System",
+}
+
+
+def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """
+    One batched set of lookups (never N+1, one query per entity kind
+    present in `pairs` rather than per row) resolving each audit/timeline
+    row's (target_type, target_id) into a human-readable label - "Aslam
+    Marikkar (aslam.marikkar@dijitalteam.com)" instead of the raw
+    "user:b1349cb7-...". Every entity kind record_audit_event actually
+    writes as a target is covered; anything else - or a row whose target
+    has since been deleted - is left for _target_label's fallback, which
+    still never shows a bare unlabelled id.
+    """
+    labels: dict[tuple[str, str], str] = {}
+
+    def _uuids_for(target_type: str) -> set[uuid.UUID]:
+        ids: set[uuid.UUID] = set()
+        for t, raw_id in pairs:
+            if t == target_type and raw_id:
+                try:
+                    ids.add(uuid.UUID(raw_id))
+                except (ValueError, TypeError):
+                    pass
+        return ids
+
+    user_ids = _uuids_for("user")
+    if user_ids:
+        for row in db.query(User.id, User.display_name, User.email).filter(User.id.in_(user_ids)).all():
+            name = row.display_name or row.email
+            labels[("user", str(row.id))] = (
+                f"{name} ({row.email})" if row.display_name and row.display_name != row.email else name
+            )
+
+    employee_ids = _uuids_for("employee")
+    if employee_ids:
+        for row in db.query(Employee.id, Employee.display_name).filter(Employee.id.in_(employee_ids)).all():
+            labels[("employee", str(row.id))] = row.display_name or "Unnamed employee"
+
+    uca_ids = _uuids_for("user_client_assignment")
+    if uca_ids:
+        rows = (
+            db.query(UserClientAssignment.id, User.display_name, User.email, Client.name)
+            .join(User, User.id == UserClientAssignment.user_id)
+            .join(Client, Client.id == UserClientAssignment.client_id)
+            .filter(UserClientAssignment.id.in_(uca_ids))
+            .all()
+        )
+        for uca_id, display_name, email, client_name in rows:
+            labels[("user_client_assignment", str(uca_id))] = f"{display_name or email} → {client_name}"
+
+    mea_ids = _uuids_for("manager_employee_assignment")
+    if mea_ids:
+        rows = (
+            db.query(ManagerEmployeeAssignment.id, Employee.display_name)
+            .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
+            .filter(ManagerEmployeeAssignment.id.in_(mea_ids))
+            .all()
+        )
+        for mea_id, emp_name in rows:
+            labels[("manager_employee_assignment", str(mea_id))] = emp_name or "Unnamed employee"
+
+    preassignment_ids = _uuids_for("portal_preassignment")
+    if preassignment_ids:
+        rows = (
+            db.query(PortalPreassignment.id, PortalPreassignment.email, PortalPreassignment.intended_role)
+            .filter(PortalPreassignment.id.in_(preassignment_ids))
+            .all()
+        )
+        for pid, email, role in rows:
+            labels[("portal_preassignment", str(pid))] = f"{email} ({role})"
+
+    announcement_ids = _uuids_for("portal_announcement")
+    if announcement_ids:
+        rows = (
+            db.query(PortalAnnouncement.id, PortalAnnouncement.title)
+            .filter(PortalAnnouncement.id.in_(announcement_ids))
+            .all()
+        )
+        for aid, title in rows:
+            labels[("portal_announcement", str(aid))] = title or "Untitled announcement"
+
+    return labels
+
+
+def _target_label(target_type: str, target_id: str, resolved: dict[tuple[str, str], str]) -> str | None:
+    """
+    The human-readable label for one audit/timeline row's target.
+    Prefers a DB-resolved name (see _resolve_target_labels); falls back to
+    a friendly type name + short id for anything unresolved, so the UI
+    never shows a bare "target_type:uuid" string. Returns None only when
+    there is no target at all.
+    """
+    if not target_type:
+        return None
+    label = resolved.get((target_type, target_id))
+    if label:
+        return label
+    if target_type == "prospective_identity":
+        # target_id IS the not-yet-provisioned email, not a UUID.
+        return f"{target_id} (not yet signed in)" if target_id else "Prospective user"
+    base = _TARGET_TYPE_LABELS.get(target_type, target_type.replace("_", " ").title())
+    return f"{base} ({target_id[:8]})" if target_id else base
+
+
 def _humanize_action_label(action: str) -> str:
     """Light generic humanization for any action not explicitly special-cased - not a full mapping table."""
     if action == "sync_run.trigger":
@@ -1037,15 +1278,18 @@ def list_audit_events(
 ) -> list[AuditEventOut]:
     rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(min(limit, 500)).all()
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows})
     return [
         AuditEventOut(
             id=r.id,
             actor_user_id=r.actor_user_id,
             actor_label=actor_labels.get(r.actor_user_id, "Unknown user"),
             action=r.action,
+            action_label=_humanize_action_label(r.action),
             correlation_id=r.correlation_id,
             target_type=r.target_type,
             target_id=r.target_id,
+            target_label=_target_label(r.target_type, r.target_id, target_labels),
             details=r.details,
             created_at=r.created_at,
         )
@@ -1053,7 +1297,9 @@ def list_audit_events(
     ]
 
 
-def _audit_event_to_timeline_entry(r: AuditEvent, actor_label: str) -> AuditTimelineEntryOut:
+def _audit_event_to_timeline_entry(
+    r: AuditEvent, actor_label: str, target_label: str | None
+) -> AuditTimelineEntryOut:
     """
     A real AuditEvent row, as-is - never duplicated with a synthesized
     entry for its own SyncRun (manual sync-run.trigger events are excluded
@@ -1079,6 +1325,7 @@ def _audit_event_to_timeline_entry(r: AuditEvent, actor_label: str) -> AuditTime
         correlation_id=r.correlation_id,
         target_type=r.target_type,
         target_id=r.target_id,
+        target_label=target_label,
         duration_seconds=None,
         details=r.details,
     )
@@ -1095,6 +1342,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
     are already represented by their real AuditEvent row from
     _audit_event_to_timeline_entry above.
     """
+    target_label = _target_label("sync_run", str(run.id), {})
     if run.completed_at is None:
         return AuditTimelineEntryOut(
             id=f"sync:{run.id}",
@@ -1109,6 +1357,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             correlation_id=run.correlation_id,
             target_type="sync_run",
             target_id=str(run.id),
+            target_label=target_label,
             duration_seconds=None,
             details={},
         )
@@ -1128,6 +1377,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             correlation_id=run.correlation_id,
             target_type="sync_run",
             target_id=str(run.id),
+            target_label=target_label,
             duration_seconds=duration_seconds,
             details={},
         )
@@ -1149,6 +1399,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
         correlation_id=run.correlation_id,
         target_type="sync_run",
         target_id=str(run.id),
+        target_label=target_label,
         duration_seconds=duration_seconds,
         details={"sanitized_error": sanitized_error} if sanitized_error else {},
     )
@@ -1179,9 +1430,15 @@ def list_audit_timeline(
     )
 
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows})
 
     entries = [
-        _audit_event_to_timeline_entry(r, actor_labels.get(r.actor_user_id, "Unknown user")) for r in audit_rows
+        _audit_event_to_timeline_entry(
+            r,
+            actor_labels.get(r.actor_user_id, "Unknown user"),
+            _target_label(r.target_type, r.target_id, target_labels),
+        )
+        for r in audit_rows
     ]
     entries.extend(_scheduled_sync_run_to_timeline_entry(run) for run in scheduled_runs)
 
@@ -1471,20 +1728,31 @@ def reconcile_user_derived_access(
     """
     dry_run=true (default): safe diagnostic - computes the proposed change
     for one user and writes nothing. Always available.
-    dry_run=false: materialises grants for one user. Requires
-    DERIVED_ACCESS_SYNC_RECONCILE_ENABLED (the "materialisation is
-    authorised in this environment" switch) - otherwise 403.
+    dry_run=false: materialises grants for one user ("Refresh this user's
+    BambooHR access"). Always available to a Portal Admin - it is a
+    targeted maintenance action, deliberately decoupled from the guided
+    workflow's phase and from automatic maintenance. Whenever a
+    derived_access_config row exists (i.e. after migration c4d6e8a0b2f3
+    has run - every deployed environment), a grant it creates has NO
+    effect on authorization until the row's phase is ACTIVE, because
+    resolve_effective_config only reports read_enabled while ACTIVE. The
+    one legacy state where a freshly materialised grant would take effect
+    immediately is no row present AND DERIVED_ACCESS_READ_ENABLED=True -
+    which is exactly today's Dev behaviour and is unreachable once the
+    migration has run. The one hard block is the
+    DERIVED_ACCESS_EMERGENCY_DISABLE override, which nothing may bypass.
     """
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    if not dry_run and not settings.derived_access_sync_reconcile_enabled:
+    if not dry_run and settings.derived_access_emergency_disable:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "Materialising derived access is disabled here. Set "
-                "DERIVED_ACCESS_SYNC_RECONCILE_ENABLED, or call with dry_run=true for a diagnostic."
+                "Derived access is under an emergency disable (DERIVED_ACCESS_EMERGENCY_DISABLE). "
+                "Clear that environment override before materialising any derived grant. "
+                "Call with dry_run=true for a read-only diagnostic in the meantime."
             ),
         )
 
@@ -1531,6 +1799,226 @@ def derived_access_orphans(
 ) -> dict:
     """Read-only. Derived grants/suppressions that can never provide effective access."""
     return find_orphaned_derived_access(db)
+
+
+# ---------------------------------------------------------------------------
+# Derived Access Control Centre - the guided workflow surface
+# (Preview -> Reconcile all users -> Review -> Activate -> Automatic
+# maintenance) plus Pause / Emergency rollback. Every transition is
+# enforced in app/services/derived_access_workflow.py; these endpoints
+# only translate a DerivedAccessTransitionError into 403 and shape the
+# response. See docs/DERIVED_ACCESS_CONTROL_CENTRE.md.
+# ---------------------------------------------------------------------------
+
+ACTIVATE_CONFIRMATION_PHRASE = "ACTIVATE DERIVED ACCESS IN PRODUCTION"
+
+
+def _is_production(settings: Settings) -> bool:
+    return settings.environment == "prod"
+
+
+def _derived_access_status_out(
+    db: Session, settings: Settings, *, view_as_active: bool = False
+) -> DerivedAccessStatusOut:
+    row = get_or_create_config(db)
+    effective = resolve_effective_config(db, settings)
+    emergency = settings.derived_access_emergency_disable
+    phase = row.phase
+    # Guided-workflow availability (the backend still enforces each rule;
+    # this only lets the UI grey buttons out). Every mutating action is
+    # additionally blocked while the caller has an active View-As session
+    # (require_no_active_view_as -> 403), so fold that in here too.
+    blocked = view_as_active
+    # Reconcile stays available even under an emergency disable - it never
+    # grants effective access on its own, and refreshing grant state
+    # before clearing the override is a legitimate step (matches
+    # derived_access_workflow._refuse_if_emergency_disabled's docstring).
+    can_reconcile = not blocked
+    can_activate = (not blocked) and (not emergency) and phase in ("RECONCILED", "PAUSED")
+    can_pause = (not blocked) and phase == "ACTIVE"
+    can_enable_auto = (
+        (not blocked) and (not emergency) and phase == "ACTIVE" and not row.auto_maintenance_enabled
+    )
+    can_rollback = (not blocked) and (phase == "ACTIVE" or row.auto_maintenance_enabled)
+    return DerivedAccessStatusOut(
+        display_state=get_display_state(effective),
+        phase=phase,
+        auto_maintenance_enabled=row.auto_maintenance_enabled,
+        read_enabled=effective.read_enabled,
+        sync_reconcile_enabled=effective.sync_reconcile_enabled,
+        login_reconcile_enabled=effective.login_reconcile_enabled,
+        config_source=effective.source,
+        emergency_disable_active=emergency,
+        environment=settings.environment,
+        view_as_active=view_as_active,
+        activation_confirmation_phrase=(
+            ACTIVATE_CONFIRMATION_PHRASE if _is_production(settings) else ""
+        ),
+        last_reconcile_at=row.last_reconcile_at,
+        last_reconcile_actor_id=row.last_reconcile_actor_id,
+        last_reconcile_summary=row.last_reconcile_result or {},
+        can_preview=not blocked,
+        can_reconcile=can_reconcile,
+        can_activate=can_activate,
+        can_pause=can_pause,
+        can_enable_auto_maintenance=can_enable_auto,
+        can_emergency_rollback=can_rollback,
+    )
+
+
+def _run_workflow_action(fn):
+    """Invoke a derived_access_workflow.* call, mapping its
+    DerivedAccessTransitionError to 403 (an out-of-order guided step)."""
+    try:
+        return fn()
+    except derived_access_workflow.DerivedAccessTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.get("/derived-access/status", response_model=DerivedAccessStatusOut)
+def derived_access_status(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    view_as_session: ViewAsSession | None = Depends(get_active_view_as_session),
+) -> DerivedAccessStatusOut:
+    """Plain-English status of the derived Business Partner / Client
+    Manager capability, plus the technical detail and which guided-workflow
+    actions are currently available. Read-only, so it is reachable during
+    a View-As session (unlike the actions) - but it reports
+    view_as_active + zeroed can_* so the UI greys the buttons out."""
+    return _derived_access_status_out(db, settings, view_as_active=view_as_session is not None)
+
+
+@router.post("/derived-access/preview", response_model=DerivedAccessActionResultOut)
+def derived_access_preview(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 1 - dry-run reconciliation. Zero writes: reports the grants
+    and revocations that would happen and any ambiguous/unmatched
+    identities. Never changes the config row."""
+    result = derived_access_workflow.preview(db)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        reconcile_result=result,
+        message="Preview only - nothing was changed.",
+    )
+
+
+@router.post("/derived-access/reconcile", response_model=DerivedAccessActionResultOut)
+def derived_access_reconcile(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 2 - 'Reconcile all users'. Materialises grants for real
+    (create / verify / revoke). Idempotent. First success moves the
+    workflow from NEW to RECONCILED, which is what makes Activate
+    possible."""
+    result = _run_workflow_action(
+        lambda: derived_access_workflow.reconcile_all_users(db, actor_user_id=admin.id)
+    )
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        reconcile_result=result,
+        message="Reconciliation applied.",
+    )
+
+
+@router.post("/derived-access/activate", response_model=DerivedAccessActionResultOut)
+def derived_access_activate(
+    payload: DerivedAccessActivateRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 4 - Activate. compute_scope() starts honouring reconciled
+    grants. Blocked until at least one successful reconcile
+    (phase != NEW). In Production, the request body must carry the exact
+    confirmation phrase."""
+    if _is_production(settings) and payload.confirmation.strip() != ACTIVATE_CONFIRMATION_PHRASE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Production activation requires the confirmation phrase "
+                f"{ACTIVATE_CONFIRMATION_PHRASE!r}."
+            ),
+        )
+    _run_workflow_action(lambda: derived_access_workflow.activate(db, actor_user_id=admin.id))
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Derived access is now active.",
+    )
+
+
+@router.post("/derived-access/pause", response_model=DerivedAccessActionResultOut)
+def derived_access_pause(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Pause. Grants stop being used by authorization without being
+    deleted; automatic maintenance is also switched off. Reactivating
+    later restores the same grants with no re-reconcile."""
+    derived_access_workflow.pause(db, actor_user_id=admin.id)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Derived access is paused. Existing grants are kept.",
+    )
+
+
+@router.post("/derived-access/auto-maintenance", response_model=DerivedAccessActionResultOut)
+def derived_access_auto_maintenance(
+    payload: SetAutoMaintenanceRequest,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Step 5 - turn automatic maintenance (reconcile during BambooHR sync
+    and at login) on or off. Enabling requires derived access to already
+    be Active. Disabling is always allowed."""
+    _run_workflow_action(
+        lambda: derived_access_workflow.set_auto_maintenance(
+            db, actor_user_id=admin.id, enabled=payload.enabled
+        )
+    )
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message=(
+            "Automatic maintenance enabled."
+            if payload.enabled
+            else "Automatic maintenance disabled."
+        ),
+    )
+
+
+@router.post("/derived-access/emergency-rollback", response_model=DerivedAccessActionResultOut)
+def derived_access_emergency_rollback(
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> DerivedAccessActionResultOut:
+    """Break-glass. Immediately Pause and switch automatic maintenance
+    off. Never deletes grants or audit history. Safe from any phase."""
+    derived_access_workflow.emergency_rollback(db, actor_user_id=admin.id)
+    return DerivedAccessActionResultOut(
+        ok=True,
+        status=_derived_access_status_out(db, settings),
+        message="Emergency rollback applied - derived access is paused and automatic maintenance is off.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1810,7 +2298,9 @@ def trigger_sync_run(
 
         sync_input.actor_user_id = admin.id
         sync_input.physical_purge_enabled = settings.sync_physical_purge_enabled
-        sync_input.derived_access_reconcile_enabled = settings.derived_access_sync_reconcile_enabled
+        sync_input.derived_access_reconcile_enabled = resolve_effective_config(
+            db, settings
+        ).sync_reconcile_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
         result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)

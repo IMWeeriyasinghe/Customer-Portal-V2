@@ -25,6 +25,9 @@ export type ApiErrorCode =
   | "unknown_dev_user"
   | "account_deactivated"
   | "missing_bearer_token"
+  // The database is coming back from an idle auto-pause (Azure SQL
+  // serverless) - genuinely transient, safe to retry after a few seconds.
+  | "database_resuming"
   | "unknown";
 
 export class ApiError extends Error {
@@ -356,6 +359,9 @@ export interface AdminUser {
   display_name: string;
   is_portal_admin: boolean;
   is_active: boolean;
+  /** Permanently protected system owner - cannot be demoted, deactivated
+   *  or deleted, and this flag cannot be cleared by another admin. */
+  is_protected: boolean;
 }
 
 export interface AdminUserRelationship {
@@ -427,6 +433,47 @@ export interface AdminUserDetail extends AdminUser {
   suppressions: DerivedAccessSuppression[];
 }
 
+// --- Derived Access Control Centre ---
+// (docs/DERIVED_ACCESS_CONTROL_CENTRE.md)
+
+export type DerivedAccessDisplayState =
+  | "Active"
+  | "Paused"
+  | "Reconciliation required"
+  | "Error";
+
+export interface DerivedAccessStatus {
+  display_state: DerivedAccessDisplayState;
+  phase: "NEW" | "RECONCILED" | "ACTIVE" | "PAUSED";
+  auto_maintenance_enabled: boolean;
+  read_enabled: boolean;
+  sync_reconcile_enabled: boolean;
+  login_reconcile_enabled: boolean;
+  config_source: "emergency_override" | "database" | "deployment_default";
+  emergency_disable_active: boolean;
+  environment: string;
+  view_as_active: boolean;
+  // The phrase POST /activate needs in Production; "" elsewhere. Drive
+  // the confirmation prompt from this so FE and BE can never drift.
+  activation_confirmation_phrase: string;
+  last_reconcile_at: string | null;
+  last_reconcile_actor_id: string | null;
+  last_reconcile_summary: Record<string, unknown>;
+  can_preview: boolean;
+  can_reconcile: boolean;
+  can_activate: boolean;
+  can_pause: boolean;
+  can_enable_auto_maintenance: boolean;
+  can_emergency_rollback: boolean;
+}
+
+export interface DerivedAccessActionResult {
+  ok: boolean;
+  status: DerivedAccessStatus;
+  reconcile_result: Record<string, unknown> | null;
+  message: string;
+}
+
 export interface AdminClient {
   id: string;
   name: string;
@@ -469,10 +516,17 @@ export interface Relationship {
 export interface AuditEvent {
   id: string;
   actor_user_id: string;
+  actor_label: string;
   action: string;
+  // Human-readable form of `action`, e.g. "Portal Admin Revoked".
+  action_label: string;
   correlation_id: string;
   target_type: string;
   target_id: string;
+  // Human-readable form of (target_type, target_id), e.g. "Aslam
+  // Marikkar (aslam.marikkar@dijitalteam.com)" instead of a raw id.
+  // null only when the event has no target at all.
+  target_label: string | null;
   details: Record<string, unknown>;
   created_at: string;
 }
@@ -498,6 +552,9 @@ export interface AuditTimelineEntry {
   correlation_id: string | null;
   target_type: string;
   target_id: string;
+  // Human-readable form of (target_type, target_id) - see AuditEvent's
+  // own target_label. null only when the entry has no target at all.
+  target_label: string | null;
   duration_seconds: number | null;
   details: Record<string, unknown>;
 }
@@ -639,8 +696,20 @@ export interface DevIdentity {
   relationship_summary: string;
 }
 
+/** GET /api/v1/version - safe deployed-build metadata (no secrets). */
+export interface VersionInfo {
+  application: string;
+  version: string;
+  git_sha: string;
+  build_id: string;
+  build_time: string;
+  environment: string;
+  migration: string | null;
+}
+
 export const api = {
   getPublicConfig: () => apiFetch<PublicConfig>("/api/v1/config", {}),
+  getVersion: () => apiFetch<VersionInfo>("/api/v1/version", {}),
   listDevIdentities: () => apiFetch<DevIdentity[]>("/api/v1/dev/identities", {}),
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
@@ -687,6 +756,11 @@ export const api = {
     apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/active`, auth, {
       method: "PATCH",
       body: { is_active: isActive },
+    }),
+  setUserPortalAdmin: (auth: AuthHeaders, userId: string, isPortalAdmin: boolean) =>
+    apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/portal-admin`, auth, {
+      method: "PATCH",
+      body: { is_portal_admin: isPortalAdmin },
     }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
@@ -742,6 +816,30 @@ export const api = {
     }),
   reconcileUserDerivedAccess: (auth: AuthHeaders, userId: string) =>
     apiFetch<ReconcileUserResult>(`/api/v1/admin/users/${userId}/reconcile-derived-access`, auth, {
+      method: "POST",
+    }),
+
+  // --- Derived Access Control Centre (guided workflow) ---
+  getDerivedAccessStatus: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessStatus>("/api/v1/admin/derived-access/status", auth),
+  previewDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/preview", auth, { method: "POST" }),
+  reconcileDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/reconcile", auth, { method: "POST" }),
+  activateDerivedAccess: (auth: AuthHeaders, confirmation?: string) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/activate", auth, {
+      method: "POST",
+      body: { confirmation: confirmation ?? "" },
+    }),
+  pauseDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/pause", auth, { method: "POST" }),
+  setDerivedAccessAutoMaintenance: (auth: AuthHeaders, enabled: boolean) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/auto-maintenance", auth, {
+      method: "POST",
+      body: { enabled },
+    }),
+  emergencyRollbackDerivedAccess: (auth: AuthHeaders) =>
+    apiFetch<DerivedAccessActionResult>("/api/v1/admin/derived-access/emergency-rollback", auth, {
       method: "POST",
     }),
 

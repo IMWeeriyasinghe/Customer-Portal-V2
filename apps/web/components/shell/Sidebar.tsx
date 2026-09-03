@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useMe } from "@/lib/MeContext";
 import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
+import { VersionFooter } from "./VersionFooter";
 
 export function Sidebar({
   collapsed,
@@ -56,6 +57,8 @@ export function Sidebar({
           );
         })}
       </nav>
+
+      <VersionFooter collapsed={collapsed} />
     </aside>
   );
 }

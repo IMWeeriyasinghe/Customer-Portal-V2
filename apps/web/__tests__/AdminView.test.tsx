@@ -52,8 +52,14 @@ vi.mock("@/lib/MeContext", () => ({
 }));
 
 const mockUsers = [
-  { id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true, is_active: true },
-  { id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true },
+  {
+    id: "u1", email: "admin@example.com", display_name: "Admin",
+    is_portal_admin: true, is_active: true, is_protected: false,
+  },
+  {
+    id: "u2", email: "cs@example.com", display_name: "CS Person",
+    is_portal_admin: false, is_active: true, is_protected: false,
+  },
 ];
 
 vi.mock("@/lib/api", () => ({
@@ -65,9 +71,11 @@ vi.mock("@/lib/api", () => ({
     }
   },
   api: {
+    getVersion: vi.fn(),
     listAdminUsers: vi.fn(),
     getAdminUserDetail: vi.fn(),
     patchUserActive: vi.fn(),
+    setUserPortalAdmin: vi.fn(),
     listAdminClients: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
@@ -86,6 +94,13 @@ vi.mock("@/lib/api", () => ({
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
     listDerivedAccessGrants: vi.fn(),
+    getDerivedAccessStatus: vi.fn(),
+    previewDerivedAccess: vi.fn(),
+    reconcileDerivedAccess: vi.fn(),
+    activateDerivedAccess: vi.fn(),
+    pauseDerivedAccess: vi.fn(),
+    setDerivedAccessAutoMaintenance: vi.fn(),
+    emergencyRollbackDerivedAccess: vi.fn(),
     listViewAsCandidates: vi.fn(),
     startViewAs: vi.fn(),
     endViewAs: vi.fn(),
@@ -95,6 +110,38 @@ vi.mock("@/lib/api", () => ({
 
 import { api, ApiError } from "@/lib/api";
 import { AdminView } from "@/components/AdminView";
+
+type DerivedStatus = Awaited<ReturnType<typeof api.getDerivedAccessStatus>>;
+
+function makeDerivedStatus(over: Partial<DerivedStatus> = {}): DerivedStatus {
+  return {
+    display_state: "Reconciliation required",
+    phase: "NEW",
+    auto_maintenance_enabled: false,
+    read_enabled: false,
+    sync_reconcile_enabled: false,
+    login_reconcile_enabled: false,
+    config_source: "database",
+    emergency_disable_active: false,
+    environment: "uat",
+    view_as_active: false,
+    activation_confirmation_phrase: "",
+    last_reconcile_at: null,
+    last_reconcile_actor_id: null,
+    last_reconcile_summary: {},
+    can_preview: true,
+    can_reconcile: true,
+    can_activate: false,
+    can_pause: false,
+    can_enable_auto_maintenance: false,
+    can_emergency_rollback: false,
+    ...over,
+  };
+}
+
+function makeDerivedActionResult(status: DerivedStatus, over: Record<string, unknown> = {}) {
+  return { ok: true, status, reconcile_result: null, message: "done", ...over };
+}
 
 async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: string) {
   // headers is a fresh object identity every render (lib/useAuth.ts), so
@@ -134,6 +181,16 @@ describe("AdminView", () => {
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
     });
+    vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus());
+    vi.mocked(api.getVersion).mockResolvedValue({
+      application: "Customer Portal V2",
+      version: "2.1.0",
+      git_sha: "abc1234def",
+      build_id: "1",
+      build_time: "2026-09-03T00:00:00Z",
+      environment: "test",
+      migration: "c4d6e8a0b2f3",
+    });
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
@@ -160,6 +217,33 @@ describe("AdminView", () => {
     expect(screen.getByText("Active employees")).toBeInTheDocument();
     // Only the ACTIVE DIJI_CS relationship counts, the REVOKED one doesn't.
     expect(screen.getByText("Diji CS")).toBeInTheDocument();
+  });
+
+  it("Recent admin activity shows who did what to whom, never a raw target id", async () => {
+    vi.mocked(api.listAuditEvents).mockResolvedValue([
+      {
+        id: "e1",
+        actor_user_id: "u1",
+        actor_label: "Madushanka Weeriyasinghe",
+        action: "user.portal_admin_revoked",
+        action_label: "Portal Admin Revoked",
+        correlation_id: "corr-1",
+        target_type: "user",
+        target_id: "b1349cb7-08f9-421b-aea2-79505b40c257",
+        target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
+        details: {},
+        created_at: "2026-09-03T02:20:00Z",
+      },
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByText("Recent admin activity")).toBeInTheDocument());
+
+    expect(screen.getByText("Portal Admin Revoked")).toBeInTheDocument();
+    expect(screen.getByText(/Aslam Marikkar \(aslam\.marikkar@dijitalteam\.com\)/)).toBeInTheDocument();
+    expect(screen.getByText(/by Madushanka Weeriyasinghe/)).toBeInTheDocument();
+    // The raw "user:<uuid>" shape must never appear anywhere on the page.
+    expect(screen.queryByText(/user:b1349cb7/)).not.toBeInTheDocument();
   });
 
   it("shows a Portal source badge for every relationship in the table", async () => {
@@ -200,6 +284,7 @@ describe("AdminView", () => {
   it("clicking a user email expands the detail row", async () => {
     vi.mocked(api.getAdminUserDetail).mockResolvedValue({
       id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: true,
+      is_protected: false,
       entra_object_id: "cs-oid",
       relationships: [{ id: "r1", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" }],
       derived_grants: [],
@@ -219,7 +304,10 @@ describe("AdminView", () => {
   });
 
   it("deactivating a user asks for confirmation before calling the API", async () => {
-    vi.mocked(api.patchUserActive).mockResolvedValue({ id: "u2", email: "cs@example.com", display_name: "CS Person", is_portal_admin: false, is_active: false });
+    vi.mocked(api.patchUserActive).mockResolvedValue({
+      id: "u2", email: "cs@example.com", display_name: "CS Person",
+      is_portal_admin: false, is_active: false, is_protected: false,
+    });
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
@@ -248,6 +336,110 @@ describe("AdminView", () => {
 
     expect(window.confirm).toHaveBeenCalled();
     expect(api.patchUserActive).not.toHaveBeenCalled();
+  });
+
+  it("promoting a user to Portal Admin asks for confirmation and calls the API", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+      id: "u2", email: "cs@example.com", display_name: "CS Person",
+      is_portal_admin: true, is_active: true, is_protected: false,
+    });
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "cs@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Make Portal Admin"));
+
+    expect(window.confirm).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u2", true)
+    );
+  });
+
+  it("removing a user's Portal Admin access asks for confirmation and calls the API", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+      id: "u1", email: "admin@example.com", display_name: "Admin",
+      is_portal_admin: false, is_active: true, is_protected: false,
+    });
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    expect(window.confirm).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u1", false)
+    );
+  });
+
+  it("a protected Portal Administrator shows a lock badge and no admin-access/deactivate controls", async () => {
+    vi.mocked(api.listAdminUsers).mockResolvedValue([
+      {
+        id: "u3", email: "owner@dijitalteam.com", display_name: "System Owner",
+        is_portal_admin: true, is_active: true, is_protected: true,
+      },
+      ...mockUsers,
+    ]);
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "owner@dijitalteam.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "owner@dijitalteam.com" }).closest("tr")!;
+    expect(within(row).getByText("Protected Portal Administrator")).toBeInTheDocument();
+    expect(within(row).queryByText("Remove Admin Access")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Make Portal Admin")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Deactivate")).not.toBeInTheDocument();
+  });
+
+  it("a 403 from the API surfaces as an action error without changing the table", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockRejectedValue(
+      new ApiError(403, "This Portal Administrator is protected and cannot be demoted.")
+    );
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    await waitFor(() =>
+      expect(screen.getByText("This Portal Administrator is protected and cannot be demoted.")).toBeInTheDocument()
+    );
+  });
+
+  it("a 409 (last active admin) from the API surfaces as an action error without changing the table", async () => {
+    vi.mocked(api.setUserPortalAdmin).mockRejectedValue(
+      new ApiError(409, "At least one active Portal Administrator must remain.")
+    );
+
+    render(<AdminView />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
+    const user = userEvent.setup();
+    await selectCategory(user, "Access & Relationships");
+    await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+
+    const row = screen.getByRole("button", { name: "admin@example.com" }).closest("tr")!;
+    await user.click(within(row).getByText("Remove Admin Access"));
+
+    await waitFor(() =>
+      expect(screen.getByText("At least one active Portal Administrator must remain.")).toBeInTheDocument()
+    );
+    // The table itself is unchanged - still shows the (still-admin) user.
+    expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument();
   });
 
   it("never produces a React controlled/uncontrolled input warning across create, edit-with-missing-fields, and reset", async () => {
@@ -623,6 +815,7 @@ describe("AdminView", () => {
         correlation_id: "corr-sched",
         target_type: "sync_run",
         target_id: "11111111-2222-3333-4444-555555555555",
+        target_label: "BambooHR sync run (11111111)",
         duration_seconds: 73,
         details: {},
       },
@@ -639,6 +832,7 @@ describe("AdminView", () => {
         correlation_id: null,
         target_type: "user",
         target_id: "u2",
+        target_label: "CS Person (cs@example.com)",
         duration_seconds: null,
         details: {},
       },
@@ -664,6 +858,18 @@ describe("AdminView", () => {
     expect(screen.getByText("Success")).toBeInTheDocument();
     // The ordinary audit event (source === null) renders sensibly, no crash, no literal "null".
     expect(screen.queryByText("null")).not.toBeInTheDocument();
+    // Target column shows the resolved label, never the raw "type:id" shape.
+    expect(auditPanel.getByText("BambooHR sync run (11111111)")).toBeInTheDocument();
+    expect(auditPanel.getByText("CS Person (cs@example.com)")).toBeInTheDocument();
+    expect(auditPanel.queryByText(/^user:/)).not.toBeInTheDocument();
+    expect(auditPanel.queryByText(/^sync_run:/)).not.toBeInTheDocument();
+    // Timestamp stays on one line - am/pm never wraps to its own line
+    // (the exact day/hour are timezone-dependent in this test runner, so
+    // match only the fixed "HH:MM:SS am/pm" shape and assert the nowrap
+    // class carries the am/pm suffix with it).
+    const timestampCells = auditPanel.getAllByText(/\d{1,2}:\d{2}:\d{2} (am|pm)/);
+    expect(timestampCells.length).toBeGreaterThan(0);
+    for (const cell of timestampCells) expect(cell).toHaveClass("whitespace-nowrap");
   });
 
   it("Audit Log tab shows an empty state when the timeline has no entries", async () => {
@@ -675,15 +881,36 @@ describe("AdminView", () => {
     await waitFor(() => expect(screen.getByText("No audit activity yet.")).toBeInTheDocument());
   });
 
-  it("a failed audit-timeline fetch surfaces an error instead of crashing the page", async () => {
+  it("a failed audit-timeline fetch surfaces a localized error, not a broken page", async () => {
+    // One widget's endpoint failing must not blank the whole Admin page
+    // (Promise.allSettled, not Promise.all) - every other section that did
+    // load stays usable, and only the Audit Log tab shows the failure.
     vi.mocked(api.listAuditTimeline).mockRejectedValue(new ApiError(500, "Server error"));
 
     render(<AdminView />);
 
-    // A failed fetch surfaces a clean error screen instead of crashing or
-    // rendering a raw/undefined value - matches this component's existing
-    // error-handling pattern (any other admin-data fetch failure behaves
-    // the same way, see the `error` state check in AdminView).
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+
+    const user = userEvent.setup();
+    await selectCategory(user, "Audit Log");
+    const auditPanel = within(document.getElementById("admin-audit") as HTMLElement);
+    await waitFor(() => expect(auditPanel.getByText("Server error")).toBeInTheDocument());
+    expect(auditPanel.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("a total load failure (every call rejects) shows the page-level error screen", async () => {
+    const allApiFns = [
+      api.listAdminUsers, api.listAdminClients, api.listAdminEmployees, api.listRelationships,
+      api.listPreassignments, api.listAnnouncementsAdmin, api.listAuditEvents, api.listSyncRuns,
+      api.listAuditTimeline, api.listViewAsCandidates, api.getDerivedAccessStatus, api.getVersion,
+    ];
+    for (const fn of allApiFns) {
+      vi.mocked(fn).mockRejectedValue(new ApiError(500, "Server error"));
+    }
+
+    render(<AdminView />);
+
     await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
   });
@@ -740,5 +967,241 @@ describe("AdminView", () => {
     // redundant-call fix.
     await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
     expect((api as Record<string, unknown>).getMe).toBeUndefined();
+  });
+
+  describe("Derived Access Control Centre", () => {
+    async function openDerivedAccess(user: ReturnType<typeof userEvent.setup>) {
+      await selectCategory(user, "Access & Relationships");
+      await waitFor(() =>
+        expect(screen.getByRole("heading", { name: "Derived Access Control Centre" })).toBeInTheDocument()
+      );
+    }
+
+    it("shows the plain-English status and disables Activate until reconciled", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus());
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      expect(screen.getByTestId("derived-access-state")).toHaveTextContent("Reconciliation required");
+      expect(screen.getByRole("button", { name: "Activate derived access" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Reconcile all users" })).toBeEnabled();
+    });
+
+    it("runs the guided workflow: reconcile then activate", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus());
+      const reconciled = makeDerivedStatus({ phase: "RECONCILED", can_activate: true });
+      vi.mocked(api.reconcileDerivedAccess).mockResolvedValue(
+        makeDerivedActionResult(reconciled, { reconcile_result: { created: 2, revoked: 0 }, message: "Reconciliation applied." })
+      );
+      const activated = makeDerivedStatus({
+        phase: "ACTIVE", display_state: "Active", read_enabled: true, can_pause: true, can_enable_auto_maintenance: true,
+      });
+      vi.mocked(api.activateDerivedAccess).mockResolvedValue(makeDerivedActionResult(activated, { message: "Derived access is now active." }));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Reconcile all users" }));
+      await waitFor(() => expect(api.reconcileDerivedAccess).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Activate derived access" })).toBeEnabled()
+      );
+
+      await user.click(screen.getByRole("button", { name: "Activate derived access" }));
+      await waitFor(() => expect(api.activateDerivedAccess).toHaveBeenCalledWith(fakeAuthHeaders));
+      await waitFor(() => expect(screen.getByTestId("derived-access-state")).toHaveTextContent("Active"));
+    });
+
+    it("prompts for the confirmation phrase before activating in Production", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({
+          phase: "RECONCILED",
+          can_activate: true,
+          environment: "prod",
+          activation_confirmation_phrase: "ACTIVATE DERIVED ACCESS IN PRODUCTION",
+        })
+      );
+      const activated = makeDerivedStatus({ phase: "ACTIVE", display_state: "Active", environment: "prod", read_enabled: true });
+      vi.mocked(api.activateDerivedAccess).mockResolvedValue(makeDerivedActionResult(activated));
+      const promptSpy = vi.fn(() => "ACTIVATE DERIVED ACCESS IN PRODUCTION");
+      vi.stubGlobal("prompt", promptSpy);
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Activate derived access" }));
+      expect(promptSpy).toHaveBeenCalled();
+      await waitFor(() =>
+        expect(api.activateDerivedAccess).toHaveBeenCalledWith(
+          fakeAuthHeaders,
+          "ACTIVATE DERIVED ACCESS IN PRODUCTION"
+        )
+      );
+    });
+
+    it("does not call activate when the Production confirmation prompt is cancelled", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({ phase: "RECONCILED", can_activate: true, environment: "prod" })
+      );
+      vi.stubGlobal("prompt", vi.fn(() => null)); // user hit Cancel
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Activate derived access" }));
+      expect(api.activateDerivedAccess).not.toHaveBeenCalled();
+    });
+
+    it("surfaces a 403 from an out-of-order action as an error message", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus({ phase: "RECONCILED", can_activate: true }));
+      vi.mocked(api.activateDerivedAccess).mockRejectedValue(
+        new ApiError(403, "Run 'Reconcile all users' at least once before activating derived access.")
+      );
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Activate derived access" }));
+      await waitFor(() =>
+        expect(screen.getByText(/Reconcile all users.*before activating/)).toBeInTheDocument()
+      );
+    });
+
+    it("shows the emergency-disable banner and blocks Activate when the env override is set", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({
+          emergency_disable_active: true, phase: "RECONCILED", can_activate: false, can_reconcile: true,
+        })
+      );
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      expect(screen.getByText(/Emergency disable is set/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Activate derived access" })).toBeDisabled();
+      // Reconcile stays usable under an emergency disable.
+      expect(screen.getByRole("button", { name: "Reconcile all users" })).toBeEnabled();
+    });
+
+    it("pauses derived access", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({ phase: "ACTIVE", display_state: "Active", read_enabled: true, can_pause: true })
+      );
+      const paused = makeDerivedStatus({ phase: "PAUSED", display_state: "Paused", can_activate: true });
+      vi.mocked(api.pauseDerivedAccess).mockResolvedValue(makeDerivedActionResult(paused, { message: "Derived access is paused." }));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Pause derived access" }));
+      await waitFor(() => expect(api.pauseDerivedAccess).toHaveBeenCalled());
+      await waitFor(() => expect(screen.getByTestId("derived-access-state")).toHaveTextContent("Paused"));
+    });
+
+    it("toggles automatic maintenance off with a single button", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({
+          phase: "ACTIVE", display_state: "Active", read_enabled: true,
+          auto_maintenance_enabled: true, sync_reconcile_enabled: true, login_reconcile_enabled: true,
+          can_pause: true, can_emergency_rollback: true,
+        })
+      );
+      const off = makeDerivedStatus({ phase: "ACTIVE", display_state: "Active", read_enabled: true, can_pause: true });
+      vi.mocked(api.setDerivedAccessAutoMaintenance).mockResolvedValue(makeDerivedActionResult(off, { message: "Automatic maintenance disabled." }));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      const btn = screen.getByRole("button", { name: "Turn off automatic maintenance" });
+      expect(btn).toBeEnabled();
+      await user.click(btn);
+      await waitFor(() => expect(api.setDerivedAccessAutoMaintenance).toHaveBeenCalledWith(fakeAuthHeaders, false));
+    });
+
+    it("runs emergency rollback", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({ phase: "ACTIVE", display_state: "Active", read_enabled: true, can_pause: true, can_emergency_rollback: true })
+      );
+      const rolled = makeDerivedStatus({ phase: "PAUSED", display_state: "Paused", can_activate: true });
+      vi.mocked(api.emergencyRollbackDerivedAccess).mockResolvedValue(makeDerivedActionResult(rolled));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Emergency rollback" }));
+      await waitFor(() => expect(api.emergencyRollbackDerivedAccess).toHaveBeenCalled());
+      await waitFor(() => expect(screen.getByTestId("derived-access-state")).toHaveTextContent("Paused"));
+    });
+
+    it("renders the preview result block and clears it after a state change", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(makeDerivedStatus());
+      vi.mocked(api.previewDerivedAccess).mockResolvedValue(
+        makeDerivedActionResult(makeDerivedStatus(), { reconcile_result: { created: 3, revoked: 1 } })
+      );
+      const reconciled = makeDerivedStatus({ phase: "RECONCILED", can_activate: true });
+      vi.mocked(api.reconcileDerivedAccess).mockResolvedValue(makeDerivedActionResult(reconciled, { reconcile_result: { created: 3, revoked: 1 } }));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Preview changes" }));
+      await waitFor(() => expect(screen.getByText(/Last preview \(nothing was changed\)/)).toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Reconcile all users" }));
+      await waitFor(() =>
+        expect(screen.queryByText(/Last preview \(nothing was changed\)/)).not.toBeInTheDocument()
+      );
+    });
+
+    it("re-fetches status after a rejected action so the buttons re-gate", async () => {
+      vi.mocked(api.getDerivedAccessStatus)
+        .mockResolvedValueOnce(makeDerivedStatus({ phase: "RECONCILED", can_activate: true }))
+        .mockResolvedValue(makeDerivedStatus({ phase: "ACTIVE", display_state: "Active", read_enabled: true, can_pause: true }));
+      vi.mocked(api.activateDerivedAccess).mockRejectedValue(new ApiError(403, "already active elsewhere"));
+
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      await user.click(screen.getByRole("button", { name: "Activate derived access" }));
+      await waitFor(() => expect(screen.getByText("already active elsewhere")).toBeInTheDocument());
+      // second getDerivedAccessStatus resolved with the fresher ACTIVE state
+      await waitFor(() => expect(screen.getByTestId("derived-access-state")).toHaveTextContent("Active"));
+    });
+
+    it("shows a load error and no action buttons when the status fetch fails", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockRejectedValue(new ApiError(500, "boom"));
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await selectCategory(user, "Access & Relationships");
+      await waitFor(() => expect(screen.getByText("boom")).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Reconcile all users" })).not.toBeInTheDocument();
+    });
+
+    it("disables every action while a View-As session is active", async () => {
+      vi.mocked(api.getDerivedAccessStatus).mockResolvedValue(
+        makeDerivedStatus({
+          phase: "ACTIVE", display_state: "Active", read_enabled: true, view_as_active: true,
+          can_preview: false, can_reconcile: false, can_activate: false, can_pause: false,
+          can_enable_auto_maintenance: false, can_emergency_rollback: false,
+        })
+      );
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await openDerivedAccess(user);
+
+      expect(screen.getByText(/disabled while View-As is active/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Reconcile all users" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Pause derived access" })).toBeDisabled();
+    });
   });
 });
