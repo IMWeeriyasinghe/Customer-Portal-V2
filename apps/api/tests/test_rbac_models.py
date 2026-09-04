@@ -31,6 +31,7 @@ from app.models.rbac import (
 )
 from app.repositories.rbac import (
     active_role_keys_for_user,
+    active_role_keys_for_users,
     get_role_by_key,
     permission_keys_for_role_keys,
     seed_rbac_catalogue,
@@ -335,3 +336,29 @@ def test_active_role_keys_for_user_unions_multiple_roles(db_session):
     assert granted == set(ROLE_PERMISSIONS[ROLE_PORTAL_CONTENT_EDITOR]) | set(
         ROLE_PERMISSIONS[ROLE_PORTAL_OPERATIONS_MANAGER]
     )
+
+
+def test_active_role_keys_for_users_is_a_batched_form_with_every_id_present(db_session):
+    seed_rbac_catalogue(db_session)
+    editor = get_role_by_key(db_session, ROLE_PORTAL_CONTENT_EDITOR)
+    ops = get_role_by_key(db_session, ROLE_PORTAL_OPERATIONS_MANAGER)
+    u_editor, u_multi, u_none = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    revoked = UserRole(user_id=u_multi, role_id=ops.id, granted_at=ops.created_at)
+    revoked.revoked_at = ops.created_at
+    db_session.add_all(
+        [
+            UserRole(user_id=u_editor, role_id=editor.id, granted_at=editor.created_at),
+            UserRole(user_id=u_multi, role_id=editor.id, granted_at=editor.created_at),
+            revoked,
+        ]
+    )
+    db_session.commit()
+
+    out = active_role_keys_for_users(db_session, [u_editor, u_multi, u_none])
+    assert out == {
+        u_editor: {ROLE_PORTAL_CONTENT_EDITOR},
+        u_multi: {ROLE_PORTAL_CONTENT_EDITOR},  # the revoked ops grant is excluded
+        u_none: set(),  # every requested id is present, even with no grants
+    }
+    assert active_role_keys_for_users(db_session, []) == {}

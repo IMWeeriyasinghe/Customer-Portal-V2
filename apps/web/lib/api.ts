@@ -233,6 +233,48 @@ export function hasAnyManagementPermission(me: Me | null | undefined): boolean {
   return hasAnyPermission(me, MANAGEMENT_PERMISSIONS);
 }
 
+// The four fixed, assignable function roles (app/models/rbac.py's
+// FIXED_GRANTABLE_ROLES), in the order they should be offered in the UI -
+// broadest read first, full administration last. The implicit "portal_user"
+// baseline persona is deliberately absent: it is never granted or revoked.
+export const ASSIGNABLE_ROLES: readonly { key: string; label: string }[] = [
+  { key: "org_wide_viewer", label: "Organisation-wide Viewer" },
+  { key: "portal_content_editor", label: "Portal Content Editor" },
+  { key: "portal_operations_manager", label: "Portal Operations Manager" },
+  { key: "portal_administrator", label: "Portal Administrator" },
+];
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  ASSIGNABLE_ROLES.map((r) => [r.key, r.label]),
+);
+
+/**
+ * Human-readable name for a stored role key. Never shows a raw key in normal
+ * UI; an unknown/retired key fails safe to a readable Title Case of the key
+ * itself (e.g. "some_future_role" -> "Some Future Role") rather than throwing
+ * or rendering blank.
+ */
+export function roleLabel(key: string): string {
+  if (ROLE_LABELS[key]) return ROLE_LABELS[key];
+  return key
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/**
+ * The role key carried by a `role.granted` / `role.revoked` audit entry, or
+ * null for any other event. Reads `details.role` (the field the backend
+ * already writes on those events) - never inferred from the action label.
+ */
+export function auditRoleKey(
+  entry: { details?: Record<string, unknown> | null } | null | undefined,
+): string | null {
+  const role = entry?.details?.role;
+  return typeof role === "string" && role.length > 0 ? role : null;
+}
+
 export interface Announcement {
   id: string;
   title: string;
@@ -419,6 +461,11 @@ export interface AdminUser {
   /** Permanently protected system owner - cannot be demoted, deactivated
    *  or deleted, and this flag cannot be cleared by another admin. */
   is_protected: boolean;
+  /** Active assignable function-role keys this user holds. Always includes
+   *  "portal_administrator" while is_portal_admin is set (mirrors
+   *  Me.roles / PermissionSet.roles). Sorted. Optional in the type so an
+   *  older cached response still parses; treated as [] when absent. */
+  roles?: string[];
 }
 
 export interface AdminUserRelationship {
