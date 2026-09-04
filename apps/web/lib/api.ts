@@ -649,6 +649,13 @@ export interface AuditTimelineEntry {
   actor_type: "user" | "system";
   actor_label: string;
   action_label: string;
+  // Raw action key (e.g. "role.granted") - null only for a synthesized
+  // scheduled-sync entry, which has no backing audit_events row.
+  action: string | null;
+  // UI display category - a presentational grouping, independent of (and
+  // never a substitute for) the operational_audit.view/security_audit.view
+  // permission split already enforced server-side.
+  category: "users_access" | "sync_operations" | "dashboard_content";
   source: "scheduled" | "manual" | null;
   mode: "DRY_RUN" | "LIVE" | null;
   status: "RUNNING" | "SUCCESS" | "FAILED" | null;
@@ -661,6 +668,27 @@ export interface AuditTimelineEntry {
   target_label: string | null;
   duration_seconds: number | null;
   details: Record<string, unknown>;
+}
+
+export type AuditCategory = AuditTimelineEntry["category"];
+
+export interface AuditTimelinePage {
+  entries: AuditTimelineEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  category_counts: Record<AuditCategory, number>;
+}
+
+export interface AuditTimelineFilters {
+  category?: AuditCategory;
+  action?: string[];
+  actor_user_id?: string;
+  since?: string;
+  until?: string;
+  q?: string;
+  page?: number;
+  page_size?: number;
 }
 
 export interface DataExplorerTable {
@@ -976,8 +1004,19 @@ export const api = {
     apiFetch<void>(`/api/v1/admin/announcements/media?url=${encodeURIComponent(url)}`, auth, { method: "DELETE" }),
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
-  listAuditTimeline: (auth: AuthHeaders) =>
-    apiFetch<AuditTimelineEntry[]>("/api/v1/admin/audit-timeline", auth),
+  listAuditTimeline: (auth: AuthHeaders, filters: AuditTimelineFilters = {}) => {
+    const search = new URLSearchParams();
+    if (filters.category) search.set("category", filters.category);
+    for (const a of filters.action ?? []) search.append("action", a);
+    if (filters.actor_user_id) search.set("actor_user_id", filters.actor_user_id);
+    if (filters.since) search.set("since", filters.since);
+    if (filters.until) search.set("until", filters.until);
+    if (filters.q) search.set("q", filters.q);
+    if (filters.page) search.set("page", String(filters.page));
+    if (filters.page_size) search.set("page_size", String(filters.page_size));
+    const qs = search.toString();
+    return apiFetch<AuditTimelinePage>(`/api/v1/admin/audit-timeline${qs ? `?${qs}` : ""}`, auth);
+  },
 
   // Data Explorer - read-only, Portal-Admin-only (enforced server-side).
   // tableKey must be one of the keys returned by listDataExplorerTables -

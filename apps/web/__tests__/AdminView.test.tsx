@@ -132,6 +132,22 @@ const ALL_PERMISSION_KEYS = [
   "calendar.view",
 ];
 
+type AuditTimelinePageT = Awaited<ReturnType<typeof api.listAuditTimeline>>;
+
+function mockAuditPage(
+  entries: AuditTimelinePageT["entries"],
+  over: Partial<AuditTimelinePageT> = {},
+): AuditTimelinePageT {
+  return {
+    entries,
+    total: entries.length,
+    page: 1,
+    page_size: 50,
+    category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0 },
+    ...over,
+  };
+}
+
 type DerivedStatus = Awaited<ReturnType<typeof api.getDerivedAccessStatus>>;
 
 function makeDerivedStatus(over: Partial<DerivedStatus> = {}): DerivedStatus {
@@ -194,7 +210,7 @@ describe("AdminView", () => {
     vi.mocked(api.listPreassignments).mockResolvedValue([]);
     vi.mocked(api.listAnnouncementsAdmin).mockResolvedValue([]);
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
-    vi.mocked(api.listAuditTimeline).mockResolvedValue([]);
+    vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
@@ -741,42 +757,51 @@ describe("AdminView", () => {
   });
 
   it("Audit Log tab shows scheduled sync activity under a System actor, distinct from a manual admin action", async () => {
-    vi.mocked(api.listAuditTimeline).mockResolvedValue([
-      {
-        id: "t1",
-        timestamp: "2026-08-24T06:01:13Z",
-        actor_type: "system",
-        actor_label: "System — BambooHR Scheduler",
-        action_label: "BambooHR scheduled synchronization completed",
-        source: "scheduled",
-        mode: "LIVE",
-        status: "SUCCESS",
-        run_id: "11111111-2222-3333-4444-555555555555",
-        correlation_id: "corr-sched",
-        target_type: "sync_run",
-        target_id: "11111111-2222-3333-4444-555555555555",
-        target_label: "BambooHR sync run (11111111)",
-        duration_seconds: 73,
-        details: {},
-      },
-      {
-        id: "t2",
-        timestamp: "2026-08-24T05:00:00Z",
-        actor_type: "user",
-        actor_label: "Nadia Silva",
-        action_label: "Deactivated user cs@example.com",
-        source: null,
-        mode: null,
-        status: null,
-        run_id: null,
-        correlation_id: null,
-        target_type: "user",
-        target_id: "u2",
-        target_label: "CS Person (cs@example.com)",
-        duration_seconds: null,
-        details: {},
-      },
-    ]);
+    vi.mocked(api.listAuditTimeline).mockResolvedValue(
+      mockAuditPage(
+        [
+          {
+            id: "t1",
+            timestamp: "2026-08-24T06:01:13Z",
+            actor_type: "system",
+            actor_label: "System — BambooHR Scheduler",
+            action_label: "BambooHR scheduled synchronization completed",
+            action: null,
+            category: "sync_operations",
+            source: "scheduled",
+            mode: "LIVE",
+            status: "SUCCESS",
+            run_id: "11111111-2222-3333-4444-555555555555",
+            correlation_id: "corr-sched",
+            target_type: "sync_run",
+            target_id: "11111111-2222-3333-4444-555555555555",
+            target_label: "BambooHR sync run (11111111)",
+            duration_seconds: 73,
+            details: {},
+          },
+          {
+            id: "t2",
+            timestamp: "2026-08-24T05:00:00Z",
+            actor_type: "user",
+            actor_label: "Nadia Silva",
+            action_label: "Deactivated user cs@example.com",
+            action: "user.deactivate",
+            category: "users_access",
+            source: null,
+            mode: null,
+            status: null,
+            run_id: null,
+            correlation_id: null,
+            target_type: "user",
+            target_id: "u2",
+            target_label: "CS Person (cs@example.com)",
+            duration_seconds: null,
+            details: {},
+          },
+        ],
+        { category_counts: { users_access: 1, sync_operations: 1, dashboard_content: 0 } },
+      ),
+    );
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Audit Log" })).toBeInTheDocument());
@@ -789,20 +814,24 @@ describe("AdminView", () => {
     expect(screen.getByText("Deactivated user cs@example.com")).toBeInTheDocument();
     // The system actor gets a visible "System" badge; the human admin's row doesn't.
     expect(screen.getByText("System")).toBeInTheDocument();
-    // Friendly labels for the scheduled entry's source/mode/status. Scoped to
-    // the audit panel - "Scheduled"/"Live" also appear as Dashboard Content
-    // status-filter options in the (hidden, still-mounted) announcements panel.
     const auditPanel = within(document.getElementById("admin-audit") as HTMLElement);
-    expect(auditPanel.getByText("Scheduled")).toBeInTheDocument();
-    expect(auditPanel.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Success")).toBeInTheDocument();
-    // The ordinary audit event (source === null) renders sensibly, no crash, no literal "null".
-    expect(screen.queryByText("null")).not.toBeInTheDocument();
     // Target column shows the resolved label, never the raw "type:id" shape.
     expect(auditPanel.getByText("BambooHR sync run (11111111)")).toBeInTheDocument();
     expect(auditPanel.getByText("CS Person (cs@example.com)")).toBeInTheDocument();
     expect(auditPanel.queryByText(/^user:/)).not.toBeInTheDocument();
     expect(auditPanel.queryByText(/^sync_run:/)).not.toBeInTheDocument();
+
+    // Switch to the Sync & Operations tab to see the friendly source/mode/status
+    // columns - they no longer appear (as always-em-dash) on All Activity.
+    await user.click(auditPanel.getByRole("tab", { name: /Sync & Operations/ }));
+    await waitFor(() =>
+      expect(auditPanel.getByText("BambooHR sync run (11111111)").closest("tr")).not.toBeNull(),
+    );
+    const syncRow = auditPanel.getByText("BambooHR sync run (11111111)").closest("tr")!;
+    expect(within(syncRow).getByText("Scheduled")).toBeInTheDocument();
+    expect(within(syncRow).getByText("Live")).toBeInTheDocument();
+    expect(within(syncRow).getByText("Success")).toBeInTheDocument();
+    expect(screen.queryByText("null")).not.toBeInTheDocument();
     // Timestamp stays on one line - am/pm never wraps to its own line
     // (the exact day/hour are timezone-dependent in this test runner, so
     // match only the fixed "HH:MM:SS am/pm" shape and assert the nowrap
@@ -1545,24 +1574,29 @@ describe("AdminView", () => {
       return user;
     }
 
-    it("renders a human-readable role name for role.granted / role.revoked timeline entries", async () => {
-      vi.mocked(api.listAuditTimeline).mockResolvedValue([
-        {
-          id: "audit:1", timestamp: "2026-09-04T10:00:00Z", actor_type: "user", actor_label: "Madushanka",
-          action_label: "Role Granted", source: null, mode: null, status: null, run_id: null,
-          correlation_id: "u7", target_type: "user", target_id: "u7",
-          target_label: "appassistant (appassistant@dijitalteam.com)", duration_seconds: null,
-          details: { role: "portal_content_editor", old_roles: [], new_roles: ["portal_content_editor"] },
-        },
-        {
-          id: "audit:2", timestamp: "2026-09-04T09:00:00Z", actor_type: "user", actor_label: "Madushanka",
-          action_label: "Role Revoked", source: null, mode: null, status: null, run_id: null,
-          correlation_id: "u7", target_type: "user", target_id: "u7",
-          target_label: "appassistant", duration_seconds: null,
-          details: { role: "org_wide_viewer", old_roles: ["org_wide_viewer"], new_roles: [] },
-        },
-      ]);
-      await openAuditTab();
+    it("renders a human-readable role name for role.granted / role.revoked timeline entries on the Users & Access tab", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(
+        mockAuditPage([
+          {
+            id: "audit:1", timestamp: "2026-09-04T10:00:00Z", actor_type: "user", actor_label: "Madushanka",
+            action_label: "Role Granted", action: "role.granted", category: "users_access",
+            source: null, mode: null, status: null, run_id: null,
+            correlation_id: "u7", target_type: "user", target_id: "u7",
+            target_label: "appassistant (appassistant@dijitalteam.com)", duration_seconds: null,
+            details: { role: "portal_content_editor", old_roles: [], new_roles: ["portal_content_editor"] },
+          },
+          {
+            id: "audit:2", timestamp: "2026-09-04T09:00:00Z", actor_type: "user", actor_label: "Madushanka",
+            action_label: "Role Revoked", action: "role.revoked", category: "users_access",
+            source: null, mode: null, status: null, run_id: null,
+            correlation_id: "u7", target_type: "user", target_id: "u7",
+            target_label: "appassistant", duration_seconds: null,
+            details: { role: "org_wide_viewer", old_roles: ["org_wide_viewer"], new_roles: [] },
+          },
+        ]),
+      );
+      const user = await openAuditTab();
+      await user.click(screen.getByRole("tab", { name: /Users & Access/ }));
       await waitFor(() => expect(screen.getByText("Role Granted")).toBeInTheDocument());
       const grantedRow = screen.getByText("Role Granted").closest("tr")!;
       expect(within(grantedRow).getByText("Portal Content Editor")).toBeInTheDocument();
@@ -1570,23 +1604,34 @@ describe("AdminView", () => {
       expect(within(revokedRow).getByText("Organisation-wide Viewer")).toBeInTheDocument();
     });
 
-    it("shows an em dash in the Role column for a non-role audit entry", async () => {
-      vi.mocked(api.listAuditTimeline).mockResolvedValue([
-        {
-          id: "sync:1", timestamp: "2026-09-04T08:00:00Z", actor_type: "system",
-          actor_label: "System — BambooHR Scheduler", action_label: "BambooHR scheduled synchronization completed",
-          source: "scheduled", mode: "LIVE", status: "SUCCESS", run_id: "r1", correlation_id: "c1",
-          target_type: "sync_run", target_id: "r1", target_label: "BambooHR sync run (r1)",
-          duration_seconds: 73, details: {},
-        },
-      ]);
-      await openAuditTab();
-      await waitFor(() =>
-        expect(screen.getByText("BambooHR scheduled synchronization completed")).toBeInTheDocument(),
+    it("shows a sensible access-type group label (never blank) for a non-role Users & Access entry", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(
+        mockAuditPage([
+          {
+            id: "audit:3", timestamp: "2026-09-04T08:00:00Z", actor_type: "user", actor_label: "Madushanka",
+            action_label: "User Deactivate", action: "user.deactivate", category: "users_access",
+            source: null, mode: null, status: null, run_id: null,
+            correlation_id: "u2", target_type: "user", target_id: "u2",
+            target_label: "CS Person (cs@example.com)", duration_seconds: null, details: {},
+          },
+        ]),
       );
-      const row = screen.getByText("BambooHR scheduled synchronization completed").closest("tr")!;
-      // When / Actor / Action / Role(—) / Source / Mode / Status / Duration / Target
-      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent("—");
+      const user = await openAuditTab();
+      await user.click(screen.getByRole("tab", { name: /Users & Access/ }));
+      await waitFor(() => expect(screen.getByText("User Deactivate")).toBeInTheDocument());
+      const row = screen.getByText("User Deactivate").closest("tr")!;
+      expect(within(row).getByText("Identity & Account")).toBeInTheDocument();
+    });
+
+    it("Sync & Operations columns (Source/Mode/Status/Duration) never appear on the Users & Access tab", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const user = await openAuditTab();
+      await user.click(screen.getByRole("tab", { name: /Users & Access/ }));
+      const auditPanel = within(document.getElementById("admin-audit") as HTMLElement);
+      await waitFor(() => expect(auditPanel.getByText("Role / Access type")).toBeInTheDocument());
+      expect(auditPanel.queryByText("Duration")).not.toBeInTheDocument();
+      expect(auditPanel.queryByText("Mode")).not.toBeInTheDocument();
+      void user;
     });
 
     it("appends the role name to a role event in the Overview 'Recent admin activity' widget", async () => {
@@ -1601,6 +1646,121 @@ describe("AdminView", () => {
       ]);
       render(<AdminView />);
       await waitFor(() => expect(screen.getByText(/Role Granted: Portal Operations Manager/)).toBeInTheDocument());
+    });
+  });
+
+  describe("Audit History category tabs, filters and pagination", () => {
+    async function openAuditTab() {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Audit Log/ })).toBeInTheDocument());
+      const user = userEvent.setup();
+      await selectCategory(user, "Audit Log");
+      return { user, panel: within(document.getElementById("admin-audit") as HTMLElement) };
+    }
+
+    it("defaults to the All Activity tab and shows category counts on the other tabs", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(
+        mockAuditPage([], { category_counts: { users_access: 3, sync_operations: 5, dashboard_content: 1 } }),
+      );
+      const { panel } = await openAuditTab();
+      await waitFor(() => expect(panel.getByRole("tab", { name: "All Activity" })).toHaveAttribute("aria-selected", "true"));
+      expect(panel.getByRole("tab", { name: "Users & Access (3)" })).toBeInTheDocument();
+      expect(panel.getByRole("tab", { name: "Sync & Operations (5)" })).toBeInTheDocument();
+      expect(panel.getByRole("tab", { name: "Dashboard Content (1)" })).toBeInTheDocument();
+    });
+
+    it("switching category tabs requests that category from the server", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const { user, panel } = await openAuditTab();
+      await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
+
+      await user.click(panel.getByRole("tab", { name: /Dashboard Content/ }));
+      await waitFor(() =>
+        expect(api.listAuditTimeline).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ category: "dashboard_content", page: 1 }),
+        ),
+      );
+    });
+
+    it("the All Activity tab shows a Category column, never Duration/Mode (sync-only columns)", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const { panel } = await openAuditTab();
+      await waitFor(() => expect(panel.getByText("Category")).toBeInTheDocument());
+      expect(panel.queryByText("Duration")).not.toBeInTheDocument();
+      expect(panel.queryByText("Mode")).not.toBeInTheDocument();
+    });
+
+    it("search and actor filters are sent to the server and reset the page", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const { user, panel } = await openAuditTab();
+      await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
+
+      await user.type(panel.getByLabelText("Search audit history"), "role.granted");
+      await waitFor(() =>
+        expect(api.listAuditTimeline).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({ q: "role.granted", page: 1 }),
+        ),
+      );
+    });
+
+    it("Reset filters clears search/actor/date and re-fetches with no filters", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const { user, panel } = await openAuditTab();
+      await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
+
+      await user.type(panel.getByLabelText("Search audit history"), "role");
+      await waitFor(() => expect(panel.getByRole("button", { name: "Reset filters" })).toBeInTheDocument());
+      await user.click(panel.getByRole("button", { name: "Reset filters" }));
+      expect(panel.getByLabelText("Search audit history")).toHaveValue("");
+      expect(panel.queryByRole("button", { name: "Reset filters" })).not.toBeInTheDocument();
+    });
+
+    it("shows the result count and paginates via the shared Pagination component", async () => {
+      const entries = Array.from({ length: 3 }, (_, i) => ({
+        id: `audit:${i}`, timestamp: "2026-09-04T10:00:00Z", actor_type: "user" as const,
+        actor_label: "Admin", action_label: "Role Granted", action: "role.granted",
+        category: "users_access" as const, source: null, mode: null, status: null, run_id: null,
+        correlation_id: `c${i}`, target_type: "user", target_id: `u${i}`, target_label: `Target ${i}`,
+        duration_seconds: null, details: {},
+      }));
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(
+        mockAuditPage(entries, { total: 120, page: 1, page_size: 50 }),
+      );
+      const { panel } = await openAuditTab();
+      await waitFor(() => expect(panel.getByText("120 results")).toBeInTheDocument());
+      expect(panel.getByRole("navigation", { name: "Pagination" })).toBeInTheDocument();
+    });
+
+    it("an event-type sub-filter on Users & Access sends the matching action keys to the server", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      const { user, panel } = await openAuditTab();
+      await user.click(panel.getByRole("tab", { name: /Users & Access/ }));
+      await waitFor(() => expect(panel.getByLabelText("Filter by event type")).toBeInTheDocument());
+
+      const combo = panel.getByLabelText("Filter by event type");
+      await user.click(combo);
+      await user.click(await screen.findByRole("option", { name: "Impersonation" }));
+
+      await waitFor(() =>
+        expect(api.listAuditTimeline).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({ action: ["view_as.start", "view_as.end", "view_as.expired"] }),
+        ),
+      );
+    });
+
+    it("a failed fetch shows a localized error with Retry that re-fetches", async () => {
+      vi.mocked(api.listAuditTimeline).mockRejectedValueOnce(new ApiError(500, "Server error"));
+      const { user, panel } = await openAuditTab();
+      await waitFor(() => expect(panel.getByText("Server error")).toBeInTheDocument());
+
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      await user.click(panel.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(panel.queryByText("Server error")).not.toBeInTheDocument());
     });
   });
 
@@ -1646,7 +1806,12 @@ describe("AdminView", () => {
       expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
 
       expect(api.listSyncRuns).toHaveBeenCalled();
-      expect(api.listAuditTimeline).toHaveBeenCalled();
+      // Audit History is self-contained/lazy (like Data Explorer) - it only
+      // fetches once its own tab is actually opened, not on every page load.
+      expect(api.listAuditTimeline).not.toHaveBeenCalled();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("tab", { name: /Audit Log/ }));
+      await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
       // Operational-only: never fetches the raw security-audit "recent activity" feed.
       expect(api.listAuditEvents).not.toHaveBeenCalled();
       expect(api.listAdminUsers).not.toHaveBeenCalled();

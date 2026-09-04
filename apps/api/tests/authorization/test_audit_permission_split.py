@@ -85,13 +85,13 @@ def test_audit_timeline_operational_only_caller_sees_only_operational_actions(cl
     client = client_factory("ops_manager")
     resp = client.get("/api/v1/admin/audit-timeline")
     assert resp.status_code == 200
-    actions_seen = {e["action_label"] for e in resp.json()}
+    actions_seen = {e["action_label"] for e in resp.json()["entries"]}
     # sync_run.trigger's humanized label - confirm the operational event IS present
     assert any("synchronization" in a.lower() for a in actions_seen)
     # Neither security-classified event's target/detail content leaked in -
     # check via correlation_id count instead, since action_label doesn't
     # expose the raw action string directly.
-    ids = {e["id"] for e in resp.json()}
+    ids = {e["id"] for e in resp.json()["entries"]}
     all_events = db.query(AuditEvent).filter(AuditEvent.actor_user_id == ops_user.id).all()
     security_ids = {f"audit:{e.id}" for e in all_events if audit_action_class(e.action) == "security"}
     assert not (security_ids & ids)
