@@ -356,7 +356,7 @@ def test_role_granted_audit_details_expose_only_safe_role_information(client_fac
     admin = client_factory("admin")
     admin.post(f"/api/v1/admin/users/{target.id}/roles", json={"role_key": ROLE_PORTAL_CONTENT_EDITOR})
 
-    timeline = admin.get("/api/v1/admin/audit-timeline").json()
+    timeline = admin.get("/api/v1/admin/audit-timeline").json()["entries"]
     entry = next(e for e in timeline if e["action_label"] == "Role Granted")
     # exactly the three role-history keys the UI needs - no PII, no tokens
     assert set(entry["details"].keys()) == {"role", "old_roles", "new_roles"}

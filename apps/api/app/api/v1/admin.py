@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import true
+from sqlalchemy import func, or_, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -83,6 +83,7 @@ from app.schemas.admin import (
     AnnouncementAdminOut,
     AuditEventOut,
     AuditTimelineEntryOut,
+    AuditTimelineOut,
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
     CreateSuppressionRequest,
@@ -108,6 +109,7 @@ from app.schemas.admin import (
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
+from app.services.audit_categories import ALL_AUDIT_CATEGORIES, audit_action_category
 from app.services.audit_classification import OPERATIONAL_AUDIT_ACTIONS
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
@@ -662,8 +664,6 @@ def list_users(
 ) -> list[AdminUserOut]:
     query = db.query(User)
     if q:
-        from sqlalchemy import func, or_
-
         # Whitespace-tolerant, case-insensitive over both email and
         # display name (UAT §7.2/§7.5) - collapsing internal whitespace
         # in the search term so "  nadia   silva " still matches.
@@ -1539,6 +1539,8 @@ def _audit_event_to_timeline_entry(
         actor_type="user",
         actor_label=actor_label,
         action_label=_humanize_action_label(r.action),
+        action=r.action,
+        category=audit_action_category(r.action),
         source="manual" if is_sync_trigger else None,
         mode=r.details.get("mode") if is_sync_trigger else None,
         status=r.details.get("status") if is_sync_trigger else None,
@@ -1571,6 +1573,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             actor_type="system",
             actor_label=_SCHEDULER_ACTOR_LABEL,
             action_label="BambooHR scheduled synchronization started",
+            category="sync_operations",
             source="scheduled",
             mode=run.mode,
             status="RUNNING",
@@ -1591,6 +1594,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             actor_type="system",
             actor_label=_SCHEDULER_ACTOR_LABEL,
             action_label="BambooHR scheduled synchronization completed",
+            category="sync_operations",
             source="scheduled",
             mode=run.mode,
             status="SUCCESS",
@@ -1613,6 +1617,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
         actor_type="system",
         actor_label=_SCHEDULER_ACTOR_LABEL,
         action_label="BambooHR scheduled synchronization failed",
+        category="sync_operations",
         source="scheduled",
         mode=run.mode,
         status="FAILED",
@@ -1626,18 +1631,35 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
     )
 
 
-@router.get("/audit-timeline", response_model=list[AuditTimelineEntryOut])
+# Safety cap on the underlying per-source queries - NOT a pagination
+# mechanism (page/page_size below is). At today's volume (tens to low
+# hundreds of rows across every environment observed) this is thousands of
+# times more headroom than actually needed; it exists only to bound a
+# single request's memory/work if the table ever grows unexpectedly large,
+# never to silently truncate a normal history the way the old bare
+# `limit` parameter did.
+_AUDIT_TIMELINE_QUERY_SAFETY_CAP = 5000
+
+
+@router.get("/audit-timeline", response_model=AuditTimelineOut)
 def list_audit_timeline(
     admin: User = Depends(require_any_permission("operational_audit.view", "security_audit.view")),
     db: Session = Depends(get_db),
-    limit: int = 100,
-) -> list[AuditTimelineEntryOut]:
+    category: str | None = Query(default=None, description="Filter to one UI category"),
+    action: list[str] | None = Query(default=None, description="Exact-match action key(s)"),
+    actor_user_id: uuid.UUID | None = Query(default=None),
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
+    q: str | None = Query(default=None, description="Matches action or actor name/email only"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+) -> AuditTimelineOut:
     """
-    Read-only, derived merge of real AuditEvent rows and synthesized
-    entries for scheduled-only SyncRun rows (source == SOURCE_SCHEDULED -
-    manual SyncRun rows are excluded here since they're already
-    represented via their real AuditEvent row). Nothing is persisted by
-    this endpoint - see AuditTimelineEntryOut's docstring.
+    Read-only, derived, filtered, paginated merge of real AuditEvent rows
+    and synthesized entries for scheduled-only SyncRun rows (source ==
+    SOURCE_SCHEDULED - manual SyncRun rows are excluded here since they're
+    already represented via their real AuditEvent row). Nothing is
+    persisted by this endpoint - see AuditTimelineEntryOut's docstring.
 
     A caller with only operational_audit.view (never security_audit.view -
     e.g. Portal Operations Manager) sees the timeline FILTERED to
@@ -1648,22 +1670,58 @@ def list_audit_timeline(
     reviewer explicitly promotes it). Every synthesized scheduled-run entry
     is operational by construction (no PII), so it is never filtered out.
     A security_audit.view holder sees everything, unfiltered - today's
-    behaviour, unchanged.
+    behaviour, unchanged. This permission gate is applied FIRST and is
+    completely independent of `category` (a presentational grouping, see
+    app/services/audit_categories.py) - category never widens or narrows
+    who can see a row, only how already-authorized rows are grouped.
+
+    Filtering, sorting, and pagination all happen server-side over the
+    FULL filtered+authorized set before slicing to `page`/`page_size`, so
+    `total` and `category_counts` are always exact - never an artifact of
+    an earlier hard-truncation the way the old bare `limit` param was.
+    `category_counts` reflects every filter above except `category` itself
+    (so switching category tabs doesn't change the other tabs' counts).
     """
-    capped_limit = min(limit, 200)
     operational_only = not compute_permissions(db, admin).has("security_audit.view")
 
-    audit_query = db.query(AuditEvent).order_by(AuditEvent.created_at.desc())
+    audit_query = db.query(AuditEvent)
     if operational_only:
         audit_query = audit_query.filter(AuditEvent.action.in_(OPERATIONAL_AUDIT_ACTIONS))
-    audit_rows = audit_query.limit(capped_limit).all()
-    scheduled_runs = (
-        db.query(SyncRun)
-        .filter(SyncRun.source == SOURCE_SCHEDULED)
-        .order_by(SyncRun.started_at.desc())
-        .limit(capped_limit)
-        .all()
+    if action:
+        audit_query = audit_query.filter(AuditEvent.action.in_(action))
+    if actor_user_id is not None:
+        audit_query = audit_query.filter(AuditEvent.actor_user_id == actor_user_id)
+    if since is not None:
+        audit_query = audit_query.filter(AuditEvent.created_at >= since)
+    if until is not None:
+        audit_query = audit_query.filter(AuditEvent.created_at <= until)
+    if q:
+        normalized_q = f"%{q.strip().lower()}%"
+        audit_query = audit_query.outerjoin(User, User.id == AuditEvent.actor_user_id).filter(
+            or_(
+                func.lower(AuditEvent.action).like(normalized_q),
+                func.lower(User.display_name).like(normalized_q),
+                func.lower(User.email).like(normalized_q),
+            )
+        )
+    audit_rows = (
+        audit_query.order_by(AuditEvent.created_at.desc()).limit(_AUDIT_TIMELINE_QUERY_SAFETY_CAP).all()
     )
+
+    # Synthesized scheduled-sync entries have no actor_user_id/action key of
+    # their own, so an actor or exact-action filter can never match one -
+    # excluded up front rather than silently mismatched.
+    include_synthetic = actor_user_id is None and not action
+    scheduled_runs: list[SyncRun] = []
+    if include_synthetic:
+        sync_query = db.query(SyncRun).filter(SyncRun.source == SOURCE_SCHEDULED)
+        if since is not None:
+            sync_query = sync_query.filter(SyncRun.started_at >= since)
+        if until is not None:
+            sync_query = sync_query.filter(SyncRun.started_at <= until)
+        scheduled_runs = (
+            sync_query.order_by(SyncRun.started_at.desc()).limit(_AUDIT_TIMELINE_QUERY_SAFETY_CAP).all()
+        )
 
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
     target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows})
@@ -1678,6 +1736,16 @@ def list_audit_timeline(
     ]
     entries.extend(_scheduled_sync_run_to_timeline_entry(run) for run in scheduled_runs)
 
+    if q and include_synthetic:
+        normalized_q = q.strip().lower()
+        entries = [
+            e
+            for e in entries
+            if e.action is not None  # real rows already SQL-filtered above
+            or normalized_q in e.actor_label.lower()
+            or normalized_q in e.action_label.lower()
+        ]
+
     # SQLite (used by tests, not the real Azure SQL backend) doesn't
     # round-trip tzinfo on DateTime(timezone=True) columns, so a
     # freshly-constructed-but-not-yet-reloaded object can carry an aware
@@ -1689,7 +1757,25 @@ def list_audit_timeline(
         return ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
 
     entries.sort(key=_sort_key, reverse=True)
-    return entries[:capped_limit]
+
+    category_counts: dict[str, int] = {c: 0 for c in ALL_AUDIT_CATEGORIES}
+    for e in entries:
+        category_counts[e.category] = category_counts.get(e.category, 0) + 1
+
+    if category:
+        entries = [e for e in entries if e.category == category]
+
+    total = len(entries)
+    start = (page - 1) * page_size
+    page_entries = entries[start : start + page_size]
+
+    return AuditTimelineOut(
+        entries=page_entries,
+        total=total,
+        page=page,
+        page_size=page_size,
+        category_counts=category_counts,
+    )
 
 
 # ---------------------------------------------------------------------------

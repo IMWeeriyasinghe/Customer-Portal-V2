@@ -18,8 +18,10 @@ import {
   type AdminEmployee,
   type AdminUser,
   type AdminUserDetail,
+  type AuditCategory,
   type AuditEvent,
   type AuditTimelineEntry,
+  type AuditTimelinePage,
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
@@ -50,6 +52,7 @@ import {
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
+import { Pagination } from "./ui/Pagination";
 import { RichText } from "./ui/RichText";
 import { RichTextEditor } from "./ui/RichTextEditor";
 import { SourceBadge } from "./ui/Badge";
@@ -302,7 +305,6 @@ export function AdminView() {
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
-  const [auditTimeline, setAuditTimeline] = useState<AuditTimelineEntry[]>([]);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
@@ -517,7 +519,6 @@ export function AdminView() {
       { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
       { key: "auditEvents", label: "recent activity", needs: PERMISSIONS.securityAuditView, run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
       { key: "syncRuns", label: "sync runs", needs: PERMISSIONS.syncView, run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
-      { key: "auditTimeline", label: "audit log", needs: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView], run: () => api.listAuditTimeline(headers), apply: (v) => setAuditTimeline(v as AuditTimelineEntry[]) },
       { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
@@ -2212,39 +2213,12 @@ export function AdminView() {
         role="tabpanel"
         aria-labelledby="admin-tab-audit"
       >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Audit history
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Every manual admin action alongside automatic BambooHR scheduled synchronization runs, in one
-          chronological timeline.
-        </p>
-        {partialErrors.auditTimeline && <WidgetError message={partialErrors.auditTimeline} onRetry={retryAll} />}
-        <Table
-          headers={["When", "Actor", "Action", "Role", "Source", "Mode", "Status", "Duration", "Target"]}
-          rows={auditTimeline.map((entry) => {
-            const roleKey = auditRoleKey(entry);
-            return [
-              <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>,
-              <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
-              entry.action_label,
-              roleKey ? roleLabel(roleKey) : "—",
-              friendlySource(entry.source),
-              entry.mode ? friendlyMode(entry.mode) : "—",
-              entry.status ? (
-                <span key="status" className={statusBadgeCls(entry.status)}>
-                  {friendlyStatus(entry.status)}
-                </span>
-              ) : (
-                "—"
-              ),
-              formatDurationSeconds(entry.duration_seconds),
-              entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—"),
-            ];
-          })}
-          emptyMessage="No audit activity yet."
+        <AuditHistorySection
+          headers={headers}
+          users={users}
+          active={activeCategory === SECTION_CATEGORY["admin-audit"]}
         />
-        </section>
+      </section>
 
       {/* ---------------- Data Explorer ---------------- */}
       <section
@@ -3577,6 +3551,413 @@ function DerivedAccessSection({
  * not the gate. Self-contained state so it only fetches once the Data
  * Explorer tab is actually opened, not on every /admin page load.
  */
+const AUDIT_CATEGORY_TABS: { key: AuditCategory | "all"; label: string }[] = [
+  { key: "all", label: "All Activity" },
+  { key: "users_access", label: "Users & Access" },
+  { key: "sync_operations", label: "Sync & Operations" },
+  { key: "dashboard_content", label: "Dashboard Content" },
+];
+
+// Coarser client-side sub-grouping of the Users & Access category's ~33
+// action kinds into 7 human labels, purely for the in-tab "Event type"
+// filter - not a UI category of its own (see the investigation report
+// §2.2/§2.6). Sent to the server as an exact-match `action` filter, so it
+// still applies to the caller's FULL authorized history, not just the
+// currently-loaded page.
+const USERS_ACCESS_EVENT_TYPES: { label: string; actions: string[] }[] = [
+  {
+    label: "Role & Permission",
+    actions: ["role.granted", "role.revoked", "user.portal_admin_granted", "user.portal_admin_revoked"],
+  },
+  {
+    label: "Access & Relationships",
+    actions: [
+      "user_client_assignment.grant", "user_client_assignment.revoke",
+      "manager_employee_assignment.grant", "manager_employee_assignment.revoke",
+    ],
+  },
+  {
+    label: "Preassignments",
+    actions: ["preassignment.create", "preassignment.approved", "preassignment.rejected", "preassignment.reopen", "preassignment.convert"],
+  },
+  { label: "Impersonation", actions: ["view_as.start", "view_as.end", "view_as.expired"] },
+  {
+    label: "Derived Access",
+    actions: [
+      "derived_access.create", "derived_access.reactivate", "derived_access.revoke",
+      "derived_access.suppress", "derived_access.unsuppress", "derived_access.reconciliation_failed",
+      "derived_access_config.activate", "derived_access_config.pause", "derived_access_config.emergency_rollback",
+      "derived_access_config.auto_maintenance_enabled", "derived_access_config.auto_maintenance_disabled",
+    ],
+  },
+  {
+    label: "Identity & Account",
+    actions: ["user.activate", "user.deactivate", "user.owner_protection_enforced", "identity.email_updated", "identity.duplicate_email_detected", "employee.purge"],
+  },
+  { label: "Data Explorer", actions: ["data_explorer.view"] },
+];
+
+/** Short "what kind of access event is this" label for the Users & Access
+ *  tab's Role/Access-type column - role.granted/.revoked show the actual
+ *  role name (reusing the existing auditRoleKey/roleLabel from PR #21);
+ *  everything else shows which USERS_ACCESS_EVENT_TYPES group it belongs
+ *  to, falling back to a generic humanized prefix for anything unmapped
+ *  (never blank, never a raw action key). */
+function accessTypeLabel(entry: AuditTimelineEntry): string {
+  const roleKey = auditRoleKey(entry);
+  if (roleKey) return roleLabel(roleKey);
+  if (!entry.action) return "—";
+  const group = USERS_ACCESS_EVENT_TYPES.find((g) => g.actions.includes(entry.action!));
+  if (group) return group.label;
+  return entry.action.split(".")[0].replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+const AUDIT_PAGE_SIZE = 50;
+
+/**
+ * Audit History - category tabs (All Activity / Users & Access / Sync &
+ * Operations / Dashboard Content) over GET /admin/audit-timeline, replacing
+ * the old single always-em-dash-heavy table. Self-contained state/fetch
+ * (same pattern as DataExplorerSection below) so it only loads once this
+ * tab is open, and re-fetches server-side on every filter/page change -
+ * category, actor, date range and search are all applied by the API, never
+ * just a client-side slice of an earlier, differently-filtered fetch (see
+ * the investigation report §2.5 for why that distinction matters here).
+ *
+ * The operational_audit.view/security_audit.view permission split is
+ * enforced entirely server-side and transparently to this component - it
+ * only ever renders whatever rows the API actually returns.
+ */
+function AuditHistorySection({
+  headers,
+  users,
+  active,
+}: {
+  headers: AuthHeaders;
+  users: AdminUser[];
+  active: boolean;
+}) {
+  const [tab, setTab] = useState<AuditCategory | "all">("all");
+  const [search, setSearch] = useState("");
+  const [actorId, setActorId] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [eventType, setEventType] = useState(""); // USERS_ACCESS_EVENT_TYPES label, "" = all
+  // Sync & Operations-only, client-side (no server column to filter these
+  // cheaply against for both real and synthesized rows in one query).
+  const [statusFilter, setStatusFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<AuditTimelinePage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  function resetFilters() {
+    setSearch("");
+    setActorId("");
+    setSince("");
+    setUntil("");
+    setEventType("");
+    setStatusFilter("");
+    setSourceFilter("");
+    setModeFilter("");
+    setPage(1);
+  }
+
+  useEffect(() => {
+    if (!active || !headers) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const eventTypeActions = USERS_ACCESS_EVENT_TYPES.find((g) => g.label === eventType)?.actions;
+    api
+      .listAuditTimeline(headers, {
+        category: tab === "all" ? undefined : tab,
+        action: tab === "users_access" && eventTypeActions ? eventTypeActions : undefined,
+        actor_user_id: actorId || undefined,
+        since: since ? new Date(since).toISOString() : undefined,
+        until: until ? new Date(until + "T23:59:59").toISOString() : undefined,
+        q: search.trim() || undefined,
+        page,
+        page_size: AUDIT_PAGE_SIZE,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const entries = [...res.entries].sort((a, b) => {
+          const diff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+          return sortOrder === "desc" ? -diff : diff;
+        });
+        setData({ ...res, entries });
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the audit history.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, headers, tab, search, actorId, since, until, eventType, page, sortOrder, retryTick]);
+
+  const visibleEntries = (data?.entries ?? []).filter((e) => {
+    if (tab !== "sync_operations") return true;
+    if (statusFilter && e.status !== statusFilter) return false;
+    if (sourceFilter && e.source !== sourceFilter) return false;
+    if (modeFilter && e.mode !== modeFilter) return false;
+    return true;
+  });
+
+  const hasActiveFilters = !!(search || actorId || since || until || eventType || statusFilter || sourceFilter || modeFilter);
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / AUDIT_PAGE_SIZE)) : 1;
+  const actorOptions: ComboboxOption[] = [
+    { value: "", label: "All actors" },
+    ...users.map((u) => ({ value: u.id, label: u.display_name || u.email, sublabel: u.email })),
+  ];
+
+  function columnsFor(category: AuditCategory | "all"): string[] {
+    if (category === "sync_operations") return ["When", "Actor", "Source", "Mode", "Status", "Duration", "Target"];
+    if (category === "dashboard_content") return ["When", "Actor", "Action", "Target"];
+    if (category === "users_access") return ["When", "Actor", "Action", "Role / Access type", "Target"];
+    return ["When", "Actor", "Category", "Action", "Target"];
+  }
+
+  function rowFor(entry: AuditTimelineEntry): React.ReactNode[] {
+    const when = <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>;
+    const actor = <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />;
+    const target = entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—");
+    if (tab === "sync_operations") {
+      return [
+        when,
+        actor,
+        friendlySource(entry.source),
+        entry.mode ? friendlyMode(entry.mode) : "—",
+        entry.status ? (
+          <span key="status" className={statusBadgeCls(entry.status)}>
+            {friendlyStatus(entry.status)}
+          </span>
+        ) : (
+          "—"
+        ),
+        formatDurationSeconds(entry.duration_seconds),
+        target,
+      ];
+    }
+    if (tab === "dashboard_content") {
+      return [when, actor, entry.action_label, target];
+    }
+    if (tab === "users_access") {
+      return [when, actor, entry.action_label, accessTypeLabel(entry), target];
+    }
+    const categoryLabel = AUDIT_CATEGORY_TABS.find((t) => t.key === entry.category)?.label ?? entry.category;
+    return [when, actor, categoryLabel, entry.action_label, target];
+  }
+
+  return (
+    <div>
+      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Audit history
+      </h2>
+      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Every manual admin action alongside automatic BambooHR scheduled synchronization runs.
+      </p>
+
+      <div role="tablist" aria-label="Audit history category" className="mt-3 flex flex-wrap gap-1 overflow-x-auto">
+        {AUDIT_CATEGORY_TABS.map((t) => {
+          const count = data?.category_counts[t.key as AuditCategory];
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => {
+                setTab(t.key);
+                setPage(1);
+                if (t.key !== "users_access") setEventType("");
+              }}
+              className="whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium"
+              style={
+                tab === t.key
+                  ? { background: "var(--dt-pill-active-bg)", borderColor: "var(--dt-pill-active-border)", border: "1px solid", color: "var(--dt-pill-active-text)" }
+                  : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+              }
+            >
+              {t.label}
+              {t.key !== "all" && count !== undefined ? ` (${count})` : ""}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <Field label="Search">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Action or actor…"
+            aria-label="Search audit history"
+            className="w-56 rounded-md border px-2 py-1 text-sm"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        <div>
+          <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Actor
+          </span>
+          <Combobox
+            label="Filter by actor"
+            value={actorId}
+            onChange={(v) => {
+              setActorId(v);
+              setPage(1);
+            }}
+            options={actorOptions}
+            placeholder="All actors"
+          />
+        </div>
+        <Field label="Since">
+          <input
+            type="date"
+            value={since}
+            onChange={(e) => {
+              setSince(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Audit history date range start"
+            className="rounded-md border px-2 py-1 text-sm"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        <Field label="Until">
+          <input
+            type="date"
+            value={until}
+            onChange={(e) => {
+              setUntil(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Audit history date range end"
+            className="rounded-md border px-2 py-1 text-sm"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        {tab === "users_access" && (
+          <div>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Event type
+            </span>
+            <Combobox
+              label="Filter by event type"
+              value={eventType}
+              onChange={(v) => {
+                setEventType(v);
+                setPage(1);
+              }}
+              options={[
+                { value: "", label: "All types" },
+                ...USERS_ACCESS_EVENT_TYPES.map((g) => ({ value: g.label, label: g.label })),
+              ]}
+              placeholder="All types"
+            />
+          </div>
+        )}
+        {tab === "sync_operations" && (
+          <>
+            <Field label="Status">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All statuses</option>
+                <option value="RUNNING">Running</option>
+                <option value="SUCCESS">Success</option>
+                <option value="FAILED">Failed</option>
+              </select>
+            </Field>
+            <Field label="Source">
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                aria-label="Filter by source"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All sources</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="manual">Manual</option>
+              </select>
+            </Field>
+            <Field label="Mode">
+              <select
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value)}
+                aria-label="Filter by mode"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All modes</option>
+                <option value="LIVE">Live</option>
+                <option value="DRY_RUN">Dry run</option>
+              </select>
+            </Field>
+          </>
+        )}
+        <Field label="Order">
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}
+            aria-label="Sort order"
+            className={selectCls}
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          >
+            <option value="desc">Newest first</option>
+            <option value="asc">Oldest first</option>
+          </select>
+        </Field>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className={neutralOutlineBtnCls}
+          >
+            Reset filters
+          </button>
+        )}
+      </div>
+
+      {data && (
+        <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {data.total} result{data.total === 1 ? "" : "s"}
+        </p>
+      )}
+
+      {error && <WidgetError message={error} onRetry={() => setRetryTick((t) => t + 1)} />}
+      {loading && !data && <p className="mt-3 text-sm text-slate-500">Loading audit history…</p>}
+
+      {(!loading || data) && !error && (
+        <Table headers={columnsFor(tab)} rows={visibleEntries.map(rowFor)} emptyMessage="No audit activity yet." />
+      )}
+
+      {data && totalPages > 1 && (
+        <div className="mt-3">
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DataExplorerSection({ headers, active }: { headers: AuthHeaders; active: boolean }) {
   const [tables, setTables] = useState<DataExplorerTable[] | null>(null);
   const [tablesError, setTablesError] = useState<string | null>(null);
