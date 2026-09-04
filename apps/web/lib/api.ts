@@ -174,6 +174,63 @@ export interface Me {
   // Non-null only when THIS request's X-View-As-Session header resolved
   // to an active session - drives the persistent "Viewing as" banner.
   viewing_as: ViewingAs | null;
+  // Granular RBAC (architecture plan). `roles`: the assignable function-role
+  // keys the caller holds (e.g. "org_wide_viewer", "portal_content_editor")
+  // - never includes the implicit "portal_user" baseline persona; includes
+  // "portal_administrator" whenever the legacy is_portal_admin flag applies.
+  // `permissions`: every permission key held, baseline included. Optional in
+  // the type so a stale cached response / older server still parses; the UI
+  // treats a missing value as an empty list (deny by default).
+  roles?: string[];
+  permissions?: string[];
+}
+
+// Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
+export const PERMISSIONS = {
+  dashboardContentView: "dashboard_content.view",
+  dashboardContentManage: "dashboard_content.manage",
+  syncView: "sync.view",
+  syncRun: "sync.run",
+  operationalAuditView: "operational_audit.view",
+  securityAuditView: "security_audit.view",
+  impersonationUse: "impersonation.use",
+  accessManage: "access.manage",
+  teamAssignmentsManage: "team_assignments.manage",
+  derivedAccessView: "derived_access.view",
+  derivedAccessManage: "derived_access.manage",
+  dataExplorerView: "data_explorer.view",
+} as const;
+
+// Every permission that, if held, means the "Management" area is relevant to
+// this user. (The four baseline *.view permissions - dashboard/staff/leave/
+// calendar - are deliberately excluded: every authenticated user holds them.)
+export const MANAGEMENT_PERMISSIONS: readonly string[] = [
+  PERMISSIONS.dashboardContentView,
+  PERMISSIONS.dashboardContentManage,
+  PERMISSIONS.syncView,
+  PERMISSIONS.syncRun,
+  PERMISSIONS.operationalAuditView,
+  PERMISSIONS.securityAuditView,
+  PERMISSIONS.impersonationUse,
+  PERMISSIONS.accessManage,
+  PERMISSIONS.teamAssignmentsManage,
+  PERMISSIONS.derivedAccessView,
+  PERMISSIONS.derivedAccessManage,
+  PERMISSIONS.dataExplorerView,
+];
+
+export function hasPermission(me: Me | null | undefined, key: string): boolean {
+  return !!me?.permissions?.includes(key);
+}
+
+export function hasAnyPermission(me: Me | null | undefined, keys: readonly string[]): boolean {
+  const held = me?.permissions;
+  if (!held) return false;
+  return keys.some((k) => held.includes(k));
+}
+
+export function hasAnyManagementPermission(me: Me | null | undefined): boolean {
+  return hasAnyPermission(me, MANAGEMENT_PERMISSIONS);
 }
 
 export interface Announcement {
@@ -762,6 +819,19 @@ export const api = {
       method: "PATCH",
       body: { is_portal_admin: isPortalAdmin },
     }),
+  // RBAC function-role grants (architecture plan §9). Both return the
+  // target user's full active role-key list after the change.
+  grantUserRole: (auth: AuthHeaders, userId: string, roleKey: string) =>
+    apiFetch<{ user_id: string; roles: string[] }>(`/api/v1/admin/users/${userId}/roles`, auth, {
+      method: "POST",
+      body: { role_key: roleKey },
+    }),
+  revokeUserRole: (auth: AuthHeaders, userId: string, roleKey: string) =>
+    apiFetch<{ user_id: string; roles: string[] }>(
+      `/api/v1/admin/users/${userId}/roles/${encodeURIComponent(roleKey)}`,
+      auth,
+      { method: "DELETE" },
+    ),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),

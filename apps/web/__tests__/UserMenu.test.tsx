@@ -45,15 +45,24 @@ describe("UserMenu role label (Dev derived-access UX corrections, Task 3)", () =
     expect(screen.getByText("Business Partner")).toBeInTheDocument();
   });
 
-  it("shows 'Portal Admin' regardless of any relationships or BP status", () => {
+  it("shows 'Portal Administrator' regardless of any relationships or BP status", () => {
     mockMe = baseMe({
       is_portal_admin: true,
       is_business_partner: true,
+      roles: ["portal_administrator"],
       client_relationships: [{ client_id: "c1", assignment_type: "CLIENT_MANAGER", manager_scope: "TEAM_SCOPED" }],
     });
     render(<UserMenu />);
-    expect(screen.getByText("Portal Admin")).toBeInTheDocument();
+    expect(screen.getByText("Portal Administrator")).toBeInTheDocument();
     expect(screen.queryByText(/Business Partner/)).not.toBeInTheDocument();
+  });
+
+  it("shows combined function-role labels for a delegated user holding two roles", () => {
+    mockMe = baseMe({
+      roles: ["org_wide_viewer", "portal_content_editor"],
+    });
+    render(<UserMenu />);
+    expect(screen.getByText("Portal Content Editor + Organisation-wide Viewer")).toBeInTheDocument();
   });
 
   it("shows 'Client Manager' for a direct Client Manager with no BP grant", () => {

@@ -24,9 +24,35 @@ import { ChevronDownIcon, SignOutIcon } from "./icons";
  * (e.g. a direct Client Manager who is ALSO a derived BP) gets a combined
  * label rather than silently showing nothing.
  */
+const FUNCTION_ROLE_LABELS: Record<string, string> = {
+  portal_administrator: "Portal Administrator",
+  org_wide_viewer: "Organisation-wide Viewer",
+  portal_content_editor: "Portal Content Editor",
+  portal_operations_manager: "Portal Operations Manager",
+};
+// Deterministic display order, most-privileged first.
+const FUNCTION_ROLE_ORDER = [
+  "portal_administrator",
+  "portal_operations_manager",
+  "portal_content_editor",
+  "org_wide_viewer",
+] as const;
+
 function roleLabel(me: ReturnType<typeof useMe>["me"]): string | null {
   if (!me) return null;
-  if (me.is_portal_admin) return "Portal Admin";
+
+  // Granular RBAC function roles come first (architecture plan §9): a user
+  // can now hold several (e.g. Organisation-wide Viewer + Portal Content
+  // Editor), so this joins every held role rather than being exclusive.
+  const functionRoles = FUNCTION_ROLE_ORDER.filter((r) => me.roles?.includes(r)).map(
+    (r) => FUNCTION_ROLE_LABELS[r],
+  );
+  if (functionRoles.length > 0) return functionRoles.join(" + ");
+
+  // Legacy exclusive check, still honoured while the is_portal_admin shim
+  // is authoritative (a boolean admin whose backfill role row somehow isn't
+  // reflected in `roles` still reads correctly).
+  if (me.is_portal_admin) return "Portal Administrator";
 
   const FRIENDLY: Record<string, string> = {
     CLIENT_MANAGER: "Client Manager",

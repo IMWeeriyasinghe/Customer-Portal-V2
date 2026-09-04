@@ -3,7 +3,13 @@ export interface NavItem {
   label: string;
   /** Plain emoji, matching legacy's nav icon convention (docs/CORE_UI_PARITY.md "Application shell"). */
   icon: string;
-  adminOnly?: boolean;
+  /**
+   * Shown only when the caller holds at least one Management permission
+   * (RBAC - architecture plan §8). Replaces the old boolean `adminOnly`:
+   * the "/admin" area is no longer Portal-Admin-only, it is visible to any
+   * delegated Management role (Content Editor, Operations Manager, ...).
+   */
+  managementOnly?: boolean;
 }
 
 /**
@@ -21,7 +27,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/staff", label: "Assigned Team", icon: "👥" },
   { href: "/leave", label: "Leave", icon: "🏖️" },
   { href: "/calendar", label: "Calendar", icon: "📆" },
-  { href: "/admin", label: "Admin", icon: "⚙️", adminOnly: true },
+  { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },
 ];
 
 export function isNavItemActive(pathname: string | null, href: string): boolean {
