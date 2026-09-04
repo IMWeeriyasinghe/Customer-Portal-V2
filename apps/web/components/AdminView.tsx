@@ -393,6 +393,15 @@ export function AdminView() {
   // Only a Portal Administrator may grant/revoke function roles - the
   // backend enforces this independently (403 otherwise).
   const canManageFunctionRoles = me?.roles?.includes("portal_administrator") ?? false;
+  // By User (default, user-first) vs By Role (role-first, "who has this role")
+  // - both views read the same already-fetched `users` array, no extra request.
+  const [usersSubView, setUsersSubView] = useState<"byUser" | "byRole">("byUser");
+
+  /** Jumps from the By Role view to a specific user's editor in By User. */
+  function manageRolesFor(userId: string) {
+    setUsersSubView("byUser");
+    setEditingRolesUserId(userId);
+  }
 
   // Manual sync trigger
   const [syncDryRun, setSyncDryRun] = useState(true);
@@ -1130,10 +1139,40 @@ export function AdminView() {
         {canManageFunctionRoles && (
           <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
             Each user&rsquo;s function roles are shown in the Assigned roles column. Use{" "}
-            <span className="font-medium">Edit roles</span> to grant or revoke them; every change is audited.
+            <span className="font-medium">Manage roles</span> to grant or revoke them; every change is audited.
           </p>
         )}
 
+        <div role="tablist" aria-label="Users view" className="mt-3 inline-flex gap-1 rounded-md border p-0.5" style={{ borderColor: "var(--dt-border-base)" }}>
+          {(
+            [
+              ["byUser", "By User"],
+              ["byRole", "By Role"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={usersSubView === key}
+              onClick={() => setUsersSubView(key)}
+              className="rounded px-3 py-1 text-sm font-medium"
+              style={
+                usersSubView === key
+                  ? {
+                      background: "var(--dt-pill-active-bg)",
+                      borderColor: "var(--dt-pill-active-border)",
+                      color: "var(--dt-pill-active-text)",
+                    }
+                  : { color: "var(--dt-text-secondary)" }
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div hidden={usersSubView !== "byUser"}>
         <input
           type="search"
           value={userSearch}
@@ -1148,7 +1187,7 @@ export function AdminView() {
           <table className="w-full text-left text-sm">
             <thead style={{ background: "var(--dt-surface-50)" }}>
               <tr>
-                {["Email", "Name", "Portal Admin", "Assigned roles", "Active", ""].map((h) => (
+                {["Email", "Name", "Assigned roles", "Active", ""].map((h) => (
                   <th key={h} className="px-4 py-2 whitespace-nowrap">
                     {h}
                   </th>
@@ -1158,7 +1197,7 @@ export function AdminView() {
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
+                  <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
                     No users match.
                   </td>
                 </tr>
@@ -1173,7 +1212,7 @@ export function AdminView() {
                       </td>
                       <td className="px-4 py-2">{u.display_name || "—"}</td>
                       <td className="px-4 py-2">
-                        {isEffectiveAdmin(u) ? "Yes" : "No"}
+                        <RoleBadges roles={u.roles ?? []} />
                         {u.is_protected && (
                           <span
                             className="ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
@@ -1184,12 +1223,9 @@ export function AdminView() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-2">
-                        <RoleBadges roles={u.roles ?? []} />
-                      </td>
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
-                        <div className="flex flex-wrap gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           {u.is_protected ? (
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
@@ -1201,25 +1237,11 @@ export function AdminView() {
                                   onClick={() =>
                                     setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
                                   }
-                                  className="text-orange-700 underline"
+                                  className={rowPrimaryBtnCls}
                                 >
-                                  {editingRolesUserId === u.id ? "Close roles" : "Edit roles"}
+                                  {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  confirmedAction(
-                                    u.is_portal_admin
-                                      ? `Remove Portal Administrator access from ${u.email}?`
-                                      : `Make ${u.email} a Portal Administrator? They will have full administrative access.`,
-                                    () => api.setUserPortalAdmin(headers, u.id, !u.is_portal_admin)
-                                  )
-                                }
-                                className={u.is_portal_admin ? "text-red-700 underline" : "text-orange-700 underline"}
-                              >
-                                {u.is_portal_admin ? "Remove Admin Access" : "Make Portal Admin"}
-                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1230,7 +1252,7 @@ export function AdminView() {
                                     () => api.patchUserActive(headers, u.id, !u.is_active)
                                   )
                                 }
-                                className={u.is_active ? "text-red-700 underline" : "text-emerald-700 underline"}
+                                className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
                               >
                                 {u.is_active ? "Deactivate" : "Activate"}
                               </button>
@@ -1241,7 +1263,7 @@ export function AdminView() {
                     </tr>
                     {editingRolesUserId === u.id && canManageFunctionRoles && !u.is_protected && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           <UserRoleEditor
                             user={u}
                             allUsers={users}
@@ -1255,7 +1277,7 @@ export function AdminView() {
                     )}
                     {expandedUserId === u.id && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
                           {userDetail && userDetail.id === u.id && (
                             <div className="space-y-2 text-sm">
@@ -1380,6 +1402,11 @@ export function AdminView() {
             </tbody>
           </table>
         </div>
+        </div>
+
+        {usersSubView === "byRole" && (
+          <ByRoleView users={users} canManage={canManageFunctionRoles} onManageAccess={manageRolesFor} />
+        )}
       </section>
 
       {/* ---------------- Relationships ---------------- */}
@@ -2243,6 +2270,14 @@ export function AdminView() {
 const selectCls = "rounded-md border px-2 py-1 text-sm";
 const primaryBtnCls =
   "admin-primary-btn rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+// Compact row-action button variants (table rows need a tighter footprint than
+// the full-width form-submit primaryBtnCls above, but the same visual
+// vocabulary): filled-primary for the one constructive action per row,
+// bordered-neutral/-danger for everything else - never a bare underlined link.
+const rowPrimaryBtnCls =
+  "admin-primary-btn rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+const neutralOutlineBtnCls = "rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700";
+const destructiveOutlineBtnCls = "rounded-md border border-red-300 px-3 py-1 text-xs font-medium text-red-700";
 
 /**
  * Derived display status (Scheduled/Live/Expired/Inactive) - never
@@ -2711,6 +2746,31 @@ const ROLE_EDITOR_HINTS: Record<string, string> = {
   portal_administrator: "Full portal administration. Every permission, unrestricted data.",
 };
 
+// Short phrases describing what each role grants, for the editor's live
+// "effective access" summary. Mirrors the backend's fixed, rarely-changing
+// role -> permission catalogue (app/models/rbac.py's ROLE_PERMISSIONS) - a
+// small, deliberate frontend duplication of stable facts, same pattern
+// ROLE_EDITOR_HINTS above already uses. Portal Administrator implies every
+// other role's grants, so it short-circuits the summary on its own.
+const ROLE_ACCESS_SUMMARY: Record<string, string> = {
+  org_wide_viewer: "read of every external client (no personal detail)",
+  portal_content_editor: "Dashboard content management",
+  portal_operations_manager: "BambooHR sync + operational audit log",
+  portal_administrator: "full portal administration - every permission, unrestricted data",
+};
+
+/** Live "what would checking these roles actually grant" summary - computed
+ *  from the draft selection, before Save, so an admin sees the consequence of
+ *  a change before committing it. Never a stored fact - purely derived. */
+function effectiveAccessSummary(selected: Set<string>): string {
+  if (selected.size === 0) return "Baseline Portal User access only (Dashboard, Assigned Team, Leave, Calendar).";
+  if (selected.has("portal_administrator")) return `Grants: ${ROLE_ACCESS_SUMMARY.portal_administrator}.`;
+  const parts = ASSIGNABLE_ROLE_KEYS.filter((k) => selected.has(k) && k !== "portal_administrator").map(
+    (k) => ROLE_ACCESS_SUMMARY[k],
+  );
+  return `Grants: ${parts.join(" · ")} (plus baseline Portal User access).`;
+}
+
 /** The assignable function-role keys a user currently holds (portal_administrator
  *  included whenever is_portal_admin is set - the backend already folds that in). */
 function assignedRoleKeys(u: AdminUser): string[] {
@@ -2760,6 +2820,147 @@ function RoleBadges({ roles }: { roles: string[] }) {
         );
       })}
     </span>
+  );
+}
+
+/**
+ * Role-first reverse lookup ("who currently holds this role") - the
+ * complement to the user-first table above. Reads only the already-fetched
+ * `users` array (every user's `roles` is already on that response, PR #21) -
+ * no additional API call. Portal Administrator gets the same warm-orange
+ * accent already used for its badge (RoleBadges above), not a new colour
+ * system, so privilege is signalled the same way everywhere in this view.
+ */
+function ByRoleView({
+  users,
+  canManage,
+  onManageAccess,
+}: {
+  users: AdminUser[];
+  canManage: boolean;
+  onManageAccess: (userId: string) => void;
+}) {
+  const [expandedRole, setExpandedRole] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [activeOnly, setActiveOnly] = useState(false);
+
+  const holdersByRole = new Map(
+    ASSIGNABLE_ROLES.map((r) => [r.key, users.filter((u) => (u.roles ?? []).includes(r.key))]),
+  );
+  const expandedHolders = expandedRole ? holdersByRole.get(expandedRole) ?? [] : [];
+  const visibleHolders = expandedHolders.filter((u) => {
+    if (activeOnly && !u.is_active) return false;
+    const term = search.trim().toLowerCase();
+    if (!term) return true;
+    return u.email.toLowerCase().includes(term) || (u.display_name ?? "").toLowerCase().includes(term);
+  });
+
+  return (
+    <div className="mt-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {ASSIGNABLE_ROLES.map((r) => {
+          const isAdmin = r.key === "portal_administrator";
+          const count = holdersByRole.get(r.key)?.length ?? 0;
+          return (
+            <div
+              key={r.key}
+              className="rounded-lg border p-3"
+              style={
+                isAdmin
+                  ? { background: "#fde9d9", borderColor: "#f8c9a4" }
+                  : { borderColor: "var(--dt-border-base)" }
+              }
+            >
+              <h4 className="font-semibold" style={{ color: isAdmin ? "#9a3412" : "var(--dt-text-primary)" }}>
+                {r.label}
+              </h4>
+              <p className="mt-1 text-xs" style={{ color: isAdmin ? "#9a3412" : "var(--dt-text-muted)" }}>
+                {ROLE_EDITOR_HINTS[r.key]}
+              </p>
+              <p className="mt-2 text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {count} user{count === 1 ? "" : "s"}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpandedRole((cur) => (cur === r.key ? null : r.key));
+                  setSearch("");
+                  setActiveOnly(false);
+                }}
+                aria-expanded={expandedRole === r.key}
+                className={`mt-2 ${neutralOutlineBtnCls}`}
+              >
+                {expandedRole === r.key ? "Hide assignments" : "View assignments"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {expandedRole && (
+        <div className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--dt-border-base)" }}>
+          <h3 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            {ASSIGNABLE_ROLES.find((r) => r.key === expandedRole)?.label} — assigned users
+          </h3>
+          <div className="mt-2 flex flex-wrap items-end gap-3">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search within this role's users…"
+              aria-label="Search within this role's assignments"
+              className="w-64 rounded-md border px-2 py-1 text-sm"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            />
+            <label className="flex items-center gap-1.5 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
+              <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+              Active only
+            </label>
+          </div>
+          <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+            <table className="w-full text-left text-sm">
+              <thead style={{ background: "var(--dt-surface-50)" }}>
+                <tr>
+                  {["Email", "Name", "Active", ""].map((h) => (
+                    <th key={h} className="px-4 py-2 whitespace-nowrap">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleHolders.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-4 text-center text-slate-500">
+                      No users match.
+                    </td>
+                  </tr>
+                ) : (
+                  visibleHolders.map((u) => (
+                    <tr key={u.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      <td className="px-4 py-2">{u.email}</td>
+                      <td className="px-4 py-2">{u.display_name || "—"}</td>
+                      <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
+                      <td className="px-4 py-2">
+                        {canManage && !u.is_protected && (
+                          <button
+                            type="button"
+                            onClick={() => onManageAccess(u.id)}
+                            className={neutralOutlineBtnCls}
+                          >
+                            Manage access
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2915,6 +3116,7 @@ function UserRoleEditor({
         borderColor: "var(--dt-border-base)",
         background: "var(--dt-surface-50)",
         maxWidth: "calc(100vw - 2rem)",
+        boxShadow: "var(--dt-shadow-md)",
       }}
     >
       <fieldset disabled={saving} className="min-w-0">
@@ -2962,16 +3164,15 @@ function UserRoleEditor({
         </div>
       </fieldset>
 
+      <p className="mt-3 text-xs" style={{ color: "var(--dt-text-secondary)" }}>
+        {effectiveAccessSummary(draft)}
+      </p>
+
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          disabled={saving || !dirty}
-          onClick={save}
-          className="rounded-md border px-3 py-1 font-medium text-orange-700 underline disabled:opacity-40"
-        >
+        <button type="button" disabled={saving || !dirty} onClick={save} className={rowPrimaryBtnCls}>
           {saving ? "Saving…" : "Save roles"}
         </button>
-        <button type="button" onClick={cancel} className="text-slate-600 underline disabled:opacity-40">
+        <button type="button" onClick={cancel} disabled={saving} className={neutralOutlineBtnCls}>
           Cancel
         </button>
         {dirty && !saving && (
