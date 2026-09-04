@@ -1,25 +1,27 @@
 """
 Read access to the RBAC catalogue + a user's active role grants, plus
 ``seed_rbac_catalogue`` which mirrors the Alembic migration's seed into any
-``Base.metadata.create_all``-built schema (tests, dev seed).
-
-Mutation (granting/revoking a role) is deliberately not here yet - it lands with
-the "User access & Team assignments" cutover, alongside the actor-scope and
-last-administrator safeguards it depends on (see the architecture plan §5/§10).
+``Base.metadata.create_all``-built schema (tests, dev seed), and the role
+grant/revoke mutations (with the last-full-admin safeguard) used by the
+role-management endpoints in app/api/v1/admin.py.
 """
 import uuid
+from datetime import UTC, datetime
 
+from sqlalchemy import true
 from sqlalchemy.orm import Session
 
 from app.models.rbac import (
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
     ROLE_PERMISSIONS,
+    ROLE_PORTAL_ADMINISTRATOR,
     Permission,
     Role,
     RolePermission,
     UserRole,
 )
+from app.models.user import User
 
 
 def seed_rbac_catalogue(db: Session) -> None:
@@ -98,3 +100,89 @@ def permission_keys_for_role_keys(db: Session, role_keys: set[str]) -> set[str]:
         .all()
     )
     return {row[0] for row in rows}
+
+
+def grant_role(
+    db: Session, *, user_id: uuid.UUID, role_key: str, granted_by_user_id: uuid.UUID
+) -> tuple[UserRole, bool]:
+    """
+    Grants a role, idempotently. user_roles' UNIQUE(user_id, role_id)
+    constraint (migration a0b1c2d3e4f5) means a second grant for the same
+    pair is never a fresh INSERT: an existing revoked row is reactivated in
+    place, an existing active row is left untouched. Returns (row, changed) -
+    the caller uses `changed` to decide whether to audit + commit.
+
+    Raises ValueError for an unknown role_key - callers are expected to
+    validate against FIXED_GRANTABLE_ROLES first for a clean 400, this is a
+    defensive backstop.
+    """
+    role = get_role_by_key(db, role_key)
+    if role is None:
+        raise ValueError(f"Unknown role key: {role_key}")
+
+    now = datetime.now(UTC)
+    existing = db.query(UserRole).filter(UserRole.user_id == user_id, UserRole.role_id == role.id).first()
+    if existing is None:
+        row = UserRole(user_id=user_id, role_id=role.id, granted_by_user_id=granted_by_user_id, granted_at=now)
+        db.add(row)
+        db.flush()
+        return row, True
+    if existing.revoked_at is not None:
+        existing.revoked_at = None
+        existing.revoked_by_user_id = None
+        existing.granted_by_user_id = granted_by_user_id
+        existing.granted_at = now
+        return existing, True
+    return existing, False
+
+
+def revoke_role(
+    db: Session, *, user_id: uuid.UUID, role_key: str, revoked_by_user_id: uuid.UUID
+) -> UserRole | None:
+    """
+    Revokes a role, idempotently (UPDATE, never a second row - see
+    grant_role). Returns None if the role key is unknown or the user never
+    held it; returns the (already-revoked, unchanged) row if it was already
+    revoked. The caller checks `row.revoked_at` against the pre-call state
+    to decide whether anything actually changed.
+    """
+    role = get_role_by_key(db, role_key)
+    if role is None:
+        return None
+    existing = db.query(UserRole).filter(UserRole.user_id == user_id, UserRole.role_id == role.id).first()
+    if existing is None or existing.revoked_at is not None:
+        return existing
+    existing.revoked_at = datetime.now(UTC)
+    existing.revoked_by_user_id = revoked_by_user_id
+    return existing
+
+
+def count_other_active_full_admins(db: Session, *, exclude_user_id: uuid.UUID) -> int:
+    """
+    Counts ACTIVE users, excluding exclude_user_id, who are a "full admin"
+    by EITHER signal: users.is_portal_admin OR an active portal_administrator
+    user_roles grant - the union the architecture plan calls for during the
+    is_portal_admin dual-read window (§10), so the last-admin safeguard
+    can't be bypassed by revoking one signal while the other still stands.
+    """
+    boolean_ids = {
+        row[0]
+        for row in db.query(User.id).filter(User.is_portal_admin == true(), User.id != exclude_user_id).all()
+    }
+    role = get_role_by_key(db, ROLE_PORTAL_ADMINISTRATOR)
+    role_ids: set[uuid.UUID] = set()
+    if role is not None:
+        role_ids = {
+            row[0]
+            for row in db.query(UserRole.user_id)
+            .filter(
+                UserRole.role_id == role.id,
+                UserRole.revoked_at.is_(None),
+                UserRole.user_id != exclude_user_id,
+            )
+            .all()
+        }
+    all_ids = boolean_ids | role_ids
+    if not all_ids:
+        return 0
+    return db.query(User.id).filter(User.id.in_(all_ids), User.is_active == true()).count()

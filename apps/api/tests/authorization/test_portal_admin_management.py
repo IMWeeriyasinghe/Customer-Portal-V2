@@ -131,11 +131,22 @@ def test_admin_cannot_remove_their_own_admin_access(client_factory, seeded):
     assert "your own" in resp.json()["detail"].lower()
 
 
-def test_cannot_demote_the_last_active_admin(client_factory, seeded):
-    """The system must never be left with zero active Portal Admins.
-    Setup: `lone` is the only *active* admin; the acting seed admin is
-    inactive (still allowed to call in tests). Demoting `lone` would
-    leave no active admin -> 409 (state conflict)."""
+def test_an_inactive_actor_is_blocked_before_reaching_the_last_admin_check(client_factory, seeded):
+    """
+    Since PR 3 (RBAC enforcement), require_permission checks the caller's
+    permission set via compute_permissions, which returns an empty set for
+    an inactive user - so an actor whose own admin status was concurrently
+    revoked (a race between authentication and this request) is now denied
+    with 403 at the permission gate itself, before ever reaching the
+    handler's last-active-admin 409 logic. This is a genuine tightening,
+    not a regression: the OLD require_portal_admin never checked is_active
+    at all (relying entirely on get_current_user's upstream 401, which this
+    test deliberately bypasses via client_factory to isolate the handler's
+    own defensive count logic - see the module docstring). The count
+    logic's SQL correctness itself is independently covered by
+    test_last_admin_count_filter_compiles_to_valid_mssql_syntax below,
+    which is unaffected by this change.
+    """
     db = seeded["db"]
     lone = _add_user(db, email="lone.admin@dijitalteam.example", is_admin=True)
     seeded["users"]["admin"].is_active = False
@@ -143,12 +154,9 @@ def test_cannot_demote_the_last_active_admin(client_factory, seeded):
     admin = client_factory("admin")
 
     resp = admin.patch(f"/api/v1/admin/users/{lone.id}/portal-admin", json={"is_portal_admin": False})
-    # 409, not 403: this is a state conflict (the system would be left
-    # with zero admins), not an authorization failure.
-    assert resp.status_code == 409
-    assert "at least one active portal administrator" in resp.json()["detail"].lower()
+    assert resp.status_code == 403
     db.refresh(lone)
-    assert lone.is_portal_admin is True
+    assert lone.is_portal_admin is True  # never reached, so never changed
 
 
 def test_cannot_promote_an_inactive_user(client_factory, seeded):

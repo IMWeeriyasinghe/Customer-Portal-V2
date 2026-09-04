@@ -292,6 +292,12 @@ def _internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
     return {row[0] for row in rows}
 
 
+def internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
+    """Public wrapper - used outside this module by the View-As containment check
+    (app/services/impersonation.py)."""
+    return _internal_bench_client_ids(db)
+
+
 def _all_external_client_ids(db: Session, bench_client_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     """Every active client id that is not internal-bench / needs-review."""
     rows = db.query(Client.id).filter(Client.is_active == true()).all()
