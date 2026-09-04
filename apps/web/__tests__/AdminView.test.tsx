@@ -55,10 +55,12 @@ const mockUsers = [
   {
     id: "u1", email: "admin@example.com", display_name: "Admin",
     is_portal_admin: true, is_active: true, is_protected: false,
+    roles: ["portal_administrator"],
   },
   {
     id: "u2", email: "cs@example.com", display_name: "CS Person",
     is_portal_admin: false, is_active: true, is_protected: false,
+    roles: [],
   },
 ];
 
@@ -405,6 +407,7 @@ describe("AdminView", () => {
       {
         id: "u3", email: "owner@dijitalteam.com", display_name: "System Owner",
         is_portal_admin: true, is_active: true, is_protected: true,
+        roles: ["portal_administrator"],
       },
       ...mockUsers,
     ]);
@@ -1222,6 +1225,340 @@ describe("AdminView", () => {
       expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Reconcile all users" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Pause derived access" })).toBeDisabled();
+    });
+  });
+
+  describe("per-user function-role editing", () => {
+    // A user holding exactly one non-admin role - lets a single Save
+    // exercise both a grant and a revoke.
+    const viewerUser = {
+      id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
+      is_portal_admin: false, is_active: true, is_protected: false,
+      roles: ["org_wide_viewer"],
+    };
+
+    async function openAccessTab() {
+      render(<AdminView />);
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument(),
+      );
+      const user = userEvent.setup();
+      await selectCategory(user, "Access & Relationships");
+      return user;
+    }
+
+    function rowFor(email: string) {
+      return screen.getByRole("button", { name: email }).closest("tr")!;
+    }
+
+    it("shows each user's assigned roles as readable badges, and 'Portal User' when they have none", async () => {
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+      expect(within(rowFor("admin@example.com")).getByText("Portal Administrator")).toBeInTheDocument();
+      // cs@example.com holds no function role.
+      expect(within(rowFor("cs@example.com")).getByText("Portal User")).toBeInTheDocument();
+      void user;
+    });
+
+    it("opening the role editor preselects the user's current roles", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Portal Administrator/ })).not.toBeChecked();
+    });
+
+    it("one Save issues grant/revoke only for the changed roles, never for unchanged ones", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["portal_content_editor"] });
+      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] });
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // uncheck -> revoke
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ })); // check -> grant
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_content_editor"));
+      expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "org_wide_viewer");
+      expect(api.grantUserRole).toHaveBeenCalledTimes(1);
+      expect(api.revokeUserRole).toHaveBeenCalledTimes(1);
+      // never touched the two roles the admin left alone
+      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_operations_manager");
+      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator");
+    });
+
+    it("Save is disabled until something changes, and Cancel restores the original selection", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+
+      expect(screen.getByRole("button", { name: "Save roles" })).toBeDisabled();
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ }));
+      expect(screen.getByRole("button", { name: "Save roles" })).toBeEnabled();
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(api.grantUserRole).not.toHaveBeenCalled();
+      expect(api.revokeUserRole).not.toHaveBeenCalled();
+      // editor closed
+      expect(screen.queryByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeInTheDocument();
+      // reopen -> back to just the original role
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeChecked();
+    });
+
+    it("a successful save refreshes the user list and closes the editor", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_content_editor"] });
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      const callsBefore = vi.mocked(api.listAdminUsers).mock.calls.length;
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ }));
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() =>
+        expect(vi.mocked(api.listAdminUsers).mock.calls.length).toBeGreaterThan(callsBefore),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("an API failure never shows success - it surfaces the error and keeps the editor open", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(400, "Only an active user can be granted a role."));
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ }));
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() =>
+        expect(screen.getByText(/Not applied:.*Portal Content Editor.*Only an active user/)).toBeInTheDocument(),
+      );
+      // editor still open
+      expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).toBeInTheDocument();
+    });
+
+    it("a partial failure reports what stuck and what didn't, and reflects the real saved state", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] }); // this one succeeds
+      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(500, "boom")); // this one fails
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // revoke - ok
+      await user.click(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })); // grant - fails
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() =>
+        expect(screen.getByText(/1 change applied.*Not applied:.*Portal Operations Manager/)).toBeInTheDocument(),
+      );
+      // the successful revoke is reflected; the failed grant is not
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })).not.toBeChecked();
+    });
+
+    it("unchecking Portal Administrator clears BOTH admin signals (role revoke + legacy boolean)", async () => {
+      const admin2 = {
+        id: "u8", email: "admin2@example.com", display_name: "Second Admin",
+        is_portal_admin: true, is_active: true, is_protected: false,
+        roles: ["portal_administrator"],
+      };
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, admin2]);
+      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u8", roles: [] });
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+        id: "u8", email: "admin2@example.com", display_name: "Second Admin",
+        is_portal_admin: false, is_active: true, is_protected: false, roles: [],
+      });
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin2@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("admin2@example.com")).getByRole("button", { name: "Edit roles" }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() => expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u8", "portal_administrator"));
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u8", false);
+    });
+
+    it("checking Portal Administrator sets BOTH admin signals (role grant + legacy boolean)", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
+      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_administrator"] });
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
+        id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
+        is_portal_admin: true, is_active: true, is_protected: false, roles: ["org_wide_viewer", "portal_administrator"],
+      });
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Edit roles" }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("button", { name: "Save roles" }));
+
+      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator"));
+      expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u7", true);
+    });
+
+    it("the Portal Administrator checkbox is locked on your own row (no self-demotion)", async () => {
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("admin@example.com")).getByRole("button", { name: "Edit roles" }));
+      const box = screen.getByRole("checkbox", { name: /Portal Administrator/ });
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+      expect(screen.getByText(/cannot remove your own Portal Administrator/i)).toBeInTheDocument();
+    });
+
+    it("the sole remaining active admin cannot be un-adminned from the editor", async () => {
+      // `me` is a different user so the self-demotion lock does not apply -
+      // isolates the last-admin lock. u1 is then the only active admin.
+      mockMeState.current = {
+        me: {
+          user_id: "uX", email: "other-admin@example.com", display_name: "Other", is_portal_admin: true,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+          roles: ["portal_administrator"], permissions: ALL_PERMISSION_KEYS,
+        },
+        loading: false,
+        error: null,
+      };
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("admin@example.com")).getByRole("button", { name: "Edit roles" }));
+      const box = screen.getByRole("checkbox", { name: /Portal Administrator/ });
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+      expect(screen.getByText(/At least one active Portal Administrator must remain/i)).toBeInTheDocument();
+    });
+
+    it("for an inactive user, new roles cannot be checked but a held role can still be revoked", async () => {
+      const inactive = {
+        id: "u6", email: "dormant@example.com", display_name: "Dormant",
+        is_portal_admin: false, is_active: false, is_protected: false,
+        roles: ["portal_content_editor"],
+      };
+      vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, inactive]);
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "dormant@example.com" })).toBeInTheDocument());
+      await user.click(within(rowFor("dormant@example.com")).getByRole("button", { name: "Edit roles" }));
+
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeDisabled(); // add blocked
+      expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).toBeEnabled(); // revoke allowed
+      expect(screen.getAllByText(/Inactive users cannot be granted a role/i).length).toBeGreaterThan(0);
+    });
+
+    it("a protected Portal Administrator has no 'Edit roles' control", async () => {
+      vi.mocked(api.listAdminUsers).mockResolvedValue([
+        {
+          id: "u3", email: "owner@dijitalteam.com", display_name: "System Owner",
+          is_portal_admin: true, is_active: true, is_protected: true, roles: ["portal_administrator"],
+        },
+        ...mockUsers,
+      ]);
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "owner@dijitalteam.com" })).toBeInTheDocument());
+      expect(within(rowFor("owner@dijitalteam.com")).queryByRole("button", { name: "Edit roles" })).not.toBeInTheDocument();
+      void user;
+    });
+
+    it("a delegated Management user who is not a Portal Administrator sees no role-editing controls", async () => {
+      mockMeState.current = {
+        me: {
+          user_id: "u9", email: "delegate@example.com", display_name: "Delegate", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: ["portal_content_editor"], permissions: ["access.manage", "dashboard.view"],
+        },
+        loading: false,
+        error: null,
+      };
+      const user = await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Edit roles" })).not.toBeInTheDocument();
+      void user;
+    });
+
+    it("the users table keeps a horizontal-scroll wrapper so the extra column stays usable on narrow screens", async () => {
+      await openAccessTab();
+      await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
+      const table = screen.getByRole("button", { name: "admin@example.com" }).closest("table")!;
+      expect(table.parentElement).toHaveClass("overflow-x-auto");
+    });
+  });
+
+  describe("audit log shows the exact function role", () => {
+    async function openAuditTab() {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Audit Log/ })).toBeInTheDocument());
+      const user = userEvent.setup();
+      await selectCategory(user, "Audit Log");
+      return user;
+    }
+
+    it("renders a human-readable role name for role.granted / role.revoked timeline entries", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue([
+        {
+          id: "audit:1", timestamp: "2026-09-04T10:00:00Z", actor_type: "user", actor_label: "Madushanka",
+          action_label: "Role Granted", source: null, mode: null, status: null, run_id: null,
+          correlation_id: "u7", target_type: "user", target_id: "u7",
+          target_label: "appassistant (appassistant@dijitalteam.com)", duration_seconds: null,
+          details: { role: "portal_content_editor", old_roles: [], new_roles: ["portal_content_editor"] },
+        },
+        {
+          id: "audit:2", timestamp: "2026-09-04T09:00:00Z", actor_type: "user", actor_label: "Madushanka",
+          action_label: "Role Revoked", source: null, mode: null, status: null, run_id: null,
+          correlation_id: "u7", target_type: "user", target_id: "u7",
+          target_label: "appassistant", duration_seconds: null,
+          details: { role: "org_wide_viewer", old_roles: ["org_wide_viewer"], new_roles: [] },
+        },
+      ]);
+      await openAuditTab();
+      await waitFor(() => expect(screen.getByText("Role Granted")).toBeInTheDocument());
+      const grantedRow = screen.getByText("Role Granted").closest("tr")!;
+      expect(within(grantedRow).getByText("Portal Content Editor")).toBeInTheDocument();
+      const revokedRow = screen.getByText("Role Revoked").closest("tr")!;
+      expect(within(revokedRow).getByText("Organisation-wide Viewer")).toBeInTheDocument();
+    });
+
+    it("shows an em dash in the Role column for a non-role audit entry", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue([
+        {
+          id: "sync:1", timestamp: "2026-09-04T08:00:00Z", actor_type: "system",
+          actor_label: "System — BambooHR Scheduler", action_label: "BambooHR scheduled synchronization completed",
+          source: "scheduled", mode: "LIVE", status: "SUCCESS", run_id: "r1", correlation_id: "c1",
+          target_type: "sync_run", target_id: "r1", target_label: "BambooHR sync run (r1)",
+          duration_seconds: 73, details: {},
+        },
+      ]);
+      await openAuditTab();
+      await waitFor(() =>
+        expect(screen.getByText("BambooHR scheduled synchronization completed")).toBeInTheDocument(),
+      );
+      const row = screen.getByText("BambooHR scheduled synchronization completed").closest("tr")!;
+      // When / Actor / Action / Role(—) / Source / Mode / Status / Duration / Target
+      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent("—");
+    });
+
+    it("appends the role name to a role event in the Overview 'Recent admin activity' widget", async () => {
+      vi.mocked(api.listAuditEvents).mockResolvedValue([
+        {
+          id: "e1", actor_user_id: "a1", actor_label: "Madushanka", action: "role.granted",
+          action_label: "Role Granted", correlation_id: "u7", target_type: "user", target_id: "u7",
+          target_label: "appassistant (appassistant@dijitalteam.com)",
+          details: { role: "portal_operations_manager", old_roles: [], new_roles: ["portal_operations_manager"] },
+          created_at: "2026-09-04T10:00:00Z",
+        },
+      ]);
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByText(/Role Granted: Portal Operations Manager/)).toBeInTheDocument());
     });
   });
 

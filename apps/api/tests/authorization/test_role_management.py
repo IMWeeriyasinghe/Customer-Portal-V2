@@ -262,3 +262,102 @@ def test_count_other_active_full_admins_is_union_aware(seeded):
     db.commit()
     assert count_other_active_full_admins(db, exclude_user_id=role_only_admin.id) == 1
     assert active_role_keys_for_user(db, role_only_admin.id) == {ROLE_PORTAL_ADMINISTRATOR}
+
+
+# ---------------------------------------------------------------------------
+# The admin user list / detail expose each user's active role keys, so the
+# Management console can show and edit roles in context (no N+1, no extra
+# round-trip). Same union the /me resolver applies: portal_administrator is
+# always present while is_portal_admin is set.
+# ---------------------------------------------------------------------------
+
+
+def test_user_list_includes_active_role_keys(client_factory, seeded):
+    db = _seeded_db(seeded)
+    editor = _add_user(db, email="editor@acme.example")
+    both = _add_user(db, email="viewer.editor@acme.example")
+    for key in (ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_CONTENT_EDITOR):
+        db.add(UserRole(user_id=both.id, role_id=get_role_by_key(db, key).id, granted_at=both.created_at))
+    db.add(
+        UserRole(
+            user_id=editor.id,
+            role_id=get_role_by_key(db, ROLE_PORTAL_CONTENT_EDITOR).id,
+            granted_at=editor.created_at,
+        )
+    )
+    db.commit()
+
+    rows = {u["email"]: u for u in client_factory("admin").get("/api/v1/admin/users").json()}
+    assert rows["editor@acme.example"]["roles"] == [ROLE_PORTAL_CONTENT_EDITOR]
+    assert rows["viewer.editor@acme.example"]["roles"] == sorted(
+        [ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_CONTENT_EDITOR]
+    )
+    # A user with no grants reports an empty list, never null / missing.
+    assert rows["orphan@example.com"]["roles"] == []
+
+
+def test_user_roles_field_folds_in_the_is_portal_admin_shim(client_factory, seeded):
+    db = _seeded_db(seeded)
+    # The seed "admin" is is_portal_admin=True but has NO user_roles row.
+    admin_user = seeded["users"]["admin"]
+    assert active_role_keys_for_user(db, admin_user.id) == set()
+
+    rows = {u["email"]: u for u in client_factory("admin").get("/api/v1/admin/users").json()}
+    assert ROLE_PORTAL_ADMINISTRATOR in rows["admin@example.com"]["roles"]
+
+    detail = client_factory("admin").get(f"/api/v1/admin/users/{admin_user.id}").json()
+    assert ROLE_PORTAL_ADMINISTRATOR in detail["roles"]
+
+
+def test_user_detail_includes_active_role_keys(client_factory, seeded):
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="ops@acme.example")
+    db.add(
+        UserRole(
+            user_id=target.id,
+            role_id=get_role_by_key(db, ROLE_ORG_WIDE_VIEWER).id,
+            granted_at=target.created_at,
+        )
+    )
+    db.commit()
+
+    detail = client_factory("admin").get(f"/api/v1/admin/users/{target.id}").json()
+    assert detail["roles"] == [ROLE_ORG_WIDE_VIEWER]
+
+
+def test_a_revoked_role_grant_is_not_reported_as_active(client_factory, seeded):
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="was.editor@acme.example")
+    admin = client_factory("admin")
+    admin.post(f"/api/v1/admin/users/{target.id}/roles", json={"role_key": ROLE_PORTAL_CONTENT_EDITOR})
+    admin.delete(f"/api/v1/admin/users/{target.id}/roles/{ROLE_PORTAL_CONTENT_EDITOR}")
+
+    rows = {u["email"]: u for u in admin.get("/api/v1/admin/users").json()}
+    assert rows["was.editor@acme.example"]["roles"] == []
+
+
+def test_grant_then_list_reflects_the_new_role_without_an_extra_call(client_factory, seeded):
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="fresh@acme.example")
+    admin = client_factory("admin")
+
+    grant = admin.post(
+        f"/api/v1/admin/users/{target.id}/roles", json={"role_key": ROLE_ORG_WIDE_VIEWER}
+    )
+    assert grant.status_code == 201
+
+    rows = {u["email"]: u for u in admin.get("/api/v1/admin/users").json()}
+    assert rows["fresh@acme.example"]["roles"] == [ROLE_ORG_WIDE_VIEWER]
+
+
+def test_role_granted_audit_details_expose_only_safe_role_information(client_factory, seeded):
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="audited@acme.example")
+    admin = client_factory("admin")
+    admin.post(f"/api/v1/admin/users/{target.id}/roles", json={"role_key": ROLE_PORTAL_CONTENT_EDITOR})
+
+    timeline = admin.get("/api/v1/admin/audit-timeline").json()
+    entry = next(e for e in timeline if e["action_label"] == "Role Granted")
+    # exactly the three role-history keys the UI needs - no PII, no tokens
+    assert set(entry["details"].keys()) == {"role", "old_roles", "new_roles"}
+    assert entry["details"]["role"] == ROLE_PORTAL_CONTENT_EDITOR

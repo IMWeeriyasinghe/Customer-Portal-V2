@@ -88,6 +88,29 @@ def active_role_keys_for_user(db: Session, user_id: uuid.UUID) -> set[str]:
     return {row[0] for row in rows}
 
 
+def active_role_keys_for_users(
+    db: Session, user_ids: list[uuid.UUID] | set[uuid.UUID]
+) -> dict[uuid.UUID, set[str]]:
+    """
+    Batch form of active_role_keys_for_user - one query for many users, so the
+    admin user list can show every user's roles without an N+1. Every id in
+    ``user_ids`` is present in the result (empty set if the user holds none).
+    """
+    ids = list(user_ids)
+    if not ids:
+        return {}
+    rows = (
+        db.query(UserRole.user_id, Role.key)
+        .join(Role, Role.id == UserRole.role_id)
+        .filter(UserRole.user_id.in_(ids), UserRole.revoked_at.is_(None))
+        .all()
+    )
+    out: dict[uuid.UUID, set[str]] = {uid: set() for uid in ids}
+    for user_id, key in rows:
+        out.setdefault(user_id, set()).add(key)
+    return out
+
+
 def permission_keys_for_role_keys(db: Session, role_keys: set[str]) -> set[str]:
     """Union of permission keys granted by the given role keys (baseline excluded)."""
     if not role_keys:

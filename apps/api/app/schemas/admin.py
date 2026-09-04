@@ -34,6 +34,15 @@ class AdminUserOut(BaseModel):
     # Permanently protected system owner - cannot be demoted, deactivated
     # or deleted, and this flag cannot be cleared by another admin.
     is_protected: bool = False
+    # Active assignable function-role keys this user currently holds
+    # (org_wide_viewer / portal_content_editor / portal_operations_manager /
+    # portal_administrator). Mirrors PermissionSet.roles and MeOut.roles:
+    # "portal_administrator" is always included while the legacy
+    # is_portal_admin flag is set - even without a stored user_roles row -
+    # so the two admin signals never appear to disagree during the
+    # compatibility window. Sorted, for stable diffable responses. Populated
+    # in a single batched query by the list/detail endpoints (never N+1).
+    roles: list[str] = []
 
 
 class AdminUserRelationshipOut(BaseModel):

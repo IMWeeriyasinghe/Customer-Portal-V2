@@ -68,6 +68,7 @@ from app.repositories.preassignments import (
 )
 from app.repositories.rbac import (
     active_role_keys_for_user,
+    active_role_keys_for_users,
     count_other_active_full_admins,
     grant_role,
     revoke_role,
@@ -638,6 +639,20 @@ def list_view_as_candidates(
 # ---------------------------------------------------------------------------
 
 
+def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
+    """
+    The role keys shown for a user in the admin surface: their stored active
+    grants, plus "portal_administrator" whenever the legacy is_portal_admin
+    flag is set (even without a user_roles row). Same union
+    compute_permissions() applies for /me.roles, so the admin console and the
+    signed-in user never see a different answer. Sorted.
+    """
+    keys = set(active_role_keys)
+    if user.is_portal_admin:
+        keys.add(ROLE_PORTAL_ADMINISTRATOR)
+    return sorted(keys)
+
+
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
     q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
@@ -656,11 +671,15 @@ def list_users(
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
     users = query.order_by(User.email).limit(limit).all()
+    # One batched query for every listed user's active role grants - never
+    # an N+1 across the list.
+    roles_by_user = active_role_keys_for_users(db, [u.id for u in users])
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
             is_portal_admin=u.is_portal_admin, is_active=u.is_active,
             is_protected=is_protected_identity(u),
+            roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
         )
         for u in users
     ]
@@ -798,6 +817,7 @@ def get_user_detail(
         is_portal_admin=user.is_portal_admin,
         is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
         entra_object_id=user.entra_object_id,
         relationships=[
             AdminUserRelationshipOut(
@@ -862,6 +882,7 @@ def patch_user_active(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
     )
 
 
@@ -951,6 +972,7 @@ def patch_user_portal_admin(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
     )
 
 

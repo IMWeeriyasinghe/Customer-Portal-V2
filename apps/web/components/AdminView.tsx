@@ -7,10 +7,13 @@ import { useMe } from "@/lib/MeContext";
 import {
   api,
   ApiError,
+  ASSIGNABLE_ROLES,
+  auditRoleKey,
   hasAnyManagementPermission,
   hasAnyPermission,
   hasPermission,
   PERMISSIONS,
+  roleLabel,
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
@@ -385,6 +388,11 @@ export function AdminView() {
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
+  // Which user's inline function-role editor is open (one at a time).
+  const [editingRolesUserId, setEditingRolesUserId] = useState<string | null>(null);
+  // Only a Portal Administrator may grant/revoke function roles - the
+  // backend enforces this independently (403 otherwise).
+  const canManageFunctionRoles = me?.roles?.includes("portal_administrator") ?? false;
 
   // Manual sync trigger
   const [syncDryRun, setSyncDryRun] = useState(true);
@@ -1081,11 +1089,14 @@ export function AdminView() {
                 </p>
               ) : (
                 <ul className="mt-2 divide-y text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
-                  {auditEvents.slice(0, 6).map((event) => (
+                  {auditEvents.slice(0, 6).map((event) => {
+                    const roleKey = auditRoleKey(event);
+                    return (
                     <li key={event.id} className="flex items-start justify-between gap-3 py-1.5">
                       <span className="min-w-0">
                         <span className="block font-medium" style={{ color: "var(--dt-text-primary)" }}>
                           {event.action_label}
+                          {roleKey ? `: ${roleLabel(roleKey)}` : ""}
                         </span>
                         <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
                           {event.target_label ? `${event.target_label} · ` : ""}by {event.actor_label}
@@ -1098,7 +1109,8 @@ export function AdminView() {
                         {formatTimestamp(event.created_at)}
                       </span>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -1115,9 +1127,11 @@ export function AdminView() {
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Users
         </h2>
-
-        {hasPermission(me, PERMISSIONS.accessManage) && (me?.roles?.includes("portal_administrator") ?? false) && (
-          <FunctionRolesPanel headers={headers} users={users} onChanged={refresh} />
+        {canManageFunctionRoles && (
+          <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Each user&rsquo;s function roles are shown in the Assigned roles column. Use{" "}
+            <span className="font-medium">Edit roles</span> to grant or revoke them; every change is audited.
+          </p>
         )}
 
         <input
@@ -1134,7 +1148,7 @@ export function AdminView() {
           <table className="w-full text-left text-sm">
             <thead style={{ background: "var(--dt-surface-50)" }}>
               <tr>
-                {["Email", "Name", "Portal Admin", "Active", ""].map((h) => (
+                {["Email", "Name", "Portal Admin", "Assigned roles", "Active", ""].map((h) => (
                   <th key={h} className="px-4 py-2 whitespace-nowrap">
                     {h}
                   </th>
@@ -1144,7 +1158,7 @@ export function AdminView() {
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
                     No users match.
                   </td>
                 </tr>
@@ -1159,7 +1173,7 @@ export function AdminView() {
                       </td>
                       <td className="px-4 py-2">{u.display_name || "—"}</td>
                       <td className="px-4 py-2">
-                        {u.is_portal_admin ? "Yes" : "No"}
+                        {isEffectiveAdmin(u) ? "Yes" : "No"}
                         {u.is_protected && (
                           <span
                             className="ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
@@ -1170,6 +1184,9 @@ export function AdminView() {
                           </span>
                         )}
                       </td>
+                      <td className="px-4 py-2">
+                        <RoleBadges roles={u.roles ?? []} />
+                      </td>
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
                         <div className="flex flex-wrap gap-3">
@@ -1177,6 +1194,18 @@ export function AdminView() {
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
                             <>
+                              {canManageFunctionRoles && (
+                                <button
+                                  type="button"
+                                  aria-expanded={editingRolesUserId === u.id}
+                                  onClick={() =>
+                                    setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
+                                  }
+                                  className="text-orange-700 underline"
+                                >
+                                  {editingRolesUserId === u.id ? "Close roles" : "Edit roles"}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1210,9 +1239,23 @@ export function AdminView() {
                         </div>
                       </td>
                     </tr>
+                    {editingRolesUserId === u.id && canManageFunctionRoles && !u.is_protected && (
+                      <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                          <UserRoleEditor
+                            user={u}
+                            allUsers={users}
+                            currentUserId={me?.user_id}
+                            headers={headers}
+                            onClose={() => setEditingRolesUserId(null)}
+                            onChanged={refresh}
+                          />
+                        </td>
+                      </tr>
+                    )}
                     {expandedUserId === u.id && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
                           {userDetail && userDetail.id === u.id && (
                             <div className="space-y-2 text-sm">
@@ -2151,23 +2194,27 @@ export function AdminView() {
         </p>
         {partialErrors.auditTimeline && <WidgetError message={partialErrors.auditTimeline} onRetry={retryAll} />}
         <Table
-          headers={["When", "Actor", "Action", "Source", "Mode", "Status", "Duration", "Target"]}
-          rows={auditTimeline.map((entry) => [
-            <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>,
-            <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
-            entry.action_label,
-            friendlySource(entry.source),
-            entry.mode ? friendlyMode(entry.mode) : "—",
-            entry.status ? (
-              <span key="status" className={statusBadgeCls(entry.status)}>
-                {friendlyStatus(entry.status)}
-              </span>
-            ) : (
-              "—"
-            ),
-            formatDurationSeconds(entry.duration_seconds),
-            entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—"),
-          ])}
+          headers={["When", "Actor", "Action", "Role", "Source", "Mode", "Status", "Duration", "Target"]}
+          rows={auditTimeline.map((entry) => {
+            const roleKey = auditRoleKey(entry);
+            return [
+              <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>,
+              <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
+              entry.action_label,
+              roleKey ? roleLabel(roleKey) : "—",
+              friendlySource(entry.source),
+              entry.mode ? friendlyMode(entry.mode) : "—",
+              entry.status ? (
+                <span key="status" className={statusBadgeCls(entry.status)}>
+                  {friendlyStatus(entry.status)}
+                </span>
+              ) : (
+                "—"
+              ),
+              formatDurationSeconds(entry.duration_seconds),
+              entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—"),
+            ];
+          })}
           emptyMessage="No audit activity yet."
         />
         </section>
@@ -2651,120 +2698,302 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-const ASSIGNABLE_ROLES: { key: string; label: string }[] = [
-  { key: "org_wide_viewer", label: "Organisation-wide Viewer" },
-  { key: "portal_content_editor", label: "Portal Content Editor" },
-  { key: "portal_operations_manager", label: "Portal Operations Manager" },
-  { key: "portal_administrator", label: "Portal Administrator" },
-];
+const ASSIGNABLE_ROLE_KEYS: readonly string[] = ASSIGNABLE_ROLES.map((r) => r.key);
+
+// One-line "what this role is for" text under each checkbox in the editor -
+// enough context to pick correctly without leaving the row.
+const ROLE_EDITOR_HINTS: Record<string, string> = {
+  org_wide_viewer:
+    "Manager-equivalent read of every external client. No Management access.",
+  portal_content_editor: "Manage the Dashboard hero carousel and news content.",
+  portal_operations_manager:
+    "Monitor and trigger BambooHR sync; view the operational audit log.",
+  portal_administrator: "Full portal administration. Every permission, unrestricted data.",
+};
+
+/** The assignable function-role keys a user currently holds (portal_administrator
+ *  included whenever is_portal_admin is set - the backend already folds that in). */
+function assignedRoleKeys(u: AdminUser): string[] {
+  return (u.roles ?? []).filter((k) => ASSIGNABLE_ROLE_KEYS.includes(k));
+}
+
+function isEffectiveAdmin(u: AdminUser): boolean {
+  return u.is_portal_admin || (u.roles ?? []).includes("portal_administrator");
+}
+
+/** Count of users who would still be an active Portal Administrator - by
+ *  either signal. Used only to pre-disable the last-admin case in the UI;
+ *  the backend 409 remains authoritative. */
+function activeAdminCount(users: AdminUser[]): number {
+  return users.filter((u) => u.is_active && isEffectiveAdmin(u)).length;
+}
+
+/** Compact, readable role badges for the Users table's "Assigned roles"
+ *  column. Empty roles renders the implicit baseline persona label. */
+function RoleBadges({ roles }: { roles: string[] }) {
+  const keys = roles.filter((k) => ASSIGNABLE_ROLE_KEYS.includes(k));
+  if (keys.length === 0) {
+    return <span className="text-xs text-slate-400">Portal User</span>;
+  }
+  // Canonical order (broadest first), not the server's alphabetical sort.
+  const ordered = ASSIGNABLE_ROLE_KEYS.filter((k) => keys.includes(k));
+  return (
+    <span className="flex flex-wrap gap-1">
+      {ordered.map((k) => {
+        const isAdmin = k === "portal_administrator";
+        return (
+          <span
+            key={k}
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+            style={
+              isAdmin
+                ? { background: "#fde9d9", color: "#9a3412", border: "1px solid #f8c9a4" }
+                : {
+                    background: "var(--dt-surface-100)",
+                    color: "var(--dt-text-secondary)",
+                    border: "1px solid var(--dt-border-base)",
+                  }
+            }
+          >
+            {roleLabel(k)}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+type RoleSaveOutcome = { key: string; action: "grant" | "revoke"; ok: boolean; error?: string };
 
 /**
- * Compact function-role assignment surface (architecture plan §9). Visible
- * only to a Portal Administrator (the only role permitted to grant/revoke a
- * function role - the backend enforces this independently and returns 403
- * otherwise). Deliberately minimal: pick a user + a role, Grant or Revoke;
- * the result shows the target's full active role list returned by the API.
+ * Per-user function-role editor (replaces the old detached user+role+Grant/
+ * Revoke panel). All four assignable roles as checkboxes, preselected from
+ * the user's current roles. One "Save roles" applies only the checked/
+ * unchecked differences via the existing grant/revoke APIs; unchanged roles
+ * are never called. Portal-Administrator only (backend enforces it too).
+ *
+ * The Portal Administrator checkbox drives BOTH admin signals in lock-step
+ * during the is_portal_admin compatibility window: granting adds the
+ * portal_administrator role row; revoking removes that row AND clears the
+ * legacy boolean, so unchecking it always actually removes admin access.
+ *
+ * Backend safeguards (protected owner, self-demotion, last active admin,
+ * inactive user, invalid key) stay authoritative - this only pre-disables
+ * the cases it can see, and always shows the real persisted state on
+ * partial failure rather than an optimistic guess.
  */
-function FunctionRolesPanel({
+function UserRoleEditor({
+  user,
+  allUsers,
+  currentUserId,
   headers,
-  users,
+  onClose,
   onChanged,
 }: {
+  user: AdminUser;
+  allUsers: AdminUser[];
+  currentUserId: string | null | undefined;
   headers: AuthHeaders;
-  users: AdminUser[];
+  onClose: () => void;
   onChanged: () => void;
 }) {
-  const [userId, setUserId] = useState("");
-  const [roleKey, setRoleKey] = useState(ASSIGNABLE_ROLES[0].key);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ roles: string[] } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  // Mount-time snapshot of the persisted roles; maintained thereafter only
+  // by this editor's own save outcomes (never resynced from props mid-edit,
+  // so an in-progress selection can't be clobbered by a background refresh).
+  const [baseline, setBaseline] = useState<Set<string>>(() => new Set(assignedRoleKeys(user)));
+  const [draft, setDraft] = useState<Set<string>>(() => new Set(assignedRoleKeys(user)));
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
+    null,
+  );
 
-  async function run(action: "grant" | "revoke") {
-    if (!userId) {
-      setErr("Select a user first.");
+  const dirty = ASSIGNABLE_ROLE_KEYS.some((k) => baseline.has(k) !== draft.has(k));
+  const isSelf = currentUserId === user.id;
+  const otherActiveAdmins = activeAdminCount(allUsers) - (isEffectiveAdmin(user) && user.is_active ? 1 : 0);
+
+  function toggle(key: string) {
+    setNotice(null);
+    setDraft((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  /** Why a given checkbox is locked, or null if it is editable. */
+  function lockReason(key: string): string | null {
+    const held = baseline.has(key);
+    if (key === "portal_administrator") {
+      if (held && isSelf) return "You cannot remove your own Portal Administrator role.";
+      if (held && otherActiveAdmins < 1) return "At least one active Portal Administrator must remain.";
+    }
+    if (!held && !user.is_active) return "Inactive users cannot be granted a role.";
+    return null;
+  }
+
+  async function applyOne(key: string, action: "grant" | "revoke"): Promise<RoleSaveOutcome> {
+    try {
+      if (key === "portal_administrator") {
+        // Keep BOTH admin signals in step during the is_portal_admin
+        // compatibility window: grant sets the role row + the legacy
+        // boolean; revoke clears the role row first (that call carries the
+        // protected-owner / self / last-admin guards) and only then the
+        // boolean, so a blocked revoke never half-removes admin access.
+        if (action === "grant") {
+          await api.grantUserRole(headers, user.id, key);
+          if (!user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, true);
+        } else {
+          await api.revokeUserRole(headers, user.id, key);
+          if (user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, false);
+        }
+      } else if (action === "grant") {
+        await api.grantUserRole(headers, user.id, key);
+      } else {
+        await api.revokeUserRole(headers, user.id, key);
+      }
+      return { key, action, ok: true };
+    } catch (e) {
+      return { key, action, ok: false, error: e instanceof ApiError ? e.message : "request failed" };
+    }
+  }
+
+  async function save() {
+    const toGrant = ASSIGNABLE_ROLE_KEYS.filter((k) => draft.has(k) && !baseline.has(k));
+    const toRevoke = ASSIGNABLE_ROLE_KEYS.filter((k) => !draft.has(k) && baseline.has(k));
+    if (toGrant.length === 0 && toRevoke.length === 0) return;
+
+    setSaving(true);
+    setNotice(null);
+    const outcomes: RoleSaveOutcome[] = [];
+    // Sequential so the last-admin / self-demotion guards evaluate against a
+    // settled state, and a failure doesn't race a sibling change.
+    for (const k of toRevoke) outcomes.push(await applyOne(k, "revoke"));
+    for (const k of toGrant) outcomes.push(await applyOne(k, "grant"));
+
+    // Rebuild the known-persisted set from what actually succeeded.
+    const persisted = new Set(baseline);
+    for (const o of outcomes) {
+      if (!o.ok) continue;
+      if (o.action === "grant") persisted.add(o.key);
+      else persisted.delete(o.key);
+    }
+    setBaseline(persisted);
+    setDraft(new Set(persisted));
+    setSaving(false);
+    onChanged(); // refresh the table so the badges reflect reality
+
+    const failed = outcomes.filter((o) => !o.ok);
+    if (failed.length === 0) {
+      onClose();
       return;
     }
-    setBusy(true);
-    setErr(null);
-    try {
-      const res =
-        action === "grant"
-          ? await api.grantUserRole(headers, userId, roleKey)
-          : await api.revokeUserRole(headers, userId, roleKey);
-      setResult({ roles: res.roles });
-      onChanged();
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "Action failed");
-    } finally {
-      setBusy(false);
-    }
+    const okCount = outcomes.length - failed.length;
+    const parts = failed.map((o) => `${roleLabel(o.key)} (${o.action}) — ${o.error}`);
+    setNotice({
+      kind: okCount > 0 ? "warning" : "error",
+      text:
+        (okCount > 0 ? `${okCount} change${okCount === 1 ? "" : "s"} applied. ` : "") +
+        `Not applied: ${parts.join("; ")}. The roles above now show the saved state.`,
+    });
+  }
+
+  function cancel() {
+    setDraft(new Set(baseline));
+    setNotice(null);
+    onClose();
   }
 
   return (
     <div
-      className="mt-3 rounded-lg border p-3 text-sm"
-      style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+      // sticky/left-pinned + viewport-bounded so the editor stays fully in
+      // view even though its host <td> lives inside the users table's
+      // horizontal-scroll container (a narrow screen would otherwise push
+      // the right-hand checkboxes past the fold).
+      className="sticky left-0 rounded-lg border p-3 text-sm"
+      style={{
+        borderColor: "var(--dt-border-base)",
+        background: "var(--dt-surface-50)",
+        maxWidth: "calc(100vw - 2rem)",
+      }}
     >
-      <h3 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Function roles
-      </h3>
-      <p className="mt-1 text-xs text-slate-500">
-        Grant or revoke a delegated Management role. Portal-Administrator only; every change is audited.
-      </p>
-      <div className="mt-2 flex flex-wrap items-end gap-2">
-        <Field label="User">
-          <select
-            aria-label="User"
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            className="rounded-md border px-2 py-1"
-            style={{ borderColor: "var(--dt-border-medium)" }}
-          >
-            <option value="">Select…</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.email}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Role">
-          <select
-            aria-label="Role"
-            value={roleKey}
-            onChange={(e) => setRoleKey(e.target.value)}
-            className="rounded-md border px-2 py-1"
-            style={{ borderColor: "var(--dt-border-medium)" }}
-          >
-            {ASSIGNABLE_ROLES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </Field>
+      <fieldset disabled={saving} className="min-w-0">
+        <legend className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Function roles — {user.email}
+        </legend>
+        <div className="mt-2 grid gap-2 lg:grid-cols-2">
+          {ASSIGNABLE_ROLES.map((r) => {
+            const locked = lockReason(r.key);
+            const checked = draft.has(r.key);
+            return (
+              <label
+                key={r.key}
+                className="flex gap-2 rounded-md border p-2"
+                style={{
+                  borderColor: checked ? "var(--dt-border-medium)" : "var(--dt-border-base)",
+                  background: checked ? "var(--dt-surface-0, #fff)" : "transparent",
+                  opacity: locked ? 0.6 : 1,
+                }}
+                title={locked ?? undefined}
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={checked}
+                  disabled={!!locked}
+                  aria-describedby={`role-hint-${user.id}-${r.key}`}
+                  onChange={() => toggle(r.key)}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                    {r.label}
+                  </span>
+                  <span
+                    id={`role-hint-${user.id}-${r.key}`}
+                    className="block text-xs"
+                    style={{ color: "var(--dt-text-muted)" }}
+                  >
+                    {locked ?? ROLE_EDITOR_HINTS[r.key]}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          disabled={busy}
-          onClick={() => run("grant")}
-          className="rounded-md border px-3 py-1 text-orange-700 underline disabled:opacity-50"
+          disabled={saving || !dirty}
+          onClick={save}
+          className="rounded-md border px-3 py-1 font-medium text-orange-700 underline disabled:opacity-40"
         >
-          Grant
+          {saving ? "Saving…" : "Save roles"}
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => run("revoke")}
-          className="rounded-md border px-3 py-1 text-red-700 underline disabled:opacity-50"
-        >
-          Revoke
+        <button type="button" onClick={cancel} className="text-slate-600 underline disabled:opacity-40">
+          Cancel
         </button>
+        {dirty && !saving && (
+          <span className="text-xs font-medium" style={{ color: "#9a3412" }}>
+            Unsaved changes
+          </span>
+        )}
       </div>
-      {err && <p className="mt-2 text-xs text-red-700">{err}</p>}
-      {result && (
-        <p className="mt-2 text-xs text-slate-600">
-          Active roles for that user: {result.roles.length ? result.roles.join(", ") : "(none)"}
+      {notice && (
+        <p
+          className="mt-2 text-xs"
+          role="status"
+          style={{
+            color:
+              notice.kind === "success"
+                ? "var(--dt-success, #15803d)"
+                : notice.kind === "warning"
+                  ? "#9a3412"
+                  : "#b91c1c",
+          }}
+        >
+          {notice.text}
         </p>
       )}
     </div>

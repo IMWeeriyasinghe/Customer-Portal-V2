@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ASSIGNABLE_ROLES,
+  auditRoleKey,
   hasAnyManagementPermission,
   hasAnyPermission,
   hasPermission,
   MANAGEMENT_PERMISSIONS,
   PERMISSIONS,
+  roleLabel,
   type Me,
 } from "@/lib/api";
 
@@ -56,5 +59,41 @@ describe("RBAC permission helpers", () => {
     for (const baseline of ["dashboard.view", "staff.view", "leave.view", "calendar.view"]) {
       expect(MANAGEMENT_PERMISSIONS).not.toContain(baseline);
     }
+  });
+});
+
+describe("roleLabel", () => {
+  it("maps every assignable role key to its display name", () => {
+    expect(roleLabel("org_wide_viewer")).toBe("Organisation-wide Viewer");
+    expect(roleLabel("portal_content_editor")).toBe("Portal Content Editor");
+    expect(roleLabel("portal_operations_manager")).toBe("Portal Operations Manager");
+    expect(roleLabel("portal_administrator")).toBe("Portal Administrator");
+    for (const r of ASSIGNABLE_ROLES) {
+      expect(roleLabel(r.key)).toBe(r.label);
+    }
+  });
+
+  it("fails safe to a readable Title Case for an unknown/retired key - never blank, never the raw key", () => {
+    expect(roleLabel("some_future_role")).toBe("Some Future Role");
+    expect(roleLabel("weird")).toBe("Weird");
+    expect(roleLabel("")).toBe("");
+  });
+});
+
+describe("auditRoleKey", () => {
+  it("returns details.role for a role event", () => {
+    expect(auditRoleKey({ details: { role: "portal_content_editor" } })).toBe("portal_content_editor");
+  });
+
+  it("returns null when there is no role in details", () => {
+    expect(auditRoleKey({ details: {} })).toBeNull();
+    expect(auditRoleKey({ details: { is_portal_admin: true } })).toBeNull();
+    expect(auditRoleKey({})).toBeNull();
+    expect(auditRoleKey(null)).toBeNull();
+    expect(auditRoleKey(undefined)).toBeNull();
+  });
+
+  it("ignores a non-string role value", () => {
+    expect(auditRoleKey({ details: { role: 123 as unknown as string } })).toBeNull();
   });
 });
