@@ -255,7 +255,11 @@ export function StaffTable() {
   const tableRegionRef = useRef<HTMLDivElement>(null);
   const controlsRegionRef = useRef<HTMLDivElement>(null);
 
-  const isAdmin = me?.is_portal_admin ?? false;
+  // "all" covers a Portal Administrator AND an Organisation-wide Viewer -
+  // both see every external client's staff, so both want the client column
+  // (architecture plan - client_scope_kind is role/scope-derived on the
+  // server, so this no longer keys off the is_portal_admin boolean).
+  const isAdmin = me?.client_scope_kind === "all";
   const isMobile = useIsMobile();
 
   useEffect(() => {

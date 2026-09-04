@@ -6,6 +6,8 @@ const mockSignOut = vi.fn();
 let mockPathname = "/";
 let mockMode: "msal" | "dev" | "unauthenticated" = "dev";
 let mockIsAdmin = true;
+// null => derive from mockIsAdmin (default); otherwise use this exact list.
+let mockPermissionsOverride: string[] | null = null;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPathname,
@@ -36,6 +38,10 @@ vi.mock("@/lib/MeContext", () => ({
       visible_client_count: 1,
       represented_client_count: 1,
       visible_employee_count: 1,
+      roles: mockIsAdmin ? ["portal_administrator"] : [],
+      permissions:
+        mockPermissionsOverride ??
+        (mockIsAdmin ? ["access.manage", "sync.view", "security_audit.view"] : []),
     },
     loading: false,
   }),
@@ -49,10 +55,11 @@ describe("AppShell", () => {
     mockPathname = "/";
     mockMode = "dev";
     mockIsAdmin = true;
+    mockPermissionsOverride = null;
     window.localStorage.clear();
   });
 
-  it("shows all nav items, including Admin, for a Portal Admin", () => {
+  it("shows all nav items, including Management, for a Portal Admin", () => {
     render(<AppShell>content</AppShell>);
     const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
     const nav = within(sidebar).getByRole("navigation", { name: "Primary" });
@@ -60,16 +67,34 @@ describe("AppShell", () => {
     expect(within(nav).getByRole("link", { name: /Assigned Team/ })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: /Leave/ })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: /Calendar/ })).toBeInTheDocument();
-    expect(within(nav).getByRole("link", { name: /Admin/ })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /Management/ })).toBeInTheDocument();
   });
 
-  it("omits Admin for a non-admin user", () => {
+  it("omits Management for a user with no Management permission", () => {
     mockIsAdmin = false;
     render(<AppShell>content</AppShell>);
     const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
     const nav = within(sidebar).getByRole("navigation", { name: "Primary" });
     expect(within(nav).getByRole("link", { name: /Dashboard/ })).toBeInTheDocument();
-    expect(within(nav).queryByRole("link", { name: /Admin/ })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: /Management/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Management for a delegated (non-admin) user holding a single Management permission", () => {
+    mockIsAdmin = false;
+    mockPermissionsOverride = ["dashboard_content.view", "dashboard_content.manage"];
+    render(<AppShell>content</AppShell>);
+    const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
+    const nav = within(sidebar).getByRole("navigation", { name: "Primary" });
+    expect(within(nav).getByRole("link", { name: /Management/ })).toBeInTheDocument();
+  });
+
+  it("omits Management for a user holding only the four baseline *.view permissions", () => {
+    mockIsAdmin = false;
+    mockPermissionsOverride = ["dashboard.view", "staff.view", "leave.view", "calendar.view"];
+    render(<AppShell>content</AppShell>);
+    const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
+    const nav = within(sidebar).getByRole("navigation", { name: "Primary" });
+    expect(within(nav).queryByRole("link", { name: /Management/ })).not.toBeInTheDocument();
   });
 
   it("marks the current page active with aria-current", () => {

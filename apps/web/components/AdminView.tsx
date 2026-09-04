@@ -7,6 +7,10 @@ import { useMe } from "@/lib/MeContext";
 import {
   api,
   ApiError,
+  hasAnyManagementPermission,
+  hasAnyPermission,
+  hasPermission,
+  PERMISSIONS,
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
@@ -18,6 +22,7 @@ import {
   type DataExplorerTable,
   type DerivedAccessActionResult,
   type DerivedAccessStatus,
+  type Me,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
@@ -131,6 +136,31 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-audit": "audit",
   "admin-explorer": "explorer",
 };
+
+// Each Management tab is shown only when the caller holds AT LEAST ONE of
+// its permissions (architecture plan §8). Backend enforcement is
+// authoritative - this list only decides what the UI offers.
+const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonly string[]> = {
+  access: [PERMISSIONS.accessManage],
+  team: [PERMISSIONS.teamAssignmentsManage],
+  content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
+  sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
+  impersonation: [PERMISSIONS.impersonationUse],
+  audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
+  explorer: [PERMISSIONS.dataExplorerView],
+};
+
+function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
+  const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
+  const areas = allAreas.filter((id) => hasAnyPermission(me, CATEGORY_PERMISSIONS[id]));
+  // Overview carries cross-domain widgets (sync status, access counts,
+  // derived-access, ...), so it is shown ONLY to a user who holds EVERY
+  // Management area - effectively a full Portal Administrator. A delegated
+  // user (even one with two areas) skips Overview and lands directly on
+  // their first permitted area, never seeing a widget outside their remit
+  // (architecture plan §8 - "no generic status strip").
+  return areas.length === allAreas.length ? ["overview", ...areas] : areas;
+}
 
 // Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
 // StaffTable/CalendarView's scoped style constants). A single wrapper +
@@ -367,13 +397,31 @@ export function AdminView() {
   // themselves stay mounted (hidden, not removed) so no form loses
   // in-progress state when switching categories.
   const [activeCategory, setActiveCategory] = useState<AdminCategoryId>("overview");
+  // The tabs this caller is actually permitted to see (RBAC §8), in the
+  // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
+  // active-category fallback below all operate on this, not the full set.
+  const permittedCategories = useMemo<AdminCategoryId[]>(() => {
+    const allowed = new Set(visibleCategories(me));
+    return ADMIN_CATEGORIES.map((c) => c.id).filter((id) => allowed.has(id));
+  }, [me]);
+
+  // If the current active category isn't one this caller may see (initial
+  // "overview" default for a delegated user, or `me` changing), snap to the
+  // first permitted one - a single-area user thus lands straight on it.
+  useEffect(() => {
+    if (permittedCategories.length > 0 && !permittedCategories.includes(activeCategory)) {
+      setActiveCategory(permittedCategories[0]);
+    }
+  }, [permittedCategories, activeCategory]);
+
   const tabRefs = useRef<Record<AdminCategoryId, HTMLButtonElement | null>>(
     {} as Record<AdminCategoryId, HTMLButtonElement | null>
   );
 
   function focusTab(index: number) {
-    const wrapped = (index + ADMIN_CATEGORIES.length) % ADMIN_CATEGORIES.length;
-    const id = ADMIN_CATEGORIES[wrapped].id;
+    const list = permittedCategories.length > 0 ? permittedCategories : ADMIN_CATEGORIES.map((c) => c.id);
+    const wrapped = (index + list.length) % list.length;
+    const id = list[wrapped];
     setActiveCategory(id);
     tabRefs.current[id]?.focus();
   }
@@ -390,7 +438,7 @@ export function AdminView() {
       focusTab(0);
     } else if (e.key === "End") {
       e.preventDefault();
-      focusTab(ADMIN_CATEGORIES.length - 1);
+      focusTab((permittedCategories.length || ADMIN_CATEGORIES.length) - 1);
     }
   }
 
@@ -421,7 +469,7 @@ export function AdminView() {
       return;
     }
 
-    if (!me.is_portal_admin) {
+    if (!hasAnyManagementPermission(me)) {
       setError(null);
       setAuthError(null);
       setLoading(false);
@@ -437,20 +485,30 @@ export function AdminView() {
       run: () => Promise<T>;
       apply: (value: T) => void;
       label: string;
+      // Only fetched when the caller holds this permission (RBAC §8) - a
+      // delegated Management user never even calls an endpoint outside
+      // their remit (the backend also 403s it independently). `undefined`
+      // = always fetched (e.g. version).
+      needs?: string | readonly string[];
     };
-    const loaders: Loader<unknown>[] = [
-      { key: "users", label: "users", run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
-      { key: "clients", label: "clients", run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
-      { key: "employees", label: "employees", run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
-      { key: "relationships", label: "relationships", run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
-      { key: "preassignments", label: "pre-assignments", run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
-      { key: "announcements", label: "announcements", run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
-      { key: "auditEvents", label: "recent activity", run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
-      { key: "syncRuns", label: "sync runs", run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
-      { key: "auditTimeline", label: "audit log", run: () => api.listAuditTimeline(headers), apply: (v) => setAuditTimeline(v as AuditTimelineEntry[]) },
-      { key: "viewAsCandidates", label: "impersonation candidates", run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
+    const allLoaders: Loader<unknown>[] = [
+      { key: "users", label: "users", needs: PERMISSIONS.accessManage, run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
+      { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
+      { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
+      { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
+      { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
+      { key: "auditEvents", label: "recent activity", needs: PERMISSIONS.securityAuditView, run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
+      { key: "syncRuns", label: "sync runs", needs: PERMISSIONS.syncView, run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
+      { key: "auditTimeline", label: "audit log", needs: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView], run: () => api.listAuditTimeline(headers), apply: (v) => setAuditTimeline(v as AuditTimelineEntry[]) },
+      { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
+    const loaders = allLoaders.filter(
+      (l) =>
+        l.needs === undefined ||
+        (typeof l.needs === "string" ? hasPermission(me, l.needs) : hasAnyPermission(me, l.needs)),
+    );
 
     Promise.allSettled(loaders.map((l) => l.run())).then((results) => {
       let anyAuth401: ApiError | null = null;
@@ -651,14 +709,14 @@ export function AdminView() {
     );
   }
 
-  if (me && !me.is_portal_admin) {
+  if (me && !hasAnyManagementPermission(me)) {
     return (
       <div className="mx-auto max-w-md px-6 py-16 text-center">
         <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Access denied
         </h1>
         <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          The admin console requires the Portal Admin role.
+          The Management console requires a Portal Administrator or a delegated Management role.
         </p>
       </div>
     );
@@ -692,7 +750,7 @@ export function AdminView() {
           <span className="admin-kicker-dot" aria-hidden="true" /> Portal administration
         </p>
         <h1 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Admin
+          Management
         </h1>
       </div>
 
@@ -707,7 +765,7 @@ export function AdminView() {
         }}
       >
         <div className="flex gap-1 whitespace-nowrap">
-          {ADMIN_CATEGORIES.map((c, index) => {
+          {ADMIN_CATEGORIES.filter((c) => permittedCategories.includes(c.id)).map((c, index) => {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
             const badgeCount: number | string | null =
@@ -1057,6 +1115,10 @@ export function AdminView() {
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Users
         </h2>
+
+        {hasPermission(me, PERMISSIONS.accessManage) && (me?.roles?.includes("portal_administrator") ?? false) && (
+          <FunctionRolesPanel headers={headers} users={users} onChanged={refresh} />
+        )}
 
         <input
           type="search"
@@ -2585,6 +2647,126 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <label className="block text-xs text-slate-500">{label}</label>
       {children}
+    </div>
+  );
+}
+
+const ASSIGNABLE_ROLES: { key: string; label: string }[] = [
+  { key: "org_wide_viewer", label: "Organisation-wide Viewer" },
+  { key: "portal_content_editor", label: "Portal Content Editor" },
+  { key: "portal_operations_manager", label: "Portal Operations Manager" },
+  { key: "portal_administrator", label: "Portal Administrator" },
+];
+
+/**
+ * Compact function-role assignment surface (architecture plan §9). Visible
+ * only to a Portal Administrator (the only role permitted to grant/revoke a
+ * function role - the backend enforces this independently and returns 403
+ * otherwise). Deliberately minimal: pick a user + a role, Grant or Revoke;
+ * the result shows the target's full active role list returned by the API.
+ */
+function FunctionRolesPanel({
+  headers,
+  users,
+  onChanged,
+}: {
+  headers: AuthHeaders;
+  users: AdminUser[];
+  onChanged: () => void;
+}) {
+  const [userId, setUserId] = useState("");
+  const [roleKey, setRoleKey] = useState(ASSIGNABLE_ROLES[0].key);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ roles: string[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function run(action: "grant" | "revoke") {
+    if (!userId) {
+      setErr("Select a user first.");
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      const res =
+        action === "grant"
+          ? await api.grantUserRole(headers, userId, roleKey)
+          : await api.revokeUserRole(headers, userId, roleKey);
+      setResult({ roles: res.roles });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Action failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="mt-3 rounded-lg border p-3 text-sm"
+      style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+    >
+      <h3 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Function roles
+      </h3>
+      <p className="mt-1 text-xs text-slate-500">
+        Grant or revoke a delegated Management role. Portal-Administrator only; every change is audited.
+      </p>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <Field label="User">
+          <select
+            aria-label="User"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            className="rounded-md border px-2 py-1"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          >
+            <option value="">Select…</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.email}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Role">
+          <select
+            aria-label="Role"
+            value={roleKey}
+            onChange={(e) => setRoleKey(e.target.value)}
+            className="rounded-md border px-2 py-1"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          >
+            {ASSIGNABLE_ROLES.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run("grant")}
+          className="rounded-md border px-3 py-1 text-orange-700 underline disabled:opacity-50"
+        >
+          Grant
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run("revoke")}
+          className="rounded-md border px-3 py-1 text-red-700 underline disabled:opacity-50"
+        >
+          Revoke
+        </button>
+      </div>
+      {err && <p className="mt-2 text-xs text-red-700">{err}</p>}
+      {result && (
+        <p className="mt-2 text-xs text-slate-600">
+          Active roles for that user: {result.roles.length ? result.roles.join(", ") : "(none)"}
+        </p>
+      )}
     </div>
   );
 }

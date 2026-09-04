@@ -62,7 +62,13 @@ const mockUsers = [
   },
 ];
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (importOriginal) => {
+  // Keep the real PERMISSIONS constant + hasPermission/hasAnyPermission/
+  // hasAnyManagementPermission helpers (pure, no need to mock) - only the
+  // network-calling `api` object is stubbed.
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
   ApiError: class ApiError extends Error {
     status: number;
     constructor(status: number, message: string) {
@@ -76,6 +82,8 @@ vi.mock("@/lib/api", () => ({
     getAdminUserDetail: vi.fn(),
     patchUserActive: vi.fn(),
     setUserPortalAdmin: vi.fn(),
+    grantUserRole: vi.fn(),
+    revokeUserRole: vi.fn(),
     listAdminClients: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
@@ -106,10 +114,21 @@ vi.mock("@/lib/api", () => ({
     endViewAs: vi.fn(),
     getActiveViewAs: vi.fn(),
   },
-}));
+  };
+});
 
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, MANAGEMENT_PERMISSIONS } from "@/lib/api";
 import { AdminView } from "@/components/AdminView";
+
+// A full Portal Administrator's permission set for the mock `me` (every
+// Management permission + the four baseline *.view permissions).
+const ALL_PERMISSION_KEYS = [
+  ...MANAGEMENT_PERMISSIONS,
+  "dashboard.view",
+  "staff.view",
+  "leave.view",
+  "calendar.view",
+];
 
 type DerivedStatus = Awaited<ReturnType<typeof api.getDerivedAccessStatus>>;
 
@@ -161,6 +180,7 @@ describe("AdminView", () => {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
         client_relationships: [], visible_client_count: 0,
       represented_client_count: 0, visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+        roles: ["portal_administrator"], permissions: ALL_PERMISSION_KEYS,
       },
       loading: false,
       error: null,
@@ -929,7 +949,7 @@ describe("AdminView", () => {
     render(<AdminView />);
 
     await waitFor(() => expect(screen.getByText("Access denied")).toBeInTheDocument());
-    expect(screen.getByText(/requires the Portal Admin role/)).toBeInTheDocument();
+    expect(screen.getByText(/requires a Portal Administrator or a delegated Management role/)).toBeInTheDocument();
     // None of the 9 admin-only endpoints should ever be called for a
     // non-admin - the whole point of gating on me.is_portal_admin before
     // firing them, same guarantee the old sequential getMe()-first fetch
@@ -1202,6 +1222,61 @@ describe("AdminView", () => {
       expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Reconcile all users" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Pause derived access" })).toBeDisabled();
+    });
+  });
+
+  describe("delegated Management roles (RBAC §8)", () => {
+    function setMe(permissions: string[], roles: string[] = []) {
+      mockMeState.current = {
+        me: {
+          user_id: "u9", email: "delegate@example.com", display_name: "Delegate", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles, permissions,
+        },
+        loading: false,
+        error: null,
+      };
+    }
+
+    it("a Content Editor sees only the Dashboard Content tab, no Overview, and does not call out-of-remit loaders", async () => {
+      setMe(["dashboard_content.view", "dashboard_content.manage"], ["portal_content_editor"]);
+      render(<AdminView />);
+
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Dashboard Content/ })).toBeInTheDocument());
+      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: /Access & Relationships/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: /Data Synchronization/ })).not.toBeInTheDocument();
+
+      expect(api.listAnnouncementsAdmin).toHaveBeenCalled();
+      expect(api.listAdminUsers).not.toHaveBeenCalled();
+      expect(api.listSyncRuns).not.toHaveBeenCalled();
+      expect(api.listAuditTimeline).not.toHaveBeenCalled();
+    });
+
+    it("an Operations Manager sees Sync + Audit tabs and calls their loaders only", async () => {
+      setMe(
+        ["sync.view", "sync.run", "operational_audit.view", "derived_access.view"],
+        ["portal_operations_manager"],
+      );
+      render(<AdminView />);
+
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: /Audit Log/ })).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
+
+      expect(api.listSyncRuns).toHaveBeenCalled();
+      expect(api.listAuditTimeline).toHaveBeenCalled();
+      // Operational-only: never fetches the raw security-audit "recent activity" feed.
+      expect(api.listAuditEvents).not.toHaveBeenCalled();
+      expect(api.listAdminUsers).not.toHaveBeenCalled();
+    });
+
+    it("a full Portal Administrator still gets the Overview tab", async () => {
+      // beforeEach already sets a full-admin me; just render.
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
     });
   });
 });
