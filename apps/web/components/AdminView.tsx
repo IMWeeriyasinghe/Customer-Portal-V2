@@ -77,11 +77,16 @@ import { SourceBadge } from "./ui/Badge";
  *                          on its own, not buried under an audit-log tab)
  *   Audit Log           - admin-audit
  */
+// `shortLabel` is a narrow-viewport-only visible label (see the nav's
+// mobile grid below) - the full `label` remains the accessible name via
+// an explicit aria-label on every tab, so a screen reader always hears
+// the full category name regardless of viewport.
 const ADMIN_CATEGORIES = [
   { id: "overview", label: "Overview", description: "A quick status summary of this portal." },
   {
     id: "access",
     label: "Access & Relationships",
+    shortLabel: "Access",
     description: "Manage portal users and their client relationships (Client User, Client Manager, Diji CS).",
   },
   {
@@ -92,11 +97,13 @@ const ADMIN_CATEGORIES = [
   {
     id: "content",
     label: "Dashboard Content",
+    shortLabel: "Content",
     description: "Manage the Dashboard hero carousel and news feed, including images and attachments.",
   },
   {
     id: "sync",
     label: "Data Synchronization",
+    shortLabel: "Data Sync",
     description: "Trigger and review BambooHR synchronization runs.",
   },
   {
@@ -212,6 +219,59 @@ const ADMIN_UI_STYLES = `
   .admin-alive [role="tab"] { transition: transform 160ms ease, box-shadow 160ms ease; }
   .admin-alive [role="tab"]:hover { transform: translateY(-1px); }
   .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(234, 88, 12, .18); }
+
+  /* Responsive nav grid (replaces the old single-row overflow-x-auto
+     strip, which scrolled horizontally on ordinary laptop widths once the
+     sidebar + content padding ate into the usable width). Three modes,
+     CSS-only, no JS width measurement and no dropdown:
+       - narrow (<640px):  2-column grid of compact, wrapping tab buttons
+       - mid (640-1279px): CSS grid, 3 cols up to 1023px then 4 cols from
+                            1024px, so 8 items settle into ~4x2
+       - wide (>=1280px):  a single wrapping flex row - effectively one
+                            row whenever it fits, degrading to wrap
+                            (never a scrollbar) if an unusually large set
+                            of permitted categories ever doesn't fit
+     A fixed column track count means 1-3 visible items simply occupy the
+     leading cells at the same width as a full set - never stretched,
+     never sparse-looking. */
+  .admin-alive .admin-nav-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .375rem;
+  }
+  @media (min-width: 640px) {
+    .admin-alive .admin-nav-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .admin-alive .admin-nav-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1280px) {
+    .admin-alive .admin-nav-grid {
+      display: flex;
+      flex-wrap: wrap;
+    }
+  }
+  .admin-alive .admin-nav-tab {
+    width: 100%;
+    min-height: 44px;
+  }
+  @media (min-width: 1280px) {
+    .admin-alive .admin-nav-tab { width: auto; min-height: 0; }
+  }
+  .admin-alive .admin-nav-tab .admin-nav-label-short { display: inline; }
+  .admin-alive .admin-nav-tab .admin-nav-label-full { display: none; }
+  @media (min-width: 640px) {
+    .admin-alive .admin-nav-tab .admin-nav-label-short { display: none; }
+    .admin-alive .admin-nav-tab .admin-nav-label-full { display: inline; }
+  }
+
+  /* Audit history's sub-nav only ever has 4 short-labelled categories
+     (vs the main nav's up to 8), so it can comfortably drop to a single
+     wrapping row a breakpoint earlier than the main nav. */
+  @media (min-width: 1024px) {
+    .admin-alive .admin-audit-nav-grid { display: flex; flex-wrap: wrap; }
+    .admin-alive .admin-audit-nav-grid .admin-nav-tab { width: auto; min-height: 0; }
+  }
 
   .admin-alive section h2 {
     position: relative;
@@ -775,17 +835,18 @@ export function AdminView() {
       <div
         role="tablist"
         aria-label="Admin categories"
-        className="sticky -mx-4 mt-4 overflow-x-auto border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
+        className="sticky -mx-4 mt-4 border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
         style={{
           top: "var(--dt-header-height)",
           zIndex: "var(--dt-z-nav)",
           borderColor: "var(--dt-border-base)",
         }}
       >
-        <div className="flex gap-1 whitespace-nowrap">
+        <div className="admin-nav-grid">
           {ADMIN_CATEGORIES.filter((c) => permittedCategories.includes(c.id)).map((c, index) => {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
+            const shortLabel = "shortLabel" in c ? c.shortLabel : c.label;
             const badgeCount: number | string | null =
               c.id === "team"
                 ? pendingPreassignmentCount
@@ -800,6 +861,7 @@ export function AdminView() {
                 role="tab"
                 aria-selected={active}
                 aria-controls={`admin-panel-${c.id}`}
+                aria-label={c.label}
                 title={c.description}
                 tabIndex={active ? 0 : -1}
                 ref={(el) => {
@@ -807,7 +869,7 @@ export function AdminView() {
                 }}
                 onClick={() => setActiveCategory(c.id)}
                 onKeyDown={(e) => onTabKeyDown(e, index)}
-                className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2"
+                className="admin-nav-tab flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 sm:justify-start"
                 style={
                   active
                     ? {
@@ -820,10 +882,11 @@ export function AdminView() {
                 }
               >
                 <Icon />
-                {c.label}
+                <span className="admin-nav-label-short text-center leading-tight">{shortLabel}</span>
+                <span className="admin-nav-label-full truncate">{c.label}</span>
                 {!!badgeCount && (
                   <span
-                    className="ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 text-xs font-semibold"
+                    className="ml-0.5 inline-flex min-w-[1.25rem] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-semibold"
                     style={
                       active
                         ? { background: "rgba(255,255,255,0.35)", color: "var(--dt-pill-active-text)" }
@@ -3765,29 +3828,33 @@ function AuditHistorySection({
         Every manual admin action alongside automatic BambooHR scheduled synchronization runs.
       </p>
 
-      <div role="tablist" aria-label="Audit history category" className="mt-3 flex flex-wrap gap-1 overflow-x-auto">
+      <div role="tablist" aria-label="Audit history category" className="admin-nav-grid admin-audit-nav-grid mt-3">
         {AUDIT_CATEGORY_TABS.map((t) => {
           const count = data?.category_counts[t.key as AuditCategory];
+          const countSuffix = t.key !== "all" && count !== undefined ? ` (${count})` : "";
           return (
             <button
               key={t.key}
               type="button"
               role="tab"
               aria-selected={tab === t.key}
+              aria-label={`${t.label}${countSuffix}`}
               onClick={() => {
                 setTab(t.key);
                 setPage(1);
                 if (t.key !== "users_access") setEventType("");
               }}
-              className="whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium"
+              className="admin-nav-tab flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-medium"
               style={
                 tab === t.key
                   ? { background: "var(--dt-pill-active-bg)", borderColor: "var(--dt-pill-active-border)", border: "1px solid", color: "var(--dt-pill-active-text)" }
                   : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
               }
             >
-              {t.label}
-              {t.key !== "all" && count !== undefined ? ` (${count})` : ""}
+              <span className="truncate">
+                {t.label}
+                {countSuffix}
+              </span>
             </button>
           );
         })}
