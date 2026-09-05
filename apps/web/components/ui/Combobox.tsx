@@ -12,10 +12,13 @@ export interface ComboboxOption {
   searchText?: string;
 }
 
-// Shared control-height standard (~42px desktop) used by every filter/
-// picker control across Assigned Team, Leave and Admin - see
-// docs-equivalent note in globals.css's --dt-control-height token.
-export const CONTROL_HEIGHT_CLS = "h-10.5";
+// Shared control-height standard (42px desktop) used by every filter/
+// picker control across Assigned Team, Leave and Admin. This now resolves
+// to globals.css's `.dt-control-h` (height: var(--dt-control-height))
+// rather than a hard-coded `h-10.5` literal, so the standard this comment
+// has always described lives in exactly one place and Admin's own form
+// controls can share it.
+export const CONTROL_HEIGHT_CLS = "dt-control-h";
 
 /**
  * Generic, accessible single-select filterable listbox (UAT Round 3 §5) -
@@ -266,7 +269,11 @@ export function Combobox({
         aria-autocomplete="list"
         aria-label={label}
         autoComplete="off"
-        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border px-3 text-sm leading-10.5 sm:w-56`}
+        // `leading-10.5` is gone: it paired with the old hard-coded
+        // h-10.5 to centre the text, and would fight the token-driven
+        // height the moment --dt-control-height changed. A single-line
+        // input centres its own text within an explicit height.
+        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border px-3 text-sm sm:w-56`}
         style={{ borderColor: "var(--dt-border-medium)" }}
         placeholder={placeholder}
         value={query}
