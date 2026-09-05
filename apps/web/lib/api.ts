@@ -174,6 +174,105 @@ export interface Me {
   // Non-null only when THIS request's X-View-As-Session header resolved
   // to an active session - drives the persistent "Viewing as" banner.
   viewing_as: ViewingAs | null;
+  // Granular RBAC (architecture plan). `roles`: the assignable function-role
+  // keys the caller holds (e.g. "org_wide_viewer", "portal_content_editor")
+  // - never includes the implicit "portal_user" baseline persona; includes
+  // "portal_administrator" whenever the legacy is_portal_admin flag applies.
+  // `permissions`: every permission key held, baseline included. Optional in
+  // the type so a stale cached response / older server still parses; the UI
+  // treats a missing value as an empty list (deny by default).
+  roles?: string[];
+  permissions?: string[];
+}
+
+// Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
+export const PERMISSIONS = {
+  dashboardContentView: "dashboard_content.view",
+  dashboardContentManage: "dashboard_content.manage",
+  syncView: "sync.view",
+  syncRun: "sync.run",
+  operationalAuditView: "operational_audit.view",
+  securityAuditView: "security_audit.view",
+  impersonationUse: "impersonation.use",
+  accessManage: "access.manage",
+  teamAssignmentsManage: "team_assignments.manage",
+  derivedAccessView: "derived_access.view",
+  derivedAccessManage: "derived_access.manage",
+  dataExplorerView: "data_explorer.view",
+} as const;
+
+// Every permission that, if held, means the "Management" area is relevant to
+// this user. (The four baseline *.view permissions - dashboard/staff/leave/
+// calendar - are deliberately excluded: every authenticated user holds them.)
+export const MANAGEMENT_PERMISSIONS: readonly string[] = [
+  PERMISSIONS.dashboardContentView,
+  PERMISSIONS.dashboardContentManage,
+  PERMISSIONS.syncView,
+  PERMISSIONS.syncRun,
+  PERMISSIONS.operationalAuditView,
+  PERMISSIONS.securityAuditView,
+  PERMISSIONS.impersonationUse,
+  PERMISSIONS.accessManage,
+  PERMISSIONS.teamAssignmentsManage,
+  PERMISSIONS.derivedAccessView,
+  PERMISSIONS.derivedAccessManage,
+  PERMISSIONS.dataExplorerView,
+];
+
+export function hasPermission(me: Me | null | undefined, key: string): boolean {
+  return !!me?.permissions?.includes(key);
+}
+
+export function hasAnyPermission(me: Me | null | undefined, keys: readonly string[]): boolean {
+  const held = me?.permissions;
+  if (!held) return false;
+  return keys.some((k) => held.includes(k));
+}
+
+export function hasAnyManagementPermission(me: Me | null | undefined): boolean {
+  return hasAnyPermission(me, MANAGEMENT_PERMISSIONS);
+}
+
+// The four fixed, assignable function roles (app/models/rbac.py's
+// FIXED_GRANTABLE_ROLES), in the order they should be offered in the UI -
+// broadest read first, full administration last. The implicit "portal_user"
+// baseline persona is deliberately absent: it is never granted or revoked.
+export const ASSIGNABLE_ROLES: readonly { key: string; label: string }[] = [
+  { key: "org_wide_viewer", label: "Organisation-wide Viewer" },
+  { key: "portal_content_editor", label: "Portal Content Editor" },
+  { key: "portal_operations_manager", label: "Portal Operations Manager" },
+  { key: "portal_administrator", label: "Portal Administrator" },
+];
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  ASSIGNABLE_ROLES.map((r) => [r.key, r.label]),
+);
+
+/**
+ * Human-readable name for a stored role key. Never shows a raw key in normal
+ * UI; an unknown/retired key fails safe to a readable Title Case of the key
+ * itself (e.g. "some_future_role" -> "Some Future Role") rather than throwing
+ * or rendering blank.
+ */
+export function roleLabel(key: string): string {
+  if (ROLE_LABELS[key]) return ROLE_LABELS[key];
+  return key
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/**
+ * The role key carried by a `role.granted` / `role.revoked` audit entry, or
+ * null for any other event. Reads `details.role` (the field the backend
+ * already writes on those events) - never inferred from the action label.
+ */
+export function auditRoleKey(
+  entry: { details?: Record<string, unknown> | null } | null | undefined,
+): string | null {
+  const role = entry?.details?.role;
+  return typeof role === "string" && role.length > 0 ? role : null;
 }
 
 export interface Announcement {
@@ -362,6 +461,26 @@ export interface AdminUser {
   /** Permanently protected system owner - cannot be demoted, deactivated
    *  or deleted, and this flag cannot be cleared by another admin. */
   is_protected: boolean;
+  /** Active assignable function-role keys this user holds. Always includes
+   *  "portal_administrator" while is_portal_admin is set (mirrors
+   *  Me.roles / PermissionSet.roles). Sorted. Optional in the type so an
+   *  older cached response still parses; treated as [] when absent. */
+  roles?: string[];
+  /**
+   * Optional profile-photo URL for this user. The API does not populate
+   * this today - the Users table renders a deterministic initials avatar
+   * whenever it is absent, and falls back to those same initials if a URL
+   * is present but fails to load.
+   *
+   * It exists as the single seam a real photo source can be dropped into
+   * later without touching the table. Serving other users' Microsoft 365
+   * photos is a backend concern (Graph app-only credentials rather than
+   * the signed-in user's delegated token, plus caching and its own
+   * security review) and is deliberately out of scope here; the existing
+   * lib/useMsalProfilePhoto.ts covers only the signed-in user's OWN photo
+   * via delegated User.Read and cannot serve this table.
+   */
+  avatarUrl?: string;
 }
 
 export interface AdminUserRelationship {
@@ -545,6 +664,13 @@ export interface AuditTimelineEntry {
   actor_type: "user" | "system";
   actor_label: string;
   action_label: string;
+  // Raw action key (e.g. "role.granted") - null only for a synthesized
+  // scheduled-sync entry, which has no backing audit_events row.
+  action: string | null;
+  // UI display category - a presentational grouping, independent of (and
+  // never a substitute for) the operational_audit.view/security_audit.view
+  // permission split already enforced server-side.
+  category: "users_access" | "sync_operations" | "dashboard_content";
   source: "scheduled" | "manual" | null;
   mode: "DRY_RUN" | "LIVE" | null;
   status: "RUNNING" | "SUCCESS" | "FAILED" | null;
@@ -557,6 +683,27 @@ export interface AuditTimelineEntry {
   target_label: string | null;
   duration_seconds: number | null;
   details: Record<string, unknown>;
+}
+
+export type AuditCategory = AuditTimelineEntry["category"];
+
+export interface AuditTimelinePage {
+  entries: AuditTimelineEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  category_counts: Record<AuditCategory, number>;
+}
+
+export interface AuditTimelineFilters {
+  category?: AuditCategory;
+  action?: string[];
+  actor_user_id?: string;
+  since?: string;
+  until?: string;
+  q?: string;
+  page?: number;
+  page_size?: number;
 }
 
 export interface DataExplorerTable {
@@ -762,6 +909,19 @@ export const api = {
       method: "PATCH",
       body: { is_portal_admin: isPortalAdmin },
     }),
+  // RBAC function-role grants (architecture plan §9). Both return the
+  // target user's full active role-key list after the change.
+  grantUserRole: (auth: AuthHeaders, userId: string, roleKey: string) =>
+    apiFetch<{ user_id: string; roles: string[] }>(`/api/v1/admin/users/${userId}/roles`, auth, {
+      method: "POST",
+      body: { role_key: roleKey },
+    }),
+  revokeUserRole: (auth: AuthHeaders, userId: string, roleKey: string) =>
+    apiFetch<{ user_id: string; roles: string[] }>(
+      `/api/v1/admin/users/${userId}/roles/${encodeURIComponent(roleKey)}`,
+      auth,
+      { method: "DELETE" },
+    ),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
@@ -859,8 +1019,19 @@ export const api = {
     apiFetch<void>(`/api/v1/admin/announcements/media?url=${encodeURIComponent(url)}`, auth, { method: "DELETE" }),
 
   listAuditEvents: (auth: AuthHeaders) => apiFetch<AuditEvent[]>("/api/v1/admin/audit-events", auth),
-  listAuditTimeline: (auth: AuthHeaders) =>
-    apiFetch<AuditTimelineEntry[]>("/api/v1/admin/audit-timeline", auth),
+  listAuditTimeline: (auth: AuthHeaders, filters: AuditTimelineFilters = {}) => {
+    const search = new URLSearchParams();
+    if (filters.category) search.set("category", filters.category);
+    for (const a of filters.action ?? []) search.append("action", a);
+    if (filters.actor_user_id) search.set("actor_user_id", filters.actor_user_id);
+    if (filters.since) search.set("since", filters.since);
+    if (filters.until) search.set("until", filters.until);
+    if (filters.q) search.set("q", filters.q);
+    if (filters.page) search.set("page", String(filters.page));
+    if (filters.page_size) search.set("page_size", String(filters.page_size));
+    const qs = search.toString();
+    return apiFetch<AuditTimelinePage>(`/api/v1/admin/audit-timeline${qs ? `?${qs}` : ""}`, auth);
+  },
 
   // Data Explorer - read-only, Portal-Admin-only (enforced server-side).
   // tableKey must be one of the keys returned by listDataExplorerTables -

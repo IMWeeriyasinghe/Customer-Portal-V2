@@ -24,7 +24,7 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 
 def _to_list_items_for_employee(
-    employee, relationships: list[tuple[uuid.UUID, str, bool, str, uuid.UUID]]
+    employee, relationships: list[tuple[uuid.UUID, str, bool, str, uuid.UUID]], *, hr_detail_visible: bool
 ) -> list[StaffListItem]:
     """
     One StaffListItem per visible CURRENT employee-client assignment
@@ -52,7 +52,11 @@ def _to_list_items_for_employee(
         job_title=employee.job_title,
         status=employee.status,
         mobile_phone=employee.mobile_phone,
-        date_of_birth=employee.date_of_birth,
+        # Redacted for a viewer without manager-equivalent HR detail (e.g.
+        # org_wide_viewer - architecture plan §6: retains everything a
+        # manager already sees except date of birth). Every other field
+        # here matches the existing manager-scoped view unchanged.
+        date_of_birth=employee.date_of_birth if hr_detail_visible else None,
         has_photo=bool(employee.photo_url),
         employment_lifecycle_state=employee.employment_lifecycle_state,
         hire_date=employee.hire_date,
@@ -105,7 +109,9 @@ def list_staff(
     )
     rows: list[StaffListItem] = []
     for employee in employees:
-        for item in _to_list_items_for_employee(employee, relationships_by_employee.get(employee.id, [])):
+        for item in _to_list_items_for_employee(
+            employee, relationships_by_employee.get(employee.id, []), hr_detail_visible=scope.hr_detail_visible
+        ):
             if client_id is not None:
                 if item.client_id != client_id:
                     continue
@@ -184,7 +190,7 @@ def get_staff_detail(
         is_internal_bench=primary.is_internal_bench if primary else False,
         classification=primary.classification if primary else "external",
         mobile_phone=employee.mobile_phone,
-        date_of_birth=employee.date_of_birth,
+        date_of_birth=employee.date_of_birth if scope.hr_detail_visible else None,
         has_photo=bool(employee.photo_url),
         employment_lifecycle_state=employee.employment_lifecycle_state,
         client_relationships=relationships,

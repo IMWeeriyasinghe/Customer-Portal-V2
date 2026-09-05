@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
@@ -79,8 +80,8 @@ export function MobileDrawer({
 
   if (!open) return null;
 
-  const isAdmin = me?.is_portal_admin ?? false;
-  const items = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const showManagement = hasAnyManagementPermission(me);
+  const items = NAV_ITEMS.filter((item) => !item.managementOnly || showManagement);
 
   return (
     <div className="fixed inset-0 z-50 lg:hidden">
@@ -116,7 +117,7 @@ export function MobileDrawer({
             const active = isNavItemActive(pathname, item.href);
             return (
               <div key={item.href}>
-                {item.adminOnly && index > 0 && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
+                {item.managementOnly && index > 0 && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
                 <Link
                   href={item.href}
                   aria-current={active ? "page" : undefined}

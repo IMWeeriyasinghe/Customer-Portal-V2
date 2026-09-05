@@ -7,17 +7,27 @@ import { useMe } from "@/lib/MeContext";
 import {
   api,
   ApiError,
+  ASSIGNABLE_ROLES,
+  auditRoleKey,
+  hasAnyManagementPermission,
+  hasAnyPermission,
+  hasPermission,
+  PERMISSIONS,
+  roleLabel,
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
   type AdminUserDetail,
+  type AuditCategory,
   type AuditEvent,
   type AuditTimelineEntry,
+  type AuditTimelinePage,
   type AuthHeaders,
   type DataExplorerRows,
   type DataExplorerTable,
   type DerivedAccessActionResult,
   type DerivedAccessStatus,
+  type Me,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
@@ -26,7 +36,7 @@ import {
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
-import { buildInfo, config } from "@/lib/config";
+import { buildInfo, config, shaMatches } from "@/lib/config";
 import { formatTimestamp } from "@/lib/datetime";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
@@ -42,6 +52,8 @@ import {
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
+import { Pagination } from "./ui/Pagination";
+import { Avatar } from "./ui/Avatar";
 import { RichText } from "./ui/RichText";
 import { RichTextEditor } from "./ui/RichTextEditor";
 import { SourceBadge } from "./ui/Badge";
@@ -66,11 +78,16 @@ import { SourceBadge } from "./ui/Badge";
  *                          on its own, not buried under an audit-log tab)
  *   Audit Log           - admin-audit
  */
+// `shortLabel` is a narrow-viewport-only visible label (see the nav's
+// mobile grid below) - the full `label` remains the accessible name via
+// an explicit aria-label on every tab, so a screen reader always hears
+// the full category name regardless of viewport.
 const ADMIN_CATEGORIES = [
   { id: "overview", label: "Overview", description: "A quick status summary of this portal." },
   {
     id: "access",
     label: "Access & Relationships",
+    shortLabel: "Access",
     description: "Manage portal users and their client relationships (Client User, Client Manager, Diji CS).",
   },
   {
@@ -81,11 +98,13 @@ const ADMIN_CATEGORIES = [
   {
     id: "content",
     label: "Dashboard Content",
+    shortLabel: "Content",
     description: "Manage the Dashboard hero carousel and news feed, including images and attachments.",
   },
   {
     id: "sync",
     label: "Data Synchronization",
+    shortLabel: "Data Sync",
     description: "Trigger and review BambooHR synchronization runs.",
   },
   {
@@ -132,6 +151,31 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-explorer": "explorer",
 };
 
+// Each Management tab is shown only when the caller holds AT LEAST ONE of
+// its permissions (architecture plan §8). Backend enforcement is
+// authoritative - this list only decides what the UI offers.
+const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonly string[]> = {
+  access: [PERMISSIONS.accessManage],
+  team: [PERMISSIONS.teamAssignmentsManage],
+  content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
+  sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
+  impersonation: [PERMISSIONS.impersonationUse],
+  audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
+  explorer: [PERMISSIONS.dataExplorerView],
+};
+
+function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
+  const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
+  const areas = allAreas.filter((id) => hasAnyPermission(me, CATEGORY_PERMISSIONS[id]));
+  // Overview carries cross-domain widgets (sync status, access counts,
+  // derived-access, ...), so it is shown ONLY to a user who holds EVERY
+  // Management area - effectively a full Portal Administrator. A delegated
+  // user (even one with two areas) skips Overview and lands directly on
+  // their first permitted area, never seeing a widget outside their remit
+  // (architecture plan §8 - "no generic status strip").
+  return areas.length === allAreas.length ? ["overview", ...areas] : areas;
+}
+
 // Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
 // StaffTable/CalendarView's scoped style constants). A single wrapper +
 // broad, structural CSS selectors (dt-card, section > h2, the shared
@@ -147,7 +191,7 @@ const ADMIN_UI_STYLES = `
     position: relative;
     overflow: hidden;
     padding: 1.1rem 1.4rem;
-    border: 1px solid rgba(249, 115, 22, .16);
+    border: 1px solid rgba(241, 89, 42, .16);
     border-radius: 1.1rem;
     background:
       radial-gradient(circle at 90% 15%, rgba(251, 191, 36, .18), transparent 16rem),
@@ -157,7 +201,7 @@ const ADMIN_UI_STYLES = `
     display: inline-flex;
     align-items: center;
     gap: .4rem;
-    color: #c2410c;
+    color: #bf1e2e;
     font-size: .66rem;
     font-weight: 800;
     letter-spacing: .14em;
@@ -167,15 +211,97 @@ const ADMIN_UI_STYLES = `
     width: .42rem;
     height: .42rem;
     border-radius: 999px;
-    background: #f97316;
-    box-shadow: 0 0 0 0 rgba(249,115,22,.35);
+    background: #f1592a;
+    box-shadow: 0 0 0 0 rgba(241,89,42,.35);
     animation: admin-pulse 2.6s ease-out infinite;
   }
 
   .admin-alive [role="tablist"] { border-radius: .1rem; }
-  .admin-alive [role="tab"] { transition: transform 160ms ease, box-shadow 160ms ease; }
-  .admin-alive [role="tab"]:hover { transform: translateY(-1px); }
-  .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(234, 88, 12, .18); }
+
+  /*
+   * Tab hover: colour only, never geometry.
+   *
+   * This used to be \`transform: translateY(-1px)\`, which is what broke
+   * the pill outline on hover. Every tab paints a 1px border (the active
+   * one a visible \`--dt-pill-active-border\`, the rest
+   * \`1px solid transparent\`). Translating a bordered element by a
+   * fractional device pixel lands its 1px top edge off the pixel grid, so
+   * that edge rasterises at partial coverage and reads as a missing/cut
+   * top border. It was compounded while the tablist was still a scroll
+   * container (\`overflow-x-auto\` makes overflow-y compute to auto, which
+   * clips on the block axis), so the 1px lift pushed the same edge into
+   * that clip too; the nav is a grid/flex row now, but the pixel-grid
+   * half of the cause is independent of that and would still bite.
+   *
+   * Fixing it by padding the container or nudging an offset would only
+   * hide it. The source-level fix is to stop moving the element at all:
+   * hover now reads as a background tint plus a real border colour, which
+   * also gives inactive tabs a complete outline on hover instead of a
+   * transparent one. Applies to every tab, active or not.
+   */
+  .admin-alive [role="tab"] {
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
+  }
+  .admin-alive [role="tab"]:hover:not([aria-selected="true"]) {
+    background-color: rgba(241, 89, 42, .07);
+    border-color: rgba(241, 89, 42, .28) !important;
+    color: var(--dt-text-primary);
+  }
+  .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(241, 89, 42, .18); }
+  .admin-alive [role="tab"][aria-selected="true"]:hover { box-shadow: 0 8px 20px rgba(241, 89, 42, .26); }
+
+  /* Responsive nav grid (replaces the old single-row overflow-x-auto
+     strip, which scrolled horizontally on ordinary laptop widths once the
+     sidebar + content padding ate into the usable width). Three modes,
+     CSS-only, no JS width measurement and no dropdown:
+       - narrow (<640px):  2-column grid of compact, wrapping tab buttons
+       - mid (640-1279px): CSS grid, 3 cols up to 1023px then 4 cols from
+                            1024px, so 8 items settle into ~4x2
+       - wide (>=1280px):  a single wrapping flex row - effectively one
+                            row whenever it fits, degrading to wrap
+                            (never a scrollbar) if an unusually large set
+                            of permitted categories ever doesn't fit
+     A fixed column track count means 1-3 visible items simply occupy the
+     leading cells at the same width as a full set - never stretched,
+     never sparse-looking. */
+  .admin-alive .admin-nav-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .375rem;
+  }
+  @media (min-width: 640px) {
+    .admin-alive .admin-nav-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .admin-alive .admin-nav-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1280px) {
+    .admin-alive .admin-nav-grid {
+      display: flex;
+      flex-wrap: wrap;
+    }
+  }
+  .admin-alive .admin-nav-tab {
+    width: 100%;
+    min-height: 44px;
+  }
+  @media (min-width: 1280px) {
+    .admin-alive .admin-nav-tab { width: auto; min-height: 0; }
+  }
+  .admin-alive .admin-nav-tab .admin-nav-label-short { display: inline; }
+  .admin-alive .admin-nav-tab .admin-nav-label-full { display: none; }
+  @media (min-width: 640px) {
+    .admin-alive .admin-nav-tab .admin-nav-label-short { display: none; }
+    .admin-alive .admin-nav-tab .admin-nav-label-full { display: inline; }
+  }
+
+  /* Audit history's sub-nav only ever has 4 short-labelled categories
+     (vs the main nav's up to 8), so it can comfortably drop to a single
+     wrapping row a breakpoint earlier than the main nav. */
+  @media (min-width: 1024px) {
+    .admin-alive .admin-audit-nav-grid { display: flex; flex-wrap: wrap; }
+    .admin-alive .admin-audit-nav-grid .admin-nav-tab { width: auto; min-height: 0; }
+  }
 
   .admin-alive section h2 {
     position: relative;
@@ -189,7 +315,7 @@ const ADMIN_UI_STYLES = `
     bottom: .1rem;
     width: 3px;
     border-radius: 999px;
-    background: linear-gradient(180deg, #f97316, #fbbf24);
+    background: linear-gradient(180deg, #f1592a, #fcb040);
   }
 
   .admin-alive .dt-card {
@@ -208,18 +334,18 @@ const ADMIN_UI_STYLES = `
 
   .admin-alive input:focus, .admin-alive select:focus, .admin-alive textarea:focus {
     outline: none;
-    border-color: rgba(249, 115, 22, .6) !important;
-    box-shadow: 0 0 0 3px rgba(249, 115, 22, .12);
+    border-color: rgba(241, 89, 42, .6) !important;
+    box-shadow: 0 0 0 3px rgba(241, 89, 42, .12);
   }
 
   .admin-alive .admin-primary-btn {
-    background: linear-gradient(100deg, #c2410c, #f97316 60%, #e7a80c) !important;
-    box-shadow: 0 8px 20px rgba(234, 88, 12, .18);
+    background: linear-gradient(100deg, #bf1e2e, #f1592a 60%, #fcb040) !important;
+    box-shadow: 0 8px 20px rgba(241, 89, 42, .18);
     transition: transform 160ms ease, box-shadow 160ms ease;
   }
   .admin-alive .admin-primary-btn:hover:not(:disabled) {
     transform: translateY(-2px);
-    box-shadow: 0 12px 26px rgba(234, 88, 12, .25);
+    box-shadow: 0 12px 26px rgba(241, 89, 42, .25);
   }
 
   .admin-alive tbody tr { transition: background 150ms ease; }
@@ -230,7 +356,7 @@ const ADMIN_UI_STYLES = `
   .admin-alive .admin-metric-grid > *:nth-child(3) { animation-delay: 80ms; }
   .admin-alive .admin-metric-grid > *:nth-child(4) { animation-delay: 120ms; }
 
-  @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(249,115,22,0); } }
+  @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(241,89,42,0); } }
   @keyframes admin-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
   @media (prefers-reduced-motion: reduce) {
@@ -269,7 +395,6 @@ export function AdminView() {
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
-  const [auditTimeline, setAuditTimeline] = useState<AuditTimelineEntry[]>([]);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
@@ -355,6 +480,21 @@ export function AdminView() {
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
+  // Which user's inline function-role editor is open (one at a time).
+  const [editingRolesUserId, setEditingRolesUserId] = useState<string | null>(null);
+  // Only a Portal Administrator may grant/revoke function roles - the
+  // backend enforces this independently (403 otherwise).
+  const canManageFunctionRoles = me?.roles?.includes("portal_administrator") ?? false;
+  // By User (default, user-first) vs By Role (role-first, "who has this role")
+  // - both views read the same already-fetched `users` array, no extra request.
+  const [usersSubView, setUsersSubView] = useState<"byUser" | "byRole">("byUser");
+  const [userPage, setUserPage] = useState(1);
+
+  /** Jumps from the By Role view to a specific user's editor in By User. */
+  function manageRolesFor(userId: string) {
+    setUsersSubView("byUser");
+    setEditingRolesUserId(userId);
+  }
 
   // Manual sync trigger
   const [syncDryRun, setSyncDryRun] = useState(true);
@@ -367,13 +507,31 @@ export function AdminView() {
   // themselves stay mounted (hidden, not removed) so no form loses
   // in-progress state when switching categories.
   const [activeCategory, setActiveCategory] = useState<AdminCategoryId>("overview");
+  // The tabs this caller is actually permitted to see (RBAC §8), in the
+  // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
+  // active-category fallback below all operate on this, not the full set.
+  const permittedCategories = useMemo<AdminCategoryId[]>(() => {
+    const allowed = new Set(visibleCategories(me));
+    return ADMIN_CATEGORIES.map((c) => c.id).filter((id) => allowed.has(id));
+  }, [me]);
+
+  // If the current active category isn't one this caller may see (initial
+  // "overview" default for a delegated user, or `me` changing), snap to the
+  // first permitted one - a single-area user thus lands straight on it.
+  useEffect(() => {
+    if (permittedCategories.length > 0 && !permittedCategories.includes(activeCategory)) {
+      setActiveCategory(permittedCategories[0]);
+    }
+  }, [permittedCategories, activeCategory]);
+
   const tabRefs = useRef<Record<AdminCategoryId, HTMLButtonElement | null>>(
     {} as Record<AdminCategoryId, HTMLButtonElement | null>
   );
 
   function focusTab(index: number) {
-    const wrapped = (index + ADMIN_CATEGORIES.length) % ADMIN_CATEGORIES.length;
-    const id = ADMIN_CATEGORIES[wrapped].id;
+    const list = permittedCategories.length > 0 ? permittedCategories : ADMIN_CATEGORIES.map((c) => c.id);
+    const wrapped = (index + list.length) % list.length;
+    const id = list[wrapped];
     setActiveCategory(id);
     tabRefs.current[id]?.focus();
   }
@@ -390,7 +548,7 @@ export function AdminView() {
       focusTab(0);
     } else if (e.key === "End") {
       e.preventDefault();
-      focusTab(ADMIN_CATEGORIES.length - 1);
+      focusTab((permittedCategories.length || ADMIN_CATEGORIES.length) - 1);
     }
   }
 
@@ -421,7 +579,7 @@ export function AdminView() {
       return;
     }
 
-    if (!me.is_portal_admin) {
+    if (!hasAnyManagementPermission(me)) {
       setError(null);
       setAuthError(null);
       setLoading(false);
@@ -437,20 +595,29 @@ export function AdminView() {
       run: () => Promise<T>;
       apply: (value: T) => void;
       label: string;
+      // Only fetched when the caller holds this permission (RBAC §8) - a
+      // delegated Management user never even calls an endpoint outside
+      // their remit (the backend also 403s it independently). `undefined`
+      // = always fetched (e.g. version).
+      needs?: string | readonly string[];
     };
-    const loaders: Loader<unknown>[] = [
-      { key: "users", label: "users", run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
-      { key: "clients", label: "clients", run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
-      { key: "employees", label: "employees", run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
-      { key: "relationships", label: "relationships", run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
-      { key: "preassignments", label: "pre-assignments", run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
-      { key: "announcements", label: "announcements", run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
-      { key: "auditEvents", label: "recent activity", run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
-      { key: "syncRuns", label: "sync runs", run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
-      { key: "auditTimeline", label: "audit log", run: () => api.listAuditTimeline(headers), apply: (v) => setAuditTimeline(v as AuditTimelineEntry[]) },
-      { key: "viewAsCandidates", label: "impersonation candidates", run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
+    const allLoaders: Loader<unknown>[] = [
+      { key: "users", label: "users", needs: PERMISSIONS.accessManage, run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
+      { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
+      { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
+      { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
+      { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
+      { key: "auditEvents", label: "recent activity", needs: PERMISSIONS.securityAuditView, run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
+      { key: "syncRuns", label: "sync runs", needs: PERMISSIONS.syncView, run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
+      { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
+    const loaders = allLoaders.filter(
+      (l) =>
+        l.needs === undefined ||
+        (typeof l.needs === "string" ? hasPermission(me, l.needs) : hasAnyPermission(me, l.needs)),
+    );
 
     Promise.allSettled(loaders.map((l) => l.run())).then((results) => {
       let anyAuth401: ApiError | null = null;
@@ -620,9 +787,39 @@ export function AdminView() {
       .finally(() => setSyncRunning(false));
   }
 
+  /*
+   * Any change to what the Users list is filtered by returns to page 1 -
+   * otherwise a search typed while on page 3 would show page 3 of the new
+   * (usually much shorter) result set, which reads as "no results".
+   * Every future Users filter must be added to this dependency list.
+   */
+  useEffect(() => {
+    setUserPage(1);
+  }, [userSearch, usersSubView]);
+
   const filteredUsers = userSearch.trim()
     ? users.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(userSearch.trim().toLowerCase()))
     : users;
+
+  /*
+   * Client-side pagination over the already-fetched GET /admin/users
+   * response, matching the Data Explorer's own 25-row page size.
+   *
+   * Deliberately NOT server-side: /admin/users returns the portal's full
+   * user list in one payload that this page already needs in memory for
+   * several other things on the same screen (the Relationships and
+   * Impersonation pickers, the By Role view, and activeAdminCount's
+   * last-admin guard all read `users`, not a page of it). Paginating on
+   * the server would mean either fetching the list twice or breaking
+   * those consumers, in exchange for nothing at the real list size.
+   */
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PAGE_SIZE));
+  // Clamp rather than store a corrected page: if the list shrinks under
+  // the current page (a filter narrowing, a user deactivated elsewhere),
+  // this renders the last valid page immediately instead of one blank
+  // frame followed by a state-update re-render.
+  const usersPage = Math.min(userPage, totalUserPages);
+  const pagedUsers = filteredUsers.slice((usersPage - 1) * USERS_PAGE_SIZE, usersPage * USERS_PAGE_SIZE);
 
   const teamScopedRelationships = relationships.filter(
     (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
@@ -651,14 +848,14 @@ export function AdminView() {
     );
   }
 
-  if (me && !me.is_portal_admin) {
+  if (me && !hasAnyManagementPermission(me)) {
     return (
       <div className="mx-auto max-w-md px-6 py-16 text-center">
         <h1 className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Access denied
         </h1>
         <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          The admin console requires the Portal Admin role.
+          The Management console requires a Portal Administrator or a delegated Management role.
         </p>
       </div>
     );
@@ -671,7 +868,7 @@ export function AdminView() {
   // when we actually have both sides to compare.
   const versionMismatch =
     versionInfo && buildInfo.gitSha && versionInfo.git_sha
-      ? buildInfo.gitSha !== versionInfo.git_sha ||
+      ? !shaMatches(buildInfo.gitSha, versionInfo.git_sha) ||
         (Boolean(buildInfo.appVersion) && buildInfo.appVersion !== versionInfo.version)
       : false;
   const commitParityLabel = !versionInfo
@@ -692,24 +889,25 @@ export function AdminView() {
           <span className="admin-kicker-dot" aria-hidden="true" /> Portal administration
         </p>
         <h1 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Admin
+          Management
         </h1>
       </div>
 
       <div
         role="tablist"
         aria-label="Admin categories"
-        className="sticky -mx-4 mt-4 overflow-x-auto border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
+        className="sticky -mx-4 mt-4 border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
         style={{
           top: "var(--dt-header-height)",
           zIndex: "var(--dt-z-nav)",
           borderColor: "var(--dt-border-base)",
         }}
       >
-        <div className="flex gap-1 whitespace-nowrap">
-          {ADMIN_CATEGORIES.map((c, index) => {
+        <div className="admin-nav-grid">
+          {ADMIN_CATEGORIES.filter((c) => permittedCategories.includes(c.id)).map((c, index) => {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
+            const shortLabel = "shortLabel" in c ? c.shortLabel : c.label;
             const badgeCount: number | string | null =
               c.id === "team"
                 ? pendingPreassignmentCount
@@ -724,6 +922,7 @@ export function AdminView() {
                 role="tab"
                 aria-selected={active}
                 aria-controls={`admin-panel-${c.id}`}
+                aria-label={c.label}
                 title={c.description}
                 tabIndex={active ? 0 : -1}
                 ref={(el) => {
@@ -731,7 +930,7 @@ export function AdminView() {
                 }}
                 onClick={() => setActiveCategory(c.id)}
                 onKeyDown={(e) => onTabKeyDown(e, index)}
-                className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2"
+                className="admin-nav-tab flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 sm:justify-start"
                 style={
                   active
                     ? {
@@ -744,10 +943,11 @@ export function AdminView() {
                 }
               >
                 <Icon />
-                {c.label}
+                <span className="admin-nav-label-short text-center leading-tight">{shortLabel}</span>
+                <span className="admin-nav-label-full truncate">{c.label}</span>
                 {!!badgeCount && (
                   <span
-                    className="ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 text-xs font-semibold"
+                    className="ml-0.5 inline-flex min-w-[1.25rem] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-semibold"
                     style={
                       active
                         ? { background: "rgba(255,255,255,0.35)", color: "var(--dt-pill-active-text)" }
@@ -1023,11 +1223,14 @@ export function AdminView() {
                 </p>
               ) : (
                 <ul className="mt-2 divide-y text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
-                  {auditEvents.slice(0, 6).map((event) => (
+                  {auditEvents.slice(0, 6).map((event) => {
+                    const roleKey = auditRoleKey(event);
+                    return (
                     <li key={event.id} className="flex items-start justify-between gap-3 py-1.5">
                       <span className="min-w-0">
                         <span className="block font-medium" style={{ color: "var(--dt-text-primary)" }}>
                           {event.action_label}
+                          {roleKey ? `: ${roleLabel(roleKey)}` : ""}
                         </span>
                         <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
                           {event.target_label ? `${event.target_label} · ` : ""}by {event.actor_label}
@@ -1040,7 +1243,8 @@ export function AdminView() {
                         {formatTimestamp(event.created_at)}
                       </span>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -1057,23 +1261,67 @@ export function AdminView() {
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Users
         </h2>
+        {canManageFunctionRoles && (
+          <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Each user&rsquo;s function roles are shown in the Assigned roles column. Use{" "}
+            <span className="font-medium">Manage roles</span> to grant or revoke them; every change is audited.
+          </p>
+        )}
 
+        <div role="tablist" aria-label="Users view" className="mt-3 inline-flex gap-1 rounded-md border p-0.5" style={{ borderColor: "var(--dt-border-base)" }}>
+          {(
+            [
+              ["byUser", "By User"],
+              ["byRole", "By Role"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={usersSubView === key}
+              onClick={() => setUsersSubView(key)}
+              className="rounded px-3 py-1 text-sm font-medium"
+              style={
+                usersSubView === key
+                  ? {
+                      background: "var(--dt-pill-active-bg)",
+                      borderColor: "var(--dt-pill-active-border)",
+                      color: "var(--dt-pill-active-text)",
+                    }
+                  : { color: "var(--dt-text-secondary)" }
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div hidden={usersSubView !== "byUser"}>
         <input
           type="search"
           value={userSearch}
           onChange={(e) => setUserSearch(e.target.value)}
           placeholder="Search by email or name…"
           aria-label="Search users"
-          className="mt-3 w-72 rounded-md border px-2 py-1 text-sm"
-          style={{ borderColor: "var(--dt-border-medium)" }}
+          className="mt-3 w-72 dt-control"
         />
+
+        <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {filteredUsers.length} user{filteredUsers.length === 1 ? "" : "s"}
+          {userSearch.trim() ? ` matching “${userSearch.trim()}”` : ""}
+          {totalUserPages > 1 ? ` · page ${usersPage} of ${totalUserPages}` : ""}
+        </p>
 
         <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
           <table className="w-full text-left text-sm">
             <thead style={{ background: "var(--dt-surface-50)" }}>
               <tr>
-                {["Email", "Name", "Portal Admin", "Active", ""].map((h) => (
-                  <th key={h} className="px-4 py-2 whitespace-nowrap">
+                {/* The avatar column is decorative (each avatar is
+                    aria-hidden and the email sits in the next cell), so its
+                    header is an empty, screen-reader-skippable cell. */}
+                {["", "Email", "Name", "Assigned roles", "Active", ""].map((h, i) => (
+                  <th key={h || `blank-${i}`} className="px-4 py-2 whitespace-nowrap">
                     {h}
                   </th>
                 ))}
@@ -1082,14 +1330,34 @@ export function AdminView() {
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
                     No users match.
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((u) => (
+                pagedUsers.map((u) => (
                   <Fragment key={u.id}>
                     <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      <td className="py-2 pl-4 pr-0">
+                        {/*
+                         * Initials avatar, tinted deterministically from the
+                         * brand palette by email. `avatarUrl` is the seam for
+                         * a real photo source later: when it is present the
+                         * Avatar renders the image and falls back to these
+                         * same initials if it fails to load. See the Users
+                         * section note in docs/ENVIRONMENT_RELEASES.md - real
+                         * Microsoft 365 photos for OTHER users are a backend
+                         * feature (Graph app-only credentials, caching, its
+                         * own security review) and are deliberately not part
+                         * of this change.
+                         */}
+                        <Avatar
+                          name={u.display_name || u.email}
+                          colorKey={u.email}
+                          photoUrl={u.avatarUrl ?? null}
+                          size="sm"
+                        />
+                      </td>
                       <td className="px-4 py-2">
                         <button type="button" onClick={() => toggleUserExpand(u.id)} className="underline">
                           {u.email}
@@ -1097,7 +1365,7 @@ export function AdminView() {
                       </td>
                       <td className="px-4 py-2">{u.display_name || "—"}</td>
                       <td className="px-4 py-2">
-                        {u.is_portal_admin ? "Yes" : "No"}
+                        <RoleBadges roles={u.roles ?? []} />
                         {u.is_protected && (
                           <span
                             className="ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
@@ -1110,25 +1378,23 @@ export function AdminView() {
                       </td>
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
-                        <div className="flex flex-wrap gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           {u.is_protected ? (
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  confirmedAction(
-                                    u.is_portal_admin
-                                      ? `Remove Portal Administrator access from ${u.email}?`
-                                      : `Make ${u.email} a Portal Administrator? They will have full administrative access.`,
-                                    () => api.setUserPortalAdmin(headers, u.id, !u.is_portal_admin)
-                                  )
-                                }
-                                className={u.is_portal_admin ? "text-red-700 underline" : "text-orange-700 underline"}
-                              >
-                                {u.is_portal_admin ? "Remove Admin Access" : "Make Portal Admin"}
-                              </button>
+                              {canManageFunctionRoles && (
+                                <button
+                                  type="button"
+                                  aria-expanded={editingRolesUserId === u.id}
+                                  onClick={() =>
+                                    setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
+                                  }
+                                  className={rowPrimaryBtnCls}
+                                >
+                                  {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1139,7 +1405,7 @@ export function AdminView() {
                                     () => api.patchUserActive(headers, u.id, !u.is_active)
                                   )
                                 }
-                                className={u.is_active ? "text-red-700 underline" : "text-emerald-700 underline"}
+                                className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
                               >
                                 {u.is_active ? "Deactivate" : "Activate"}
                               </button>
@@ -1148,9 +1414,23 @@ export function AdminView() {
                         </div>
                       </td>
                     </tr>
+                    {editingRolesUserId === u.id && canManageFunctionRoles && !u.is_protected && (
+                      <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                          <UserRoleEditor
+                            user={u}
+                            allUsers={users}
+                            currentUserId={me?.user_id}
+                            headers={headers}
+                            onClose={() => setEditingRolesUserId(null)}
+                            onChanged={refresh}
+                          />
+                        </td>
+                      </tr>
+                    )}
                     {expandedUserId === u.id && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
                           {userDetail && userDetail.id === u.id && (
                             <div className="space-y-2 text-sm">
@@ -1275,6 +1555,17 @@ export function AdminView() {
             </tbody>
           </table>
         </div>
+
+        {/* Shared pager (same component as Assigned Team, Leave, the Data
+            Explorer and Audit history); it renders nothing at one page. */}
+        <div className="mt-3">
+          <Pagination page={usersPage} totalPages={totalUserPages} onChange={setUserPage} />
+        </div>
+        </div>
+
+        {usersSubView === "byRole" && (
+          <ByRoleView users={users} canManage={canManageFunctionRoles} onManageAccess={manageRolesFor} />
+        )}
       </section>
 
       {/* ---------------- Relationships ---------------- */}
@@ -1496,8 +1787,9 @@ export function AdminView() {
               type="email"
               value={preEmail}
               onChange={(e) => setPreEmail(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              // Wide enough to show a real work address without truncating
+              // mid-domain; matches the Combobox's own sm:w-56 sibling.
+              className="w-full dt-control sm:w-72"
               placeholder="new.hire@example.com"
             />
           </Field>
@@ -1602,46 +1894,68 @@ export function AdminView() {
             runAction(action).then(() => clearAnnouncementFormFields());
           }}
           data-testid="announcement-form"
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          /*
+           * Grouped into labelled rows rather than one long `flex-wrap`
+           * line. Previously every field - two rich-text editors, six
+           * inputs, a select, two uploads and the submit - shared a single
+           * wrapping row, so the layout re-flowed arbitrarily with the
+           * viewport and related fields (CTA label/URL, image/alt text,
+           * the four scheduling controls) could land in different rows.
+           * Each group below is its own grid; all still collapse to a
+           * single column on mobile.
+           */
+          className="mt-3 space-y-4 rounded-lg border p-4"
           style={{ borderColor: "var(--dt-border-base)" }}
         >
-          <div className="w-full sm:w-72">
-            <label className="block text-xs text-slate-500">Title</label>
-            <RichTextEditor
-              value={annTitle}
-              onChange={setAnnTitle}
-              ariaLabel="Announcement title"
-              placeholder="Announcement title — emoji welcome 🎉"
-            />
+          {/* (a) Headline pair - equal height, Title given the slightly
+              wider track. Both keep their full rich-text toolbars. */}
+          <div className="grid gap-3 sm:grid-cols-[1.1fr_1fr]">
+            <div className="min-w-0">
+              <label className="dt-control-label">Title</label>
+              <RichTextEditor
+                value={annTitle}
+                onChange={setAnnTitle}
+                ariaLabel="Announcement title"
+                minHeight="4rem"
+                placeholder="Announcement title — emoji welcome 🎉"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="dt-control-label">Subtitle</label>
+              <RichTextEditor
+                value={annSubtitle}
+                onChange={setAnnSubtitle}
+                ariaLabel="Announcement subtitle"
+                minHeight="4rem"
+                placeholder="Optional supporting text"
+              />
+            </div>
           </div>
-          <div className="w-full sm:w-80">
-            <label className="block text-xs text-slate-500">Subtitle</label>
-            <RichTextEditor
-              value={annSubtitle}
-              onChange={setAnnSubtitle}
-              ariaLabel="Announcement subtitle"
-              minHeight="3rem"
-              placeholder="Optional supporting text"
-            />
+
+          {/* (b) Call to action - the URL needs far more room than its label. */}
+          <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
+            <Field label="CTA label" className="min-w-0">
+              <input
+                value={annCtaLabel}
+                onChange={(e) => setAnnCtaLabel(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="CTA URL" className="min-w-0">
+              <input
+                value={annCtaUrl}
+                onChange={(e) => setAnnCtaUrl(e.target.value)}
+                placeholder="https://…"
+                className="w-full dt-control"
+              />
+            </Field>
           </div>
-          <Field label="CTA label">
-            <input
-              value={annCtaLabel}
-              onChange={(e) => setAnnCtaLabel(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="CTA URL">
-            <input
-              value={annCtaUrl}
-              onChange={(e) => setAnnCtaUrl(e.target.value)}
-              placeholder="https://…"
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="Image">
+
+          {/* (c) Imagery - source/upload/preview beside a genuinely usable
+              alt-text field (it was previously the same narrow width as a
+              date picker). */}
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <Field label="Image" className="min-w-0">
             <div className="flex items-start gap-2">
               {annImageUrl && (
                 <div className="flex flex-col items-center gap-1">
@@ -1669,13 +1983,12 @@ export function AdminView() {
                   </button>
                 </div>
               )}
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <input
                   value={annImageUrl}
                   onChange={(e) => setAnnImageUrl(e.target.value)}
                   placeholder="https://… or upload"
-                  className="w-40 rounded-md border px-2 py-1 text-sm"
-                  style={{ borderColor: "var(--dt-border-medium)" }}
+                  className="w-full dt-control"
                 />
                 <label className="cursor-pointer rounded-md border px-2 py-1 text-center text-xs font-medium" style={{ borderColor: "var(--dt-border-medium)" }}>
                   {annUploading ? "Uploading…" : "Upload image"}
@@ -1708,14 +2021,58 @@ export function AdminView() {
               </div>
             </div>
           </Field>
-          <Field label="Image alt text">
+          <Field label="Image alt text" className="min-w-0">
             <input
               value={annAltText}
               onChange={(e) => setAnnAltText(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              placeholder="Describes the image for screen readers"
+              className="w-full dt-control"
             />
           </Field>
+          </div>
+
+          {/* (d) Placement and scheduling - the four fields that decide
+              where and when the card appears, kept together on one row. */}
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Area" className="min-w-0">
+              <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={`w-full ${selectCls}`}>
+                <option value="Hero">Hero</option>
+                <option value="News">News</option>
+              </select>
+            </Field>
+            <Field label="Sort order" className="min-w-0">
+              <input
+                type="number"
+                value={annSortOrder}
+                onChange={(e) => setAnnSortOrder(Number(e.target.value))}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="Start date" className="min-w-0">
+              <input
+                type="date"
+                value={annStartDate}
+                onChange={(e) => setAnnStartDate(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="End date" className="min-w-0">
+              <input
+                type="date"
+                value={annEndDate}
+                onChange={(e) => setAnnEndDate(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+          </div>
+
+          {/* (e) Attachment + the form's primary action, separated by a
+              rule so Create/Save reads as the end of the form rather than
+              as one more field in a wrapping row. */}
+          <div
+            className="flex flex-wrap items-end justify-between gap-3 border-t pt-4"
+            style={{ borderColor: "var(--dt-border-base)" }}
+          >
           <Field label="Attachment (PDF)">
             <div className="flex flex-col gap-1">
               {annAttachmentUrl && (
@@ -1803,47 +2160,17 @@ export function AdminView() {
               </label>
             </div>
           </Field>
-          <Field label="Area">
-            <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={selectCls}>
-              <option value="Hero">Hero</option>
-              <option value="News">News</option>
-            </select>
-          </Field>
-          <Field label="Sort order">
-            <input
-              type="number"
-              value={annSortOrder}
-              onChange={(e) => setAnnSortOrder(Number(e.target.value))}
-              className="w-16 rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="Start date">
-            <input
-              type="date"
-              value={annStartDate}
-              onChange={(e) => setAnnStartDate(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="End date">
-            <input
-              type="date"
-              value={annEndDate}
-              onChange={(e) => setAnnEndDate(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
-            {annEditingId ? "Save changes" : "Create"}
-          </button>
-          {annEditingId && (
-            <button type="button" onClick={resetAnnouncementForm} className="text-sm underline" style={{ color: "var(--dt-text-secondary)" }}>
-              Cancel edit
-            </button>
-          )}
+            <div className="flex items-center gap-3">
+              {annEditingId && (
+                <button type="button" onClick={resetAnnouncementForm} className={filterOutlineBtnCls}>
+                  Cancel edit
+                </button>
+              )}
+              <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
+                {annEditingId ? "Save changes" : "Create"}
+              </button>
+            </div>
+          </div>
         </form>
 
         <AnnouncementsTable
@@ -2042,11 +2369,13 @@ export function AdminView() {
               <div className="mt-1 text-red-800">{lastSyncResult.sanitized_error}</div>
             )}
             {Object.keys(lastSyncResult.step_results ?? {}).length > 0 && (
-              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries(lastSyncResult.step_results).map(([stage, counts]) => (
-                  <div key={stage}>
+                  <div key={stage} className="min-w-0">
                     <dt className="text-xs text-slate-500">{stage}</dt>
-                    <dd className="font-mono text-xs">{JSON.stringify(counts)}</dd>
+                    <dd className="font-mono text-xs break-all whitespace-pre-wrap">
+                      {JSON.stringify(counts, null, 1)}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -2080,35 +2409,12 @@ export function AdminView() {
         role="tabpanel"
         aria-labelledby="admin-tab-audit"
       >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Audit history
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Every manual admin action alongside automatic BambooHR scheduled synchronization runs, in one
-          chronological timeline.
-        </p>
-        {partialErrors.auditTimeline && <WidgetError message={partialErrors.auditTimeline} onRetry={retryAll} />}
-        <Table
-          headers={["When", "Actor", "Action", "Source", "Mode", "Status", "Duration", "Target"]}
-          rows={auditTimeline.map((entry) => [
-            <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>,
-            <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />,
-            entry.action_label,
-            friendlySource(entry.source),
-            entry.mode ? friendlyMode(entry.mode) : "—",
-            entry.status ? (
-              <span key="status" className={statusBadgeCls(entry.status)}>
-                {friendlyStatus(entry.status)}
-              </span>
-            ) : (
-              "—"
-            ),
-            formatDurationSeconds(entry.duration_seconds),
-            entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—"),
-          ])}
-          emptyMessage="No audit activity yet."
+        <AuditHistorySection
+          headers={headers}
+          users={users}
+          active={activeCategory === SECTION_CATEGORY["admin-audit"]}
         />
-        </section>
+      </section>
 
       {/* ---------------- Data Explorer ---------------- */}
       <section
@@ -2131,9 +2437,34 @@ export function AdminView() {
   );
 }
 
-const selectCls = "rounded-md border px-2 py-1 text-sm";
+/*
+ * Every control that can appear in an admin filter row or form now sizes
+ * itself from globals.css's `.dt-control` / `.dt-btn` (both driven by
+ * --dt-control-height), rather than each site inventing its own
+ * `px-2 py-1`. Before this, a single `items-end` row could contain a
+ * 42px Combobox, a ~30px <select>, a ~30px <input> and a ~36px submit
+ * button; they now share height, radius, border colour, padding and
+ * font-size, so labels and baselines line up across the whole row.
+ *
+ * Plain <input>s apply `.dt-control` directly at the call site (often
+ * alongside a width utility); `selectCls` stays a named constant only
+ * because <select>s reference it in several places.
+ */
+const selectCls = "dt-control";
 const primaryBtnCls =
-  "admin-primary-btn rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+  "admin-primary-btn dt-btn text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+// Compact row-action button variants (table rows need a tighter footprint than
+// the full-width form-submit primaryBtnCls above, but the same visual
+// vocabulary): filled-primary for the one constructive action per row,
+// bordered-neutral/-danger for everything else - never a bare underlined link.
+const rowPrimaryBtnCls =
+  "admin-primary-btn rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+const neutralOutlineBtnCls = "rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700";
+// The same neutral outline, but sized to --dt-control-height so it can sit
+// in a filter row next to inputs/selects/comboboxes without being the one
+// short element in an `items-end` line (e.g. "Reset filters").
+const filterOutlineBtnCls = "dt-btn border border-slate-300 text-slate-700";
+const destructiveOutlineBtnCls = "rounded-md border border-red-300 px-3 py-1 text-xs font-medium text-red-700";
 
 /**
  * Derived display status (Scheduled/Live/Expired/Inactive) - never
@@ -2351,14 +2682,14 @@ function AnnouncementsTable({
     </th>
   );
 
-  const selectCls = "rounded-md border px-2 py-1 text-sm";
+  const selectCls = "dt-control";
   const selectStyle = { borderColor: "var(--dt-border-medium)" } as const;
 
   return (
     <div className="mt-4">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <label htmlFor="ann-search" className="block text-xs text-slate-500">
+          <label htmlFor="ann-search" className="dt-control-label">
             Search title / subtitle
           </label>
           <input
@@ -2371,7 +2702,7 @@ function AnnouncementsTable({
           />
         </div>
         <div>
-          <label htmlFor="ann-area" className="block text-xs text-slate-500">
+          <label htmlFor="ann-area" className="dt-control-label">
             Area
           </label>
           <select
@@ -2387,7 +2718,7 @@ function AnnouncementsTable({
           </select>
         </div>
         <div>
-          <label htmlFor="ann-status" className="block text-xs text-slate-500">
+          <label htmlFor="ann-status" className="dt-control-label">
             Status
           </label>
           <select
@@ -2412,8 +2743,7 @@ function AnnouncementsTable({
               setArea("All");
               setStatusFilter("All");
             }}
-            className="text-sm underline"
-            style={{ color: "var(--dt-text-secondary)" }}
+            className={filterOutlineBtnCls}
           >
             Clear filters
           </button>
@@ -2580,11 +2910,498 @@ function ActorLabel({ actorType, label }: { actorType: "user" | "system"; label:
   return <span style={{ color: "var(--dt-text-primary)" }}>{label}</span>;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/*
+ * Label + control pair. The label uses the shared `.dt-control-label`
+ * (which owns the 0.25rem gap under it) so every field in a row puts its
+ * control on the same baseline - previously this rendered a bare
+ * `block text-xs` with no bottom margin while the Audit "Actor" field
+ * hand-rolled its own label with `mb-1`, leaving the two a few pixels
+ * out of step even once their heights matched.
+ *
+ * `className` lets a caller give the field a grid/flex width without
+ * wrapping it in another div.
+ */
+function Field({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <div>
-      <label className="block text-xs text-slate-500">{label}</label>
+    <div className={className}>
+      <label className="dt-control-label">{label}</label>
       {children}
+    </div>
+  );
+}
+
+const ASSIGNABLE_ROLE_KEYS: readonly string[] = ASSIGNABLE_ROLES.map((r) => r.key);
+
+// One-line "what this role is for" text under each checkbox in the editor -
+// enough context to pick correctly without leaving the row.
+const ROLE_EDITOR_HINTS: Record<string, string> = {
+  org_wide_viewer:
+    "Manager-equivalent read of every external client. No Management access.",
+  portal_content_editor: "Manage the Dashboard hero carousel and news content.",
+  portal_operations_manager:
+    "Monitor and trigger BambooHR sync; view the operational audit log.",
+  portal_administrator: "Full portal administration. Every permission, unrestricted data.",
+};
+
+// Short phrases describing what each role grants, for the editor's live
+// "effective access" summary. Mirrors the backend's fixed, rarely-changing
+// role -> permission catalogue (app/models/rbac.py's ROLE_PERMISSIONS) - a
+// small, deliberate frontend duplication of stable facts, same pattern
+// ROLE_EDITOR_HINTS above already uses. Portal Administrator implies every
+// other role's grants, so it short-circuits the summary on its own.
+const ROLE_ACCESS_SUMMARY: Record<string, string> = {
+  org_wide_viewer: "read of every external client (no personal detail)",
+  portal_content_editor: "Dashboard content management",
+  portal_operations_manager: "BambooHR sync + operational audit log",
+  portal_administrator: "full portal administration - every permission, unrestricted data",
+};
+
+/** Live "what would checking these roles actually grant" summary - computed
+ *  from the draft selection, before Save, so an admin sees the consequence of
+ *  a change before committing it. Never a stored fact - purely derived. */
+function effectiveAccessSummary(selected: Set<string>): string {
+  if (selected.size === 0) return "Baseline Portal User access only (Dashboard, Assigned Team, Leave, Calendar).";
+  if (selected.has("portal_administrator")) return `Grants: ${ROLE_ACCESS_SUMMARY.portal_administrator}.`;
+  const parts = ASSIGNABLE_ROLE_KEYS.filter((k) => selected.has(k) && k !== "portal_administrator").map(
+    (k) => ROLE_ACCESS_SUMMARY[k],
+  );
+  return `Grants: ${parts.join(" · ")} (plus baseline Portal User access).`;
+}
+
+/** The assignable function-role keys a user currently holds (portal_administrator
+ *  included whenever is_portal_admin is set - the backend already folds that in). */
+function assignedRoleKeys(u: AdminUser): string[] {
+  return (u.roles ?? []).filter((k) => ASSIGNABLE_ROLE_KEYS.includes(k));
+}
+
+function isEffectiveAdmin(u: AdminUser): boolean {
+  return u.is_portal_admin || (u.roles ?? []).includes("portal_administrator");
+}
+
+/** Count of users who would still be an active Portal Administrator - by
+ *  either signal. Used only to pre-disable the last-admin case in the UI;
+ *  the backend 409 remains authoritative. */
+function activeAdminCount(users: AdminUser[]): number {
+  return users.filter((u) => u.is_active && isEffectiveAdmin(u)).length;
+}
+
+/** Compact, readable role badges for the Users table's "Assigned roles"
+ *  column. Empty roles renders the implicit baseline persona label. */
+function RoleBadges({ roles }: { roles: string[] }) {
+  const keys = roles.filter((k) => ASSIGNABLE_ROLE_KEYS.includes(k));
+  if (keys.length === 0) {
+    return <span className="text-xs text-slate-400">Portal User</span>;
+  }
+  // Canonical order (broadest first), not the server's alphabetical sort.
+  const ordered = ASSIGNABLE_ROLE_KEYS.filter((k) => keys.includes(k));
+  return (
+    <span className="flex flex-wrap gap-1">
+      {ordered.map((k) => {
+        const isAdmin = k === "portal_administrator";
+        return (
+          <span
+            key={k}
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+            style={
+              isAdmin
+                ? { background: "#fde9d9", color: "#9a3412", border: "1px solid #f8c9a4" }
+                : {
+                    background: "var(--dt-surface-100)",
+                    color: "var(--dt-text-secondary)",
+                    border: "1px solid var(--dt-border-base)",
+                  }
+            }
+          >
+            {roleLabel(k)}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/**
+ * Role-first reverse lookup ("who currently holds this role") - the
+ * complement to the user-first table above. Reads only the already-fetched
+ * `users` array (every user's `roles` is already on that response, PR #21) -
+ * no additional API call. Portal Administrator gets the same warm-orange
+ * accent already used for its badge (RoleBadges above), not a new colour
+ * system, so privilege is signalled the same way everywhere in this view.
+ */
+function ByRoleView({
+  users,
+  canManage,
+  onManageAccess,
+}: {
+  users: AdminUser[];
+  canManage: boolean;
+  onManageAccess: (userId: string) => void;
+}) {
+  const [expandedRole, setExpandedRole] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [activeOnly, setActiveOnly] = useState(false);
+
+  const holdersByRole = new Map(
+    ASSIGNABLE_ROLES.map((r) => [r.key, users.filter((u) => (u.roles ?? []).includes(r.key))]),
+  );
+  const expandedHolders = expandedRole ? holdersByRole.get(expandedRole) ?? [] : [];
+  const visibleHolders = expandedHolders.filter((u) => {
+    if (activeOnly && !u.is_active) return false;
+    const term = search.trim().toLowerCase();
+    if (!term) return true;
+    return u.email.toLowerCase().includes(term) || (u.display_name ?? "").toLowerCase().includes(term);
+  });
+
+  return (
+    <div className="mt-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {ASSIGNABLE_ROLES.map((r) => {
+          const isAdmin = r.key === "portal_administrator";
+          const count = holdersByRole.get(r.key)?.length ?? 0;
+          return (
+            <div
+              key={r.key}
+              className="rounded-lg border p-3"
+              style={
+                isAdmin
+                  ? { background: "#fde9d9", borderColor: "#f8c9a4" }
+                  : { borderColor: "var(--dt-border-base)" }
+              }
+            >
+              <h4 className="font-semibold" style={{ color: isAdmin ? "#9a3412" : "var(--dt-text-primary)" }}>
+                {r.label}
+              </h4>
+              <p className="mt-1 text-xs" style={{ color: isAdmin ? "#9a3412" : "var(--dt-text-muted)" }}>
+                {ROLE_EDITOR_HINTS[r.key]}
+              </p>
+              <p className="mt-2 text-sm font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                {count} user{count === 1 ? "" : "s"}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpandedRole((cur) => (cur === r.key ? null : r.key));
+                  setSearch("");
+                  setActiveOnly(false);
+                }}
+                aria-expanded={expandedRole === r.key}
+                className={`mt-2 ${neutralOutlineBtnCls}`}
+              >
+                {expandedRole === r.key ? "Hide assignments" : "View assignments"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {expandedRole && (
+        <div className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--dt-border-base)" }}>
+          <h3 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            {ASSIGNABLE_ROLES.find((r) => r.key === expandedRole)?.label} — assigned users
+          </h3>
+          <div className="mt-2 flex flex-wrap items-end gap-3">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search within this role's users…"
+              aria-label="Search within this role's assignments"
+              className="w-64 dt-control"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            />
+            <label className="flex items-center gap-1.5 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
+              <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+              Active only
+            </label>
+          </div>
+          <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+            <table className="w-full text-left text-sm">
+              <thead style={{ background: "var(--dt-surface-50)" }}>
+                <tr>
+                  {["Email", "Name", "Active", ""].map((h) => (
+                    <th key={h} className="px-4 py-2 whitespace-nowrap">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleHolders.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-4 text-center text-slate-500">
+                      No users match.
+                    </td>
+                  </tr>
+                ) : (
+                  visibleHolders.map((u) => (
+                    <tr key={u.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      <td className="px-4 py-2">{u.email}</td>
+                      <td className="px-4 py-2">{u.display_name || "—"}</td>
+                      <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
+                      <td className="px-4 py-2">
+                        {canManage && !u.is_protected && (
+                          <button
+                            type="button"
+                            onClick={() => onManageAccess(u.id)}
+                            className={neutralOutlineBtnCls}
+                          >
+                            Manage access
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type RoleSaveOutcome = { key: string; action: "grant" | "revoke"; ok: boolean; error?: string };
+
+/**
+ * Per-user function-role editor (replaces the old detached user+role+Grant/
+ * Revoke panel). All four assignable roles as checkboxes, preselected from
+ * the user's current roles. One "Save roles" applies only the checked/
+ * unchecked differences via the existing grant/revoke APIs; unchanged roles
+ * are never called. Portal-Administrator only (backend enforces it too).
+ *
+ * The Portal Administrator checkbox drives BOTH admin signals in lock-step
+ * during the is_portal_admin compatibility window: granting adds the
+ * portal_administrator role row; revoking removes that row AND clears the
+ * legacy boolean, so unchecking it always actually removes admin access.
+ *
+ * Backend safeguards (protected owner, self-demotion, last active admin,
+ * inactive user, invalid key) stay authoritative - this only pre-disables
+ * the cases it can see, and always shows the real persisted state on
+ * partial failure rather than an optimistic guess.
+ */
+function UserRoleEditor({
+  user,
+  allUsers,
+  currentUserId,
+  headers,
+  onClose,
+  onChanged,
+}: {
+  user: AdminUser;
+  allUsers: AdminUser[];
+  currentUserId: string | null | undefined;
+  headers: AuthHeaders;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  // Mount-time snapshot of the persisted roles; maintained thereafter only
+  // by this editor's own save outcomes (never resynced from props mid-edit,
+  // so an in-progress selection can't be clobbered by a background refresh).
+  const [baseline, setBaseline] = useState<Set<string>>(() => new Set(assignedRoleKeys(user)));
+  const [draft, setDraft] = useState<Set<string>>(() => new Set(assignedRoleKeys(user)));
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
+    null,
+  );
+
+  const dirty = ASSIGNABLE_ROLE_KEYS.some((k) => baseline.has(k) !== draft.has(k));
+  const isSelf = currentUserId === user.id;
+  const otherActiveAdmins = activeAdminCount(allUsers) - (isEffectiveAdmin(user) && user.is_active ? 1 : 0);
+
+  function toggle(key: string) {
+    setNotice(null);
+    setDraft((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  /** Why a given checkbox is locked, or null if it is editable. */
+  function lockReason(key: string): string | null {
+    const held = baseline.has(key);
+    if (key === "portal_administrator") {
+      if (held && isSelf) return "You cannot remove your own Portal Administrator role.";
+      if (held && otherActiveAdmins < 1) return "At least one active Portal Administrator must remain.";
+    }
+    if (!held && !user.is_active) return "Inactive users cannot be granted a role.";
+    return null;
+  }
+
+  async function applyOne(key: string, action: "grant" | "revoke"): Promise<RoleSaveOutcome> {
+    try {
+      if (key === "portal_administrator") {
+        // Keep BOTH admin signals in step during the is_portal_admin
+        // compatibility window: grant sets the role row + the legacy
+        // boolean; revoke clears the role row first (that call carries the
+        // protected-owner / self / last-admin guards) and only then the
+        // boolean, so a blocked revoke never half-removes admin access.
+        if (action === "grant") {
+          await api.grantUserRole(headers, user.id, key);
+          if (!user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, true);
+        } else {
+          await api.revokeUserRole(headers, user.id, key);
+          if (user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, false);
+        }
+      } else if (action === "grant") {
+        await api.grantUserRole(headers, user.id, key);
+      } else {
+        await api.revokeUserRole(headers, user.id, key);
+      }
+      return { key, action, ok: true };
+    } catch (e) {
+      return { key, action, ok: false, error: e instanceof ApiError ? e.message : "request failed" };
+    }
+  }
+
+  async function save() {
+    const toGrant = ASSIGNABLE_ROLE_KEYS.filter((k) => draft.has(k) && !baseline.has(k));
+    const toRevoke = ASSIGNABLE_ROLE_KEYS.filter((k) => !draft.has(k) && baseline.has(k));
+    if (toGrant.length === 0 && toRevoke.length === 0) return;
+
+    setSaving(true);
+    setNotice(null);
+    const outcomes: RoleSaveOutcome[] = [];
+    // Sequential so the last-admin / self-demotion guards evaluate against a
+    // settled state, and a failure doesn't race a sibling change.
+    for (const k of toRevoke) outcomes.push(await applyOne(k, "revoke"));
+    for (const k of toGrant) outcomes.push(await applyOne(k, "grant"));
+
+    // Rebuild the known-persisted set from what actually succeeded.
+    const persisted = new Set(baseline);
+    for (const o of outcomes) {
+      if (!o.ok) continue;
+      if (o.action === "grant") persisted.add(o.key);
+      else persisted.delete(o.key);
+    }
+    setBaseline(persisted);
+    setDraft(new Set(persisted));
+    setSaving(false);
+    onChanged(); // refresh the table so the badges reflect reality
+
+    const failed = outcomes.filter((o) => !o.ok);
+    if (failed.length === 0) {
+      onClose();
+      return;
+    }
+    const okCount = outcomes.length - failed.length;
+    const parts = failed.map((o) => `${roleLabel(o.key)} (${o.action}) — ${o.error}`);
+    setNotice({
+      kind: okCount > 0 ? "warning" : "error",
+      text:
+        (okCount > 0 ? `${okCount} change${okCount === 1 ? "" : "s"} applied. ` : "") +
+        `Not applied: ${parts.join("; ")}. The roles above now show the saved state.`,
+    });
+  }
+
+  function cancel() {
+    setDraft(new Set(baseline));
+    setNotice(null);
+    onClose();
+  }
+
+  return (
+    <div
+      // sticky/left-pinned + viewport-bounded so the editor stays fully in
+      // view even though its host <td> lives inside the users table's
+      // horizontal-scroll container (a narrow screen would otherwise push
+      // the right-hand checkboxes past the fold).
+      className="sticky left-0 rounded-lg border p-3 text-sm"
+      style={{
+        borderColor: "var(--dt-border-base)",
+        background: "var(--dt-surface-50)",
+        maxWidth: "calc(100vw - 2rem)",
+        boxShadow: "var(--dt-shadow-md)",
+      }}
+    >
+      <fieldset disabled={saving} className="min-w-0">
+        <legend className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Function roles — {user.email}
+        </legend>
+        <div className="mt-2 grid gap-2 lg:grid-cols-2">
+          {ASSIGNABLE_ROLES.map((r) => {
+            const locked = lockReason(r.key);
+            const checked = draft.has(r.key);
+            return (
+              <label
+                key={r.key}
+                className="flex gap-2 rounded-md border p-2"
+                style={{
+                  borderColor: checked ? "var(--dt-border-medium)" : "var(--dt-border-base)",
+                  background: checked ? "var(--dt-surface-0, #fff)" : "transparent",
+                  opacity: locked ? 0.6 : 1,
+                }}
+                title={locked ?? undefined}
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={checked}
+                  disabled={!!locked}
+                  aria-describedby={`role-hint-${user.id}-${r.key}`}
+                  onChange={() => toggle(r.key)}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                    {r.label}
+                  </span>
+                  <span
+                    id={`role-hint-${user.id}-${r.key}`}
+                    className="block text-xs"
+                    style={{ color: "var(--dt-text-muted)" }}
+                  >
+                    {locked ?? ROLE_EDITOR_HINTS[r.key]}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <p className="mt-3 text-xs" style={{ color: "var(--dt-text-secondary)" }}>
+        {effectiveAccessSummary(draft)}
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" disabled={saving || !dirty} onClick={save} className={rowPrimaryBtnCls}>
+          {saving ? "Saving…" : "Save roles"}
+        </button>
+        <button type="button" onClick={cancel} disabled={saving} className={neutralOutlineBtnCls}>
+          Cancel
+        </button>
+        {dirty && !saving && (
+          <span className="text-xs font-medium" style={{ color: "#9a3412" }}>
+            Unsaved changes
+          </span>
+        )}
+      </div>
+      {notice && (
+        <p
+          className="mt-2 text-xs"
+          role="status"
+          style={{
+            color:
+              notice.kind === "success"
+                ? "var(--dt-success, #15803d)"
+                : notice.kind === "warning"
+                  ? "#9a3412"
+                  : "#b91c1c",
+          }}
+        >
+          {notice.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -2655,6 +3472,9 @@ function Table({
 }
 
 const DATA_EXPLORER_PAGE_SIZE = 25;
+// Same page size as the Data Explorer above, for one consistent "a page of
+// rows is 25" rule across the admin console.
+const USERS_PAGE_SIZE = 25;
 
 function derivedStatusTone(state: DerivedAccessStatus["display_state"]): { bg: string; fg: string; label: string } {
   switch (state) {
@@ -2965,6 +3785,416 @@ function DerivedAccessSection({
  * not the gate. Self-contained state so it only fetches once the Data
  * Explorer tab is actually opened, not on every /admin page load.
  */
+const AUDIT_CATEGORY_TABS: { key: AuditCategory | "all"; label: string }[] = [
+  { key: "all", label: "All Activity" },
+  { key: "users_access", label: "Users & Access" },
+  { key: "sync_operations", label: "Sync & Operations" },
+  { key: "dashboard_content", label: "Dashboard Content" },
+];
+
+// Coarser client-side sub-grouping of the Users & Access category's ~33
+// action kinds into 7 human labels, purely for the in-tab "Event type"
+// filter - not a UI category of its own (see the investigation report
+// §2.2/§2.6). Sent to the server as an exact-match `action` filter, so it
+// still applies to the caller's FULL authorized history, not just the
+// currently-loaded page.
+const USERS_ACCESS_EVENT_TYPES: { label: string; actions: string[] }[] = [
+  {
+    label: "Role & Permission",
+    actions: ["role.granted", "role.revoked", "user.portal_admin_granted", "user.portal_admin_revoked"],
+  },
+  {
+    label: "Access & Relationships",
+    actions: [
+      "user_client_assignment.grant", "user_client_assignment.revoke",
+      "manager_employee_assignment.grant", "manager_employee_assignment.revoke",
+    ],
+  },
+  {
+    label: "Preassignments",
+    actions: ["preassignment.create", "preassignment.approved", "preassignment.rejected", "preassignment.reopen", "preassignment.convert"],
+  },
+  { label: "Impersonation", actions: ["view_as.start", "view_as.end", "view_as.expired"] },
+  {
+    label: "Derived Access",
+    actions: [
+      "derived_access.create", "derived_access.reactivate", "derived_access.revoke",
+      "derived_access.suppress", "derived_access.unsuppress", "derived_access.reconciliation_failed",
+      "derived_access_config.activate", "derived_access_config.pause", "derived_access_config.emergency_rollback",
+      "derived_access_config.auto_maintenance_enabled", "derived_access_config.auto_maintenance_disabled",
+    ],
+  },
+  {
+    label: "Identity & Account",
+    actions: ["user.activate", "user.deactivate", "user.owner_protection_enforced", "identity.email_updated", "identity.duplicate_email_detected", "employee.purge"],
+  },
+  { label: "Data Explorer", actions: ["data_explorer.view"] },
+];
+
+/** Short "what kind of access event is this" label for the Users & Access
+ *  tab's Role/Access-type column - role.granted/.revoked show the actual
+ *  role name (reusing the existing auditRoleKey/roleLabel from PR #21);
+ *  everything else shows which USERS_ACCESS_EVENT_TYPES group it belongs
+ *  to, falling back to a generic humanized prefix for anything unmapped
+ *  (never blank, never a raw action key). */
+function accessTypeLabel(entry: AuditTimelineEntry): string {
+  const roleKey = auditRoleKey(entry);
+  if (roleKey) return roleLabel(roleKey);
+  if (!entry.action) return "—";
+  const group = USERS_ACCESS_EVENT_TYPES.find((g) => g.actions.includes(entry.action!));
+  if (group) return group.label;
+  return entry.action.split(".")[0].replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+const AUDIT_PAGE_SIZE = 50;
+
+/**
+ * Audit History - category tabs (All Activity / Users & Access / Sync &
+ * Operations / Dashboard Content) over GET /admin/audit-timeline, replacing
+ * the old single always-em-dash-heavy table. Self-contained state/fetch
+ * (same pattern as DataExplorerSection below) so it only loads once this
+ * tab is open, and re-fetches server-side on every filter/page change -
+ * category, actor, date range and search are all applied by the API, never
+ * just a client-side slice of an earlier, differently-filtered fetch (see
+ * the investigation report §2.5 for why that distinction matters here).
+ *
+ * The operational_audit.view/security_audit.view permission split is
+ * enforced entirely server-side and transparently to this component - it
+ * only ever renders whatever rows the API actually returns.
+ */
+function AuditHistorySection({
+  headers,
+  users,
+  active,
+}: {
+  headers: AuthHeaders;
+  users: AdminUser[];
+  active: boolean;
+}) {
+  const [tab, setTab] = useState<AuditCategory | "all">("all");
+  const [search, setSearch] = useState("");
+  const [actorId, setActorId] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [eventType, setEventType] = useState(""); // USERS_ACCESS_EVENT_TYPES label, "" = all
+  // Sync & Operations-only, client-side (no server column to filter these
+  // cheaply against for both real and synthesized rows in one query).
+  const [statusFilter, setStatusFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<AuditTimelinePage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  function resetFilters() {
+    setSearch("");
+    setActorId("");
+    setSince("");
+    setUntil("");
+    setEventType("");
+    setStatusFilter("");
+    setSourceFilter("");
+    setModeFilter("");
+    setPage(1);
+  }
+
+  useEffect(() => {
+    if (!active || !headers) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const eventTypeActions = USERS_ACCESS_EVENT_TYPES.find((g) => g.label === eventType)?.actions;
+    api
+      .listAuditTimeline(headers, {
+        category: tab === "all" ? undefined : tab,
+        action: tab === "users_access" && eventTypeActions ? eventTypeActions : undefined,
+        actor_user_id: actorId || undefined,
+        since: since ? new Date(since).toISOString() : undefined,
+        until: until ? new Date(until + "T23:59:59").toISOString() : undefined,
+        q: search.trim() || undefined,
+        page,
+        page_size: AUDIT_PAGE_SIZE,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const entries = [...res.entries].sort((a, b) => {
+          const diff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+          return sortOrder === "desc" ? -diff : diff;
+        });
+        setData({ ...res, entries });
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the audit history.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, headers, tab, search, actorId, since, until, eventType, page, sortOrder, retryTick]);
+
+  const visibleEntries = (data?.entries ?? []).filter((e) => {
+    if (tab !== "sync_operations") return true;
+    if (statusFilter && e.status !== statusFilter) return false;
+    if (sourceFilter && e.source !== sourceFilter) return false;
+    if (modeFilter && e.mode !== modeFilter) return false;
+    return true;
+  });
+
+  const hasActiveFilters = !!(search || actorId || since || until || eventType || statusFilter || sourceFilter || modeFilter);
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / AUDIT_PAGE_SIZE)) : 1;
+  const actorOptions: ComboboxOption[] = [
+    { value: "", label: "All actors" },
+    ...users.map((u) => ({ value: u.id, label: u.display_name || u.email, sublabel: u.email })),
+  ];
+
+  function columnsFor(category: AuditCategory | "all"): string[] {
+    if (category === "sync_operations") return ["When", "Actor", "Source", "Mode", "Status", "Duration", "Target"];
+    if (category === "dashboard_content") return ["When", "Actor", "Action", "Target"];
+    if (category === "users_access") return ["When", "Actor", "Action", "Role / Access type", "Target"];
+    return ["When", "Actor", "Category", "Action", "Target"];
+  }
+
+  function rowFor(entry: AuditTimelineEntry): React.ReactNode[] {
+    const when = <span key="ts" className="whitespace-nowrap">{formatTimestamp(entry.timestamp)}</span>;
+    const actor = <ActorLabel key="actor" actorType={entry.actor_type} label={entry.actor_label} />;
+    const target = entry.target_label ?? (entry.target_type ? `${entry.target_type}:${entry.target_id}` : "—");
+    if (tab === "sync_operations") {
+      return [
+        when,
+        actor,
+        friendlySource(entry.source),
+        entry.mode ? friendlyMode(entry.mode) : "—",
+        entry.status ? (
+          <span key="status" className={statusBadgeCls(entry.status)}>
+            {friendlyStatus(entry.status)}
+          </span>
+        ) : (
+          "—"
+        ),
+        formatDurationSeconds(entry.duration_seconds),
+        target,
+      ];
+    }
+    if (tab === "dashboard_content") {
+      return [when, actor, entry.action_label, target];
+    }
+    if (tab === "users_access") {
+      return [when, actor, entry.action_label, accessTypeLabel(entry), target];
+    }
+    const categoryLabel = AUDIT_CATEGORY_TABS.find((t) => t.key === entry.category)?.label ?? entry.category;
+    return [when, actor, categoryLabel, entry.action_label, target];
+  }
+
+  return (
+    <div>
+      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Audit history
+      </h2>
+      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Every manual admin action alongside automatic BambooHR scheduled synchronization runs.
+      </p>
+
+      <div role="tablist" aria-label="Audit history category" className="admin-nav-grid admin-audit-nav-grid mt-3">
+        {AUDIT_CATEGORY_TABS.map((t) => {
+          const count = data?.category_counts[t.key as AuditCategory];
+          const countSuffix = t.key !== "all" && count !== undefined ? ` (${count})` : "";
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              aria-label={`${t.label}${countSuffix}`}
+              onClick={() => {
+                setTab(t.key);
+                setPage(1);
+                if (t.key !== "users_access") setEventType("");
+              }}
+              className="admin-nav-tab flex items-center justify-center rounded-full px-3 py-1.5 text-sm font-medium"
+              style={
+                tab === t.key
+                  ? { background: "var(--dt-pill-active-bg)", borderColor: "var(--dt-pill-active-border)", border: "1px solid", color: "var(--dt-pill-active-text)" }
+                  : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+              }
+            >
+              <span className="truncate">
+                {t.label}
+                {countSuffix}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <Field label="Search">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Action or actor…"
+            aria-label="Search audit history"
+            className="w-56 dt-control"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        {/* Uses the same <Field> wrapper as every other filter in this row
+            so the caption sits on the shared baseline (it previously
+            hand-rolled a span with its own `mb-1`, putting it a few pixels
+            out of step). The Combobox names itself to assistive tech via
+            its own `label` prop, so this caption is presentational. */}
+        <Field label="Actor">
+          <Combobox
+            label="Filter by actor"
+            value={actorId}
+            onChange={(v) => {
+              setActorId(v);
+              setPage(1);
+            }}
+            options={actorOptions}
+            placeholder="All actors"
+          />
+        </Field>
+        <Field label="Since">
+          <input
+            type="date"
+            value={since}
+            onChange={(e) => {
+              setSince(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Audit history date range start"
+            className="dt-control"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        <Field label="Until">
+          <input
+            type="date"
+            value={until}
+            onChange={(e) => {
+              setUntil(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Audit history date range end"
+            className="dt-control"
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          />
+        </Field>
+        {tab === "users_access" && (
+          <Field label="Event type">
+            <Combobox
+              label="Filter by event type"
+              value={eventType}
+              onChange={(v) => {
+                setEventType(v);
+                setPage(1);
+              }}
+              options={[
+                { value: "", label: "All types" },
+                ...USERS_ACCESS_EVENT_TYPES.map((g) => ({ value: g.label, label: g.label })),
+              ]}
+              placeholder="All types"
+            />
+          </Field>
+        )}
+        {tab === "sync_operations" && (
+          <>
+            <Field label="Status">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All statuses</option>
+                <option value="RUNNING">Running</option>
+                <option value="SUCCESS">Success</option>
+                <option value="FAILED">Failed</option>
+              </select>
+            </Field>
+            <Field label="Source">
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                aria-label="Filter by source"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All sources</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="manual">Manual</option>
+              </select>
+            </Field>
+            <Field label="Mode">
+              <select
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value)}
+                aria-label="Filter by mode"
+                className={selectCls}
+                style={{ borderColor: "var(--dt-border-medium)" }}
+              >
+                <option value="">All modes</option>
+                <option value="LIVE">Live</option>
+                <option value="DRY_RUN">Dry run</option>
+              </select>
+            </Field>
+          </>
+        )}
+        <Field label="Order">
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}
+            aria-label="Sort order"
+            className={selectCls}
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          >
+            <option value="desc">Newest first</option>
+            <option value="asc">Oldest first</option>
+          </select>
+        </Field>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className={filterOutlineBtnCls}
+          >
+            Reset filters
+          </button>
+        )}
+      </div>
+
+      {data && (
+        <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {data.total} result{data.total === 1 ? "" : "s"}
+        </p>
+      )}
+
+      {error && <WidgetError message={error} onRetry={() => setRetryTick((t) => t + 1)} />}
+      {loading && !data && <p className="mt-3 text-sm text-slate-500">Loading audit history…</p>}
+
+      {(!loading || data) && !error && (
+        <Table headers={columnsFor(tab)} rows={visibleEntries.map(rowFor)} emptyMessage="No audit activity yet." />
+      )}
+
+      {data && totalPages > 1 && (
+        <div className="mt-3">
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DataExplorerSection({ headers, active }: { headers: AuthHeaders; active: boolean }) {
   const [tables, setTables] = useState<DataExplorerTable[] | null>(null);
   const [tablesError, setTablesError] = useState<string | null>(null);
@@ -3063,7 +4293,7 @@ function DataExplorerSection({ headers, active }: { headers: AuthHeaders; active
             }}
             placeholder="Search…"
             aria-label="Search Data Explorer rows"
-            className="w-56 rounded-md border px-2 py-1 text-sm"
+            className="w-56 dt-control"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </Field>

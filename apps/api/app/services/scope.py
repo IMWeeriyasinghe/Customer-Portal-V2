@@ -37,7 +37,9 @@ from app.models.derived_access import (
     DerivedAccessGrant,
 )
 from app.models.employee import EmployeeClientAssignment
+from app.models.rbac import ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR
 from app.models.user import User
+from app.repositories.rbac import active_role_keys_for_user
 from app.services.derived_access_config import resolve_effective_config
 
 # ClientRelationship.source values: a portal/admin grant vs an
@@ -82,12 +84,28 @@ class Scope:
     # this never grants anything beyond what the employee-level grant
     # already authorizes (no other employee, no client-wide access).
     bp_derived_employee_ids: set[uuid.UUID] = field(default_factory=set)
+    # True for a holder of the portal_administrator role (or the
+    # is_portal_admin shim) - sees every client including internal-bench /
+    # needs-review. A strict superset of all_clients_read below.
+    unrestricted: bool = False
+    # True for a holder of the org_wide_viewer role (or unrestricted) -
+    # reads every EXTERNAL client, never internal-bench / needs-review.
+    # Informational/policy flag; the actual row breadth for org_wide_viewer
+    # is realized by populating visible_client_ids/visible_employee_ids
+    # below, so every existing scope.can_see_*() / visible_*_ids consumer
+    # works unchanged with no additional "is this all_clients_read" branch.
+    all_clients_read: bool = False
+    # False only for org_wide_viewer: manager-equivalent read minus
+    # date_of_birth (architecture plan §6). True for every relationship-
+    # derived persona (Client User/Manager/Diji CS/Business Partner) and
+    # for portal_administrator.
+    hr_detail_visible: bool = True
 
     def can_see_client(self, client_id: uuid.UUID) -> bool:
-        return self.is_portal_admin or client_id in self.visible_client_ids
+        return self.is_portal_admin or self.unrestricted or client_id in self.visible_client_ids
 
     def can_see_employee(self, employee_id: uuid.UUID) -> bool:
-        return self.is_portal_admin or employee_id in self.visible_employee_ids
+        return self.is_portal_admin or self.unrestricted or employee_id in self.visible_employee_ids
 
 
 def compute_scope(db: Session, user: User, *, settings: Settings | None = None) -> Scope:
@@ -98,6 +116,22 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
         # Global access; still explicitly computed (not "everything by
         # default") so admin-only behaviour stays a deliberate, auditable
         # code path rather than an absence of a check.
+        scope.unrestricted = True
+        scope.all_clients_read = True
+        return scope
+
+    active_role_keys = active_role_keys_for_user(db, user.id)
+
+    if ROLE_PORTAL_ADMINISTRATOR in active_role_keys:
+        # A user holding the role without (yet) the legacy boolean - e.g.
+        # granted purely through the new role-management flow. Same
+        # unbounded access as the is_portal_admin branch above;
+        # scope.is_portal_admin itself is left as the raw column mirror
+        # (False here) so /me.is_portal_admin never reports something the
+        # users row doesn't actually contain - scope.unrestricted is the
+        # authoritative "full access" signal for data-visibility purposes.
+        scope.unrestricted = True
+        scope.all_clients_read = True
         return scope
 
     active_assignments = (
@@ -162,6 +196,20 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
                 scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
                     db, email_normalized=user.email_normalized, client_id=assignment.client_id
                 )
+
+    if ROLE_ORG_WIDE_VIEWER in active_role_keys:
+        # Manager-equivalent read across every EXTERNAL client (architecture
+        # plan §4/§6) - bench_client_ids is already excluded, matching the
+        # CLIENT_USER/CLIENT_MANAGER internal-bench exclusion above. Adds to
+        # (never replaces) whatever relationship-derived breadth the loop
+        # above already computed, so a user who is BOTH org_wide_viewer and,
+        # say, a Client Manager somewhere loses nothing.
+        scope.all_clients_read = True
+        scope.hr_detail_visible = False
+        external_client_ids = _all_external_client_ids(db, bench_client_ids)
+        scope.visible_client_ids |= external_client_ids
+        for client_id in external_client_ids:
+            scope.visible_employee_ids |= _current_employee_ids_for_client(db, client_id)
 
     _apply_derived_grants(db, scope, user, bench_client_ids, settings)
 
@@ -242,6 +290,18 @@ def _internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
     # see it either, exactly like a confirmed Internal Bench row.
     rows = db.query(Client.id).filter(Client.classification.in_(("internal_bench", "needs_review"))).all()
     return {row[0] for row in rows}
+
+
+def internal_bench_client_ids(db: Session) -> set[uuid.UUID]:
+    """Public wrapper - used outside this module by the View-As containment check
+    (app/services/impersonation.py)."""
+    return _internal_bench_client_ids(db)
+
+
+def _all_external_client_ids(db: Session, bench_client_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """Every active client id that is not internal-bench / needs-review."""
+    rows = db.query(Client.id).filter(Client.is_active == true()).all()
+    return {row[0] for row in rows if row[0] not in bench_client_ids}
 
 
 def _current_employee_ids_for_client(db: Session, client_id: uuid.UUID) -> set[uuid.UUID]:

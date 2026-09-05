@@ -1,0 +1,79 @@
+"""
+Classifies a stored AuditEvent.action string (or a synthesized scheduled-sync
+timeline entry, which has no action string) into a UI display category for the
+Audit History tabs - All Activity / Users & Access / Sync & Operations /
+Dashboard Content.
+
+This is a presentational grouping layered strictly ON TOP OF the existing,
+unchanged operational_audit.view / security_audit.view permission split
+(app/services/audit_classification.py) - it never affects which rows a caller
+is allowed to see, only how already-authorized rows are grouped. See the
+investigation report's §2.3 for the full reasoning.
+
+Deny-by-default, same convention as audit_classification.py: an action not in
+the map defaults to "users_access" (the broadest, most identity/access-review-
+oriented tab) so a newly added action is never silently invisible - it is
+simply grouped generically until a reviewer adds it here. "All Activity" is
+unaffected either way, since it applies no category filter.
+
+Classification principle for future additions: individual grant lifecycle
+events and configuration/emergency-control changes are access DECISIONS ->
+users_access; verification/reconciliation/failure events are automated-process
+EXECUTION RESULTS -> sync_operations.
+"""
+from typing import Literal
+
+AuditCategory = Literal["users_access", "sync_operations", "dashboard_content"]
+
+ALL_AUDIT_CATEGORIES: tuple[AuditCategory, ...] = ("users_access", "sync_operations", "dashboard_content")
+
+AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
+    # --- Sync & Operations -------------------------------------------------
+    "sync_run.trigger": "sync_operations",
+    "derived_access.verify": "sync_operations",
+    "derived_access_config.reconcile_all": "sync_operations",
+    "derived_access.reconciliation_failed": "sync_operations",
+    # --- Dashboard Content ---------------------------------------------------
+    "announcement.create": "dashboard_content",
+    "announcement.update": "dashboard_content",
+    "announcement.delete": "dashboard_content",
+    # --- Users & Access (everything else - identity, roles, relationships,
+    # preassignments, impersonation, derived-access grants/config, purge) ---
+    "role.granted": "users_access",
+    "role.revoked": "users_access",
+    "user.portal_admin_granted": "users_access",
+    "user.portal_admin_revoked": "users_access",
+    "user.activate": "users_access",
+    "user.deactivate": "users_access",
+    "user.owner_protection_enforced": "users_access",
+    "identity.email_updated": "users_access",
+    "identity.duplicate_email_detected": "users_access",
+    "user_client_assignment.grant": "users_access",
+    "user_client_assignment.revoke": "users_access",
+    "manager_employee_assignment.grant": "users_access",
+    "manager_employee_assignment.revoke": "users_access",
+    "preassignment.create": "users_access",
+    "preassignment.approved": "users_access",
+    "preassignment.rejected": "users_access",
+    "preassignment.reopen": "users_access",
+    "preassignment.convert": "users_access",
+    "view_as.start": "users_access",
+    "view_as.end": "users_access",
+    "view_as.expired": "users_access",
+    "data_explorer.view": "users_access",
+    "employee.purge": "users_access",
+    "derived_access.create": "users_access",
+    "derived_access.reactivate": "users_access",
+    "derived_access.revoke": "users_access",
+    "derived_access.suppress": "users_access",
+    "derived_access.unsuppress": "users_access",
+    "derived_access_config.activate": "users_access",
+    "derived_access_config.pause": "users_access",
+    "derived_access_config.emergency_rollback": "users_access",
+    "derived_access_config.auto_maintenance_enabled": "users_access",
+    "derived_access_config.auto_maintenance_disabled": "users_access",
+}
+
+
+def audit_action_category(action: str) -> AuditCategory:
+    return AUDIT_ACTION_CATEGORY.get(action, "users_access")

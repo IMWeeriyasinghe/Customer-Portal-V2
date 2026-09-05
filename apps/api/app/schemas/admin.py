@@ -34,6 +34,15 @@ class AdminUserOut(BaseModel):
     # Permanently protected system owner - cannot be demoted, deactivated
     # or deleted, and this flag cannot be cleared by another admin.
     is_protected: bool = False
+    # Active assignable function-role keys this user currently holds
+    # (org_wide_viewer / portal_content_editor / portal_operations_manager /
+    # portal_administrator). Mirrors PermissionSet.roles and MeOut.roles:
+    # "portal_administrator" is always included while the legacy
+    # is_portal_admin flag is set - even without a stored user_roles row -
+    # so the two admin signals never appear to disagree during the
+    # compatibility window. Sorted, for stable diffable responses. Populated
+    # in a single batched query by the list/detail endpoints (never N+1).
+    roles: list[str] = []
 
 
 class AdminUserRelationshipOut(BaseModel):
@@ -247,6 +256,15 @@ class AuditTimelineEntryOut(BaseModel):
     actor_type: str  # "user" | "system"
     actor_label: str
     action_label: str
+    # Raw action key, e.g. "role.granted" - None only for a synthesized
+    # scheduled-sync entry, which has no backing AuditEvent row at all.
+    action: str | None = None
+    # UI display category ("users_access" | "sync_operations" |
+    # "dashboard_content") - a presentational grouping computed by
+    # audit_action_category(), always present (synthesized entries are
+    # always "sync_operations"). Independent of, and never a substitute
+    # for, the operational_audit.view/security_audit.view permission gate.
+    category: str = "users_access"
     source: str | None  # "scheduled" | "manual" | None (None for non-sync audit events)
     mode: str | None
     status: str | None
@@ -259,6 +277,20 @@ class AuditTimelineEntryOut(BaseModel):
     target_label: str | None = None
     duration_seconds: float | None
     details: dict
+
+
+class AuditTimelineOut(BaseModel):
+    """Paginated, filtered response for GET /admin/audit-timeline - mirrors
+    DataExplorerRowsOut's total/page/page_size shape."""
+
+    entries: list[AuditTimelineEntryOut]
+    total: int
+    page: int
+    page_size: int
+    # Per-category row counts under the caller's permission filter and the
+    # other active filters (actor/date/search), but ignoring the `category`
+    # filter itself - drives the category tab badges without an N+1.
+    category_counts: dict[str, int]
 
 
 class CreatePreassignmentRequest(BaseModel):

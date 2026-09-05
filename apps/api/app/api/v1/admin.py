@@ -3,13 +3,14 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import true
+from sqlalchemy import func, or_, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
     get_active_view_as_session,
+    require_any_permission,
     require_no_active_view_as,
-    require_portal_admin,
+    require_permission,
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
@@ -41,6 +42,7 @@ from app.models.preassignment import (
     SUPPORTED_MODES,
     PortalPreassignment,
 )
+from app.models.rbac import FIXED_GRANTABLE_ROLES, ROLE_PORTAL_ADMINISTRATOR
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, TARGET_KIND_PROVISIONED, ViewAsSession
@@ -64,6 +66,13 @@ from app.repositories.preassignments import (
     list_preassignments,
     update_preassignment_status,
 )
+from app.repositories.rbac import (
+    active_role_keys_for_user,
+    active_role_keys_for_users,
+    count_other_active_full_admins,
+    grant_role,
+    revoke_role,
+)
 from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
@@ -74,6 +83,7 @@ from app.schemas.admin import (
     AnnouncementAdminOut,
     AuditEventOut,
     AuditTimelineEntryOut,
+    AuditTimelineOut,
     CreateAnnouncementRequest,
     CreatePreassignmentRequest,
     CreateSuppressionRequest,
@@ -99,6 +109,8 @@ from app.schemas.admin import (
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
+from app.services.audit_categories import ALL_AUDIT_CATEGORIES, audit_action_category
+from app.services.audit_classification import OPERATIONAL_AUDIT_ACTIONS
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
     compute_prospective_scope,
@@ -116,8 +128,10 @@ from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.html_sanitize import rich_text_to_plain
+from app.services.impersonation import can_impersonate
+from app.services.permissions import compute_permissions
 from app.services.provisioning import PORTAL_ADMIN_ROLE, normalize_email
-from app.services.scope import Scope, compute_scope
+from app.services.scope import Scope, compute_scope, internal_bench_client_ids
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
@@ -246,7 +260,7 @@ _PROSPECTIVE_INELIGIBLE_MESSAGES = {
 @router.post("/view-as", response_model=ViewAsSessionOut, status_code=status.HTTP_201_CREATED)
 def start_view_as(
     payload: StartViewAsRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("impersonation.use")),
     db: Session = Depends(get_db),
 ) -> ViewAsSessionOut:
     """
@@ -279,6 +293,11 @@ def start_view_as(
     prospective_email_normalized: str | None = None
     prospective_display_name: str | None = None
 
+    operator_scope = compute_scope(db, admin)
+    bench_ids = internal_bench_client_ids(db)
+    target_scope: Scope | None = None
+    target_holds_function_role = False
+
     if payload.target_user_id is not None:
         target = db.query(User).filter(User.id == payload.target_user_id).first()
         if not target:
@@ -286,6 +305,8 @@ def start_view_as(
         if target.id == admin.id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
         _assert_provisioned_target_eligible(db, target)
+        target_scope = compute_scope(db, target)
+        target_holds_function_role = bool(active_role_keys_for_user(db, target.id))
     else:
         normalized = normalize_email(payload.target_email or "")
         existing_user = (
@@ -296,6 +317,8 @@ def start_view_as(
             if target.id == admin.id:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot view-as yourself")
             _assert_provisioned_target_eligible(db, target)
+            target_scope = compute_scope(db, target)
+            target_holds_function_role = bool(active_role_keys_for_user(db, target.id))
         else:
             result = compute_prospective_scope(db, normalized)
             if not result.eligible:
@@ -307,6 +330,26 @@ def start_view_as(
                 )
             prospective_email_normalized = normalized
             prospective_display_name = result.display_name
+            target_scope = result.scope
+
+    # Impersonation containment (architecture plan §9): re-checked here,
+    # server-side, regardless of what list_view_as_candidates already
+    # filtered - the candidate list is never trusted on its own. A scoped
+    # operator (not unrestricted, not all_clients_read) can only target an
+    # identity whose complete effective visibility is contained in their
+    # own; a content-only operator with empty visible sets can therefore
+    # never target any real workforce identity, even if impersonation.use
+    # was mis-assigned to them.
+    if target_scope is not None and not can_impersonate(
+        operator_scope=operator_scope,
+        target_scope=target_scope,
+        target_holds_function_role=target_holds_function_role,
+        bench_client_ids=bench_ids,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This identity's access is outside what you are authorized to view-as.",
+        )
 
     # One active session per admin at a time - prevents chained/stacked
     # impersonation and keeps the audit trail unambiguous.
@@ -361,7 +404,7 @@ def start_view_as(
 @router.delete("/view-as/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 def end_view_as(
     session_id: uuid.UUID,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("impersonation.use")),
     db: Session = Depends(get_db),
 ) -> None:
     session = (
@@ -393,7 +436,7 @@ def end_view_as(
 
 @router.get("/view-as/active", response_model=ViewAsSessionOut | None)
 def get_active_view_as(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("impersonation.use")),
     db: Session = Depends(get_db),
 ) -> ViewAsSessionOut | None:
     """
@@ -441,7 +484,7 @@ class ViewAsCandidateOut(BaseModel):
 @router.get("/view-as/candidates", response_model=list[ViewAsCandidateOut])
 def list_view_as_candidates(
     q: str = Query(default="", max_length=320),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("impersonation.use")),
     db: Session = Depends(get_db),
 ) -> list[ViewAsCandidateOut]:
     """
@@ -499,6 +542,14 @@ def list_view_as_candidates(
     for u in db.query(User).filter(User.email_normalized != "").all():
         roles_by_email.setdefault(u.email_normalized, set())
 
+    # Impersonation containment (architecture plan §9): computed once, then
+    # applied per-candidate below so a scoped (non-admin) operator never
+    # even sees a candidate outside their own effective visibility - not
+    # merely marked ineligible, genuinely absent from the list. An
+    # unrestricted operator's own scope trivially contains everything.
+    operator_scope = compute_scope(db, admin)
+    bench_ids = internal_bench_client_ids(db)
+
     results: list[ViewAsCandidateOut] = []
     for email in sorted(roles_by_email):
         roles = roles_by_email[email]
@@ -509,11 +560,16 @@ def list_view_as_candidates(
             .first()
         )
 
+        target_scope: Scope | None = None
+        target_holds_function_role = False
+
         if existing_user is not None:
             display_name = existing_user.display_name or None
             target_user_id: uuid.UUID | None = existing_user.id
             has_logged_in = True
             emp_count = client_count = 0
+            target_scope = compute_scope(db, existing_user)
+            target_holds_function_role = bool(active_role_keys_for_user(db, existing_user.id))
             if existing_user.is_portal_admin:
                 roles.add("PORTAL_ADMIN")
                 eligible, ineligible_reason = True, None
@@ -524,7 +580,6 @@ def list_view_as_candidates(
             elif existing_user.derived_access_quarantined_at is not None:
                 eligible, ineligible_reason = False, "quarantined"
             else:
-                target_scope = compute_scope(db, existing_user)
                 eligible = bool(
                     target_scope.client_relationships
                     or target_scope.visible_employee_ids
@@ -541,6 +596,7 @@ def list_view_as_candidates(
             eligible = prospective.eligible
             ineligible_reason = prospective.ineligible_reason
             emp_count = client_count = 0
+            target_scope = prospective.scope
             if eligible and prospective.scope is not None:
                 if prospective.is_business_partner:
                     roles.add("BUSINESS_PARTNER")
@@ -548,6 +604,14 @@ def list_view_as_candidates(
                     roles.add("CLIENT_MANAGER")
                 emp_count = len(prospective.scope.visible_employee_ids)
                 client_count = len(prospective.scope.visible_client_ids)
+
+        if target_scope is not None and not can_impersonate(
+            operator_scope=operator_scope,
+            target_scope=target_scope,
+            target_holds_function_role=target_holds_function_role,
+            bench_client_ids=bench_ids,
+        ):
+            continue
 
         if q:
             q_lower = q.strip().lower()
@@ -577,17 +641,29 @@ def list_view_as_candidates(
 # ---------------------------------------------------------------------------
 
 
+def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
+    """
+    The role keys shown for a user in the admin surface: their stored active
+    grants, plus "portal_administrator" whenever the legacy is_portal_admin
+    flag is set (even without a user_roles row). Same union
+    compute_permissions() applies for /me.roles, so the admin console and the
+    signed-in user never see a different answer. Sorted.
+    """
+    keys = set(active_role_keys)
+    if user.is_portal_admin:
+        keys.add(ROLE_PORTAL_ADMINISTRATOR)
+    return sorted(keys)
+
+
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
     q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
     query = db.query(User)
     if q:
-        from sqlalchemy import func, or_
-
         # Whitespace-tolerant, case-insensitive over both email and
         # display name (UAT §7.2/§7.5) - collapsing internal whitespace
         # in the search term so "  nadia   silva " still matches.
@@ -595,11 +671,15 @@ def list_users(
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
     users = query.order_by(User.email).limit(limit).all()
+    # One batched query for every listed user's active role grants - never
+    # an N+1 across the list.
+    roles_by_user = active_role_keys_for_users(db, [u.id for u in users])
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
             is_portal_admin=u.is_portal_admin, is_active=u.is_active,
             is_protected=is_protected_identity(u),
+            roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
         )
         for u in users
     ]
@@ -704,7 +784,7 @@ def _suppressions_out(db: Session, rows: list[DerivedAccessSuppression]) -> list
 @router.get("/users/{user_id}", response_model=AdminUserDetailOut)
 def get_user_detail(
     user_id: uuid.UUID,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> AdminUserDetailOut:
     user = db.query(User).filter(User.id == user_id).first()
@@ -737,6 +817,7 @@ def get_user_detail(
         is_portal_admin=user.is_portal_admin,
         is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
         entra_object_id=user.entra_object_id,
         relationships=[
             AdminUserRelationshipOut(
@@ -754,7 +835,7 @@ def get_user_detail(
 def patch_user_active(
     user_id: uuid.UUID,
     payload: PatchUserActiveRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
@@ -801,6 +882,7 @@ def patch_user_active(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
     )
 
 
@@ -808,7 +890,7 @@ def patch_user_active(
 def patch_user_portal_admin(
     user_id: uuid.UUID,
     payload: PatchUserPortalAdminRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
@@ -849,21 +931,14 @@ def patch_user_portal_admin(
                 ),
             )
         if user.is_portal_admin:
-            # NB: `== true()`, never `.is_(True)` - SQLAlchemy renders the
-            # latter as `IS 1` on the mssql dialect, which is invalid
-            # T-SQL (SQL Server's IS only accepts NULL) and 500s on Azure
-            # SQL. `== true()` renders `= 1` and is the pattern used
-            # everywhere else in this codebase.
-            other_active_admins = (
-                db.query(User)
-                .filter(
-                    User.is_portal_admin == true(),
-                    User.is_active == true(),
-                    User.id != user.id,
-                )
-                .count()
-            )
-            if other_active_admins == 0:
+            # Union-aware (architecture plan §10): counts a "full admin" by
+            # EITHER signal - the legacy is_portal_admin boolean OR an
+            # active portal_administrator role grant - so demoting the
+            # boolean can't leave zero admins while a role-only admin
+            # exists, or vice versa, during the dual-read window. Internally
+            # uses `== true()`, never `.is_(True)` (SQLAlchemy renders the
+            # latter as invalid `IS 1` T-SQL on mssql).
+            if count_other_active_full_admins(db, exclude_user_id=user.id) == 0:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="At least one active Portal Administrator must remain.",
@@ -897,12 +972,158 @@ def patch_user_portal_admin(
         id=user.id, email=user.email, display_name=user.display_name,
         is_portal_admin=user.is_portal_admin, is_active=user.is_active,
         is_protected=is_protected_identity(user),
+        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
     )
+
+
+# ---------------------------------------------------------------------------
+# Function-role grants (the four assignable RBAC roles - org_wide_viewer,
+# portal_content_editor, portal_operations_manager, portal_administrator).
+# Confirmed decision: role assignment is Portal-Administrator-only, even
+# though access.manage is the permission gate below - access.manage is not
+# delegated to any other role in v1, but this endpoint checks the actor's
+# actual role explicitly so it stays correct if that ever changes.
+# ---------------------------------------------------------------------------
+
+
+class GrantRoleRequest(BaseModel):
+    role_key: str
+
+
+class UserRolesOut(BaseModel):
+    user_id: uuid.UUID
+    roles: list[str]
+
+
+def _require_actor_is_portal_administrator(db: Session, admin: User) -> None:
+    if ROLE_PORTAL_ADMINISTRATOR not in compute_permissions(db, admin).roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a Portal Administrator can grant or revoke a function role.",
+        )
+
+
+@router.post("/users/{user_id}/roles", response_model=UserRolesOut, status_code=status.HTTP_201_CREATED)
+def grant_user_role(
+    user_id: uuid.UUID,
+    payload: GrantRoleRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> UserRolesOut:
+    """
+    Grants one of the four fixed, assignable function roles
+    (FIXED_GRANTABLE_ROLES) to a user - never the implicit `portal_user`
+    baseline persona, which is not a stored role. Idempotent: granting an
+    already-active role is a no-op, no audit event. The role + audit row
+    are written atomically (record_audit_event(commit=False) - a failed
+    audit insert rolls the grant back with it, exactly like
+    patch_user_portal_admin above).
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    if payload.role_key not in FIXED_GRANTABLE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"role_key must be one of {sorted(FIXED_GRANTABLE_ROLES)}",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not target.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only an active user can be granted a role."
+        )
+
+    before_roles = sorted(active_role_keys_for_user(db, target.id))
+    _row, changed = grant_role(db, user_id=target.id, role_key=payload.role_key, granted_by_user_id=admin.id)
+    if changed:
+        after_roles = sorted(active_role_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="role.granted",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={"role": payload.role_key, "old_roles": before_roles, "new_roles": after_roles},
+            commit=False,
+        )
+        db.commit()
+    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+
+
+@router.delete("/users/{user_id}/roles/{role_key}", response_model=UserRolesOut)
+def revoke_user_role(
+    user_id: uuid.UUID,
+    role_key: str,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> UserRolesOut:
+    """
+    Revokes one of the four fixed, assignable function roles.
+    Backend/DB-enforced safety rules for portal_administrator specifically
+    (mirrors patch_user_portal_admin's rules for the legacy boolean):
+      * the protected system owner cannot lose it (403);
+      * an admin cannot remove their own portal_administrator role in the
+        same session (403) - promote another administrator first;
+      * the last remaining active full admin (by either signal - the
+        boolean or a role grant) cannot be removed (409).
+    Idempotent: revoking an already-inactive/nonexistent grant is a no-op,
+    no audit event. Atomic role change + audit, same pattern as every other
+    privilege mutation in this router.
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    if role_key not in FIXED_GRANTABLE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"role_key must be one of {sorted(FIXED_GRANTABLE_ROLES)}",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    if role_key == ROLE_PORTAL_ADMINISTRATOR:
+        if is_protected_identity(target):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Portal Administrator is protected and cannot be demoted.",
+            )
+        if target.id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You cannot remove your own Portal Administrator role. "
+                    "Promote another administrator first."
+                ),
+            )
+        if count_other_active_full_admins(db, exclude_user_id=target.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="At least one active Portal Administrator must remain.",
+            )
+
+    before_roles = sorted(active_role_keys_for_user(db, target.id))
+    row = revoke_role(db, user_id=target.id, role_key=role_key, revoked_by_user_id=admin.id)
+    if row is not None and row.revoked_at is not None and role_key in before_roles:
+        after_roles = sorted(active_role_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="role.revoked",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
+            commit=False,
+        )
+        db.commit()
+    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
 
 
 @router.get("/clients", response_model=list[AdminClientOut])
 def list_clients(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminClientOut]:
     clients = db.query(Client).order_by(Client.name).all()
@@ -920,7 +1141,7 @@ def list_clients(
 
 @router.get("/employees", response_model=list[AdminEmployeeOut])
 def list_employees(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
     """
@@ -973,7 +1194,7 @@ def list_employees(
 
 @router.get("/relationships", response_model=list[RelationshipOut])
 def list_relationships(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
     rows = (
@@ -1005,7 +1226,7 @@ def list_relationships(
 )
 def create_user_client_assignment(
     payload: GrantUserClientAssignmentRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserClientAssignmentOut:
@@ -1042,7 +1263,7 @@ def create_user_client_assignment(
 def patch_user_client_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserClientAssignmentOut:
@@ -1081,7 +1302,7 @@ def patch_user_client_assignment(
 )
 def create_manager_employee_assignment(
     payload: AddTeamMemberRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("team_assignments.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
@@ -1113,7 +1334,7 @@ def create_manager_employee_assignment(
 def patch_manager_employee_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("team_assignments.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
@@ -1272,7 +1493,7 @@ def _humanize_action_label(action: str) -> str:
 
 @router.get("/audit-events", response_model=list[AuditEventOut])
 def list_audit_events(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("security_audit.view")),
     db: Session = Depends(get_db),
     limit: int = 100,
 ) -> list[AuditEventOut]:
@@ -1318,6 +1539,8 @@ def _audit_event_to_timeline_entry(
         actor_type="user",
         actor_label=actor_label,
         action_label=_humanize_action_label(r.action),
+        action=r.action,
+        category=audit_action_category(r.action),
         source="manual" if is_sync_trigger else None,
         mode=r.details.get("mode") if is_sync_trigger else None,
         status=r.details.get("status") if is_sync_trigger else None,
@@ -1350,6 +1573,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             actor_type="system",
             actor_label=_SCHEDULER_ACTOR_LABEL,
             action_label="BambooHR scheduled synchronization started",
+            category="sync_operations",
             source="scheduled",
             mode=run.mode,
             status="RUNNING",
@@ -1370,6 +1594,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             actor_type="system",
             actor_label=_SCHEDULER_ACTOR_LABEL,
             action_label="BambooHR scheduled synchronization completed",
+            category="sync_operations",
             source="scheduled",
             mode=run.mode,
             status="SUCCESS",
@@ -1392,6 +1617,7 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
         actor_type="system",
         actor_label=_SCHEDULER_ACTOR_LABEL,
         action_label="BambooHR scheduled synchronization failed",
+        category="sync_operations",
         source="scheduled",
         mode=run.mode,
         status="FAILED",
@@ -1405,29 +1631,97 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
     )
 
 
-@router.get("/audit-timeline", response_model=list[AuditTimelineEntryOut])
-def list_audit_timeline(
-    admin: User = Depends(require_portal_admin),
-    db: Session = Depends(get_db),
-    limit: int = 100,
-) -> list[AuditTimelineEntryOut]:
-    """
-    Read-only, derived merge of real AuditEvent rows and synthesized
-    entries for scheduled-only SyncRun rows (source == SOURCE_SCHEDULED -
-    manual SyncRun rows are excluded here since they're already
-    represented via their real AuditEvent row). Nothing is persisted by
-    this endpoint - see AuditTimelineEntryOut's docstring.
-    """
-    capped_limit = min(limit, 200)
+# Safety cap on the underlying per-source queries - NOT a pagination
+# mechanism (page/page_size below is). At today's volume (tens to low
+# hundreds of rows across every environment observed) this is thousands of
+# times more headroom than actually needed; it exists only to bound a
+# single request's memory/work if the table ever grows unexpectedly large,
+# never to silently truncate a normal history the way the old bare
+# `limit` parameter did.
+_AUDIT_TIMELINE_QUERY_SAFETY_CAP = 5000
 
-    audit_rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(capped_limit).all()
-    scheduled_runs = (
-        db.query(SyncRun)
-        .filter(SyncRun.source == SOURCE_SCHEDULED)
-        .order_by(SyncRun.started_at.desc())
-        .limit(capped_limit)
-        .all()
+
+@router.get("/audit-timeline", response_model=AuditTimelineOut)
+def list_audit_timeline(
+    admin: User = Depends(require_any_permission("operational_audit.view", "security_audit.view")),
+    db: Session = Depends(get_db),
+    category: str | None = Query(default=None, description="Filter to one UI category"),
+    action: list[str] | None = Query(default=None, description="Exact-match action key(s)"),
+    actor_user_id: uuid.UUID | None = Query(default=None),
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
+    q: str | None = Query(default=None, description="Matches action or actor name/email only"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+) -> AuditTimelineOut:
+    """
+    Read-only, derived, filtered, paginated merge of real AuditEvent rows
+    and synthesized entries for scheduled-only SyncRun rows (source ==
+    SOURCE_SCHEDULED - manual SyncRun rows are excluded here since they're
+    already represented via their real AuditEvent row). Nothing is
+    persisted by this endpoint - see AuditTimelineEntryOut's docstring.
+
+    A caller with only operational_audit.view (never security_audit.view -
+    e.g. Portal Operations Manager) sees the timeline FILTERED to
+    audit_action_class(action) == "operational" (sync execution, scheduler
+    health, verification and reconcile results only - see
+    app/services/audit_classification.py; an unmapped action defaults to
+    security, so a new audit action is invisible to this caller until a
+    reviewer explicitly promotes it). Every synthesized scheduled-run entry
+    is operational by construction (no PII), so it is never filtered out.
+    A security_audit.view holder sees everything, unfiltered - today's
+    behaviour, unchanged. This permission gate is applied FIRST and is
+    completely independent of `category` (a presentational grouping, see
+    app/services/audit_categories.py) - category never widens or narrows
+    who can see a row, only how already-authorized rows are grouped.
+
+    Filtering, sorting, and pagination all happen server-side over the
+    FULL filtered+authorized set before slicing to `page`/`page_size`, so
+    `total` and `category_counts` are always exact - never an artifact of
+    an earlier hard-truncation the way the old bare `limit` param was.
+    `category_counts` reflects every filter above except `category` itself
+    (so switching category tabs doesn't change the other tabs' counts).
+    """
+    operational_only = not compute_permissions(db, admin).has("security_audit.view")
+
+    audit_query = db.query(AuditEvent)
+    if operational_only:
+        audit_query = audit_query.filter(AuditEvent.action.in_(OPERATIONAL_AUDIT_ACTIONS))
+    if action:
+        audit_query = audit_query.filter(AuditEvent.action.in_(action))
+    if actor_user_id is not None:
+        audit_query = audit_query.filter(AuditEvent.actor_user_id == actor_user_id)
+    if since is not None:
+        audit_query = audit_query.filter(AuditEvent.created_at >= since)
+    if until is not None:
+        audit_query = audit_query.filter(AuditEvent.created_at <= until)
+    if q:
+        normalized_q = f"%{q.strip().lower()}%"
+        audit_query = audit_query.outerjoin(User, User.id == AuditEvent.actor_user_id).filter(
+            or_(
+                func.lower(AuditEvent.action).like(normalized_q),
+                func.lower(User.display_name).like(normalized_q),
+                func.lower(User.email).like(normalized_q),
+            )
+        )
+    audit_rows = (
+        audit_query.order_by(AuditEvent.created_at.desc()).limit(_AUDIT_TIMELINE_QUERY_SAFETY_CAP).all()
     )
+
+    # Synthesized scheduled-sync entries have no actor_user_id/action key of
+    # their own, so an actor or exact-action filter can never match one -
+    # excluded up front rather than silently mismatched.
+    include_synthetic = actor_user_id is None and not action
+    scheduled_runs: list[SyncRun] = []
+    if include_synthetic:
+        sync_query = db.query(SyncRun).filter(SyncRun.source == SOURCE_SCHEDULED)
+        if since is not None:
+            sync_query = sync_query.filter(SyncRun.started_at >= since)
+        if until is not None:
+            sync_query = sync_query.filter(SyncRun.started_at <= until)
+        scheduled_runs = (
+            sync_query.order_by(SyncRun.started_at.desc()).limit(_AUDIT_TIMELINE_QUERY_SAFETY_CAP).all()
+        )
 
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
     target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows})
@@ -1442,6 +1736,16 @@ def list_audit_timeline(
     ]
     entries.extend(_scheduled_sync_run_to_timeline_entry(run) for run in scheduled_runs)
 
+    if q and include_synthetic:
+        normalized_q = q.strip().lower()
+        entries = [
+            e
+            for e in entries
+            if e.action is not None  # real rows already SQL-filtered above
+            or normalized_q in e.actor_label.lower()
+            or normalized_q in e.action_label.lower()
+        ]
+
     # SQLite (used by tests, not the real Azure SQL backend) doesn't
     # round-trip tzinfo on DateTime(timezone=True) columns, so a
     # freshly-constructed-but-not-yet-reloaded object can carry an aware
@@ -1453,7 +1757,25 @@ def list_audit_timeline(
         return ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
 
     entries.sort(key=_sort_key, reverse=True)
-    return entries[:capped_limit]
+
+    category_counts: dict[str, int] = {c: 0 for c in ALL_AUDIT_CATEGORIES}
+    for e in entries:
+        category_counts[e.category] = category_counts.get(e.category, 0) + 1
+
+    if category:
+        entries = [e for e in entries if e.category == category]
+
+    total = len(entries)
+    start = (page - 1) * page_size
+    page_entries = entries[start : start + page_size]
+
+    return AuditTimelineOut(
+        entries=page_entries,
+        total=total,
+        page=page,
+        page_size=page_size,
+        category_counts=category_counts,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1471,7 +1793,7 @@ def _preassignment_out(row) -> PreassignmentOut:
 
 @router.get("/preassignments", response_model=list[PreassignmentOut])
 def list_preassignments_endpoint(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
     rows = list_preassignments(db)
@@ -1488,7 +1810,7 @@ _VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, PORTAL_ADMIN
 @router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)
 def create_preassignment_endpoint(
     payload: CreatePreassignmentRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
@@ -1529,7 +1851,7 @@ def create_preassignment_endpoint(
 def patch_preassignment_endpoint(
     preassignment_id: uuid.UUID,
     payload: PatchPreassignmentRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
@@ -1571,7 +1893,7 @@ def patch_preassignment_endpoint(
 def list_derived_access_grants(
     user_id: uuid.UUID | None = Query(default=None),
     include_revoked: bool = Query(default=True),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
 ) -> list[DerivedAccessGrantOut]:
     query = db.query(DerivedAccessGrant)
@@ -1590,7 +1912,7 @@ def list_derived_access_grants(
 )
 def create_derived_access_suppression(
     payload: CreateSuppressionRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> DerivedAccessSuppressionOut:
@@ -1658,7 +1980,7 @@ def create_derived_access_suppression(
 def patch_derived_access_suppression(
     suppression_id: uuid.UUID,
     payload: PatchSuppressionRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> DerivedAccessSuppressionOut:
@@ -1720,7 +2042,7 @@ def _reconcile_result_out(result) -> ReconcileUserResultOut:
 def reconcile_user_derived_access(
     user_id: uuid.UUID,
     dry_run: bool = Query(default=True),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -1769,7 +2091,7 @@ def reconcile_user_derived_access(
 @router.get("/derived-access/dry-run")
 def derived_access_dry_run(
     user_id: uuid.UUID | None = Query(default=None),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
 ) -> dict:
     """
@@ -1794,7 +2116,7 @@ def derived_access_dry_run(
 
 @router.get("/derived-access/orphans")
 def derived_access_orphans(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
 ) -> dict:
     """Read-only. Derived grants/suppressions that can never provide effective access."""
@@ -1877,7 +2199,7 @@ def _run_workflow_action(fn):
 
 @router.get("/derived-access/status", response_model=DerivedAccessStatusOut)
 def derived_access_status(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     view_as_session: ViewAsSession | None = Depends(get_active_view_as_session),
@@ -1892,7 +2214,7 @@ def derived_access_status(
 
 @router.post("/derived-access/preview", response_model=DerivedAccessActionResultOut)
 def derived_access_preview(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -1911,7 +2233,7 @@ def derived_access_preview(
 
 @router.post("/derived-access/reconcile", response_model=DerivedAccessActionResultOut)
 def derived_access_reconcile(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -1934,7 +2256,7 @@ def derived_access_reconcile(
 @router.post("/derived-access/activate", response_model=DerivedAccessActionResultOut)
 def derived_access_activate(
     payload: DerivedAccessActivateRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -1961,7 +2283,7 @@ def derived_access_activate(
 
 @router.post("/derived-access/pause", response_model=DerivedAccessActionResultOut)
 def derived_access_pause(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -1980,7 +2302,7 @@ def derived_access_pause(
 @router.post("/derived-access/auto-maintenance", response_model=DerivedAccessActionResultOut)
 def derived_access_auto_maintenance(
     payload: SetAutoMaintenanceRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2006,7 +2328,7 @@ def derived_access_auto_maintenance(
 
 @router.post("/derived-access/emergency-rollback", response_model=DerivedAccessActionResultOut)
 def derived_access_emergency_rollback(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("derived_access.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2040,7 +2362,7 @@ def _announcement_out(row) -> AnnouncementAdminOut:
 @router.post("/announcements/media", status_code=status.HTTP_201_CREATED)
 async def upload_announcement_media(
     file: UploadFile = File(...),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> dict[str, str]:
@@ -2062,7 +2384,7 @@ async def upload_announcement_media(
 @router.delete("/announcements/media", status_code=status.HTTP_204_NO_CONTENT)
 def delete_staged_announcement_media(
     url: str,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> None:
@@ -2083,7 +2405,7 @@ def delete_staged_announcement_media(
 @router.post("/announcements/attachment", status_code=status.HTTP_201_CREATED)
 async def upload_announcement_attachment(
     file: UploadFile = File(...),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> dict[str, str]:
@@ -2113,7 +2435,7 @@ async def upload_announcement_attachment(
 
 @router.get("/announcements", response_model=list[AnnouncementAdminOut])
 def list_announcements_endpoint(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.view")),
     db: Session = Depends(get_db),
 ) -> list[AnnouncementAdminOut]:
     return [_announcement_out(r) for r in list_all_announcements(db)]
@@ -2122,7 +2444,7 @@ def list_announcements_endpoint(
 @router.post("/announcements", response_model=AnnouncementAdminOut, status_code=status.HTTP_201_CREATED)
 def create_announcement_endpoint(
     payload: CreateAnnouncementRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AnnouncementAdminOut:
@@ -2152,7 +2474,7 @@ def create_announcement_endpoint(
 def update_announcement_endpoint(
     announcement_id: uuid.UUID,
     payload: UpdateAnnouncementRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2191,7 +2513,7 @@ def update_announcement_endpoint(
 @router.delete("/announcements/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_announcement_endpoint(
     announcement_id: uuid.UUID,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("dashboard_content.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2232,7 +2554,7 @@ class TriggerSyncRequest(BaseModel):
 @router.post("/sync-runs", response_model=SyncRunOut, status_code=status.HTTP_201_CREATED)
 def trigger_sync_run(
     payload: TriggerSyncRequest,
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("sync.run")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2335,7 +2657,7 @@ def trigger_sync_run(
 
 @router.get("/sync-runs", response_model=list[SyncRunOut])
 def list_sync_runs(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("sync.view")),
     db: Session = Depends(get_db),
     limit: int = 50,
 ) -> list[SyncRunOut]:

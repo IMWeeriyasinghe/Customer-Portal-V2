@@ -83,3 +83,18 @@ class MeOut(BaseModel):
     # Non-null only when THIS request's X-View-As-Session header resolved
     # to an active session - drives the persistent "Viewing as" banner.
     viewing_as: ViewingAsOut | None = None
+    # Additive RBAC fields (architecture plan - "Granular Roles, Data Scope
+    # & Delegated Administration"). Sorted for stable, diffable responses.
+    # roles: active assignable function-role keys the caller holds (e.g.
+    # "org_wide_viewer", "portal_content_editor") - never includes the
+    # implicit "portal_user" baseline persona, which every active user
+    # holds without a stored role. Includes "portal_administrator" whenever
+    # the legacy is_portal_admin flag applies, even before/without an
+    # actual role grant, so this stays accurate during the dual-read
+    # window.
+    roles: list[str] = []
+    # permissions: every permission key the caller currently holds,
+    # baseline included. Not yet enforced on any route in this release -
+    # informational only until the corresponding permission-family cutover
+    # lands.
+    permissions: list[str] = []

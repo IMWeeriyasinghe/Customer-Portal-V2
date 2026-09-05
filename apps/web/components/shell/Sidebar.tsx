@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
@@ -16,8 +17,8 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const { me } = useMe();
-  const isAdmin = me?.is_portal_admin ?? false;
-  const items = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const showManagement = hasAnyManagementPermission(me);
+  const items = NAV_ITEMS.filter((item) => !item.managementOnly || showManagement);
 
   return (
     <aside
@@ -48,7 +49,7 @@ export function Sidebar({
       <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
         {items.map((item, index) => {
           const active = isNavItemActive(pathname, item.href);
-          const showDividerBefore = item.adminOnly && index > 0;
+          const showDividerBefore = item.managementOnly && index > 0;
           return (
             <div key={item.href}>
               {showDividerBefore && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}

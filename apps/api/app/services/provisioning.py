@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
-from app.core.protected_admin import enforce_owner_protection
+from app.core.protected_admin import enforce_owner_protection, ensure_protected_owner_role
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
@@ -304,8 +304,12 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
             changed = True
         # The permanently protected system owner is always an active Portal
         # Admin, self-healing even if the DB row predates is_protected or
-        # was tampered with. Never demotes/unprotects anyone else.
-        if enforce_owner_protection(existing):
+        # was tampered with. Never demotes/unprotects anyone else. Also
+        # ensures the owner holds the portal_administrator role grant
+        # alongside the legacy boolean (architecture plan dual-read window).
+        owner_flags_changed = enforce_owner_protection(existing)
+        owner_role_changed = ensure_protected_owner_role(db, existing)
+        if owner_flags_changed or owner_role_changed:
             changed = True
             _audit(
                 db,
@@ -313,7 +317,7 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
                 action="user.owner_protection_enforced",
                 target_type="user",
                 target_id=str(existing.id),
-                details={},
+                details={"role_granted": owner_role_changed},
             )
         if changed:
             db.commit()
@@ -362,14 +366,18 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
 
     # The system owner is protected + Portal Admin from their very first
     # login - never a window where the owner exists without protection.
-    if enforce_owner_protection(user):
+    # Also grants the portal_administrator role alongside the legacy
+    # boolean from the very first login.
+    owner_flags_changed = enforce_owner_protection(user)
+    owner_role_changed = ensure_protected_owner_role(db, user)
+    if owner_flags_changed or owner_role_changed:
         _audit(
             db,
             actor_user_id=user.id,
             action="user.owner_protection_enforced",
             target_type="user",
             target_id=str(user.id),
-            details={},
+            details={"role_granted": owner_role_changed},
         )
 
     # derived_access_reconciled_at is left NULL so the first authenticated

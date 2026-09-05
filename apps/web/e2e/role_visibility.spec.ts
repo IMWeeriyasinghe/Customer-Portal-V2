@@ -54,7 +54,7 @@ test.describe("Client User (single client)", () => {
     // absence rather than a disabled state (docs/CORE_UI_PARITY.md
     // "Application shell": "Do not display unauthorized links as disabled
     // items; omit them").
-    await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Management" })).toHaveCount(0);
 
     // Navigation hiding is never the authorization boundary - the backend
     // must still reject a direct visit.
@@ -108,16 +108,16 @@ test.describe("Portal Admin", () => {
     await expect(page.getByText("Total clients")).toBeVisible();
     await expect(page.getByText("Active Team Members")).toBeVisible();
 
-    await page.getByRole("link", { name: "Admin" }).click();
-    await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
+    await page.getByRole("link", { name: "Management" }).click();
+    await expect(page.getByRole("heading", { name: "Management" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Signed in as")).toBeVisible();
   });
 
   test("Access & Relationships (Users) is reachable in one action and search still works", async ({ page }) => {
     await selectDevIdentity(page, "admin@dijitalteam.example");
-    await page.getByRole("link", { name: "Admin" }).click();
-    await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
+    await page.getByRole("link", { name: "Management" }).click();
+    await expect(page.getByRole("heading", { name: "Management" })).toBeVisible();
 
     await page.getByRole("tab", { name: "Access & Relationships" }).click();
     await expect(page.getByRole("button", { name: "admin@dijitalteam.example" })).toBeVisible();

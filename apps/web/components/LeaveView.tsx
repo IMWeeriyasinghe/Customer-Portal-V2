@@ -292,7 +292,10 @@ export function LeaveView() {
     };
   }, [headers, authLoading, reloadKey, fullHistory]);
 
-  const isAdmin = me?.is_portal_admin ?? false;
+  // "all" = Portal Administrator or Organisation-wide Viewer - both see
+  // every external client's leave data, so both want the client column
+  // (see StaffTable.tsx for the same rationale).
+  const isAdmin = me?.client_scope_kind === "all";
   const clientNames = useMemo(
     () => Array.from(new Set([...teamRows.map((r) => r.client_name), ...requests.map((r) => r.client_name)].filter((c): c is string => !!c))).sort(),
     [teamRows, requests]

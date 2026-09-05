@@ -2,9 +2,11 @@
 Portal Administration - Data Explorer (read-only).
 
 A Portal-Admin-only, GET-only diagnostic/support surface for browsing raw
-platform tables. Enforcement is entirely server-side (require_portal_admin,
-the same dependency every other admin route uses - see app/api/deps.py) so
-this is never merely hidden behind a frontend route guard.
+platform tables. Enforcement is entirely server-side
+(require_permission("data_explorer.view") - held only by the
+portal_administrator role / the legacy is_portal_admin shim, never delegated
+- see app/api/deps.py) so this is never merely hidden behind a frontend
+route guard.
 
 Table access is governed by an explicit ALLOWLIST below: the only valid
 `table_key` values are its keys, each mapped to a specific SQLAlchemy model
@@ -29,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_portal_admin
+from app.api.deps import require_permission
 from app.core.db import get_db
 from app.models.assignment import ManagerEmployeeAssignment, UserClientAssignment
 from app.models.client import Client
@@ -297,7 +299,7 @@ ALLOWLIST: dict[str, TableSpec] = {
 
 @router.get("/tables", response_model=DataExplorerTablesOut)
 def list_data_explorer_tables(
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("data_explorer.view")),
 ) -> DataExplorerTablesOut:
     """Lists the allowlisted tables available to browse. No row data here, so not audit-logged."""
     return DataExplorerTablesOut(
@@ -311,7 +313,7 @@ def get_data_explorer_rows(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     q: str | None = Query(default=None, description="Case-insensitive contains search, applied where supported"),
-    admin: User = Depends(require_portal_admin),
+    admin: User = Depends(require_permission("data_explorer.view")),
     db: Session = Depends(get_db),
 ) -> DataExplorerRowsOut:
     """

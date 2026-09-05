@@ -24,6 +24,7 @@ from app.services.derived_access import (
     reconcile_user,
 )
 from app.services.derived_access_config import resolve_effective_config
+from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, compute_permissions
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.view_as_security import session_key_matches
@@ -285,10 +286,69 @@ def get_scope(
     return compute_scope(db, effective_user)
 
 
+def get_permissions(
+    effective_user: User = Depends(get_effective_user),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
+    db: Session = Depends(get_db),
+) -> PermissionSet:
+    """
+    View-As-aware permission resolver, mirroring get_scope(): resolved for
+    the effective identity, not the real signed-in admin, so viewing-as a
+    delegated role shows exactly that role's capabilities. A PROSPECTIVE
+    session (Task 5 preview - no `users` row exists for it) has no
+    permissions of its own; only the previewed identity's DATA (via
+    get_scope) is shown, never any capability, since a preview target has
+    never actually been granted anything through this system.
+    """
+    if session is not None and session.target_kind == TARGET_KIND_PROSPECTIVE:
+        return EMPTY_PERMISSION_SET
+    return compute_permissions(db, effective_user)
+
+
 def require_portal_admin(current_user: User = Depends(get_current_user)) -> User:
     if not current_user.is_portal_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Portal Admin role required")
     return current_user
+
+
+def require_permission(key: str):
+    """
+    Dependency factory - the RBAC-granular successor to require_portal_admin,
+    same contract (returns the actor User, 403 on miss) so a route just swaps
+    which dependency it uses.
+
+    Deliberately checks the REAL signed-in actor (get_current_user), never
+    the View-As effective identity - this preserves require_portal_admin's
+    existing behaviour exactly: an admin's own management routes stay gated
+    on the admin's own permissions regardless of any active View-As session
+    (the separate require_no_active_view_as dependency is what actually
+    blocks mutating admin routes during View-As; read-only admin routes have
+    never depended on who is being previewed, and must not start to).
+    get_permissions (View-As-aware) is the one to use instead when a route's
+    concern is "what can the EFFECTIVE identity do" rather than "is the
+    signed-in admin allowed to administer" - none of the routes converted to
+    require_permission in this codebase are that kind.
+    """
+
+    def _dependency(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        if not compute_permissions(db, current_user).has(key):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Missing permission: {key}")
+        return current_user
+
+    return _dependency
+
+
+def require_any_permission(*keys: str):
+    """Same contract as require_permission, but passes if the actor holds ANY of the given keys."""
+
+    def _dependency(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        if not compute_permissions(db, current_user).has_any(keys):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=f"Missing permission (any of): {', '.join(keys)}"
+            )
+        return current_user
+
+    return _dependency
 
 
 def require_no_active_view_as(
