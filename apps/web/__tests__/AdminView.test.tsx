@@ -672,7 +672,13 @@ describe("AdminView", () => {
 
     expect(window.confirm).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText(/DRY_RUN sync succeeded/)).toBeInTheDocument());
-    expect(screen.getByText((text) => text.includes("created") && text.includes("3"))).toBeInTheDocument();
+    const countsCell = screen.getByText((text) => text.includes("created") && text.includes("3"));
+    expect(countsCell).toBeInTheDocument();
+    // A long step-result value must wrap inside its own grid cell, never
+    // overflow and overlap the neighbouring column: the value breaks
+    // anywhere and its grid item is allowed to shrink below content width.
+    expect(countsCell.className).toMatch(/break-all/);
+    expect(countsCell.closest("div")?.className).toMatch(/min-w-0/);
   });
 
   it("Data Explorer lists tables, loads rows, and never offers a mutation control", async () => {

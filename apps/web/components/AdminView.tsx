@@ -2369,11 +2369,13 @@ export function AdminView() {
               <div className="mt-1 text-red-800">{lastSyncResult.sanitized_error}</div>
             )}
             {Object.keys(lastSyncResult.step_results ?? {}).length > 0 && (
-              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries(lastSyncResult.step_results).map(([stage, counts]) => (
-                  <div key={stage}>
+                  <div key={stage} className="min-w-0">
                     <dt className="text-xs text-slate-500">{stage}</dt>
-                    <dd className="font-mono text-xs">{JSON.stringify(counts)}</dd>
+                    <dd className="font-mono text-xs break-all whitespace-pre-wrap">
+                      {JSON.stringify(counts, null, 1)}
+                    </dd>
                   </div>
                 ))}
               </dl>
