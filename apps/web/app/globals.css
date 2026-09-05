@@ -20,9 +20,32 @@
   --dt-radius-xl: 1.25rem;
   --dt-radius-pill: 999px;
 
-  --dt-brand-red: #c81e1e;
-  --dt-brand-orange: #f97316;
-  --dt-gradient-brand: linear-gradient(135deg, #c81e1e, #f97316, #fb923c);
+  /*
+   * Official Dijital Team brand palette - transcribed from the source of
+   * truth, "Brand Guidelines - Dijital Team .pdf" §3.0 Color Palette
+   * (p.11), cross-checked against "Dijital Team Style Guidelines.pdf".
+   *
+   * These replace the previous approximations, which were Tailwind's
+   * stock swatches rather than brand values: --dt-brand-orange was
+   * #f97316 (tailwind orange-500) against the brand's #F1592A, and
+   * --dt-brand-red was #c81e1e against the brand's #BF1E2E.
+   *
+   * NOTE on Outrageous Orange: the main guideline's swatch prints the hex
+   * as "#F15920" but the RGB triplet beside it as "241, 89, 42", which is
+   * #F1592A - and the older style guide independently lists #F1592A with
+   * the same RGB and the same CMYK (00/80/95/00). Two sources agree on
+   * #F1592A, so the printed "#F15920" is a transposition typo in the deck
+   * and #F1592A is used here.
+   */
+  --dt-brand-orange: #f1592a; /* Outrageous Orange - primary */
+  --dt-brand-orange-happy: #fcb040; /* Happy Orange - secondary/uplift */
+  --dt-brand-red: #bf1e2e; /* Vibrant Red */
+  --dt-brand-green: #056839; /* Fun Green */
+  --dt-brand-stout: #0f0b0a; /* Stout - grounded near-black */
+  --dt-brand-white: #fcfcf7; /* Fluffy White */
+  /* The identity-leading warm gradient (deck cover, section dividers,
+     footer rules): deep red -> Outrageous Orange -> Happy Orange. */
+  --dt-gradient-brand: linear-gradient(135deg, #bf1e2e, #f1592a, #fcb040);
 
   --dt-surface-white: #ffffff;
   --dt-surface-50: #f9fafb;
@@ -41,7 +64,7 @@
   --dt-shadow-sm: 0 2px 4px rgba(15, 23, 42, 0.06);
   --dt-shadow-md: 0 4px 8px rgba(15, 23, 42, 0.08);
   --dt-shadow-lg: 0 8px 16px rgba(15, 23, 42, 0.10);
-  --dt-shadow-focus-brand: 0 0 0 3px rgba(249, 115, 22, 0.25), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --dt-shadow-focus-brand: 0 0 0 3px rgba(241, 89, 42, 0.25), 0 4px 12px rgba(15, 23, 42, 0.08);
   /* Card shadow recipe from legacy .dt-card (dt.assignedstaff.css / dt.leave.css). */
   --dt-shadow-card: 0 6px 16px rgba(17, 24, 39, 0.06);
 
@@ -66,9 +89,33 @@
   --dt-pill-active-text: #b91c1c;
 
   /* Avatar-with-initials recipe (legacy has no photo asset - see docs/CORE_UI_DATA_ISSUES.md #2). */
-  --dt-avatar-border: rgba(245, 124, 0, 0.35);
-  --dt-avatar-bg: rgba(245, 124, 0, 0.08);
-  --dt-avatar-text: #b91c1c;
+  --dt-avatar-border: rgba(241, 89, 42, 0.35);
+  --dt-avatar-bg: rgba(241, 89, 42, 0.08);
+  --dt-avatar-text: #a31824;
+
+  /*
+   * ---- Shared form-control sizing (the "management control" standard) ----
+   *
+   * Combobox.tsx has documented a "~42px desktop" shared control height
+   * since UAT Round 3 and StaffTable/LeaveView's filter rows adopted it,
+   * but it only ever existed as a Tailwind literal (h-10.5) in one TSX
+   * file - this token is the single source of truth that comment already
+   * claimed. Admin's own forms never adopted it at all, which is why the
+   * Audit "Actor" combobox (42px) towered over Search/Since/Until/Status/
+   * Source/Mode/Order (~30px, from a bare `px-2 py-1`), and why the
+   * Relationships / Team Assignment / Preassignment rows mixed 30px
+   * inputs, 30px selects and 36px buttons in a single `items-end` row.
+   *
+   * 42px is kept (rather than shrinking to the admin forms' 30px) because
+   * it is the height already shipped across Assigned Team and Leave, and
+   * it is a comfortable pointer/touch target.
+   */
+  --dt-control-height: 2.625rem; /* 42px */
+  --dt-control-radius: var(--dt-radius-sm);
+  --dt-control-border: var(--dt-border-medium);
+  --dt-control-padding-x: 0.75rem;
+  --dt-control-font-size: var(--dt-text-sm);
+  --dt-control-gap: var(--dt-space-3);
 
   /*
    * App-shell sidebar (docs/CORE_UI_PARITY.md "Application shell"). The
@@ -137,6 +184,78 @@ body {
 :focus-visible {
   outline: 3px solid var(--dt-brand-orange);
   outline-offset: 2px;
+}
+
+/*
+ * ---- Shared form-control primitives ----
+ *
+ * One class per role, all sized from --dt-control-height, so a filter row
+ * or an admin form can mix <input>, <select>, a Combobox and a <button>
+ * and have them line up exactly. Applied by AdminView's selectCls /
+ * inputCls / primaryBtnCls constants and by ui/Combobox.
+ *
+ * `.dt-control-h` is the height-only piece, kept separate because
+ * Combobox and StaffTable/LeaveView already bring their own border/
+ * padding/width utilities and only need the shared height.
+ */
+.dt-control-h {
+  height: var(--dt-control-height);
+}
+
+.dt-control {
+  height: var(--dt-control-height);
+  border: 1px solid var(--dt-control-border);
+  border-radius: var(--dt-control-radius);
+  padding-inline: var(--dt-control-padding-x);
+  font-size: var(--dt-control-font-size);
+  color: var(--dt-text-primary);
+  background: var(--dt-surface-white);
+  /* A native <select>'s intrinsic min-width can otherwise force a filter
+     row wider than its container; callers opt into a width utility. */
+  max-width: 100%;
+}
+.dt-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+/* Native date inputs render a slightly larger intrinsic box in WebKit;
+   normalising the internal padding keeps them level with text inputs. */
+.dt-control[type="date"]::-webkit-datetime-edit {
+  padding: 0;
+}
+
+/*
+ * The label above a control. `Field` used a bare `block text-xs` with no
+ * bottom margin while the Audit "Actor" label carried `mb-1`, so even
+ * equal-height controls sat one baseline apart - this makes the label
+ * box identical everywhere.
+ */
+.dt-control-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: var(--dt-text-xs);
+  line-height: 1rem;
+  color: var(--dt-text-muted);
+}
+
+/* Buttons that sit inside a control row and must match control height. */
+.dt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--dt-control-height);
+  border-radius: var(--dt-control-radius);
+  padding-inline: var(--dt-space-4);
+  font-size: var(--dt-control-font-size);
+  font-weight: var(--dt-font-medium);
+  /* Buttons size to their content inside a wrapping flex/grid row rather
+     than stretching to a grid track's full width. */
+  width: fit-content;
+  white-space: nowrap;
+}
+.dt-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Shared card primitive (legacy .dt-card recipe - docs/CORE_UI_PARITY.md). */
