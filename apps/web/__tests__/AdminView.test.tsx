@@ -2021,4 +2021,166 @@ describe("AdminView", () => {
       expect(document.querySelector('img[src="https://example.invalid/missing.png"]')).toBeNull();
     });
   });
+
+  describe("responsive admin navigation (no horizontal scroll)", () => {
+    // A user with only 1-2 permitted Management areas (below "full admin",
+    // which also gets Overview) - the sparsest realistic case for the
+    // fixed-column-count nav grid.
+    function setDelegate(permissions: string[], roles: string[] = []) {
+      mockMeState.current = {
+        me: {
+          user_id: "u10", email: "delegate2@example.com", display_name: "Delegate 2", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles, permissions,
+        },
+        loading: false,
+        error: null,
+      };
+    }
+
+    /** No node inside `root` may use an overflow-x-auto / white-space:nowrap
+     *  horizontal-scroll pattern - the exact defect this nav was redesigned
+     *  to remove (a single-row strip that scrolled at ordinary laptop
+     *  widths once the sidebar + content padding ate into the usable
+     *  width). Checked via both the Tailwind utility class name and the
+     *  inline/computed style, so a regression can't sneak back in through
+     *  either mechanism. */
+    function assertNoHorizontalScroll(root: Element) {
+      const all = [root, ...Array.from(root.querySelectorAll("*"))];
+      for (const el of all) {
+        // SVG elements expose `className` as an SVGAnimatedString, not a
+        // plain string - normalize via the className attribute instead.
+        const cls = el.getAttribute("class") ?? "";
+        expect(cls).not.toMatch(/overflow-x-auto/);
+        expect(cls).not.toMatch(/\bwhitespace-nowrap\b/);
+        const style = (el as HTMLElement).style;
+        expect(style.overflowX).not.toBe("auto");
+        expect(style.overflowX).not.toBe("scroll");
+        expect(style.whiteSpace).not.toBe("nowrap");
+      }
+    }
+
+    it("the main category nav has no overflow-x-auto / whitespace-nowrap scroll pattern", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      assertNoHorizontalScroll(screen.getByRole("tablist", { name: "Admin categories" }));
+    });
+
+    it("the Audit History sub-nav has no overflow-x-auto / whitespace-nowrap scroll pattern", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await selectCategory(user, "Audit Log");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "All Activity" })).toBeInTheDocument());
+      assertNoHorizontalScroll(screen.getByRole("tablist", { name: "Audit history category" }));
+    });
+
+    it("renders every full-admin category as a real button tab with the correct roles/attributes", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      const tablist = screen.getByRole("tablist", { name: "Admin categories" });
+      const tabs = within(tablist).getAllByRole("tab");
+      // Overview, Access & Relationships, Team Assignments, Dashboard
+      // Content, Data Synchronization, Impersonation, Audit Log, Data
+      // Explorer - all 8 categories for a full Portal Administrator.
+      expect(tabs).toHaveLength(8);
+      for (const tab of tabs) {
+        expect(tab.tagName).toBe("BUTTON");
+        expect(tab).toHaveAttribute("aria-selected");
+        expect(tab).toHaveAttribute("aria-controls");
+        expect(tab).toHaveAttribute("aria-label");
+      }
+    });
+
+    it("a full label is always the accessible name, even for the categories with a shortened mobile label", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      // These three carry a shortened visible label at narrow widths
+      // ("Access", "Content", "Data Sync") - the accessible name (driven
+      // by an explicit aria-label, independent of viewport) must always
+      // be the full category name.
+      expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument();
+    });
+
+    it("a user with only one permitted area still renders a real, correctly-labelled tab (no dropdown, no stretched/broken layout)", async () => {
+      setDelegate(["dashboard_content.view"], ["portal_content_editor"]);
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument());
+      const tablist = screen.getByRole("tablist", { name: "Admin categories" });
+      expect(within(tablist).getAllByRole("tab")).toHaveLength(1);
+      expect(screen.queryByRole("combobox", { name: /admin categories/i })).not.toBeInTheDocument();
+      assertNoHorizontalScroll(tablist);
+    });
+
+    it("a user with exactly two permitted areas still renders both as real tabs with correct active state", async () => {
+      setDelegate(
+        ["sync.view", "sync.run", "operational_audit.view"],
+        ["portal_operations_manager"],
+      );
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
+      const tablist = screen.getByRole("tablist", { name: "Admin categories" });
+      const tabs = within(tablist).getAllByRole("tab");
+      expect(tabs).toHaveLength(2);
+      expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /Audit Log/ })).toHaveAttribute("aria-selected", "false");
+      assertNoHorizontalScroll(tablist);
+    });
+
+    it("arrow-key roving tabindex navigation still works across the redesigned nav grid", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      const overviewTab = screen.getByRole("tab", { name: "Overview" });
+      overviewTab.focus();
+      expect(overviewTab).toHaveFocus();
+
+      fireEvent.keyDown(overviewTab, { key: "ArrowRight" });
+      const accessTab = screen.getByRole("tab", { name: "Access & Relationships" });
+      expect(accessTab).toHaveFocus();
+      expect(accessTab).toHaveAttribute("aria-selected", "true");
+      expect(overviewTab).toHaveAttribute("tabindex", "-1");
+
+      fireEvent.keyDown(accessTab, { key: "ArrowLeft" });
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
+
+      fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), { key: "End" });
+      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveFocus();
+      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("clicking a category tab shows its panel and hides the others (panels stay mounted, not unmounted)", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Data Synchronization");
+      expect(document.getElementById("admin-sync")).not.toHaveAttribute("hidden");
+      expect(document.getElementById("admin-overview")).toHaveAttribute("hidden");
+      // Still present in the DOM (mounted), just hidden - editing state in
+      // an inactive category's form must survive switching tabs.
+      expect(document.getElementById("admin-overview")).toBeInTheDocument();
+    });
+
+    it("Audit History category switching and counts still work in the redesigned sub-nav", async () => {
+      vi.mocked(api.listAuditTimeline).mockResolvedValue(
+        mockAuditPage([], { category_counts: { users_access: 2, sync_operations: 4, dashboard_content: 0 } }),
+      );
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Audit Log");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Users & Access (2)" })).toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: "Sync & Operations (4)" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Dashboard Content (0)" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("tab", { name: "Users & Access (2)" }));
+      expect(screen.getByRole("tab", { name: "Users & Access (2)" })).toHaveAttribute("aria-selected", "true");
+      await waitFor(() =>
+        expect(api.listAuditTimeline).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({ category: "users_access", page: 1 }),
+        ),
+      );
+    });
+  });
 });
