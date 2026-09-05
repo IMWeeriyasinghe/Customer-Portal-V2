@@ -36,7 +36,7 @@ import {
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
-import { buildInfo, config } from "@/lib/config";
+import { buildInfo, config, shaMatches } from "@/lib/config";
 import { formatTimestamp } from "@/lib/datetime";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
@@ -868,7 +868,7 @@ export function AdminView() {
   // when we actually have both sides to compare.
   const versionMismatch =
     versionInfo && buildInfo.gitSha && versionInfo.git_sha
-      ? buildInfo.gitSha !== versionInfo.git_sha ||
+      ? !shaMatches(buildInfo.gitSha, versionInfo.git_sha) ||
         (Boolean(buildInfo.appVersion) && buildInfo.appVersion !== versionInfo.version)
       : false;
   const commitParityLabel = !versionInfo

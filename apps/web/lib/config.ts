@@ -43,3 +43,19 @@ export function shortVersionLabel(): string {
 export function isEntraConfigured(): boolean {
   return Boolean(config.entraTenantId && config.entraClientId && config.entraApiScope);
 }
+
+/**
+ * Compares two git commit SHAs for the deployment-mismatch check. The
+ * frontend build is often inlined with only a short (e.g. 7-char) prefix
+ * while the API's `/api/v1/version` always reports its full 40-char SHA -
+ * an exact string comparison between the two would report a mismatch even
+ * when both sides are built from the exact same commit. Case-insensitive,
+ * and prefix-matches in whichever direction the two lengths differ so it
+ * is correct regardless of which side (if either) was truncated.
+ */
+export function shaMatches(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const left = a.trim().toLowerCase();
+  const right = b.trim().toLowerCase();
+  return left === right || left.startsWith(right) || right.startsWith(left);
+}
