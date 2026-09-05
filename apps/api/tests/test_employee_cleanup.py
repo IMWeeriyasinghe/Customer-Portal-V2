@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 
 from app.models.audit import AuditEvent
 from app.models.client import Client
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.user import User
@@ -100,6 +101,62 @@ def test_purge_removes_the_employee_and_every_dependent_row_with_no_orphans(db_s
     assert db_session.query(LeaveRequest).filter_by(employee_id=inactive_emp.id).count() == 0
     assert db_session.query(LeaveBalanceSnapshot).filter_by(employee_id=inactive_emp.id).count() == 0
     assert db_session.query(EmployeeClientAssignment).filter_by(employee_id=inactive_emp.id).count() == 0
+
+
+def test_purge_removes_a_current_client_manager_junction_row_without_fk_violation(db_session):
+    """
+    Regression test for a live Dev incident: purging an inactive employee
+    whose employee_client_assignment had a current client-manager
+    relationship raised a real IntegrityError ('FK__employee___emplo__
+    22FF2F51') because employee_client_assignment_managers - added later
+    by the client-manager junction migration - was never included in this
+    module's FK-safe deletion order. The junction row must be deleted
+    before its parent employee_client_assignment row, and must not be
+    left behind as an orphan.
+    """
+    admin = _make_user(db_session)
+    client = Client(name="Acme", name_normalized="acme", source_key="acme")
+    db_session.add(client)
+    db_session.flush()
+
+    manager = ClientManager(
+        client_id=client.id, manager_name="Manager One", manager_email="manager@example.com",
+        source_key="acme-manager-one",
+    )
+    db_session.add(manager)
+    db_session.flush()
+
+    inactive_emp = _make_employee(db_session, bamboo_id="99", status="Inactive")
+    assignment = EmployeeClientAssignment(
+        employee_id=inactive_emp.id, client_id=client.id, source_key="k1",
+        status="CURRENT", start_date=date(2024, 1, 1),
+    )
+    db_session.add(assignment)
+    db_session.flush()
+
+    now = datetime.now(UTC)
+    db_session.add(
+        EmployeeClientAssignmentManager(
+            employee_client_assignment_id=assignment.id, client_manager_id=manager.id,
+            source_key="k1-manager-one", is_current=True, first_seen_at=now, last_seen_at=now,
+        )
+    )
+    db_session.commit()
+
+    report = purge_inactive_employees(db_session, employees=[inactive_emp], actor_user_id=admin.id)
+    db_session.commit()  # would raise IntegrityError pre-fix
+
+    assert report.employee_client_assignment_managers_removed == 1
+    assert report.employee_client_assignments_removed == 1
+    assert (
+        db_session.query(EmployeeClientAssignmentManager)
+        .filter_by(employee_client_assignment_id=assignment.id)
+        .count()
+        == 0
+    )
+    # The manager row itself belongs to the client, not the employee - it
+    # must survive the employee's purge.
+    assert db_session.query(ClientManager).filter_by(id=manager.id).first() is not None
 
 
 def test_purge_records_one_audit_event_with_only_the_bamboo_id(db_session):

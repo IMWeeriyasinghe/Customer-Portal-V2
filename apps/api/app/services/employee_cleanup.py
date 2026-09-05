@@ -13,9 +13,19 @@ portal_preassignments - none of them reference employees.id at all.
 Deletion order matters: every dependent table (no ondelete=CASCADE
 anywhere on these FKs) must be cleared before the Employee row itself:
 leave_requests -> leave_balance_snapshots -> manager_employee_assignments
--> employee_client_assignments -> employees.
+-> employee_client_assignment_managers -> employee_client_assignments ->
+employees.
 (employee_bp_assignments was dropped entirely - see the migration that
 removed the EmployeeBPAssignment model/table.)
+
+employee_client_assignment_managers (added later by the client-manager
+junction migration, c9d0e1f2a3b4) was missed when this module was first
+written - deleting employee_client_assignments while a junction row still
+referenced one hard-failed a live Dev sync with an IntegrityError
+("FK__employee___emplo__22FF2F51") the instant a purge-eligible employee
+had a current client-manager relationship. It has no ondelete=CASCADE
+either, so it must be cleared explicitly, before its parent
+employee_client_assignments row is deleted.
 
 The caller (sync reconciliation, or the standalone maintenance script)
 owns the transaction and all guard/threshold decisions - this module's
@@ -30,6 +40,7 @@ from sqlalchemy.orm import Session
 
 from app.models.assignment import ManagerEmployeeAssignment
 from app.models.audit import AuditEvent
+from app.models.client_manager import EmployeeClientAssignmentManager
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest
 from app.services.employee_status import CONFIRMED_INACTIVE_STATUSES
@@ -64,6 +75,7 @@ class PurgeReport:
     leave_requests_removed: int = 0
     leave_balance_snapshots_removed: int = 0
     manager_employee_assignments_removed: int = 0
+    employee_client_assignment_managers_removed: int = 0
     employee_client_assignments_removed: int = 0
     audit_events_recorded: int = 0
 
@@ -117,6 +129,18 @@ def purge_inactive_employees(
             .filter(ManagerEmployeeAssignment.employee_id == employee.id)
             .delete()
         )
+        assignment_ids = [
+            row.id
+            for row in db.query(EmployeeClientAssignment.id)
+            .filter(EmployeeClientAssignment.employee_id == employee.id)
+            .all()
+        ]
+        if assignment_ids:
+            report.employee_client_assignment_managers_removed += (
+                db.query(EmployeeClientAssignmentManager)
+                .filter(EmployeeClientAssignmentManager.employee_client_assignment_id.in_(assignment_ids))
+                .delete(synchronize_session=False)
+            )
         report.employee_client_assignments_removed += (
             db.query(EmployeeClientAssignment)
             .filter(EmployeeClientAssignment.employee_id == employee.id)
