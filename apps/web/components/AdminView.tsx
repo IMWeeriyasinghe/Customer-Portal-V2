@@ -53,6 +53,7 @@ import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
 import { Pagination } from "./ui/Pagination";
+import { Avatar } from "./ui/Avatar";
 import { RichText } from "./ui/RichText";
 import { RichTextEditor } from "./ui/RichTextEditor";
 import { SourceBadge } from "./ui/Badge";
@@ -183,7 +184,7 @@ const ADMIN_UI_STYLES = `
     position: relative;
     overflow: hidden;
     padding: 1.1rem 1.4rem;
-    border: 1px solid rgba(249, 115, 22, .16);
+    border: 1px solid rgba(241, 89, 42, .16);
     border-radius: 1.1rem;
     background:
       radial-gradient(circle at 90% 15%, rgba(251, 191, 36, .18), transparent 16rem),
@@ -193,7 +194,7 @@ const ADMIN_UI_STYLES = `
     display: inline-flex;
     align-items: center;
     gap: .4rem;
-    color: #c2410c;
+    color: #bf1e2e;
     font-size: .66rem;
     font-weight: 800;
     letter-spacing: .14em;
@@ -203,15 +204,44 @@ const ADMIN_UI_STYLES = `
     width: .42rem;
     height: .42rem;
     border-radius: 999px;
-    background: #f97316;
-    box-shadow: 0 0 0 0 rgba(249,115,22,.35);
+    background: #f1592a;
+    box-shadow: 0 0 0 0 rgba(241,89,42,.35);
     animation: admin-pulse 2.6s ease-out infinite;
   }
 
   .admin-alive [role="tablist"] { border-radius: .1rem; }
-  .admin-alive [role="tab"] { transition: transform 160ms ease, box-shadow 160ms ease; }
-  .admin-alive [role="tab"]:hover { transform: translateY(-1px); }
-  .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(234, 88, 12, .18); }
+
+  /*
+   * Tab hover: colour only, never geometry.
+   *
+   * This used to be \`transform: translateY(-1px)\`, which is what broke
+   * the pill outline on hover. Every tab paints a 1px border (the active
+   * one a visible \`--dt-pill-active-border\`, the rest
+   * \`1px solid transparent\`), and the tablist is a scroll container
+   * (\`overflow-x-auto\`, so overflow-y computes to auto and clips on the
+   * block axis). Translating a bordered element by a fractional device
+   * pixel lands its 1px top edge off the pixel grid, so it rasterises at
+   * partial coverage - and the 1px lift simultaneously pushed that edge
+   * into the scroll container's clip. Both effects hit the top border
+   * first, which is exactly the "top of the pill is missing/cut" defect.
+   *
+   * Fixing it by padding the container or nudging an offset would only
+   * hide it, and would also mean touching the tablist's scroll box. The
+   * source-level fix is to stop moving the element at all: hover now
+   * reads as a background tint plus a real border colour, which also
+   * gives inactive tabs a complete outline on hover instead of a
+   * transparent one. Applies to every tab, active or not.
+   */
+  .admin-alive [role="tab"] {
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
+  }
+  .admin-alive [role="tab"]:hover:not([aria-selected="true"]) {
+    background-color: rgba(241, 89, 42, .07);
+    border-color: rgba(241, 89, 42, .28) !important;
+    color: var(--dt-text-primary);
+  }
+  .admin-alive [role="tab"][aria-selected="true"] { box-shadow: 0 6px 16px rgba(241, 89, 42, .18); }
+  .admin-alive [role="tab"][aria-selected="true"]:hover { box-shadow: 0 8px 20px rgba(241, 89, 42, .26); }
 
   .admin-alive section h2 {
     position: relative;
@@ -225,7 +255,7 @@ const ADMIN_UI_STYLES = `
     bottom: .1rem;
     width: 3px;
     border-radius: 999px;
-    background: linear-gradient(180deg, #f97316, #fbbf24);
+    background: linear-gradient(180deg, #f1592a, #fcb040);
   }
 
   .admin-alive .dt-card {
@@ -244,18 +274,18 @@ const ADMIN_UI_STYLES = `
 
   .admin-alive input:focus, .admin-alive select:focus, .admin-alive textarea:focus {
     outline: none;
-    border-color: rgba(249, 115, 22, .6) !important;
-    box-shadow: 0 0 0 3px rgba(249, 115, 22, .12);
+    border-color: rgba(241, 89, 42, .6) !important;
+    box-shadow: 0 0 0 3px rgba(241, 89, 42, .12);
   }
 
   .admin-alive .admin-primary-btn {
-    background: linear-gradient(100deg, #c2410c, #f97316 60%, #e7a80c) !important;
-    box-shadow: 0 8px 20px rgba(234, 88, 12, .18);
+    background: linear-gradient(100deg, #bf1e2e, #f1592a 60%, #fcb040) !important;
+    box-shadow: 0 8px 20px rgba(241, 89, 42, .18);
     transition: transform 160ms ease, box-shadow 160ms ease;
   }
   .admin-alive .admin-primary-btn:hover:not(:disabled) {
     transform: translateY(-2px);
-    box-shadow: 0 12px 26px rgba(234, 88, 12, .25);
+    box-shadow: 0 12px 26px rgba(241, 89, 42, .25);
   }
 
   .admin-alive tbody tr { transition: background 150ms ease; }
@@ -266,7 +296,7 @@ const ADMIN_UI_STYLES = `
   .admin-alive .admin-metric-grid > *:nth-child(3) { animation-delay: 80ms; }
   .admin-alive .admin-metric-grid > *:nth-child(4) { animation-delay: 120ms; }
 
-  @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(249,115,22,0); } }
+  @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(241,89,42,0); } }
   @keyframes admin-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
   @media (prefers-reduced-motion: reduce) {
@@ -398,6 +428,7 @@ export function AdminView() {
   // By User (default, user-first) vs By Role (role-first, "who has this role")
   // - both views read the same already-fetched `users` array, no extra request.
   const [usersSubView, setUsersSubView] = useState<"byUser" | "byRole">("byUser");
+  const [userPage, setUserPage] = useState(1);
 
   /** Jumps from the By Role view to a specific user's editor in By User. */
   function manageRolesFor(userId: string) {
@@ -696,9 +727,39 @@ export function AdminView() {
       .finally(() => setSyncRunning(false));
   }
 
+  /*
+   * Any change to what the Users list is filtered by returns to page 1 -
+   * otherwise a search typed while on page 3 would show page 3 of the new
+   * (usually much shorter) result set, which reads as "no results".
+   * Every future Users filter must be added to this dependency list.
+   */
+  useEffect(() => {
+    setUserPage(1);
+  }, [userSearch, usersSubView]);
+
   const filteredUsers = userSearch.trim()
     ? users.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(userSearch.trim().toLowerCase()))
     : users;
+
+  /*
+   * Client-side pagination over the already-fetched GET /admin/users
+   * response, matching the Data Explorer's own 25-row page size.
+   *
+   * Deliberately NOT server-side: /admin/users returns the portal's full
+   * user list in one payload that this page already needs in memory for
+   * several other things on the same screen (the Relationships and
+   * Impersonation pickers, the By Role view, and activeAdminCount's
+   * last-admin guard all read `users`, not a page of it). Paginating on
+   * the server would mean either fetching the list twice or breaking
+   * those consumers, in exchange for nothing at the real list size.
+   */
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PAGE_SIZE));
+  // Clamp rather than store a corrected page: if the list shrinks under
+  // the current page (a filter narrowing, a user deactivated elsewhere),
+  // this renders the last valid page immediately instead of one blank
+  // frame followed by a state-update re-render.
+  const usersPage = Math.min(userPage, totalUserPages);
+  const pagedUsers = filteredUsers.slice((usersPage - 1) * USERS_PAGE_SIZE, usersPage * USERS_PAGE_SIZE);
 
   const teamScopedRelationships = relationships.filter(
     (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
@@ -1180,16 +1241,24 @@ export function AdminView() {
           onChange={(e) => setUserSearch(e.target.value)}
           placeholder="Search by email or name…"
           aria-label="Search users"
-          className="mt-3 w-72 rounded-md border px-2 py-1 text-sm"
-          style={{ borderColor: "var(--dt-border-medium)" }}
+          className="mt-3 w-72 dt-control"
         />
+
+        <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          {filteredUsers.length} user{filteredUsers.length === 1 ? "" : "s"}
+          {userSearch.trim() ? ` matching “${userSearch.trim()}”` : ""}
+          {totalUserPages > 1 ? ` · page ${usersPage} of ${totalUserPages}` : ""}
+        </p>
 
         <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
           <table className="w-full text-left text-sm">
             <thead style={{ background: "var(--dt-surface-50)" }}>
               <tr>
-                {["Email", "Name", "Assigned roles", "Active", ""].map((h) => (
-                  <th key={h} className="px-4 py-2 whitespace-nowrap">
+                {/* The avatar column is decorative (each avatar is
+                    aria-hidden and the email sits in the next cell), so its
+                    header is an empty, screen-reader-skippable cell. */}
+                {["", "Email", "Name", "Assigned roles", "Active", ""].map((h, i) => (
+                  <th key={h || `blank-${i}`} className="px-4 py-2 whitespace-nowrap">
                     {h}
                   </th>
                 ))}
@@ -1198,14 +1267,34 @@ export function AdminView() {
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
                     No users match.
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((u) => (
+                pagedUsers.map((u) => (
                   <Fragment key={u.id}>
                     <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                      <td className="py-2 pl-4 pr-0">
+                        {/*
+                         * Initials avatar, tinted deterministically from the
+                         * brand palette by email. `avatarUrl` is the seam for
+                         * a real photo source later: when it is present the
+                         * Avatar renders the image and falls back to these
+                         * same initials if it fails to load. See the Users
+                         * section note in docs/ENVIRONMENT_RELEASES.md - real
+                         * Microsoft 365 photos for OTHER users are a backend
+                         * feature (Graph app-only credentials, caching, its
+                         * own security review) and are deliberately not part
+                         * of this change.
+                         */}
+                        <Avatar
+                          name={u.display_name || u.email}
+                          colorKey={u.email}
+                          photoUrl={u.avatarUrl ?? null}
+                          size="sm"
+                        />
+                      </td>
                       <td className="px-4 py-2">
                         <button type="button" onClick={() => toggleUserExpand(u.id)} className="underline">
                           {u.email}
@@ -1264,7 +1353,7 @@ export function AdminView() {
                     </tr>
                     {editingRolesUserId === u.id && canManageFunctionRoles && !u.is_protected && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           <UserRoleEditor
                             user={u}
                             allUsers={users}
@@ -1278,7 +1367,7 @@ export function AdminView() {
                     )}
                     {expandedUserId === u.id && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={5} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
                           {userDetail && userDetail.id === u.id && (
                             <div className="space-y-2 text-sm">
@@ -1402,6 +1491,12 @@ export function AdminView() {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Shared pager (same component as Assigned Team, Leave, the Data
+            Explorer and Audit history); it renders nothing at one page. */}
+        <div className="mt-3">
+          <Pagination page={usersPage} totalPages={totalUserPages} onChange={setUserPage} />
         </div>
         </div>
 
@@ -1629,8 +1724,9 @@ export function AdminView() {
               type="email"
               value={preEmail}
               onChange={(e) => setPreEmail(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              // Wide enough to show a real work address without truncating
+              // mid-domain; matches the Combobox's own sm:w-56 sibling.
+              className="w-full dt-control sm:w-72"
               placeholder="new.hire@example.com"
             />
           </Field>
@@ -1735,46 +1831,68 @@ export function AdminView() {
             runAction(action).then(() => clearAnnouncementFormFields());
           }}
           data-testid="announcement-form"
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
+          /*
+           * Grouped into labelled rows rather than one long `flex-wrap`
+           * line. Previously every field - two rich-text editors, six
+           * inputs, a select, two uploads and the submit - shared a single
+           * wrapping row, so the layout re-flowed arbitrarily with the
+           * viewport and related fields (CTA label/URL, image/alt text,
+           * the four scheduling controls) could land in different rows.
+           * Each group below is its own grid; all still collapse to a
+           * single column on mobile.
+           */
+          className="mt-3 space-y-4 rounded-lg border p-4"
           style={{ borderColor: "var(--dt-border-base)" }}
         >
-          <div className="w-full sm:w-72">
-            <label className="block text-xs text-slate-500">Title</label>
-            <RichTextEditor
-              value={annTitle}
-              onChange={setAnnTitle}
-              ariaLabel="Announcement title"
-              placeholder="Announcement title — emoji welcome 🎉"
-            />
+          {/* (a) Headline pair - equal height, Title given the slightly
+              wider track. Both keep their full rich-text toolbars. */}
+          <div className="grid gap-3 sm:grid-cols-[1.1fr_1fr]">
+            <div className="min-w-0">
+              <label className="dt-control-label">Title</label>
+              <RichTextEditor
+                value={annTitle}
+                onChange={setAnnTitle}
+                ariaLabel="Announcement title"
+                minHeight="4rem"
+                placeholder="Announcement title — emoji welcome 🎉"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="dt-control-label">Subtitle</label>
+              <RichTextEditor
+                value={annSubtitle}
+                onChange={setAnnSubtitle}
+                ariaLabel="Announcement subtitle"
+                minHeight="4rem"
+                placeholder="Optional supporting text"
+              />
+            </div>
           </div>
-          <div className="w-full sm:w-80">
-            <label className="block text-xs text-slate-500">Subtitle</label>
-            <RichTextEditor
-              value={annSubtitle}
-              onChange={setAnnSubtitle}
-              ariaLabel="Announcement subtitle"
-              minHeight="3rem"
-              placeholder="Optional supporting text"
-            />
+
+          {/* (b) Call to action - the URL needs far more room than its label. */}
+          <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
+            <Field label="CTA label" className="min-w-0">
+              <input
+                value={annCtaLabel}
+                onChange={(e) => setAnnCtaLabel(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="CTA URL" className="min-w-0">
+              <input
+                value={annCtaUrl}
+                onChange={(e) => setAnnCtaUrl(e.target.value)}
+                placeholder="https://…"
+                className="w-full dt-control"
+              />
+            </Field>
           </div>
-          <Field label="CTA label">
-            <input
-              value={annCtaLabel}
-              onChange={(e) => setAnnCtaLabel(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="CTA URL">
-            <input
-              value={annCtaUrl}
-              onChange={(e) => setAnnCtaUrl(e.target.value)}
-              placeholder="https://…"
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="Image">
+
+          {/* (c) Imagery - source/upload/preview beside a genuinely usable
+              alt-text field (it was previously the same narrow width as a
+              date picker). */}
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <Field label="Image" className="min-w-0">
             <div className="flex items-start gap-2">
               {annImageUrl && (
                 <div className="flex flex-col items-center gap-1">
@@ -1802,13 +1920,12 @@ export function AdminView() {
                   </button>
                 </div>
               )}
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <input
                   value={annImageUrl}
                   onChange={(e) => setAnnImageUrl(e.target.value)}
                   placeholder="https://… or upload"
-                  className="w-40 rounded-md border px-2 py-1 text-sm"
-                  style={{ borderColor: "var(--dt-border-medium)" }}
+                  className="w-full dt-control"
                 />
                 <label className="cursor-pointer rounded-md border px-2 py-1 text-center text-xs font-medium" style={{ borderColor: "var(--dt-border-medium)" }}>
                   {annUploading ? "Uploading…" : "Upload image"}
@@ -1841,14 +1958,58 @@ export function AdminView() {
               </div>
             </div>
           </Field>
-          <Field label="Image alt text">
+          <Field label="Image alt text" className="min-w-0">
             <input
               value={annAltText}
               onChange={(e) => setAnnAltText(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
+              placeholder="Describes the image for screen readers"
+              className="w-full dt-control"
             />
           </Field>
+          </div>
+
+          {/* (d) Placement and scheduling - the four fields that decide
+              where and when the card appears, kept together on one row. */}
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Area" className="min-w-0">
+              <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={`w-full ${selectCls}`}>
+                <option value="Hero">Hero</option>
+                <option value="News">News</option>
+              </select>
+            </Field>
+            <Field label="Sort order" className="min-w-0">
+              <input
+                type="number"
+                value={annSortOrder}
+                onChange={(e) => setAnnSortOrder(Number(e.target.value))}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="Start date" className="min-w-0">
+              <input
+                type="date"
+                value={annStartDate}
+                onChange={(e) => setAnnStartDate(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+            <Field label="End date" className="min-w-0">
+              <input
+                type="date"
+                value={annEndDate}
+                onChange={(e) => setAnnEndDate(e.target.value)}
+                className="w-full dt-control"
+              />
+            </Field>
+          </div>
+
+          {/* (e) Attachment + the form's primary action, separated by a
+              rule so Create/Save reads as the end of the form rather than
+              as one more field in a wrapping row. */}
+          <div
+            className="flex flex-wrap items-end justify-between gap-3 border-t pt-4"
+            style={{ borderColor: "var(--dt-border-base)" }}
+          >
           <Field label="Attachment (PDF)">
             <div className="flex flex-col gap-1">
               {annAttachmentUrl && (
@@ -1936,47 +2097,17 @@ export function AdminView() {
               </label>
             </div>
           </Field>
-          <Field label="Area">
-            <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={selectCls}>
-              <option value="Hero">Hero</option>
-              <option value="News">News</option>
-            </select>
-          </Field>
-          <Field label="Sort order">
-            <input
-              type="number"
-              value={annSortOrder}
-              onChange={(e) => setAnnSortOrder(Number(e.target.value))}
-              className="w-16 rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="Start date">
-            <input
-              type="date"
-              value={annStartDate}
-              onChange={(e) => setAnnStartDate(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <Field label="End date">
-            <input
-              type="date"
-              value={annEndDate}
-              onChange={(e) => setAnnEndDate(e.target.value)}
-              className="rounded-md border px-2 py-1 text-sm"
-              style={{ borderColor: "var(--dt-border-medium)" }}
-            />
-          </Field>
-          <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
-            {annEditingId ? "Save changes" : "Create"}
-          </button>
-          {annEditingId && (
-            <button type="button" onClick={resetAnnouncementForm} className="text-sm underline" style={{ color: "var(--dt-text-secondary)" }}>
-              Cancel edit
-            </button>
-          )}
+            <div className="flex items-center gap-3">
+              {annEditingId && (
+                <button type="button" onClick={resetAnnouncementForm} className={filterOutlineBtnCls}>
+                  Cancel edit
+                </button>
+              )}
+              <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
+                {annEditingId ? "Save changes" : "Create"}
+              </button>
+            </div>
+          </div>
         </form>
 
         <AnnouncementsTable
@@ -2241,9 +2372,22 @@ export function AdminView() {
   );
 }
 
-const selectCls = "rounded-md border px-2 py-1 text-sm";
+/*
+ * Every control that can appear in an admin filter row or form now sizes
+ * itself from globals.css's `.dt-control` / `.dt-btn` (both driven by
+ * --dt-control-height), rather than each site inventing its own
+ * `px-2 py-1`. Before this, a single `items-end` row could contain a
+ * 42px Combobox, a ~30px <select>, a ~30px <input> and a ~36px submit
+ * button; they now share height, radius, border colour, padding and
+ * font-size, so labels and baselines line up across the whole row.
+ *
+ * Plain <input>s apply `.dt-control` directly at the call site (often
+ * alongside a width utility); `selectCls` stays a named constant only
+ * because <select>s reference it in several places.
+ */
+const selectCls = "dt-control";
 const primaryBtnCls =
-  "admin-primary-btn rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+  "admin-primary-btn dt-btn text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
 // Compact row-action button variants (table rows need a tighter footprint than
 // the full-width form-submit primaryBtnCls above, but the same visual
 // vocabulary): filled-primary for the one constructive action per row,
@@ -2251,6 +2395,10 @@ const primaryBtnCls =
 const rowPrimaryBtnCls =
   "admin-primary-btn rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
 const neutralOutlineBtnCls = "rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700";
+// The same neutral outline, but sized to --dt-control-height so it can sit
+// in a filter row next to inputs/selects/comboboxes without being the one
+// short element in an `items-end` line (e.g. "Reset filters").
+const filterOutlineBtnCls = "dt-btn border border-slate-300 text-slate-700";
 const destructiveOutlineBtnCls = "rounded-md border border-red-300 px-3 py-1 text-xs font-medium text-red-700";
 
 /**
@@ -2469,14 +2617,14 @@ function AnnouncementsTable({
     </th>
   );
 
-  const selectCls = "rounded-md border px-2 py-1 text-sm";
+  const selectCls = "dt-control";
   const selectStyle = { borderColor: "var(--dt-border-medium)" } as const;
 
   return (
     <div className="mt-4">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <label htmlFor="ann-search" className="block text-xs text-slate-500">
+          <label htmlFor="ann-search" className="dt-control-label">
             Search title / subtitle
           </label>
           <input
@@ -2489,7 +2637,7 @@ function AnnouncementsTable({
           />
         </div>
         <div>
-          <label htmlFor="ann-area" className="block text-xs text-slate-500">
+          <label htmlFor="ann-area" className="dt-control-label">
             Area
           </label>
           <select
@@ -2505,7 +2653,7 @@ function AnnouncementsTable({
           </select>
         </div>
         <div>
-          <label htmlFor="ann-status" className="block text-xs text-slate-500">
+          <label htmlFor="ann-status" className="dt-control-label">
             Status
           </label>
           <select
@@ -2530,8 +2678,7 @@ function AnnouncementsTable({
               setArea("All");
               setStatusFilter("All");
             }}
-            className="text-sm underline"
-            style={{ color: "var(--dt-text-secondary)" }}
+            className={filterOutlineBtnCls}
           >
             Clear filters
           </button>
@@ -2698,10 +2845,29 @@ function ActorLabel({ actorType, label }: { actorType: "user" | "system"; label:
   return <span style={{ color: "var(--dt-text-primary)" }}>{label}</span>;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/*
+ * Label + control pair. The label uses the shared `.dt-control-label`
+ * (which owns the 0.25rem gap under it) so every field in a row puts its
+ * control on the same baseline - previously this rendered a bare
+ * `block text-xs` with no bottom margin while the Audit "Actor" field
+ * hand-rolled its own label with `mb-1`, leaving the two a few pixels
+ * out of step even once their heights matched.
+ *
+ * `className` lets a caller give the field a grid/flex width without
+ * wrapping it in another div.
+ */
+function Field({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <div>
-      <label className="block text-xs text-slate-500">{label}</label>
+    <div className={className}>
+      <label className="dt-control-label">{label}</label>
       {children}
     </div>
   );
@@ -2883,7 +3049,7 @@ function ByRoleView({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search within this role's users…"
               aria-label="Search within this role's assignments"
-              className="w-64 rounded-md border px-2 py-1 text-sm"
+              className="w-64 dt-control"
               style={{ borderColor: "var(--dt-border-medium)" }}
             />
             <label className="flex items-center gap-1.5 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
@@ -3241,6 +3407,9 @@ function Table({
 }
 
 const DATA_EXPLORER_PAGE_SIZE = 25;
+// Same page size as the Data Explorer above, for one consistent "a page of
+// rows is 25" rule across the admin console.
+const USERS_PAGE_SIZE = 25;
 
 function derivedStatusTone(state: DerivedAccessStatus["display_state"]): { bg: string; fg: string; label: string } {
   switch (state) {
@@ -3804,14 +3973,16 @@ function AuditHistorySection({
             }}
             placeholder="Action or actor…"
             aria-label="Search audit history"
-            className="w-56 rounded-md border px-2 py-1 text-sm"
+            className="w-56 dt-control"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </Field>
-        <div>
-          <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
-            Actor
-          </span>
+        {/* Uses the same <Field> wrapper as every other filter in this row
+            so the caption sits on the shared baseline (it previously
+            hand-rolled a span with its own `mb-1`, putting it a few pixels
+            out of step). The Combobox names itself to assistive tech via
+            its own `label` prop, so this caption is presentational. */}
+        <Field label="Actor">
           <Combobox
             label="Filter by actor"
             value={actorId}
@@ -3822,7 +3993,7 @@ function AuditHistorySection({
             options={actorOptions}
             placeholder="All actors"
           />
-        </div>
+        </Field>
         <Field label="Since">
           <input
             type="date"
@@ -3832,7 +4003,7 @@ function AuditHistorySection({
               setPage(1);
             }}
             aria-label="Audit history date range start"
-            className="rounded-md border px-2 py-1 text-sm"
+            className="dt-control"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </Field>
@@ -3845,15 +4016,12 @@ function AuditHistorySection({
               setPage(1);
             }}
             aria-label="Audit history date range end"
-            className="rounded-md border px-2 py-1 text-sm"
+            className="dt-control"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </Field>
         {tab === "users_access" && (
-          <div>
-            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
-              Event type
-            </span>
+          <Field label="Event type">
             <Combobox
               label="Filter by event type"
               value={eventType}
@@ -3867,7 +4035,7 @@ function AuditHistorySection({
               ]}
               placeholder="All types"
             />
-          </div>
+          </Field>
         )}
         {tab === "sync_operations" && (
           <>
@@ -3929,7 +4097,7 @@ function AuditHistorySection({
           <button
             type="button"
             onClick={resetFilters}
-            className={neutralOutlineBtnCls}
+            className={filterOutlineBtnCls}
           >
             Reset filters
           </button>
@@ -4056,7 +4224,7 @@ function DataExplorerSection({ headers, active }: { headers: AuthHeaders; active
             }}
             placeholder="Search…"
             aria-label="Search Data Explorer rows"
-            className="w-56 rounded-md border px-2 py-1 text-sm"
+            className="w-56 dt-control"
             style={{ borderColor: "var(--dt-border-medium)" }}
           />
         </Field>

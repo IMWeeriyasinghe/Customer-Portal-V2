@@ -1823,4 +1823,202 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
     });
   });
+
+  /*
+   * Brand/design-token pass: the shared "management control" sizing
+   * system, the tab hover-border fix, the regrouped Dashboard Content
+   * form, and Users pagination + initials avatars.
+   */
+  describe("shared control sizing, tab hover integrity, form grouping, Users pagination", () => {
+    // selectCategory() takes a plain string; these tabs carry badges/counts
+    // so they need a pattern.
+    async function openTab(user: ReturnType<typeof userEvent.setup>, name: RegExp | string) {
+      await waitFor(() => expect(screen.getByRole("tab", { name })).toBeInTheDocument());
+      await user.click(screen.getByRole("tab", { name }));
+    }
+
+    function makeUsers(n: number) {
+      return Array.from({ length: n }, (_, i) => ({
+        id: `p${i + 1}`,
+        email: `person${String(i + 1).padStart(2, "0")}@example.com`,
+        display_name: `Person ${i + 1}`,
+        is_portal_admin: false,
+        is_active: true,
+        is_protected: false,
+        roles: [] as string[],
+      }));
+    }
+
+    it("the admin tab hover treatment never moves the tab, so its border cannot be clipped", async () => {
+      const { container } = render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+
+      const css = Array.from(container.querySelectorAll("style"))
+        .map((n) => n.textContent ?? "")
+        .join("\n");
+
+      // jsdom applies no hover styling and computes no layout, so the
+      // *visual* defect cannot be reproduced here. What is assertable, and
+      // what actually caused it, is the rule itself: the tab hover used to
+      // be `transform: translateY(-1px)`, which pushed the 1px border off
+      // the pixel grid and into the tablist's overflow clip. Assert the
+      // hover rule still exists and is now colour-only.
+      // Grab the whole `[role="tab"]:hover { ... }` block, not just its
+      // selector line - the declarations sit on the following lines.
+      const hoverBlock = css.match(/\[role="tab"\]:hover[^{]*\{[^}]*\}/);
+      expect(hoverBlock).not.toBeNull();
+      expect(hoverBlock![0]).not.toMatch(/transform/);
+      expect(hoverBlock![0]).toMatch(/background-color|border-color/);
+
+      // And nothing anywhere reintroduces a geometric hover shift on a tab.
+      expect(css).not.toMatch(/\[role="tab"\][^\n]*:hover[^\n]*translateY/);
+    });
+
+    it("Audit history filter controls all share one control class, including the Actor combobox", async () => {
+      const user = userEvent.setup();
+      const { container } = render(<AdminView />);
+      await openTab(user, /Audit Log/);
+      await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
+
+      // Search / Since / Until / Order sit on .dt-control ...
+      expect(screen.getByLabelText("Search audit history").className).toContain("dt-control");
+      expect(screen.getByLabelText("Audit history date range start").className).toContain("dt-control");
+      expect(screen.getByLabelText("Audit history date range end").className).toContain("dt-control");
+      expect(screen.getByLabelText("Sort order").className).toContain("dt-control");
+
+      // ... and the Actor combobox now sits on the shared height class
+      // instead of its own hard-coded h-10.5, which is what made it the
+      // one visibly taller control in the row.
+      const actor = screen.getByRole("combobox", { name: "Filter by actor" });
+      expect(actor.className).toContain("dt-control-h");
+      expect(actor.className).not.toContain("h-10.5");
+
+      // Every caption uses the one label class, so baselines match (the
+      // Actor caption previously hand-rolled its own `mb-1`).
+      const labels = Array.from(container.querySelectorAll(".dt-control-label"));
+      expect(labels.length).toBeGreaterThan(0);
+      expect(labels.map((l) => l.textContent)).toContain("Actor");
+    });
+
+    it("Relationships, Team Assignment and Preassignment controls use the shared control system", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.listAdminClients).mockResolvedValue([
+        { id: "c1", name: "Acme Corp", is_active: true, is_internal_bench: false, classification: "external" },
+      ]);
+      render(<AdminView />);
+
+      await openTab(user, "Access & Relationships");
+      // Grant is a real, control-height button - never a bare hyperlink.
+      const grant = await screen.findByRole("button", { name: "Grant" });
+      expect(grant.tagName).toBe("BUTTON");
+      expect(grant.className).toContain("dt-btn");
+      expect(screen.getByRole("combobox", { name: "Grant relationship: user" }).className).toContain(
+        "dt-control-h",
+      );
+
+      await openTab(user, /Team Assignments/);
+      expect((await screen.findByRole("button", { name: "Add to team" })).className).toContain("dt-btn");
+      expect(screen.getByRole("button", { name: "Create" }).className).toContain("dt-btn");
+      // The preassignment email field is a shared control, not a bare
+      // `px-2 py-1` input a third shorter than the combobox beside it.
+      expect(document.querySelector('input[type="email"]')?.className).toContain("dt-control");
+    });
+
+    it("the Dashboard Content form groups its fields instead of one flat wrapping row", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await openTab(user, "Dashboard Content");
+
+      const form = await screen.findByTestId("announcement-form");
+      expect(form.className).not.toContain("flex-wrap");
+      expect(form.className).toContain("space-y-4");
+
+      // (a) headline pair, (b) CTA pair, (c) image + alt, (d) scheduling,
+      // (e) attachment + primary action - all still present after regrouping.
+      expect(within(form).getByRole("textbox", { name: "Announcement title" })).toBeInTheDocument();
+      expect(within(form).getByRole("textbox", { name: "Announcement subtitle" })).toBeInTheDocument();
+      for (const label of [
+        "CTA label",
+        "CTA URL",
+        "Image",
+        "Image alt text",
+        "Area",
+        "Sort order",
+        "Start date",
+        "End date",
+        "Attachment (PDF)",
+      ]) {
+        expect(within(form).getByText(label)).toBeInTheDocument();
+      }
+
+      // Create is the clear primary action, and a real submit button.
+      const create = within(form).getByRole("button", { name: "Create" });
+      expect(create).toHaveAttribute("type", "submit");
+      expect(create.className).toContain("admin-primary-btn");
+    });
+
+    it("the Users table pages at 25 rows, reports a count, and resets to page 1 when the search changes", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.listAdminUsers).mockResolvedValue(makeUsers(60));
+      render(<AdminView />);
+      await openTab(user, "Access & Relationships");
+
+      await waitFor(() => expect(screen.getByText(/60 users/)).toBeInTheDocument());
+      expect(screen.getByText(/page 1 of 3/)).toBeInTheDocument();
+
+      // Page 1 holds exactly the first 25.
+      expect(screen.getByText("person01@example.com")).toBeInTheDocument();
+      expect(screen.getByText("person25@example.com")).toBeInTheDocument();
+      expect(screen.queryByText("person26@example.com")).not.toBeInTheDocument();
+
+      // Page 2 slices correctly.
+      await user.click(screen.getByRole("button", { name: "2" }));
+      await waitFor(() => expect(screen.getByText("person26@example.com")).toBeInTheDocument());
+      expect(screen.queryByText("person01@example.com")).not.toBeInTheDocument();
+      expect(screen.getByText(/page 2 of 3/)).toBeInTheDocument();
+
+      // Filtering while on page 2 must return to page 1, not strand the
+      // admin on an out-of-range page that renders as "no results".
+      await user.type(screen.getByLabelText("Search users"), "person3");
+      // person30..person39 match; person03 does not (its email reads
+      // "person03@"), which is exactly why this must land on page 1 - those
+      // 10 rows only exist there.
+      await waitFor(() => expect(screen.getByText(/10 users/)).toBeInTheDocument());
+      expect(screen.getByText("person30@example.com")).toBeInTheDocument();
+      expect(screen.getByText(/matching/)).toBeInTheDocument();
+      // 10 matches -> a single page, so the pager disappears entirely.
+      expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
+    });
+
+    it("each user row shows an initials avatar, and a broken photo falls back to those initials", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.listAdminUsers).mockResolvedValue([
+        { ...mockUsers[0], display_name: "Ada Lovelace", email: "ada@example.com" },
+        {
+          id: "u9", email: "grace@example.com", display_name: "Grace Hopper",
+          is_portal_admin: false, is_active: true, is_protected: false, roles: [],
+          avatarUrl: "https://example.invalid/missing.png",
+        },
+      ]);
+      render(<AdminView />);
+      await openTab(user, "Access & Relationships");
+
+      await waitFor(() => expect(screen.getByText("ada@example.com")).toBeInTheDocument());
+      // No avatarUrl -> deterministic initials, no <img> at all.
+      expect(screen.getByText("AL")).toBeInTheDocument();
+
+      // With an avatarUrl the photo is attempted first ...
+      const img = document.querySelector(
+        'img[src="https://example.invalid/missing.png"]',
+      ) as HTMLImageElement;
+      expect(img).toBeTruthy();
+      expect(screen.queryByText("GH")).not.toBeInTheDocument();
+
+      // ... and onError swaps in the initials rather than leaving a
+      // broken-image glyph in the row.
+      fireEvent.error(img);
+      await waitFor(() => expect(screen.getByText("GH")).toBeInTheDocument());
+      expect(document.querySelector('img[src="https://example.invalid/missing.png"]')).toBeNull();
+    });
+  });
 });

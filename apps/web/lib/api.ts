@@ -466,6 +466,21 @@ export interface AdminUser {
    *  Me.roles / PermissionSet.roles). Sorted. Optional in the type so an
    *  older cached response still parses; treated as [] when absent. */
   roles?: string[];
+  /**
+   * Optional profile-photo URL for this user. The API does not populate
+   * this today - the Users table renders a deterministic initials avatar
+   * whenever it is absent, and falls back to those same initials if a URL
+   * is present but fails to load.
+   *
+   * It exists as the single seam a real photo source can be dropped into
+   * later without touching the table. Serving other users' Microsoft 365
+   * photos is a backend concern (Graph app-only credentials rather than
+   * the signed-in user's delegated token, plus caching and its own
+   * security review) and is deliberately out of scope here; the existing
+   * lib/useMsalProfilePhoto.ts covers only the signed-in user's OWN photo
+   * via delegated User.Read and cannot serve this table.
+   */
+  avatarUrl?: string;
 }
 
 export interface AdminUserRelationship {
