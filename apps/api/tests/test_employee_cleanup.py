@@ -119,9 +119,10 @@ def test_purge_removes_a_current_client_manager_junction_row_without_fk_violatio
     db_session.add(client)
     db_session.flush()
 
+    now = datetime.now(UTC)
     manager = ClientManager(
         client_id=client.id, manager_name="Manager One", manager_email="manager@example.com",
-        source_key="acme-manager-one",
+        source_key="acme-manager-one", first_seen_at=now, last_seen_at=now, last_synced_at=now,
     )
     db_session.add(manager)
     db_session.flush()
