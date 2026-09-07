@@ -355,6 +355,40 @@ def test_blank_preferred_name_leaves_display_name_as_legal_first_last(db_session
     assert row["display_name"] == "Nadia Silva"
 
 
+def test_single_part_preferred_name_equal_to_last_name_uses_legal_order(db_session):
+    # BambooHR preferredName carrying just the surname ("Afra"/"Afra") must
+    # persist "Mohamed Afra", never "Afra Afra".
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        directory=[{"id": "1001", "preferredName": "Afra", "photoUrl": ""}],
+        custom_reports={
+            "Portal Employee Sync": [
+                _employee_detail_row("1001", **{"1": "Mohamed", "2": "Afra"})
+            ]
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == "Afra"
+    assert row["display_name"] == "Mohamed Afra"
+
+
+def test_single_part_preferred_name_equal_to_last_name_is_case_insensitive(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        directory=[{"id": "1001", "preferredName": "aziz", "photoUrl": ""}],
+        custom_reports={
+            "Portal Employee Sync": [
+                _employee_detail_row("1001", **{"1": "Shahid", "2": "Aziz"})
+            ]
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == "aziz"
+    assert row["display_name"] == "Shahid Aziz"
+
+
 def test_display_name_falls_back_to_email_when_no_name_available(db_session):
     client = _FakeBambooClient(
         list_employees=[{"id": "1001", "status": "Active"}],

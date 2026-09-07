@@ -14,10 +14,17 @@ Precedence (BambooHR Preferred Name first - docs/BAMBOO_MAPPING.md):
       already a complete display name; appending would duplicate the
       surname, e.g. "Maddie Weeriyasinghe" -> "Maddie Weeriyasinghe
       Weeriyasinghe").
-  0b. A single-part Preferred Name PLUS a legal last name -> "Preferred
-      Last" (BambooHR's preferredName is a first-name substitute / nickname,
-      so pairing it with the legal surname keeps table rows scannable and
-      sortable).
+  0b. A single-part Preferred Name that, compared case-insensitively on the
+      normalized values, EQUALS the legal last name (e.g. first "Mohamed",
+      last "Afra", preferred "Afra") is NOT a nickname - it is just the
+      surname. Pairing it with the last name would render "Afra Afra", and
+      reversing it to "Afra Mohamed" would change the name order, so this
+      case uses the normal legal order: legal first + legal last
+      ("Mohamed Afra"). Exact normalized equality only - no fuzzy matching.
+  0c. A single-part Preferred Name that DIFFERS from the legal last name,
+      PLUS a legal last name -> "Preferred Last" (BambooHR's preferredName
+      is a first-name substitute / nickname, so pairing it with the legal
+      surname keeps table rows scannable and sortable).
       A single-part Preferred Name with NO legal last name falls through -
       a bare single token is not trusted as a complete display name.
   1. Trimmed "first_name last_name" (only when that trim is itself
@@ -86,6 +93,14 @@ def resolve_display_name(
         if len(preferred.split()) >= 2:
             # Already a complete name - use exactly as supplied (normalized).
             return preferred
+        if last and preferred.casefold() == last.casefold():
+            # Single-part preferred name that is just the legal surname
+            # ("Afra"/"Afra"): "Afra Afra" would be wrong and reversing to
+            # "Afra Mohamed" changes the name order - use the normal legal
+            # order instead. Exact normalized (case-insensitive) equality.
+            legal = f"{first} {last}".strip()
+            if legal:
+                return legal
         if last:
             return f"{preferred} {last}"
         # single-part preferred with no last name -> fall through to legal names

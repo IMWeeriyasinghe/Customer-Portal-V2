@@ -156,6 +156,31 @@ describe("StaffTable", () => {
     expect(screen.getByText("Chamari Fernando")).toBeInTheDocument();
   });
 
+  it("renders a surname-equal-preferred employee as the server-resolved legal name and keeps them searchable by legal first/last name", async () => {
+    // Server resolves preferred 'Afra' == last 'Afra' -> 'Mohamed Afra'
+    // (never 'Afra Afra'). The client only renders that string; this guards
+    // that the on-page filter still matches the legal first and last names.
+    vi.mocked(api.listStaff).mockResolvedValue([
+      { employee_id: "9", assignment_id: "a9", employee_number: "299", display_name: "Mohamed Afra", first_name: "Mohamed", last_name: "Afra", preferred_name: "Afra", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+      ...mockStaff,
+    ]);
+
+    render(<StaffTable />);
+    await waitFor(() => expect(screen.getByText("Mohamed Afra")).toBeInTheDocument());
+    expect(screen.queryByText("Afra Afra")).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    const box = screen.getByLabelText("Search assigned staff");
+
+    await user.type(box, "mohamed");
+    expect(screen.getByText("Mohamed Afra")).toBeInTheDocument();
+    expect(screen.queryByText("Nadia Silva")).not.toBeInTheDocument();
+
+    await user.clear(box);
+    await user.type(box, "afra");
+    expect(screen.getByText("Mohamed Afra")).toBeInTheDocument();
+  });
+
   it("role filter narrows rows to the selected job title", async () => {
     render(<StaffTable />);
     await waitFor(() => expect(screen.getByText("Nadia Silva")).toBeInTheDocument());
