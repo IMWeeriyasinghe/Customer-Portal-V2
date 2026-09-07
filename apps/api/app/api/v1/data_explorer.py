@@ -91,6 +91,7 @@ ALLOWLIST: dict[str, TableSpec] = {
             ColumnSpec("employee_number", "Employee Number"),
             ColumnSpec("first_name", "First Name"),
             ColumnSpec("last_name", "Last Name"),
+            ColumnSpec("preferred_name", "Preferred Name"),
             ColumnSpec("display_name", "Display Name"),
             ColumnSpec("work_email", "Work Email"),
             ColumnSpec("mobile_phone", "Mobile Phone"),
@@ -110,7 +111,7 @@ ALLOWLIST: dict[str, TableSpec] = {
             ColumnSpec("updated_at", "Updated At"),
         ),
         search_columns=(
-            "display_name", "first_name", "last_name", "work_email", "job_title",
+            "display_name", "first_name", "last_name", "preferred_name", "work_email", "job_title",
             "employee_number", "bamboo_employee_id",
         ),
     ),

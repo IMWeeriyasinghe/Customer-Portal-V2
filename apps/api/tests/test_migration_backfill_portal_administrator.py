@@ -178,8 +178,13 @@ def test_single_alembic_head(scratch_db):
     result = _alembic("heads", db_path=scratch_db)
     assert result.returncode == 0, result.stderr
     heads = [line for line in result.stdout.splitlines() if "(head)" in line]
+    # The real guarantee: exactly one linear head, no branching. (This
+    # migration is no longer the tip once later migrations are added - the
+    # tip check moved to whichever migration is currently newest.)
     assert len(heads) == 1
-    assert _THIS in heads[0]
+    history = _alembic("history", db_path=scratch_db)
+    assert history.returncode == 0, history.stderr
+    assert _THIS in history.stdout  # this revision is on the mainline
 
 
 def test_upgrade_downgrade_upgrade_round_trip(scratch_db):

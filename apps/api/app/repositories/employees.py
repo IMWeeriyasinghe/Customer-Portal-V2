@@ -251,7 +251,16 @@ def list_visible_employees(
 
         query = query.filter(
             or_(
+                # display_name is the rendered, preferred-aware name (so a
+                # search for the shown "Maddie Weeriyasinghe" matches);
+                # first_name / last_name / preferred_name are searched
+                # explicitly so a person shown by their Preferred Name is
+                # still discoverable by their legal first name, legal last
+                # name and full legal name, and vice versa.
                 func.lower(Employee.display_name).like(like),
+                func.lower(Employee.first_name).like(like),
+                func.lower(Employee.last_name).like(like),
+                func.lower(Employee.preferred_name).like(like),
                 func.lower(Employee.job_title).like(like),
                 func.lower(Employee.work_email).like(like),
                 # Company Employee Number - the business-facing identifier

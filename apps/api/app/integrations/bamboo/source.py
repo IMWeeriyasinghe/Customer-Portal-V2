@@ -131,6 +131,15 @@ WORK_EMAIL_FIELD = "15"
 JOB_TITLE_FIELD = "17"
 LOCATION_FIELD = "18"
 STATUS_FIELD = "387"
+# Custom-report field 1358 was previously requested here as "Preferred
+# name" (docs/BAMBOO_MAPPING.md). Live-verified against this tenant: the
+# "Portal Employee Sync" custom report returns this field BLANK for 100%
+# of employees (0/500) - it is the wrong/non-functional id for Preferred
+# Name here, the same class of tenant-config mismatch already recorded for
+# 4562/4589/4590/4591. The real, populated Preferred Name is read from
+# GET /employees/directory -> "preferredName" (see build_sync_input
+# below), which the sync already fetches. Kept as a named constant for
+# traceability; deliberately NOT in EMPLOYEE_REPORT_FIELDS.
 PREFERRED_NAME_FIELD = "1358"
 CLIENT_NAME_FIELD = "4561"
 
@@ -159,7 +168,6 @@ EMPLOYEE_REPORT_FIELDS = [
     JOB_TITLE_FIELD,
     LOCATION_FIELD,
     STATUS_FIELD,
-    PREFERRED_NAME_FIELD,
     CLIENT_NAME_FIELD,
 ]
 
@@ -378,6 +386,17 @@ def build_sync_input(
         # fallback (matches the legacy sync's own merge order).
         photo_url = clean_text(list_row.get("photoUrl")) or clean_text(dir_row.get("photoUrl"))
 
+        # BambooHR "Preferred Name" - read from GET /employees/directory
+        # (the reliable, populated source for this tenant: ~82% of active
+        # employees have one). List Employees is the secondary source if a
+        # directory row is missing. Custom-report field 1358 is NOT used -
+        # it is blank for every employee here (see PREFERRED_NAME_FIELD's
+        # comment). A first-name substitute, not a full name; consumed only
+        # via resolve_display_name.
+        preferred_name = clean_text(dir_row.get("preferredName")) or clean_text(
+            list_row.get("preferredName")
+        )
+
         # Company Employee Number (BambooHR "employeeNumber" standard
         # field) - a distinct human-facing identifier from emp_id
         # (BambooHR's own internal record id, "id"). Never derived from
@@ -392,17 +411,21 @@ def build_sync_input(
                 "employee_number": employee_number,
                 "first_name": first_name,
                 "last_name": last_name,
+                "preferred_name": preferred_name,
                 # Resolved here (not left as the raw, sometimes-blank
                 # Bamboo displayName) so a genuinely blank source value
                 # never persists as a blank Employee.display_name - see
                 # app/services/display_name.py's own docstring for the
-                # full precedence and why tier 5 ("Unnamed employee") is
-                # explicitly excluded at this layer (allow_unnamed_
-                # fallback=False): an unresolved name stays "" in the
-                # database, never the placeholder string, so it stays
-                # distinguishable from a genuinely-resolved one for any
-                # future backfill/enrichment pass.
+                # full precedence. Preferred Name is now the first tier:
+                # a two-part preferred name is used verbatim, a single-part
+                # one is paired with the legal last name, otherwise legal
+                # "first last". Tier 5 ("Unnamed employee") is excluded at
+                # this layer (allow_unnamed_fallback=False): an unresolved
+                # name stays "" in the database, never the placeholder
+                # string, so it stays distinguishable from a
+                # genuinely-resolved one for any future backfill pass.
                 "display_name": resolve_display_name(
+                    preferred_name,
                     clean_text(list_row.get("displayName")),
                     first_name,
                     last_name,

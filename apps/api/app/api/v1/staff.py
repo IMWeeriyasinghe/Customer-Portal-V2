@@ -43,12 +43,19 @@ def _to_list_items_for_employee(
     employee for a single /staff list response).
     """
     display_name = resolve_display_name(
-        employee.display_name, employee.first_name, employee.last_name, employee.work_email
+        employee.preferred_name,
+        employee.display_name,
+        employee.first_name,
+        employee.last_name,
+        employee.work_email,
     )
     base_fields = dict(
         employee_id=employee.id,
         employee_number=employee.employee_number,
         display_name=display_name,
+        first_name=employee.first_name,
+        last_name=employee.last_name,
+        preferred_name=employee.preferred_name,
         job_title=employee.job_title,
         status=employee.status,
         mobile_phone=employee.mobile_phone,
@@ -181,8 +188,13 @@ def get_staff_detail(
         employee_id=employee.id,
         employee_number=employee.employee_number,
         display_name=resolve_display_name(
-            employee.display_name, employee.first_name, employee.last_name, employee.work_email
+            employee.preferred_name,
+            employee.display_name,
+            employee.first_name,
+            employee.last_name,
+            employee.work_email,
         ),
+        preferred_name=employee.preferred_name,
         job_title=employee.job_title,
         status=employee.status,
         client_id=primary.client_id if primary else None,

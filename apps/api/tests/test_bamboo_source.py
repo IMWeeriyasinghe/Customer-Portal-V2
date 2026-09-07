@@ -264,15 +264,29 @@ def test_build_sync_input_inactive_employee_excluded_from_persistence_entirely(d
 
 
 # --- display_name resolution at the source-normalization layer -------------
-# Task 3: blank BambooHR displayName values must be resolved BEFORE
-# persistence, not left blank for the API layer to paper over on every
-# read - see app/services/display_name.py.
+# The FINAL precedence (app/services/display_name.py): multi-part Preferred
+# Name verbatim -> single-part Preferred Name + legal last name -> legal
+# "first last" -> existing displayName -> email -> "". The resolved value
+# is computed BEFORE persistence, never left blank for the API layer to
+# paper over on every read.
 
 
-def test_display_name_prefers_raw_bamboo_displayname(db_session):
+def test_display_name_prefers_legal_first_last_over_raw_bamboo_displayname(db_session):
+    # No Preferred Name -> legal "first last" wins over the tenant's raw
+    # (abbreviated) displayName.
     client = _FakeBambooClient(
         list_employees=[{"id": "1001", "status": "Active", "displayName": "N. Silva"}],
         custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    assert sync_input.employee_rows[0]["display_name"] == "Nadia Silva"
+    assert sync_input.employee_rows[0]["preferred_name"] == ""
+
+
+def test_display_name_uses_bamboo_displayname_only_when_first_and_last_blank(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active", "displayName": "N. Silva"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001", **{"1": "", "2": ""})]},
     )
     sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
     assert sync_input.employee_rows[0]["display_name"] == "N. Silva"
@@ -285,6 +299,60 @@ def test_display_name_falls_back_to_first_last_when_bamboo_displayname_blank(db_
     )
     sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
     assert sync_input.employee_rows[0]["display_name"] == "Nadia Silva"
+
+
+def test_preferred_name_from_directory_single_part_pairs_with_legal_last(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        directory=[{"id": "1001", "preferredName": "Maddie", "photoUrl": ""}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("1001", **{"1": "Madushanka", "2": "Weeriyasinghe"})]
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == "Maddie"
+    assert row["display_name"] == "Maddie Weeriyasinghe"
+
+
+def test_preferred_name_from_directory_two_part_used_verbatim(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        directory=[{"id": "1001", "preferredName": "Maddie Weeriyasinghe", "photoUrl": ""}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("1001", **{"1": "Madushanka", "2": "Weeriyasinghe"})]
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == "Maddie Weeriyasinghe"
+    # verbatim - surname not duplicated
+    assert row["display_name"] == "Maddie Weeriyasinghe"
+
+
+def test_preferred_name_falls_back_to_list_employees_when_directory_row_missing(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active", "preferredName": "Maddie"}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("1001", **{"1": "Madushanka", "2": "Weeriyasinghe"})]
+        },
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == "Maddie"
+    assert row["display_name"] == "Maddie Weeriyasinghe"
+
+
+def test_blank_preferred_name_leaves_display_name_as_legal_first_last(db_session):
+    client = _FakeBambooClient(
+        list_employees=[{"id": "1001", "status": "Active"}],
+        directory=[{"id": "1001", "preferredName": "   ", "photoUrl": ""}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("1001")]},
+    )
+    sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+    row = sync_input.employee_rows[0]
+    assert row["preferred_name"] == ""
+    assert row["display_name"] == "Nadia Silva"
 
 
 def test_display_name_falls_back_to_email_when_no_name_available(db_session):
