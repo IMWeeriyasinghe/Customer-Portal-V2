@@ -324,9 +324,13 @@ export function StaffTable() {
       if (showClientContext && clientFilter && (r.client_name || "-") !== clientFilter) return false;
       if (statusFilter && r.employment_lifecycle_state !== statusFilter) return false;
       if (!q) return true;
+      // Include the raw legal names + preferred name so a person shown by
+      // their Preferred Name is still found by their legal first/last/full
+      // name, and vice versa (display_name is the rendered value).
+      const names = `${r.display_name} ${r.first_name} ${r.last_name} ${r.preferred_name}`;
       const haystack = showClientContext
-        ? `${r.display_name} ${r.job_title} ${r.client_name ?? ""} ${r.employee_number}`.toLowerCase()
-        : `${r.display_name} ${r.job_title} ${r.employee_number}`.toLowerCase();
+        ? `${names} ${r.job_title} ${r.client_name ?? ""} ${r.employee_number}`.toLowerCase()
+        : `${names} ${r.job_title} ${r.employee_number}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [rows, term, roleFilter, clientFilter, statusFilter, showClientContext]);

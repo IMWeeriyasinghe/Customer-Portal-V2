@@ -314,7 +314,14 @@ export interface StaffListItem {
   // business-facing "Employee ID" shown to users. May be "" when
   // BambooHR has none configured.
   employee_number: string;
+  // Resolved, preferred-aware presentation name. first_name / last_name /
+  // preferred_name are the raw underlying values, provided so on-page
+  // filters can match a person by their legal name even when they are
+  // shown by their Preferred Name (and vice versa). "" when BambooHR has none.
   display_name: string;
+  first_name: string;
+  last_name: string;
+  preferred_name: string;
   job_title: string;
   status: string;
   client_id: string | null;
@@ -359,8 +366,7 @@ export interface StaffClientRelationship {
 }
 
 export interface StaffDetail extends StaffListItem {
-  first_name: string;
-  last_name: string;
+  // first_name / last_name / preferred_name are inherited from StaffListItem.
   work_email: string;
   work_pattern: string;
   public_holiday_calendar: string;
@@ -424,7 +430,12 @@ export interface TeamLeaveTypeBalance {
 export interface TeamBalanceRow {
   employee_id: string;
   employee_number: string;
+  // Resolved, preferred-aware presentation name; first_name / last_name /
+  // preferred_name are the raw values for on-page legal-name filtering.
   employee_name: string;
+  first_name: string;
+  last_name: string;
+  preferred_name: string;
   has_photo: boolean;
   client_id: string | null;
   client_name: string | null;
@@ -437,6 +448,9 @@ export interface RecentRequestRow {
   employee_id: string;
   employee_number: string;
   employee_name: string;
+  first_name: string;
+  last_name: string;
+  preferred_name: string;
   has_photo: boolean;
   client_id: string | null;
   client_name: string | null;
@@ -603,7 +617,14 @@ export interface AdminClient {
 
 export interface AdminEmployee {
   id: string;
+  // Resolved, preferred-aware presentation name.
   display_name: string;
+  // Raw underlying values (for on-page legal-name matching in the picker);
+  // preferred_name is BambooHR's nickname / first-name substitute. "" when
+  // BambooHR has none.
+  first_name: string;
+  last_name: string;
+  preferred_name: string;
   // Business identifier - display as "Employee ID" in Admin UI.
   employee_number: string;
   // Technical BambooHR record id - must be labelled "BambooHR ID"

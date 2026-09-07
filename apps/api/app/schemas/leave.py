@@ -32,7 +32,14 @@ class TeamLeaveTypeBalance(BaseModel):
 class TeamBalanceRow(BaseModel):
     employee_id: uuid.UUID
     employee_number: str = ""
+    # `employee_name` is the resolved, preferred-aware presentation name;
+    # first_name / last_name / preferred_name are the raw values so the
+    # dashboard's on-page filter can match a person by their legal name
+    # even when shown by their Preferred Name.
     employee_name: str
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
     has_photo: bool = False
     client_id: uuid.UUID | None = None
     client_name: str | None = None
@@ -45,6 +52,9 @@ class RecentRequestRow(BaseModel):
     employee_id: uuid.UUID
     employee_number: str = ""
     employee_name: str
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
     has_photo: bool = False
     client_id: uuid.UUID | None = None
     client_name: str | None = None

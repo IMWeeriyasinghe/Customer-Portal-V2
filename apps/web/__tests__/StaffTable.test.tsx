@@ -18,9 +18,9 @@ vi.mock("@/lib/AuthContext", () => ({
 }));
 
 const mockStaff = [
-  { employee_id: "1", assignment_id: "a1", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
-  { employee_id: "2", assignment_id: "a2", employee_number: "240", display_name: "Tharindu Perera", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
-  { employee_id: "3", assignment_id: "a3", employee_number: "241", display_name: "Chamari Fernando", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+  { employee_id: "1", assignment_id: "a1", employee_number: "239", display_name: "Nadia Silva", first_name: "Nadia", last_name: "Silva", preferred_name: "", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "+94 71 111 1111", date_of_birth: "1990-01-01", has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+  { employee_id: "2", assignment_id: "a2", employee_number: "240", display_name: "Tharindu Perera", first_name: "Tharindu", last_name: "Perera", preferred_name: "", job_title: "Analyst", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+  { employee_id: "3", assignment_id: "a3", employee_number: "241", display_name: "Chamari Fernando", first_name: "Chamari", last_name: "Fernando", preferred_name: "", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
 ];
 
 const mockDetail = {
@@ -37,6 +37,7 @@ const mockDetail = {
   has_photo: false,
   first_name: "Nadia",
   last_name: "Silva",
+  preferred_name: "",
   work_email: "nadia@example.com",
   hire_date: "2020-01-01",
   work_pattern: "Standard",
@@ -106,7 +107,7 @@ describe("StaffTable", () => {
   it("shows one row per employee-client assignment for a multi-client employee (Task 5)", async () => {
     vi.mocked(api.listStaff).mockResolvedValue([
       ...mockStaff,
-      { employee_id: "1", assignment_id: "a1b", employee_number: "239", display_name: "Nadia Silva", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
+      { employee_id: "1", assignment_id: "a1b", employee_number: "239", display_name: "Nadia Silva", first_name: "Nadia", last_name: "Silva", preferred_name: "", job_title: "Engineer", status: "Active", client_id: "c2", client_name: "Beta Logistics", is_internal_bench: false, classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false, employment_lifecycle_state: "ACTIVE" as const, hire_date: null },
     ]);
 
     render(<StaffTable />);
@@ -123,6 +124,7 @@ describe("StaffTable", () => {
       ...mockStaff,
       {
         employee_id: "4", assignment_id: null, employee_number: "", display_name: "Future Person",
+        first_name: "Future", last_name: "Person", preferred_name: "",
         job_title: "", status: "Inactive", client_id: null, client_name: null, is_internal_bench: false,
         classification: "external" as const, mobile_phone: "", date_of_birth: null, has_photo: false,
         employment_lifecycle_state: "FUTURE_STARTER" as const, hire_date: "2026-09-15",

@@ -1740,7 +1740,9 @@ export function AdminView() {
                   value: emp.id,
                   label: emp.display_name,
                   sublabel: emp.client_name ?? "No client",
-                  searchText: `${emp.display_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
+                  // raw legal + preferred names too, so a person shown by
+                  // their Preferred Name is still findable by legal name.
+                  searchText: `${emp.display_name} ${emp.first_name} ${emp.last_name} ${emp.preferred_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
                 })),
               ]}
               placeholder="Select…"
