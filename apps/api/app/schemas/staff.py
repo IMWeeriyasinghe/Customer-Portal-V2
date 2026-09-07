@@ -16,7 +16,16 @@ class StaffListItem(BaseModel):
     # "employeeNumber") - THIS is what a user-facing "Employee ID" label
     # must display. Blank when BambooHR has none configured.
     employee_number: str = ""
+    # `display_name` is the resolved, preferred-aware presentation name
+    # (app/services/display_name.py). first_name / last_name / preferred_name
+    # are the raw underlying values, returned so the frontend's on-page
+    # filters can match a person by their legal first name, legal last name,
+    # or full legal name even when they are shown by their Preferred Name
+    # (and vice versa). "" when BambooHR has none.
     display_name: str
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
     job_title: str
     status: str
     client_id: uuid.UUID | None = None
@@ -88,8 +97,8 @@ class ClientManagerOut(BaseModel):
 
 
 class StaffDetail(StaffListItem):
-    first_name: str
-    last_name: str
+    # first_name / last_name / preferred_name are inherited from
+    # StaffListItem (raw values alongside the resolved `display_name`).
     work_email: str
     work_pattern: str
     public_holiday_calendar: str

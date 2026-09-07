@@ -33,6 +33,17 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     employee_number: Mapped[str] = mapped_column(String(32), default="", index=True)
     first_name: Mapped[str] = mapped_column(String(128), default="")
     last_name: Mapped[str] = mapped_column(String(128), default="")
+    # BambooHR "Preferred Name" (GET /employees/directory -> preferredName;
+    # NOT custom-report field 1358, which is empty for every employee in
+    # this tenant - see docs/BAMBOO_MAPPING.md). A first-name substitute /
+    # nickname, not a full name. Blank when BambooHR has none. Consumed only
+    # through app/services/display_name.py::resolve_display_name - never
+    # used for identity, lookup, matching, dedup, or authorization.
+    preferred_name: Mapped[str] = mapped_column(String(128), default="")
+    # Resolved presentation name (resolve_display_name output): a two-part
+    # Preferred Name verbatim, else "Preferred Last", else legal
+    # "First Last", else a safe fallback. Never blank for a real synced
+    # employee; "" only means "nothing resolved yet".
     display_name: Mapped[str] = mapped_column(String(256), default="")
     work_email: Mapped[str] = mapped_column(String(320), default="")
     mobile_phone: Mapped[str] = mapped_column(String(64), default="")

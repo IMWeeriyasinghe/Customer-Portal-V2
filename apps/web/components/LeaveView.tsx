@@ -454,8 +454,12 @@ function TeamBalancesSection({
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (clientFilter && r.client_name !== clientFilter) return false;
-      if (q && !r.employee_name.toLowerCase().includes(q) && !r.employee_number.toLowerCase().includes(q)) {
-        return false;
+      if (q) {
+        // Match the rendered name plus the raw legal + preferred names, so
+        // a person shown by their Preferred Name is still found by their
+        // legal first/last/full name (and vice versa), and by Employee ID.
+        const haystack = `${r.employee_name} ${r.first_name} ${r.last_name} ${r.preferred_name} ${r.employee_number}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
       }
       return true;
     });
@@ -840,8 +844,12 @@ function RecentRequestsSection({
       if (clientFilter && r.client_name !== clientFilter) return false;
       if (typeFilter && r.leave_type_name !== typeFilter) return false;
       if (statusFilter && r.status.toLowerCase() !== statusFilter) return false;
-      if (q && !r.employee_name.toLowerCase().includes(q) && !r.employee_number.toLowerCase().includes(q)) {
-        return false;
+      if (q) {
+        // Match the rendered name plus the raw legal + preferred names, so
+        // a person shown by their Preferred Name is still found by their
+        // legal first/last/full name (and vice versa), and by Employee ID.
+        const haystack = `${r.employee_name} ${r.first_name} ${r.last_name} ${r.preferred_name} ${r.employee_number}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
       }
       return true;
     });

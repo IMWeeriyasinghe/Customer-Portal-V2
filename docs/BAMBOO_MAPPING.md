@@ -56,8 +56,24 @@ No BambooHR write/PUT/POST-mutating endpoint is ever called.
 | Job title | `17` |
 | Location | `18` |
 | Status | `387` |
-| Preferred name | `1358` |
 | Client name (legacy flattened field, superseded - see below) | `4561` |
+
+**Preferred name - source corrected (2026-09)**: custom-report field
+`1358` was previously listed here as "Preferred name" and requested via
+the "Portal Employee Sync" report. Live-verified against this tenant:
+`POST /reports/custom` returns field `1358` **blank for 100% of employees
+(0/500)** - it is the wrong / non-functional id for Preferred Name in
+this tenant (same class of tenant-config mismatch as `4562/4589/4590/4591`
+below). The real, populated Preferred Name is `preferredName` on
+`GET /employees/directory` (~82% of active employees have one; ~143 differ
+from the legal first name) - the directory call the sync already makes
+for `photoUrl`. `app/integrations/bamboo/source.py` now reads
+`preferredName` from the directory row (falling back to the List
+Employees row), stores it on `employees.preferred_name`, and feeds it
+into `app/services/display_name.py::resolve_display_name` as the
+first-precedence tier. `1358` is no longer in `EMPLOYEE_REPORT_FIELDS`.
+(`GET /employees/directory` also exposes `pronouns`, deliberately not
+consumed.)
 
 **Corrected (UAT BambooHR mapping fix)**: `4562`, `4588`, `4589`, `4590`,
 `4591` were previously listed here and requested via the "Portal Employee

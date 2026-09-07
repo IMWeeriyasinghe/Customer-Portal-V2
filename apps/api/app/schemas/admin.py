@@ -143,7 +143,13 @@ class AdminClientOut(BaseModel):
 
 class AdminEmployeeOut(BaseModel):
     id: uuid.UUID
+    # Resolved, preferred-aware presentation name (resolve_display_name).
     display_name: str
+    # Raw underlying values, so the admin employee picker can match a
+    # person by their legal name even when shown by their Preferred Name.
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
     # Business identifier (BambooHR "employeeNumber") - display this as
     # "Employee ID" in Admin UI. bamboo_employee_id below is a separate,
     # technical BambooHR record id and must be labelled "BambooHR ID"

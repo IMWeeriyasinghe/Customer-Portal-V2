@@ -36,13 +36,19 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     grouped: dict = {}
     order: list = []
     for row in rows:
-        emp_id, employee_number, display_name, first_name, last_name, work_email, photo_url = row[0:7]
-        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[7:]
+        (emp_id, employee_number, display_name, first_name, last_name,
+         preferred_name, work_email, photo_url) = row[0:8]
+        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[8:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
                 employee_number=employee_number,
-                employee_name=resolve_display_name(display_name, first_name, last_name, work_email),
+                employee_name=resolve_display_name(
+                    preferred_name, display_name, first_name, last_name, work_email
+                ),
+                first_name=first_name,
+                last_name=last_name,
+                preferred_name=preferred_name,
                 has_photo=bool(photo_url),
                 client_id=client_id,
                 client_name=client_name,
@@ -92,7 +98,12 @@ def get_recent_requests(
         RecentRequestRow(
             employee_id=emp_id,
             employee_number=employee_number,
-            employee_name=resolve_display_name(display_name, first_name, last_name, work_email),
+            employee_name=resolve_display_name(
+                preferred_name, display_name, first_name, last_name, work_email
+            ),
+            first_name=first_name,
+            last_name=last_name,
+            preferred_name=preferred_name,
             has_photo=bool(photo_url),
             client_id=client_id,
             client_name=client_name,
@@ -113,6 +124,7 @@ def get_recent_requests(
             display_name,
             first_name,
             last_name,
+            preferred_name,
             work_email,
             photo_url,
             client_id,

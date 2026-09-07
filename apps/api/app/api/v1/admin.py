@@ -124,6 +124,7 @@ from app.services.derived_access_config import (
     get_or_create_config,
     resolve_effective_config,
 )
+from app.services.display_name import resolve_display_name
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
@@ -699,7 +700,12 @@ def _derived_grants_out(
         {c.id: c.name for c in db.query(Client).filter(Client.id.in_(client_ids)).all()} if client_ids else {}
     )
     employee_names = (
-        {e.id: e.display_name for e in db.query(Employee).filter(Employee.id.in_(employee_ids)).all()}
+        {
+            e.id: resolve_display_name(
+                e.preferred_name, e.display_name, e.first_name, e.last_name, e.work_email
+            )
+            for e in db.query(Employee).filter(Employee.id.in_(employee_ids)).all()
+        }
         if employee_ids
         else {}
     )
@@ -1182,7 +1188,14 @@ def list_employees(
             client_id, client_name, is_bench, classification = None, None, False, "external"
         out.append(
             AdminEmployeeOut(
-                id=e.id, display_name=e.display_name, employee_number=e.employee_number,
+                id=e.id,
+                display_name=resolve_display_name(
+                    e.preferred_name, e.display_name, e.first_name, e.last_name, e.work_email
+                ),
+                first_name=e.first_name,
+                last_name=e.last_name,
+                preferred_name=e.preferred_name,
+                employee_number=e.employee_number,
                 bamboo_employee_id=e.bamboo_employee_id,
                 job_title=e.job_title, status=e.status, client_id=client_id, client_name=client_name,
                 is_internal_bench=is_bench, classification=classification,
@@ -1414,8 +1427,21 @@ def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tup
 
     employee_ids = _uuids_for("employee")
     if employee_ids:
-        for row in db.query(Employee.id, Employee.display_name).filter(Employee.id.in_(employee_ids)).all():
-            labels[("employee", str(row.id))] = row.display_name or "Unnamed employee"
+        for row in (
+            db.query(
+                Employee.id,
+                Employee.preferred_name,
+                Employee.display_name,
+                Employee.first_name,
+                Employee.last_name,
+                Employee.work_email,
+            )
+            .filter(Employee.id.in_(employee_ids))
+            .all()
+        ):
+            labels[("employee", str(row.id))] = resolve_display_name(
+                row.preferred_name, row.display_name, row.first_name, row.last_name, row.work_email
+            )
 
     uca_ids = _uuids_for("user_client_assignment")
     if uca_ids:
@@ -1432,13 +1458,22 @@ def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tup
     mea_ids = _uuids_for("manager_employee_assignment")
     if mea_ids:
         rows = (
-            db.query(ManagerEmployeeAssignment.id, Employee.display_name)
+            db.query(
+                ManagerEmployeeAssignment.id,
+                Employee.preferred_name,
+                Employee.display_name,
+                Employee.first_name,
+                Employee.last_name,
+                Employee.work_email,
+            )
             .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
             .filter(ManagerEmployeeAssignment.id.in_(mea_ids))
             .all()
         )
-        for mea_id, emp_name in rows:
-            labels[("manager_employee_assignment", str(mea_id))] = emp_name or "Unnamed employee"
+        for mea_id, pref, disp, first, last, wemail in rows:
+            labels[("manager_employee_assignment", str(mea_id))] = resolve_display_name(
+                pref, disp, first, last, wemail
+            )
 
     preassignment_ids = _uuids_for("portal_preassignment")
     if preassignment_ids:
