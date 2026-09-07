@@ -75,6 +75,25 @@ first-precedence tier. `1358` is no longer in `EMPLOYEE_REPORT_FIELDS`.
 (`GET /employees/directory` also exposes `pronouns`, deliberately not
 consumed.)
 
+**Preferred name - resolver rule (2026-09, duplicate-surname correction)**:
+`resolve_display_name` treats `preferredName` as a first-name substitute.
+After trim + internal-whitespace collapse, and comparing case-insensitively
+with exact (non-fuzzy) equality:
+- two-or-more parts -> used verbatim, legal surname NOT appended
+  ("Maddie Weeriyasinghe" stays "Maddie Weeriyasinghe");
+- one part **equal to the legal last name** ("Afra"/"Afra") -> it is just
+  the surname, not a nickname: render the normal legal order
+  "legal first + legal last" ("Mohamed Afra"). Never "Afra Afra", never the
+  reversed "Afra Mohamed";
+- one part **different from the legal last name** ("Maddie") -> "Preferred
+  + legal last" ("Maddie Weeriyasinghe");
+- one part with no legal last name, or blank/whitespace-only -> falls
+  through to legal first + last, then the existing `display_name` -> work
+  email -> "Unnamed employee" (UI only) fallbacks.
+This is resolver logic only - the `employees.preferred_name` column and its
+migration (`b1c2d3e4f5a6` -> `c5e7f9a1b3d5`) are unchanged. Stored
+`display_name` values are recalculated by the next normal BambooHR sync.
+
 **Corrected (UAT BambooHR mapping fix)**: `4562`, `4588`, `4589`, `4590`,
 `4591` were previously listed here and requested via the "Portal Employee
 Sync" custom report - this was wrong. Those ids are **Client Details
