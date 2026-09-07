@@ -1,3 +1,5 @@
+import pytest
+
 from app.services.display_name import resolve_display_name
 
 # --- existing lower tiers (unchanged behaviour, updated for the new leading arg) ---
@@ -126,3 +128,73 @@ def test_preferred_name_beats_a_populated_existing_display_name():
         resolve_display_name("Maddie", "Madushanka Weeriyasinghe", "Madushanka", "Weeriyasinghe")
         == "Maddie Weeriyasinghe"
     )
+
+
+# --- single-part Preferred Name that equals the legal Last Name -------------
+# BambooHR sometimes carries the surname itself in preferredName. That is not
+# a nickname: "Afra"/"Afra" must render "Mohamed Afra" (normal legal order),
+# never "Afra Afra" and never the reversed "Afra Mohamed".
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "preferred", "expected"),
+    [
+        ("Mohamed", "Afra", "Afra", "Mohamed Afra"),
+        ("Mohamed", "Abdullah", "Abdullah", "Mohamed Abdullah"),
+        ("Shahid", "Aziz", "Aziz", "Shahid Aziz"),
+        ("Madushanka", "Weeriyasinghe", "Maddie", "Maddie Weeriyasinghe"),
+        (
+            "Madushanka",
+            "Weeriyasinghe",
+            "Maddie Weeriyasinghe",
+            "Maddie Weeriyasinghe",
+        ),
+        ("Mary", "Watson", "Mary Jane Watson", "Mary Jane Watson"),
+        ("Madushanka", "Weeriyasinghe", "", "Madushanka Weeriyasinghe"),
+        ("Mohamed", "Afra", "AFRA", "Mohamed Afra"),
+        ("Mohamed", "Afra", "afra", "Mohamed Afra"),
+    ],
+)
+def test_mandatory_matrix(first, last, preferred, expected):
+    assert resolve_display_name(preferred, "", first, last) == expected
+
+
+def test_single_part_preferred_equal_to_last_name_uses_legal_first_last():
+    assert resolve_display_name("Afra", "", "Mohamed", "Afra") == "Mohamed Afra"
+
+
+def test_surname_equal_preferred_is_case_insensitive_both_directions():
+    assert resolve_display_name("AFRA", "", "Mohamed", "afra") == "Mohamed afra"
+    assert resolve_display_name("  aZiz ", "", "Shahid", "Aziz") == "Shahid Aziz"
+
+
+def test_surname_equal_preferred_with_repeated_internal_whitespace_in_legal():
+    # legal names carry accidental double spacing; result is still collapsed
+    assert resolve_display_name("Afra", "", "Mohamed  ", "  Afra") == "Mohamed Afra"
+
+
+def test_surname_equal_preferred_but_no_legal_first_name_falls_through_to_last():
+    # equality branch computes "{first} {last}".strip() -> just the surname,
+    # which is non-blank, so it is returned (never "Afra Afra").
+    assert resolve_display_name("Afra", "", "", "Afra") == "Afra"
+    assert resolve_display_name("Afra", "", "", "Afra") != "Afra Afra"
+
+
+def test_single_part_preferred_DIFFERENT_from_last_still_pairs_with_last():
+    # regression guard: the new equality carve-out must not swallow the
+    # ordinary nickname case.
+    assert resolve_display_name("Maddie", "", "Madushanka", "Weeriyasinghe") == "Maddie Weeriyasinghe"
+    assert resolve_display_name("Sam", "", "Samantha", "Jones") == "Sam Jones"
+
+
+def test_multi_part_preferred_containing_the_surname_is_not_reordered_or_duplicated():
+    r = resolve_display_name("Mary Jane Watson", "", "Mary", "Watson")
+    assert r == "Mary Jane Watson"
+    assert r.split().count("Watson") == 1
+
+
+def test_duplicate_surname_bug_cases_are_fixed():
+    for first, last in [("Mohamed", "Afra"), ("Mohamed", "Abdullah"), ("Shahid", "Aziz")]:
+        r = resolve_display_name(last, "", first, last)
+        assert r == f"{first} {last}"
+        assert r != f"{last} {last}"
