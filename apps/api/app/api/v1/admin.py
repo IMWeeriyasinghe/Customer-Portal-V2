@@ -48,8 +48,13 @@ from app.models.preassignment import (
 )
 from app.models.rbac import (
     FIXED_GRANTABLE_ROLES,
+    GRANTABLE_DIRECT_PERMISSIONS,
     MANAGEMENT_PERMISSIONS,
+    PERMISSION_CATALOGUE,
+    ROLE_CATALOGUE,
+    ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    UserPermissionGrant,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
@@ -75,10 +80,14 @@ from app.repositories.preassignments import (
     update_preassignment_status,
 )
 from app.repositories.rbac import (
+    active_permission_keys_for_user,
     active_role_keys_for_user,
     active_role_keys_for_users,
     count_other_active_full_admins,
+    direct_permission_grants_for_user,
+    grant_permission,
     grant_role,
+    revoke_permission,
     revoke_role,
 )
 from app.schemas.admin import (
@@ -100,6 +109,9 @@ from app.schemas.admin import (
     DerivedAccessGrantOut,
     DerivedAccessStatusOut,
     DerivedAccessSuppressionOut,
+    DirectGrantOut,
+    EffectiveAccessOut,
+    GrantPermissionRequest,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
     OverviewAccessOut,
@@ -117,6 +129,8 @@ from app.schemas.admin import (
     PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
     PatchUserPortalAdminRequest,
+    PermissionCatalogueEntryOut,
+    PermissionCatalogueOut,
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
@@ -912,6 +926,14 @@ def get_overview_summary(
     )
 
     access = _overview_access(db) if permission_set.has("access.manage") else None
+    direct_grant_user_count = None
+    if access is not None:
+        direct_grant_user_count = (
+            db.query(func.count(func.distinct(UserPermissionGrant.user_id)))
+            .filter(UserPermissionGrant.revoked_at.is_(None))
+            .scalar()
+            or 0
+        )
     sync = (
         _overview_sync(db, settings)
         if permission_set.has_any(("sync.view", "sync.run"))
@@ -968,6 +990,7 @@ def get_overview_summary(
         audit_recent=audit_recent,
         content=content,
         impersonation=impersonation,
+        direct_grant_user_count=direct_grant_user_count,
     )
 
 
@@ -1459,6 +1482,227 @@ def revoke_user_role(
         )
         db.commit()
     return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+
+
+# ---------------------------------------------------------------------------
+# Per-user additive entitlements (Phase 5)
+#
+# Roles stay the source of DEFAULT capability (code-defined ROLE_PERMISSIONS).
+# These endpoints layer a grant-only per-user permission on top - e.g. "this
+# one Organisation-wide Viewer also needs Impersonation" without inventing a
+# fifth role. Enforcement is unchanged: every Management route already calls
+# require_permission(), which calls compute_permissions(), which now unions in
+# a user's active direct grants - so a grant flows through automatically with
+# no per-route change. Hidden frontend tabs are never the authorization
+# boundary; the route dependency is.
+#
+# Guardrails (DB/service-enforced, never only the UI):
+#   * grant/revoke require access.manage AND the actor holding the
+#     portal_administrator role (_require_actor_is_portal_administrator);
+#   * no self-escalation - an actor cannot grant a permission to themselves
+#     (revoking your own is allowed);
+#   * the protected system owner's direct grants cannot be revoked here;
+#   * only a non-baseline Management capability is grantable (400 otherwise) -
+#     the four baseline *.view keys are held implicitly by everyone;
+#   * mutations are blocked during an active View-As (require_no_active_view_as)
+#     and are atomic with their audit row (permission.granted / .revoked).
+# ---------------------------------------------------------------------------
+
+
+_ROLES_GRANTING: dict[str, list[str]] = {
+    key: sorted(role_key for role_key, perms in ROLE_PERMISSIONS.items() if key in perms)
+    for key in PERMISSION_CATALOGUE
+}
+
+
+@router.get("/permission-catalogue", response_model=PermissionCatalogueOut)
+def get_permission_catalogue(
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+) -> PermissionCatalogueOut:
+    """
+    The fixed permission catalogue + which roles grant each key + whether the
+    key is directly grantable to an individual user. Read straight from the
+    code constants - the single source of truth; no DB read of the catalogue.
+    """
+    grantable = set(GRANTABLE_DIRECT_PERMISSIONS)
+    return PermissionCatalogueOut(
+        permissions=[
+            PermissionCatalogueEntryOut(
+                key=key,
+                description=description,
+                granted_by_roles=_ROLES_GRANTING.get(key, []),
+                directly_grantable=key in grantable,
+            )
+            for key, description in PERMISSION_CATALOGUE.items()
+        ],
+        roles={key: meta["display_name"] for key, meta in ROLE_CATALOGUE.items()},
+    )
+
+
+def _effective_access_out(db: Session, target: User) -> EffectiveAccessOut:
+    permission_set = compute_permissions(db, target)
+    grant_rows = direct_permission_grants_for_user(db, target.id)
+    actor_ids = {r.granted_by_user_id for r in grant_rows if r.granted_by_user_id} | {
+        r.revoked_by_user_id for r in grant_rows if r.revoked_by_user_id
+    }
+    labels = _actor_labels_by_id(db, actor_ids) if actor_ids else {}
+    return EffectiveAccessOut(
+        user_id=target.id,
+        email=target.email,
+        display_name=target.display_name,
+        is_portal_admin=target.is_portal_admin,
+        roles=sorted(permission_set.roles),
+        role_permissions=sorted(permission_set.role_permissions),
+        direct_permissions=sorted(permission_set.direct_permissions),
+        direct_grants=[
+            DirectGrantOut(
+                permission_key=r.permission_key,
+                granted_by_label=labels.get(r.granted_by_user_id) if r.granted_by_user_id else None,
+                granted_at=r.granted_at,
+                reason=r.reason,
+                revoked_at=r.revoked_at,
+                revoked_by_label=labels.get(r.revoked_by_user_id) if r.revoked_by_user_id else None,
+            )
+            for r in grant_rows
+        ],
+        effective_permissions=sorted(permission_set.permissions),
+    )
+
+
+@router.get("/users/{user_id}/effective-access", response_model=EffectiveAccessOut)
+def get_user_effective_access(
+    user_id: uuid.UUID,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+) -> EffectiveAccessOut:
+    """Assigned roles, role-inherited permissions, direct grants (with history) and the enforced union."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return _effective_access_out(db, target)
+
+
+@router.post(
+    "/users/{user_id}/permissions", response_model=EffectiveAccessOut, status_code=status.HTTP_201_CREATED
+)
+def grant_user_permission(
+    user_id: uuid.UUID,
+    payload: GrantPermissionRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> EffectiveAccessOut:
+    """
+    Grant one non-baseline Management capability directly to a user, additively.
+    Idempotent (an already-active grant just refreshes its reason, no audit).
+    Atomic grant + audit row (permission.granted). Returns the recomputed
+    effective access.
+    """
+    if not settings.entitlements_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The per-user entitlement layer is currently disabled (ENTITLEMENTS_ENABLED).",
+        )
+    _require_actor_is_portal_administrator(db, admin)
+    if payload.permission_key not in GRANTABLE_DIRECT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "permission_key must be a non-baseline Management capability "
+                f"(one of {sorted(GRANTABLE_DIRECT_PERMISSIONS)})"
+            ),
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not target.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only an active user can be granted a permission.",
+        )
+    if target.id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot grant a permission to yourself. Ask another Portal Administrator.",
+        )
+
+    before = sorted(active_permission_keys_for_user(db, target.id))
+    _row, changed = grant_permission(
+        db,
+        user_id=target.id,
+        permission_key=payload.permission_key,
+        granted_by_user_id=admin.id,
+        reason=payload.reason,
+    )
+    if changed:
+        after = sorted(active_permission_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="permission.granted",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={
+                "permission": payload.permission_key,
+                "reason": payload.reason,
+                "old_direct_permissions": before,
+                "new_direct_permissions": after,
+            },
+            commit=False,
+        )
+        db.commit()
+    return _effective_access_out(db, target)
+
+
+@router.delete("/users/{user_id}/permissions/{permission_key}", response_model=EffectiveAccessOut)
+def revoke_user_permission(
+    user_id: uuid.UUID,
+    permission_key: str,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> EffectiveAccessOut:
+    """
+    Remove a direct per-user grant. Never touches roles or is_portal_admin, so
+    it can never cause admin lockout. The protected system owner's grants
+    cannot be revoked here (403). Idempotent; atomic revoke + audit
+    (permission.revoked).
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if is_protected_identity(target):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This Portal Administrator is protected; their access cannot be revoked.",
+        )
+
+    before = sorted(active_permission_keys_for_user(db, target.id))
+    row = revoke_permission(
+        db, user_id=target.id, permission_key=permission_key, revoked_by_user_id=admin.id
+    )
+    if row is not None and row.revoked_at is not None and permission_key in before:
+        after = sorted(active_permission_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="permission.revoked",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={
+                "permission": permission_key,
+                "old_direct_permissions": before,
+                "new_direct_permissions": after,
+            },
+            commit=False,
+        )
+        db.commit()
+    return _effective_access_out(db, target)
 
 
 @router.get("/clients", response_model=list[AdminClientOut])

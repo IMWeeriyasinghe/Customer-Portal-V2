@@ -542,3 +542,69 @@ class OverviewSummaryOut(BaseModel):
     audit_recent: list[OverviewAuditEntryOut] | None = None
     content: OverviewContentOut | None = None
     impersonation: OverviewImpersonationOut | None = None
+    # Present only for a caller with access.manage: how many portal users
+    # currently hold at least one direct (per-user) permission grant.
+    direct_grant_user_count: int | None = None
+
+
+# --------------------------------------------------------------------------- #
+# Per-user additive entitlements (Phase 5)                                     #
+# --------------------------------------------------------------------------- #
+
+
+class PermissionCatalogueEntryOut(BaseModel):
+    key: str
+    description: str
+    # Assignable role keys whose default set includes this permission.
+    granted_by_roles: list[str]
+    # True when this key may be granted to an individual user via
+    # POST /admin/users/{id}/permissions (i.e. it is a non-baseline
+    # Management capability). The four baseline *.view keys are False.
+    directly_grantable: bool
+
+
+class PermissionCatalogueOut(BaseModel):
+    permissions: list[PermissionCatalogueEntryOut]
+    roles: dict[str, str]  # role key -> display name
+
+
+class DirectGrantOut(BaseModel):
+    permission_key: str
+    granted_by_label: str | None = None
+    granted_at: datetime
+    reason: str
+    # revoked_at is None for an active grant; a revoked row is still returned
+    # so the panel can show history.
+    revoked_at: datetime | None = None
+    revoked_by_label: str | None = None
+
+
+class EffectiveAccessOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    display_name: str
+    is_portal_admin: bool
+    roles: list[str]
+    # Permissions the caller's roles grant (baseline excluded).
+    role_permissions: list[str]
+    # Active direct per-user grants (keys only - full rows in direct_grants).
+    direct_permissions: list[str]
+    direct_grants: list[DirectGrantOut]
+    # The final union actually enforced (baseline + role + direct, or every
+    # permission for an is_portal_admin holder).
+    effective_permissions: list[str]
+
+
+class GrantPermissionRequest(BaseModel):
+    permission_key: str
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("reason is required for a direct permission grant")
+        if len(v) > 512:
+            raise ValueError("reason must be 512 characters or fewer")
+        return v

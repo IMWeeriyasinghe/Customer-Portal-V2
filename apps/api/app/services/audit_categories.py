@@ -41,6 +41,12 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     # preassignments, impersonation, derived-access grants/config, purge) ---
     "role.granted": "users_access",
     "role.revoked": "users_access",
+    "permission.granted": "users_access",
+    "permission.revoked": "users_access",
+    "auth.session_started": "users_access",
+    "auth.session_ended": "users_access",
+    "auth.login_failed": "users_access",
+    "audit_retention.config_updated": "users_access",
     "user.portal_admin_granted": "users_access",
     "user.portal_admin_revoked": "users_access",
     "user.activate": "users_access",
