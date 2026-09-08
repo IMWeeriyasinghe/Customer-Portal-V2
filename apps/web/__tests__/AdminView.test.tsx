@@ -86,6 +86,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     setUserPortalAdmin: vi.fn(),
     grantUserRole: vi.fn(),
     revokeUserRole: vi.fn(),
+    setUserRoles: vi.fn(),
     listAdminClients: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
@@ -232,6 +233,7 @@ describe("AdminView", () => {
       error: null,
     };
     vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
+    vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "", roles: [] });
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);
@@ -1263,25 +1265,25 @@ describe("AdminView", () => {
       expect(screen.getByRole("checkbox", { name: /Portal Administrator/ })).not.toBeChecked();
     });
 
-    it("one Save issues grant/revoke only for the changed roles, never for unchanged ones", async () => {
+    it("one Save sets the roles to exactly the drafted set in a single call", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["portal_content_editor"] });
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] });
+      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["portal_content_editor"] });
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
 
-      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // uncheck -> revoke
-      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ })); // check -> grant
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // uncheck
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ })); // check
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_content_editor"));
-      expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "org_wide_viewer");
-      expect(api.grantUserRole).toHaveBeenCalledTimes(1);
-      expect(api.revokeUserRole).toHaveBeenCalledTimes(1);
-      // never touched the two roles the admin left alone
-      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_operations_manager");
-      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator");
+      // One bulk call carrying exactly the drafted role set - no per-role
+      // grant/revoke round-trips.
+      await waitFor(() =>
+        expect(api.setUserRoles).toHaveBeenCalledWith(expect.anything(), "u7", ["portal_content_editor"]),
+      );
+      expect(api.setUserRoles).toHaveBeenCalledTimes(1);
+      expect(api.grantUserRole).not.toHaveBeenCalled();
+      expect(api.revokeUserRole).not.toHaveBeenCalled();
     });
 
     it("Save is disabled until something changes, and Cancel restores the original selection", async () => {
@@ -1306,9 +1308,9 @@ describe("AdminView", () => {
       expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeChecked();
     });
 
-    it("a successful save refreshes the user list and closes the editor", async () => {
+    it("a successful save splices the row (no list refetch) and closes the editor", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_content_editor"] });
+      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_content_editor"] });
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       const callsBefore = vi.mocked(api.listAdminUsers).mock.calls.length;
@@ -1316,17 +1318,22 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() =>
-        expect(vi.mocked(api.listAdminUsers).mock.calls.length).toBeGreaterThan(callsBefore),
-      );
+      // editor closes on success...
       await waitFor(() =>
         expect(screen.queryByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeInTheDocument(),
       );
+      // ...and the row now shows the new badge, spliced from the response -
+      // the whole /admin/users list was NOT refetched.
+      expect(within(rowFor("viewer@example.com")).getByText("Portal Content Editor")).toBeInTheDocument();
+      expect(vi.mocked(api.listAdminUsers).mock.calls.length).toBe(callsBefore);
     });
 
     it("an API failure never shows success - it surfaces the error and keeps the editor open", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(400, "Only an active user can be granted a role."));
+      vi.mocked(api.setUserRoles).mockRejectedValue(new ApiError(400, "Only an active user can be granted a role."));
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue({
+        ...viewerUser, entra_object_id: "oid7", relationships: [], derived_grants: [], suppressions: [],
+      } as never);
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
@@ -1334,28 +1341,29 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
       await waitFor(() =>
-        expect(screen.getByText(/Not applied:.*Portal Content Editor.*Only an active user/)).toBeInTheDocument(),
+        expect(screen.getByText(/Not applied:.*Only an active user/)).toBeInTheDocument(),
       );
       // editor still open
       expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).toBeInTheDocument();
     });
 
-    it("a partial failure reports what stuck and what didn't, and reflects the real saved state", async () => {
+    it("an atomic failure sticks nothing and re-syncs the editor to the server state", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] }); // this one succeeds
-      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(500, "boom")); // this one fails
+      vi.mocked(api.setUserRoles).mockRejectedValue(new ApiError(500, "boom"));
+      // the server still holds exactly the original role
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue({
+        ...viewerUser, entra_object_id: "oid7", relationships: [], derived_grants: [], suppressions: [],
+      } as never);
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
-      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // revoke - ok
-      await user.click(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })); // grant - fails
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Operations Manager/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() =>
-        expect(screen.getByText(/1 change applied.*Not applied:.*Portal Operations Manager/)).toBeInTheDocument(),
-      );
-      // the successful revoke is reflected; the failed grant is not
-      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).not.toBeChecked();
+      await waitFor(() => expect(screen.getByText(/Not applied:.*boom/)).toBeInTheDocument());
+      // nothing stuck - the editor shows the real (unchanged) server state
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeChecked();
       expect(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })).not.toBeChecked();
     });
 
@@ -1366,7 +1374,7 @@ describe("AdminView", () => {
         roles: ["portal_administrator"],
       };
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, admin2]);
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u8", roles: [] });
+      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u8", roles: [] });
       vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
         id: "u8", email: "admin2@example.com", display_name: "Second Admin",
         is_portal_admin: false, is_active: true, is_protected: false, roles: [],
@@ -1377,13 +1385,15 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u8", "portal_administrator"));
+      // the bulk call drops portal_administrator from the set...
+      await waitFor(() => expect(api.setUserRoles).toHaveBeenCalledWith(expect.anything(), "u8", []));
+      // ...and the legacy boolean is cleared to match.
       expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u8", false);
     });
 
     it("checking Portal Administrator sets BOTH admin signals (role grant + legacy boolean)", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_administrator"] });
+      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_administrator"] });
       vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
         id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
         is_portal_admin: true, is_active: true, is_protected: false, roles: ["org_wide_viewer", "portal_administrator"],
@@ -1394,7 +1404,13 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator"));
+      await waitFor(() =>
+        expect(api.setUserRoles).toHaveBeenCalledWith(
+          expect.anything(),
+          "u7",
+          expect.arrayContaining(["org_wide_viewer", "portal_administrator"]),
+        ),
+      );
       expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u7", true);
     });
 

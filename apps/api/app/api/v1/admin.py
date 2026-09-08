@@ -156,7 +156,6 @@ from app.schemas.admin import (
     SyncRunOut,
     UpdateAnnouncementRequest,
     UpdateAuditRetentionConfigRequest,
-    UserClientAssignmentOut,
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
@@ -2257,15 +2256,39 @@ def list_relationships(
     ]
 
 
+def _relationship_out(db: Session, assignment) -> RelationshipOut:
+    """
+    The full Relationships-table row shape for a single assignment - the
+    mutation endpoints return this (not the thinner UserClientAssignmentOut)
+    so the console can splice the returned row straight into its list without
+    a follow-up refetch. RelationshipOut is a superset of
+    UserClientAssignmentOut, so existing consumers are unaffected.
+    """
+    user_email = db.query(User.email).filter(User.id == assignment.user_id).scalar() or ""
+    client_name = db.query(Client.name).filter(Client.id == assignment.client_id).scalar() or ""
+    return RelationshipOut(
+        id=assignment.id,
+        user_id=assignment.user_id,
+        user_email=user_email,
+        client_id=assignment.client_id,
+        client_name=client_name,
+        assignment_type=assignment.assignment_type,
+        manager_scope=assignment.manager_scope,
+        status=assignment.status,
+        revoked_at=assignment.revoked_at,
+        source=assignment.source,
+    )
+
+
 @router.post(
-    "/user-client-assignments", response_model=UserClientAssignmentOut, status_code=status.HTTP_201_CREATED
+    "/user-client-assignments", response_model=RelationshipOut, status_code=status.HTTP_201_CREATED
 )
 def create_user_client_assignment(
     payload: GrantUserClientAssignmentRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
-) -> UserClientAssignmentOut:
+) -> RelationshipOut:
     assignment, created = grant_client_assignment(
         db,
         user_id=payload.user_id,
@@ -2284,25 +2307,17 @@ def create_user_client_assignment(
             target_id=str(assignment.id),
             details={"assignment_type": assignment.assignment_type},
         )
-    return UserClientAssignmentOut(
-        id=assignment.id,
-        user_id=assignment.user_id,
-        client_id=assignment.client_id,
-        assignment_type=assignment.assignment_type,
-        manager_scope=assignment.manager_scope,
-        status=assignment.status,
-        source=assignment.source,
-    )
+    return _relationship_out(db, assignment)
 
 
-@router.patch("/user-client-assignments/{assignment_id}", response_model=UserClientAssignmentOut)
+@router.patch("/user-client-assignments/{assignment_id}", response_model=RelationshipOut)
 def patch_user_client_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
-) -> UserClientAssignmentOut:
+) -> RelationshipOut:
     if payload.status != STATUS_REVOKED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only status={STATUS_REVOKED!r} is supported"
@@ -2320,15 +2335,7 @@ def patch_user_client_assignment(
         target_type="user_client_assignment",
         target_id=str(assignment.id),
     )
-    return UserClientAssignmentOut(
-        id=assignment.id,
-        user_id=assignment.user_id,
-        client_id=assignment.client_id,
-        assignment_type=assignment.assignment_type,
-        manager_scope=assignment.manager_scope,
-        status=assignment.status,
-        source=assignment.source,
-    )
+    return _relationship_out(db, assignment)
 
 
 @router.post(

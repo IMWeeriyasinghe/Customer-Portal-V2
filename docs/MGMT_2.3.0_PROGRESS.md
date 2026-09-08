@@ -19,8 +19,8 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | Ph | Title | Code | Tests | Committed |
 |----|-------|------|-------|-----------|
 | 0 | Baseline & traceability | ✅ (plan §3, this file) | n/a | — |
-| 1 | Backend latency | ✅ built | ⏳ verifying | — |
-| 2 | Inline-mutation architecture | — | — | — |
+| 1 | Backend latency | ✅ | ✅ 6F/1032P/8E (baseline) | `79650c8` |
+| 2 | Inline-mutation architecture | ✅ core | ✅ FE 99 + suite green; BE relationship/role green | ⏳ committing |
 | 3 | Full decomposition | — | — | — |
 | 4 | Table standard + URL state | — | — | — |
 | 5 | Overview uplift + Effective Access | — | — | — |
@@ -54,6 +54,20 @@ New tests: `tests/test_request_cache.py`, `tests/test_session_track_throttle.py`
 ### Deploy-time config for Phase 1 (Dev app settings, applied at the single combined deploy)
 - `SESSION_IDLE_SWEEP_ENABLED=true` (enables the 30-min global idle sweep; the per-request sweep is gone).
 - Others default fine; `OVERVIEW_SUMMARY_CACHE_SECONDS` / `SESSION_TRACK_REQUEST_THROTTLE_SECONDS` can stay default.
+
+## Phase 2 — Inline-mutation architecture — change log
+
+- **`apps/web/lib/useResource.ts`** (new) — module-level per-key cache; shared in-flight promise; `mutateResource` (sync splice, no network); `invalidateResource` (one shared background refetch for live subscribers); 5-min TTL. + `__tests__/useResource.test.tsx`.
+- **`apps/web/lib/useMutation.ts`** (new) — per-row mutation state: synchronous `pendingId`, double-submit guard (in-flight `Set`), inline `error={id,message}` + `succeededId`, `run(id, fn, {onSuccess,onError})`. Pessimistic (nothing applied until the server responds) but the pending indicator is instant; indeterminate — no percentage. + `__tests__/useMutation.test.ts`.
+- **`apps/web/lib/MeContext.tsx`** — `refetchMe()` added (bumps an internal tick in the effect dep array). Called after a role mutation on the current user.
+- **`apps/web/lib/api.ts`** — `setUserRoles(auth, id, roleKeys[])` (PUT bulk); `getOverviewSummary(auth, fresh?)` (`?fresh=1`).
+- **`apps/api/app/api/v1/admin.py`** — `create_user_client_assignment` / `patch_user_client_assignment` now return the full `RelationshipOut` (via new `_relationship_out` helper: `+user_email`, `+client_name`, `+revoked_at`) so the console splices the row without a refetch. `UserClientAssignmentOut` import dropped (unused).
+- **`apps/web/components/AdminView.tsx`**
+  - Overview effect: `refreshing` removed from deps; new debounced `bumpOverview()` (400 ms) is the only mutation-driven Overview refetch, and it passes `?fresh=1`.
+  - `runAction(action, keys?, { apply?, bumpOverview? })` — `apply` splices the returned entity (no dataset refetch); legacy `refresh({keys})` path kept for un-migrated sites.
+  - **Migrated to splice + inline feedback**: function-role editor (now one `api.setUserRoles` bulk call + `is_portal_admin` boolean sync, splices the row + `bumpOverview` + `refetchMe` if self; atomic failure re-syncs from `getAdminUserDetail`); user activate/deactivate (`userMut` per-row spinner "Deactivating…/Activating…" + inline error + Retry, splices the row); relationship grant/revoke (splice `relationships`); announcement toggle-active (splice).
+  - **Scoped (no longer full fan-out)**: preassignment create + reject, announcement create/update + delete — now pass `MUTATION_KEYS.*` + `bumpOverview`.
+- **`apps/web/__tests__/AdminView.test.tsx`** — role-editor test group rewritten to the bulk `setUserRoles` contract (6 tests): single bulk call, splice-not-refetch, atomic-failure re-sync, portal_administrator boolean sync. `setUserRoles` added to the api mock + a `beforeEach` default.
 
 ### Deferred within Phase 1 (deliberate, not scope reduction)
 - Audit `commit=True`→`commit=False` on the relationship/team/preassignment paths: the repo helpers (`grant_client_assignment`, `add_team_member`, `create_preassignment`, …) all commit internally, so converting needs 6 repo fns + their callers + tests changed for a ~1-transaction/mutation saving that is dominated by the Phase 2 fan-out removal. Revisit only if perf numbers require it.

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAuthContext } from "./AuthContext";
 import { api, ApiError, type Me } from "./api";
 
@@ -16,9 +16,20 @@ interface MeContextValue {
    * this shared context instead of fetching /me itself.
    */
   error: ApiError | null;
+  /**
+   * Re-fetch /me now. AdminView calls this after a role / permission
+   * mutation that targets the *current* user, so the nav and Overview
+   * update to the new effective permissions without a full-page reload.
+   */
+  refetchMe: () => void;
 }
 
-const MeContext = createContext<MeContextValue>({ me: null, loading: true, error: null });
+const MeContext = createContext<MeContextValue>({
+  me: null,
+  loading: true,
+  error: null,
+  refetchMe: () => {},
+});
 
 /**
  * The signed-in user's /me record, fetched once per app/provider mount
@@ -34,6 +45,9 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [refetchTick, setRefetchTick] = useState(0);
+
+  const refetchMe = useCallback(() => setRefetchTick((n) => n + 1), []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -71,9 +85,11 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [headers, authLoading, viewAsKey, setViewAsKey]);
+  }, [headers, authLoading, viewAsKey, setViewAsKey, refetchTick]);
 
-  return <MeContext.Provider value={{ me, loading, error }}>{children}</MeContext.Provider>;
+  return (
+    <MeContext.Provider value={{ me, loading, error, refetchMe }}>{children}</MeContext.Provider>
+  );
 }
 
 export function useMe(): MeContextValue {

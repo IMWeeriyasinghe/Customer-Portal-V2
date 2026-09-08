@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
@@ -39,6 +39,7 @@ import {
 } from "@/lib/api";
 import { config } from "@/lib/config";
 import { formatTimestamp } from "@/lib/datetime";
+import { useMutation } from "@/lib/useMutation";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
   AccessIcon,
@@ -399,8 +400,11 @@ const MUTATION_KEYS = {
 
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
-  const { me, loading: meLoading, error: meError } = useMe();
+  const { me, loading: meLoading, error: meError, refetchMe } = useMe();
   const router = useRouter();
+  // Per-row mutation state (inline spinner / disable / error+retry) for the
+  // Users table: activate/deactivate and the function-role editor.
+  const userMut = useMutation();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
@@ -571,15 +575,18 @@ export function AdminView() {
 
   // Overview summary: the ONLY dataset fetched on initial Management entry
   // (plus /version). The permission-scoped, compact /admin/overview-summary
-  // replaces every list-derived Overview calculation. Re-fetched after a
-  // silent refresh so a mutation's effect on a widget (e.g. a pre-assignment
-  // approved) shows without a full reload.
+  // replaces every list-derived Overview calculation. Re-fetched only on an
+  // explicit bumpOverview() (a mutation that changes a widget) or a retry -
+  // NOT on every mutation. `refreshing` is deliberately not a dependency.
   useEffect(() => {
     if (!headers || !hasAnyManagementPermission(me)) return;
     let cancelled = false;
     setOverviewSummaryError(null);
+    // tick > 0 => triggered by a mutation/retry: bypass the server's TTL
+    // cache so the widget reflects the change now. Initial load uses cache.
+    const wantFresh = overviewTick > 0;
     Promise.resolve()
-      .then(() => api.getOverviewSummary(headers))
+      .then(() => api.getOverviewSummary(headers, wantFresh))
       .then((s) => {
         if (!cancelled) {
           setOverviewSummary(s);
@@ -594,7 +601,15 @@ export function AdminView() {
     return () => {
       cancelled = true;
     };
-  }, [headers, me, refreshing, overviewTick]);
+  }, [headers, me, overviewTick]);
+
+  // Debounced Overview refetch trigger. A mutation that actually changes an
+  // Overview widget calls this instead of the old full `refresh()` fan-out.
+  const overviewBumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bumpOverview = useCallback(() => {
+    if (overviewBumpTimer.current) clearTimeout(overviewBumpTimer.current);
+    overviewBumpTimer.current = setTimeout(() => setOverviewTick((t) => t + 1), 400);
+  }, []);
 
   useEffect(() => {
     if (consoleShown || authLoading || meLoading) return;
@@ -803,11 +818,19 @@ export function AdminView() {
   async function runAction(
     action: () => Promise<unknown>,
     keys?: readonly string[],
+    opts?: { apply?: (result: unknown) => void; bumpOverview?: boolean },
   ) {
     setActionError(null);
     try {
-      await action();
-      refresh({ keys, silent: true });
+      const result = await action();
+      if (opts?.apply) {
+        // Splice the server's returned entity straight into local state -
+        // no dataset refetch, no full-screen anything.
+        opts.apply(result);
+      } else {
+        refresh({ keys, silent: true });
+      }
+      if (opts?.bumpOverview) bumpOverview();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : "Action failed");
     }
@@ -1369,18 +1392,68 @@ export function AdminView() {
                               )}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  confirmedAction(
-                                    u.is_active
-                                      ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
-                                      : `Reactivate ${u.email}?`,
-                                    () => api.patchUserActive(headers, u.id, !u.is_active)
+                                disabled={userMut.isPendingId(u.id)}
+                                onClick={() => {
+                                  if (
+                                    !window.confirm(
+                                      u.is_active
+                                        ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
+                                        : `Reactivate ${u.email}?`,
+                                    )
                                   )
-                                }
+                                    return;
+                                  userMut.run(
+                                    u.id,
+                                    () => api.patchUserActive(headers, u.id, !u.is_active),
+                                    {
+                                      onSuccess: (updated) => {
+                                        setUsers((prev) =>
+                                          prev.map((x) => (x.id === updated.id ? updated : x)),
+                                        );
+                                        bumpOverview();
+                                      },
+                                    },
+                                  );
+                                }}
                                 className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
                               >
-                                {u.is_active ? "Deactivate" : "Activate"}
+                                {userMut.isPendingId(u.id)
+                                  ? u.is_active
+                                    ? "Deactivating…"
+                                    : "Activating…"
+                                  : u.is_active
+                                    ? "Deactivate"
+                                    : "Activate"}
                               </button>
+                              {userMut.error?.id === u.id && (
+                                <span
+                                  className="text-xs"
+                                  style={{ color: "var(--dt-brand-red)" }}
+                                  role="alert"
+                                >
+                                  {userMut.error.message}{" "}
+                                  <button
+                                    type="button"
+                                    className="underline"
+                                    onClick={() =>
+                                      userMut.run(
+                                        u.id,
+                                        () => api.patchUserActive(headers, u.id, !u.is_active),
+                                        {
+                                          onSuccess: (updated) => {
+                                            setUsers((prev) =>
+                                              prev.map((x) => (x.id === updated.id ? updated : x)),
+                                            );
+                                            bumpOverview();
+                                          },
+                                        },
+                                      )
+                                    }
+                                  >
+                                    Retry
+                                  </button>
+                                </span>
+                              )}
                             </>
                           )}
                         </div>
@@ -1395,7 +1468,25 @@ export function AdminView() {
                             currentUserId={me?.user_id}
                             headers={headers}
                             onClose={() => setEditingRolesUserId(null)}
-                            onChanged={refresh}
+                            onChanged={(roles) => {
+                              const rolesList = [...roles];
+                              setUsers((prev) =>
+                                prev.map((x) =>
+                                  x.id === u.id
+                                    ? {
+                                        ...x,
+                                        roles: rolesList,
+                                        is_portal_admin: roles.has("portal_administrator"),
+                                      }
+                                    : x,
+                                ),
+                              );
+                              bumpOverview();
+                              // If the admin edited their own roles, refresh
+                              // /me so the nav + Overview reflect the change
+                              // without a full-page reload.
+                              if (me?.user_id === u.id) refetchMe();
+                            }}
                           />
                         </td>
                       </tr>
@@ -1565,7 +1656,19 @@ export function AdminView() {
                   assignment_type: grantType,
                   manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
                 }),
-              MUTATION_KEYS.relationships,
+              undefined,
+              {
+                apply: (row) => {
+                  const rel = row as Relationship;
+                  setRelationships((prev) => {
+                    const without = prev.filter((r) => r.id !== rel.id);
+                    return [rel, ...without];
+                  });
+                  setGrantUserId("");
+                  setGrantClientId("");
+                },
+                bumpOverview: true,
+              },
             );
           }}
           className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
@@ -1630,13 +1733,21 @@ export function AdminView() {
               <button
                 key="revoke"
                 type="button"
-                onClick={() =>
-                  confirmedAction(
-                    `Revoke ${r.user_email}'s ${r.assignment_type} relationship with ${r.client_name}?`,
-                    () => api.revokeRelationship(headers, r.id),
-                    MUTATION_KEYS.relationships,
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `Revoke ${r.user_email}'s ${r.assignment_type} relationship with ${r.client_name}?`,
+                    )
                   )
-                }
+                    return;
+                  runAction(() => api.revokeRelationship(headers, r.id), undefined, {
+                    apply: (row) => {
+                      const rel = row as Relationship;
+                      setRelationships((prev) => prev.map((x) => (x.id === rel.id ? rel : x)));
+                    },
+                    bumpOverview: true,
+                  });
+                }}
                 className="text-red-700 underline"
               >
                 Revoke
@@ -1753,12 +1864,15 @@ export function AdminView() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!preEmail) return;
-            runAction(() =>
-              api.createPreassignment(headers, {
-                email: preEmail,
-                intended_role: preRole,
-                client_id_hint: preClientId || null,
-              })
+            runAction(
+              () =>
+                api.createPreassignment(headers, {
+                  email: preEmail,
+                  intended_role: preRole,
+                  client_id_hint: preClientId || null,
+                }),
+              MUTATION_KEYS.preassignments,
+              { bumpOverview: true },
             ).then(() => setPreEmail(""));
           }}
           className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
@@ -1821,8 +1935,10 @@ export function AdminView() {
                 <button
                   type="button"
                   onClick={() =>
-                    confirmedAction(`Reject the preassignment for ${p.email}?`, () =>
-                      api.patchPreassignment(headers, p.id, "REJECTED")
+                    confirmedAction(
+                      `Reject the preassignment for ${p.email}?`,
+                      () => api.patchPreassignment(headers, p.id, "REJECTED"),
+                      MUTATION_KEYS.preassignments,
                     )
                   }
                   className="text-red-700 underline"
@@ -1878,7 +1994,9 @@ export function AdminView() {
             // delete the file the announcement now references). A failed
             // save leaves the staged file and the form exactly as-is so
             // the admin can fix the error and retry.
-            runAction(action).then(() => clearAnnouncementFormFields());
+            runAction(action, MUTATION_KEYS.announcements, { bumpOverview: true }).then(() =>
+              clearAnnouncementFormFields(),
+            );
           }}
           data-testid="announcement-form"
           /*
@@ -2168,13 +2286,21 @@ export function AdminView() {
           onToggleActive={(a) =>
             runAction(
               () => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }),
-              MUTATION_KEYS.announcements,
+              undefined,
+              {
+                apply: (row) => {
+                  const ann = row as PortalAnnouncementAdmin;
+                  setAnnouncements((prev) => prev.map((x) => (x.id === ann.id ? ann : x)));
+                },
+                bumpOverview: true,
+              },
             )
           }
           onDelete={(a) =>
             confirmedAction(
               `Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`,
-              () => api.deleteAnnouncement(headers, a.id)
+              () => api.deleteAnnouncement(headers, a.id),
+              MUTATION_KEYS.announcements,
             )
           }
         />
@@ -3141,8 +3267,6 @@ function ByRoleView({
   );
 }
 
-type RoleSaveOutcome = { key: string; action: "grant" | "revoke"; ok: boolean; error?: string };
-
 /**
  * Per-user function-role editor (replaces the old detached user+role+Grant/
  * Revoke panel). All four assignable roles as checkboxes, preselected from
@@ -3173,7 +3297,7 @@ function UserRoleEditor({
   currentUserId: string | null | undefined;
   headers: AuthHeaders;
   onClose: () => void;
-  onChanged: () => void;
+  onChanged: (roles: Set<string>) => void;
 }) {
   // Mount-time snapshot of the persisted roles; maintained thereafter only
   // by this editor's own save outcomes (never resynced from props mid-edit,
@@ -3210,32 +3334,6 @@ function UserRoleEditor({
     return null;
   }
 
-  async function applyOne(key: string, action: "grant" | "revoke"): Promise<RoleSaveOutcome> {
-    try {
-      if (key === "portal_administrator") {
-        // Keep BOTH admin signals in step during the is_portal_admin
-        // compatibility window: grant sets the role row + the legacy
-        // boolean; revoke clears the role row first (that call carries the
-        // protected-owner / self / last-admin guards) and only then the
-        // boolean, so a blocked revoke never half-removes admin access.
-        if (action === "grant") {
-          await api.grantUserRole(headers, user.id, key);
-          if (!user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, true);
-        } else {
-          await api.revokeUserRole(headers, user.id, key);
-          if (user.is_portal_admin) await api.setUserPortalAdmin(headers, user.id, false);
-        }
-      } else if (action === "grant") {
-        await api.grantUserRole(headers, user.id, key);
-      } else {
-        await api.revokeUserRole(headers, user.id, key);
-      }
-      return { key, action, ok: true };
-    } catch (e) {
-      return { key, action, ok: false, error: e instanceof ApiError ? e.message : "request failed" };
-    }
-  }
-
   async function save() {
     const toGrant = ASSIGNABLE_ROLE_KEYS.filter((k) => draft.has(k) && !baseline.has(k));
     const toRevoke = ASSIGNABLE_ROLE_KEYS.filter((k) => !draft.has(k) && baseline.has(k));
@@ -3243,37 +3341,44 @@ function UserRoleEditor({
 
     setSaving(true);
     setNotice(null);
-    const outcomes: RoleSaveOutcome[] = [];
-    // Sequential so the last-admin / self-demotion guards evaluate against a
-    // settled state, and a failure doesn't race a sibling change.
-    for (const k of toRevoke) outcomes.push(await applyOne(k, "revoke"));
-    for (const k of toGrant) outcomes.push(await applyOne(k, "grant"));
-
-    // Rebuild the known-persisted set from what actually succeeded.
-    const persisted = new Set(baseline);
-    for (const o of outcomes) {
-      if (!o.ok) continue;
-      if (o.action === "grant") persisted.add(o.key);
-      else persisted.delete(o.key);
-    }
-    setBaseline(persisted);
-    setDraft(new Set(persisted));
-    setSaving(false);
-    onChanged(); // refresh the table so the badges reflect reality
-
-    const failed = outcomes.filter((o) => !o.ok);
-    if (failed.length === 0) {
+    try {
+      // One transaction: set the assignable roles to exactly the drafted set.
+      // The backend diffs, writes one audit event per delta, and applies the
+      // protected-owner / self-demote / last-admin guards to a
+      // portal_administrator removal.
+      const desired = ASSIGNABLE_ROLE_KEYS.filter((k) => draft.has(k));
+      const res = await api.setUserRoles(headers, user.id, desired);
+      // Keep the legacy is_portal_admin boolean in step with the role during
+      // the compatibility window - only after the role change actually landed.
+      const wantsAdmin = draft.has("portal_administrator");
+      if (wantsAdmin && !user.is_portal_admin) {
+        await api.setUserPortalAdmin(headers, user.id, true);
+      } else if (!wantsAdmin && user.is_portal_admin) {
+        await api.setUserPortalAdmin(headers, user.id, false);
+      }
+      const persisted = new Set(res.roles);
+      setBaseline(persisted);
+      setDraft(new Set(persisted));
+      setSaving(false);
+      onChanged(persisted); // splice the table + Overview, no refetch
       onClose();
-      return;
+    } catch (e) {
+      setSaving(false);
+      const msg = e instanceof ApiError ? e.message : "request failed";
+      // Re-sync from the server so the editor shows the real persisted state.
+      try {
+        const cur = await api.getAdminUserDetail(headers, user.id);
+        const curRoles = new Set(assignedRoleKeys(cur));
+        setBaseline(curRoles);
+        setDraft(curRoles);
+      } catch {
+        /* keep the drafted selection visible */
+      }
+      setNotice({
+        kind: "error",
+        text: `Not applied: ${msg}. The roles above now show the saved state.`,
+      });
     }
-    const okCount = outcomes.length - failed.length;
-    const parts = failed.map((o) => `${roleLabel(o.key)} (${o.action}) — ${o.error}`);
-    setNotice({
-      kind: okCount > 0 ? "warning" : "error",
-      text:
-        (okCount > 0 ? `${okCount} change${okCount === 1 ? "" : "s"} applied. ` : "") +
-        `Not applied: ${parts.join("; ")}. The roles above now show the saved state.`,
-    });
   }
 
   function cancel() {

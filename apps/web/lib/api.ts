@@ -1130,6 +1130,14 @@ export const api = {
       auth,
       { method: "DELETE" },
     ),
+  // Bulk "set this user's assignable roles to exactly this set" - one txn,
+  // one audit event per delta. The role editor calls this instead of N
+  // sequential grant/revoke round-trips. Returns the full active role-key list.
+  setUserRoles: (auth: AuthHeaders, userId: string, roleKeys: string[]) =>
+    apiFetch<{ user_id: string; roles: string[] }>(`/api/v1/admin/users/${userId}/roles`, auth, {
+      method: "PUT",
+      body: { role_keys: roleKeys },
+    }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
@@ -1287,8 +1295,13 @@ export const api = {
 
   // --- Management Overview (permission-scoped summary; replaces deriving
   // counts client-side from the full lists) ---
-  getOverviewSummary: (auth: AuthHeaders) =>
-    apiFetch<OverviewSummary>("/api/v1/admin/overview-summary", auth),
+  // `fresh` bypasses the server's short TTL cache - the console passes it on a
+  // post-mutation refresh so a widget reflects the change immediately.
+  getOverviewSummary: (auth: AuthHeaders, fresh?: boolean) =>
+    apiFetch<OverviewSummary>(
+      `/api/v1/admin/overview-summary${fresh ? "?fresh=1" : ""}`,
+      auth,
+    ),
 
   // --- Per-user additive entitlements (Phase 5) ---
   getPermissionCatalogue: (auth: AuthHeaders) =>
