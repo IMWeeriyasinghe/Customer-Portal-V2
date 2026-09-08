@@ -1028,7 +1028,7 @@ def list_users(
     response: Response,
     q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
-    page: int | None = Query(default=None, ge=1, description="1-based page; when set, offset-paginate + X-* headers"),
+    page: int | None = Query(default=None, ge=1, description="1-based page; offset-paginate + X-* headers"),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),

@@ -111,4 +111,9 @@ def test_single_linear_head(scratch_db):
     r = _alembic("heads", db_path=scratch_db)
     assert r.returncode == 0, r.stderr
     assert r.stdout.count("(head)") == 1, r.stdout
+
+
+def test_this_revision_is_in_the_history(scratch_db):
+    r = _alembic("history", db_path=scratch_db)
+    assert r.returncode == 0, r.stderr
     assert _THIS in r.stdout

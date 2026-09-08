@@ -30,3 +30,8 @@ class AuditEvent(UUIDPKMixin, TimestampMixin, Base):
     target_type: Mapped[str] = mapped_column(String(64), default="")
     target_id: Mapped[str] = mapped_column(String(64), default="")
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+    # The application session (user_sessions.id) the action happened in, when
+    # known - lets the audit UI correlate an action to its sign-in. Nullable
+    # String(64), migration f8c9d0e1f2a3. Deliberately NOT a hard FK: a
+    # session row may be pruned by retention long before its audit rows.
+    app_session_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
