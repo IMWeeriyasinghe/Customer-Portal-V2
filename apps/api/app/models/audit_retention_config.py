@@ -21,10 +21,14 @@ SINGLETON_ID = "singleton"
 
 # Defaults = the approved baseline policy (docs/AUDIT_RETENTION.md):
 # authentication/session events 12 months hot; administrative/access changes
-# 12 months hot; operational execution results 6 months hot.
+# 12 months hot; operational execution results 6 months hot. Cold windows are
+# ADDITIONAL time beyond the hot window before a row becomes purge-eligible.
 DEFAULT_AUTH_HOT_DAYS = 365
 DEFAULT_ADMIN_HOT_DAYS = 365
 DEFAULT_OPERATIONAL_HOT_DAYS = 180
+DEFAULT_AUTH_COLD_DAYS = 365          # +12 months
+DEFAULT_ADMIN_COLD_DAYS = 2190       # +6 years
+DEFAULT_OPERATIONAL_COLD_DAYS = 180  # +6 months
 
 
 class AuditRetentionConfig(TimestampMixin, Base):
@@ -36,10 +40,18 @@ class AuditRetentionConfig(TimestampMixin, Base):
     operational_hot_days: Mapped[int] = mapped_column(
         Integer, default=DEFAULT_OPERATIONAL_HOT_DAYS, nullable=False
     )
-    # The LATER archival phase writes cold storage only when this is on. It is
-    # never a purge switch - a physical delete stays out of scope until the
-    # archive-then-verify job ships (docs/AUDIT_RETENTION.md).
+    auth_cold_days: Mapped[int] = mapped_column(Integer, default=DEFAULT_AUTH_COLD_DAYS, nullable=False)
+    admin_cold_days: Mapped[int] = mapped_column(Integer, default=DEFAULT_ADMIN_COLD_DAYS, nullable=False)
+    operational_cold_days: Mapped[int] = mapped_column(
+        Integer, default=DEFAULT_OPERATIONAL_COLD_DAYS, nullable=False
+    )
+    # The archive+purge job writes cold storage + physically deletes verified
+    # archived rows ONLY when this is on. Default off. A row is never deleted
+    # unless it is (a) past hot+cold for its class, (b) written and
+    # checksum-verified into an archive run, and (c) not under an active hold.
     cold_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     archive_destination: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    last_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

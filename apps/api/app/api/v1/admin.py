@@ -40,6 +40,7 @@ from app.models.assignment import (
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
+from app.models.audit_hold import HOLD_SCOPE_KINDS, AuditHold
 from app.models.client import Client
 from app.models.client_manager import ClientManager
 from app.models.derived_access import (
@@ -109,10 +110,12 @@ from app.schemas.admin import (
     AdminUserRelationshipOut,
     AnnouncementAdminOut,
     AuditEventOut,
+    AuditHoldOut,
     AuditRetentionConfigOut,
     AuditTimelineEntryOut,
     AuditTimelineOut,
     CreateAnnouncementRequest,
+    CreateAuditHoldRequest,
     CreatePreassignmentRequest,
     CreateSuppressionRequest,
     DerivedAccessActionResultOut,
@@ -145,6 +148,7 @@ from app.schemas.admin import (
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
+    RetentionJobRunRequest,
     SetAutoMaintenanceRequest,
     SyncRunOut,
     UpdateAnnouncementRequest,
@@ -155,7 +159,11 @@ from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
 from app.services.audit_categories import ALL_AUDIT_CATEGORIES, audit_action_category
 from app.services.audit_classification import OPERATIONAL_AUDIT_ACTIONS
-from app.services.audit_retention import get_or_create_retention_config, plan_retention_sweep
+from app.services.audit_retention import (
+    get_or_create_retention_config,
+    plan_retention_sweep,
+    run_retention_job,
+)
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
     compute_prospective_scope,
@@ -1740,7 +1748,14 @@ def revoke_user_permission(
 # ---------------------------------------------------------------------------
 
 
-def _retention_config_out(db: Session, cfg) -> AuditRetentionConfigOut:
+_RETENTION_TRACKED_FIELDS = (
+    "auth_hot_days", "admin_hot_days", "operational_hot_days",
+    "auth_cold_days", "admin_cold_days", "operational_cold_days",
+    "cold_enabled", "archive_destination",
+)
+
+
+def _retention_config_out(db: Session, cfg, settings: Settings) -> AuditRetentionConfigOut:
     label = None
     if cfg.updated_by_user_id:
         label = _actor_labels_by_id(db, {cfg.updated_by_user_id}).get(cfg.updated_by_user_id)
@@ -1748,8 +1763,15 @@ def _retention_config_out(db: Session, cfg) -> AuditRetentionConfigOut:
         auth_hot_days=cfg.auth_hot_days,
         admin_hot_days=cfg.admin_hot_days,
         operational_hot_days=cfg.operational_hot_days,
+        auth_cold_days=cfg.auth_cold_days,
+        admin_cold_days=cfg.admin_cold_days,
+        operational_cold_days=cfg.operational_cold_days,
         cold_enabled=cfg.cold_enabled,
         archive_destination=cfg.archive_destination,
+        job_enabled=bool(getattr(settings, "audit_retention_job_enabled", False)),
+        archive_adapter_configured=bool(getattr(settings, "audit_archive_local_dir", "")),
+        last_archived_at=cfg.last_archived_at,
+        last_purged_at=cfg.last_purged_at,
         updated_by_label=label,
         updated_at=cfg.updated_at,
         last_reviewed_at=cfg.last_reviewed_at,
@@ -1760,8 +1782,9 @@ def _retention_config_out(db: Session, cfg) -> AuditRetentionConfigOut:
 def get_audit_retention_config(
     admin: User = Depends(require_permission("security_audit.view")),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AuditRetentionConfigOut:
-    return _retention_config_out(db, get_or_create_retention_config(db))
+    return _retention_config_out(db, get_or_create_retention_config(db), settings)
 
 
 @router.put("/audit-retention-config", response_model=AuditRetentionConfigOut)
@@ -1769,31 +1792,20 @@ def update_audit_retention_config(
     payload: UpdateAuditRetentionConfigRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AuditRetentionConfigOut:
     _require_actor_is_portal_administrator(db, admin)
     cfg = get_or_create_retention_config(db)
-    before = {
-        "auth_hot_days": cfg.auth_hot_days,
-        "admin_hot_days": cfg.admin_hot_days,
-        "operational_hot_days": cfg.operational_hot_days,
-        "cold_enabled": cfg.cold_enabled,
-        "archive_destination": cfg.archive_destination,
-    }
+    before = {f: getattr(cfg, f) for f in _RETENTION_TRACKED_FIELDS}
     changes = payload.model_dump(exclude_none=True)
     if not changes:
-        return _retention_config_out(db, cfg)
+        return _retention_config_out(db, cfg, settings)
     for field, value in changes.items():
         setattr(cfg, field, value)
     cfg.updated_by_user_id = admin.id
     cfg.last_reviewed_at = datetime.now(UTC)
-    after = {
-        "auth_hot_days": cfg.auth_hot_days,
-        "admin_hot_days": cfg.admin_hot_days,
-        "operational_hot_days": cfg.operational_hot_days,
-        "cold_enabled": cfg.cold_enabled,
-        "archive_destination": cfg.archive_destination,
-    }
+    after = {f: getattr(cfg, f) for f in _RETENTION_TRACKED_FIELDS}
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -1806,7 +1818,7 @@ def update_audit_retention_config(
     )
     db.commit()
     db.refresh(cfg)
-    return _retention_config_out(db, cfg)
+    return _retention_config_out(db, cfg, settings)
 
 
 @router.get("/audit-retention-projection")
@@ -1816,6 +1828,127 @@ def get_audit_retention_projection(
 ) -> dict:
     """Read-only: rows past their hot window per class. Never mutates or deletes anything."""
     return plan_retention_sweep(db).as_dict()
+
+
+@router.post("/audit-retention/run")
+def run_audit_retention_job(
+    payload: RetentionJobRunRequest,
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> dict:
+    """
+    Manually trigger the archive+verify+purge job. `dry_run: true` (default)
+    reports what WOULD be archived/purged and touches nothing. A live run
+    additionally requires Portal Administrator, AUDIT_RETENTION_JOB_ENABLED,
+    `cold_enabled` on the config, and a configured archive adapter - and only
+    purges rows this run archived AND verified AND that are free of any active
+    hold.
+    """
+    if not payload.dry_run:
+        _require_actor_is_portal_administrator(db, admin)
+    result = run_retention_job(
+        db, settings=settings, actor_user_id=admin.id,
+        dry_run=payload.dry_run, batch_limit=payload.batch_limit,
+    )
+    return result.as_dict()
+
+
+def _audit_hold_out(db: Session, rows: list[AuditHold]) -> list[AuditHoldOut]:
+    ids = {r.placed_by_user_id for r in rows if r.placed_by_user_id} | {
+        r.released_by_user_id for r in rows if r.released_by_user_id
+    }
+    labels = _actor_labels_by_id(db, ids) if ids else {}
+    return [
+        AuditHoldOut(
+            id=r.id,
+            scope_kind=r.scope_kind,
+            scope_value=r.scope_value,
+            reason=r.reason,
+            placed_by_label=labels.get(r.placed_by_user_id) if r.placed_by_user_id else None,
+            placed_at=r.placed_at,
+            released_by_label=labels.get(r.released_by_user_id) if r.released_by_user_id else None,
+            released_at=r.released_at,
+            active=r.released_at is None,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/audit-holds", response_model=list[AuditHoldOut])
+def list_audit_holds(
+    include_released: bool = Query(default=True),
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+) -> list[AuditHoldOut]:
+    q = db.query(AuditHold)
+    if not include_released:
+        q = q.filter(AuditHold.released_at.is_(None))
+    return _audit_hold_out(db, q.order_by(AuditHold.placed_at.desc()).all())
+
+
+@router.post("/audit-holds", response_model=AuditHoldOut, status_code=status.HTTP_201_CREATED)
+def create_audit_hold(
+    payload: CreateAuditHoldRequest,
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AuditHoldOut:
+    _require_actor_is_portal_administrator(db, admin)
+    if payload.scope_kind not in HOLD_SCOPE_KINDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"scope_kind must be one of {sorted(HOLD_SCOPE_KINDS)}",
+        )
+    if payload.scope_kind != "all" and not payload.scope_value.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="scope_value is required unless scope_kind is 'all'",
+        )
+    hold = AuditHold(
+        scope_kind=payload.scope_kind,
+        scope_value=payload.scope_value.strip(),
+        reason=payload.reason,
+        placed_by_user_id=admin.id,
+        placed_at=datetime.now(UTC),
+    )
+    db.add(hold)
+    db.flush()
+    record_audit_event(
+        db, actor_user_id=admin.id, action="audit_hold.placed",
+        correlation_id=str(hold.id), target_type="audit_hold", target_id=str(hold.id),
+        details={"scope_kind": hold.scope_kind, "scope_value": hold.scope_value, "reason": hold.reason},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(hold)
+    return _audit_hold_out(db, [hold])[0]
+
+
+@router.delete("/audit-holds/{hold_id}", response_model=AuditHoldOut)
+def release_audit_hold(
+    hold_id: uuid.UUID,
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AuditHoldOut:
+    _require_actor_is_portal_administrator(db, admin)
+    hold = db.query(AuditHold).filter(AuditHold.id == hold_id).first()
+    if not hold:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hold not found")
+    if hold.released_at is None:
+        hold.released_at = datetime.now(UTC)
+        hold.released_by_user_id = admin.id
+        record_audit_event(
+            db, actor_user_id=admin.id, action="audit_hold.released",
+            correlation_id=str(hold.id), target_type="audit_hold", target_id=str(hold.id),
+            details={"scope_kind": hold.scope_kind, "scope_value": hold.scope_value},
+            commit=False,
+        )
+        db.commit()
+        db.refresh(hold)
+    return _audit_hold_out(db, [hold])[0]
 
 
 @router.get("/clients", response_model=list[AdminClientOut])

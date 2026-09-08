@@ -96,6 +96,16 @@ class Settings(BaseSettings):
     # application session. Best-effort and fully wrapped - a session-write
     # failure never breaks the request. Set False to disable the whole layer.
     session_audit_enabled: bool = True
+    # Audit retention archive+purge job (app/services/audit_retention.py).
+    # OFF by default everywhere. A physical audit-row delete only happens when
+    # this AND audit_retention_config.cold_enabled are both on, and only after
+    # the archive step verifies (row count + checksum). A dry run works
+    # regardless. Wired to the scheduler but inert until enabled.
+    audit_retention_job_enabled: bool = False
+    # Directory for the local-file cold-store adapter (the mock/local adapter -
+    # a real Azure Blob container is blocked pending approval). Empty => the
+    # live job refuses; a dry run still works.
+    audit_archive_local_dir: str = ""
 
     enable_bamboo_sync_writes: bool = False
     # Off by default everywhere (local dev, test, and a freshly-provisioned

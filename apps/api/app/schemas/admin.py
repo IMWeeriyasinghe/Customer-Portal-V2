@@ -616,14 +616,24 @@ class GrantPermissionRequest(BaseModel):
 
 _MIN_HOT_DAYS = 30
 _MAX_HOT_DAYS = 3650
+_MIN_COLD_DAYS = 0
+_MAX_COLD_DAYS = 7300
 
 
 class AuditRetentionConfigOut(BaseModel):
     auth_hot_days: int
     admin_hot_days: int
     operational_hot_days: int
+    auth_cold_days: int
+    admin_cold_days: int
+    operational_cold_days: int
     cold_enabled: bool
     archive_destination: str
+    # Deployment state of the archive+purge job (read-only, from Settings).
+    job_enabled: bool
+    archive_adapter_configured: bool
+    last_archived_at: datetime | None = None
+    last_purged_at: datetime | None = None
     updated_by_label: str | None = None
     updated_at: datetime | None = None
     last_reviewed_at: datetime | None = None
@@ -633,6 +643,9 @@ class UpdateAuditRetentionConfigRequest(BaseModel):
     auth_hot_days: int | None = None
     admin_hot_days: int | None = None
     operational_hot_days: int | None = None
+    auth_cold_days: int | None = None
+    admin_cold_days: int | None = None
+    operational_cold_days: int | None = None
     cold_enabled: bool | None = None
     archive_destination: str | None = None
 
@@ -645,9 +658,56 @@ class UpdateAuditRetentionConfigRequest(BaseModel):
             raise ValueError(f"hot-window days must be between {_MIN_HOT_DAYS} and {_MAX_HOT_DAYS}")
         return v
 
+    @field_validator("auth_cold_days", "admin_cold_days", "operational_cold_days")
+    @classmethod
+    def _cold_days_range(cls, v: int | None) -> int | None:
+        if v is None:
+            return v
+        if not (_MIN_COLD_DAYS <= v <= _MAX_COLD_DAYS):
+            raise ValueError(f"cold-window days must be between {_MIN_COLD_DAYS} and {_MAX_COLD_DAYS}")
+        return v
+
     @field_validator("archive_destination")
     @classmethod
     def _dest_len(cls, v: str | None) -> str | None:
         if v is not None and len(v) > 256:
             raise ValueError("archive_destination must be 256 characters or fewer")
+        return v
+
+
+class AuditHoldOut(BaseModel):
+    id: uuid.UUID
+    scope_kind: str
+    scope_value: str
+    reason: str
+    placed_by_label: str | None = None
+    placed_at: datetime
+    released_by_label: str | None = None
+    released_at: datetime | None = None
+    active: bool
+
+
+class CreateAuditHoldRequest(BaseModel):
+    scope_kind: str
+    scope_value: str = ""
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_required(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("reason is required to place an audit hold")
+        return v
+
+
+class RetentionJobRunRequest(BaseModel):
+    dry_run: bool = True
+    batch_limit: int = 500
+
+    @field_validator("batch_limit")
+    @classmethod
+    def _limit_range(cls, v: int) -> int:
+        if not (1 <= v <= 5000):
+            raise ValueError("batch_limit must be between 1 and 5000")
         return v
