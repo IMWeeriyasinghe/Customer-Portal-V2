@@ -516,8 +516,12 @@ class OverviewDerivedAccessOut(BaseModel):
 class OverviewAuditEntryOut(BaseModel):
     id: str
     action: str | None
+    action_label: str
     actor_label: str
     target_label: str | None
+    # Display name of the role/permission a role/permission event concerned
+    # (never PII - the audit `details` blob itself is not exposed here).
+    subject_label: str | None = None
     created_at: datetime
     category: str
 

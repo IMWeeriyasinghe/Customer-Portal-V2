@@ -811,12 +811,21 @@ def _overview_audit_recent(db: Session) -> list[OverviewAuditEntryOut]:
     target_labels = _resolve_target_labels(db, target_pairs)
     out: list[OverviewAuditEntryOut] = []
     for r in rows:
+        subject = None
+        details = r.details if isinstance(r.details, dict) else {}
+        if r.action in ("role.granted", "role.revoked"):
+            rk = details.get("role")
+            subject = ROLE_CATALOGUE.get(rk, {}).get("display_name", rk) if rk else None
+        elif r.action in ("permission.granted", "permission.revoked"):
+            subject = details.get("permission")
         out.append(
             OverviewAuditEntryOut(
                 id=f"audit:{r.id}",
                 action=r.action,
+                action_label=_humanize_action_label(r.action),
                 actor_label=actor_labels.get(r.actor_user_id, "Unknown"),
                 target_label=_target_label(r.target_type, r.target_id, target_labels),
+                subject_label=subject,
                 created_at=r.created_at,
                 category=audit_action_category(r.action),
             )

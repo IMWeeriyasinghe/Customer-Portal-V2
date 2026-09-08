@@ -989,8 +989,10 @@ export interface OverviewDerivedAccess {
 export interface OverviewAuditEntry {
   id: string;
   action: string | null;
+  action_label: string;
   actor_label: string;
   target_label: string | null;
+  subject_label: string | null;
   created_at: string;
   category: string;
 }
