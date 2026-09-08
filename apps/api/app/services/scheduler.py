@@ -52,6 +52,39 @@ logger = logging.getLogger(__name__)
 _scheduler: BackgroundScheduler | None = None
 
 JOB_ID = "bamboo_sync"
+RETENTION_JOB_ID = "audit_retention"
+
+
+def run_scheduled_retention() -> None:
+    """
+    Unattended archive+verify+purge tick. Gated by AUDIT_RETENTION_JOB_ENABLED
+    (checked again inside run_retention_job) AND the config's cold_enabled flag
+    AND a configured archive adapter - inert otherwise. Best-effort: a failure
+    is logged and swallowed so it never deregisters the job.
+    """
+    from app.services.audit_retention import resolve_job_actor_id, run_retention_job
+
+    settings = get_settings()
+    if not settings.audit_retention_job_enabled:
+        return
+    db = SessionLocal()
+    try:
+        actor = resolve_job_actor_id(db)
+        if actor is None:
+            logger.warning("Scheduled retention tick skipped: no resolvable actor (owner / active admin).")
+            return
+        result = run_retention_job(
+            db, settings=settings, actor_user_id=actor, dry_run=False, batch_limit=1000
+        )
+        logger.info(
+            "Scheduled retention tick: archived=%d purged=%d refused=%s",
+            result.archived_count, result.purged_count, result.refused_reason,
+        )
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Scheduled retention tick failed: %s", exc)
+    finally:
+        db.close()
 
 
 def _resolve_scheduled_actor(db) -> uuid.UUID | None:
@@ -190,14 +223,34 @@ def run_scheduled_sync() -> None:
 def start_scheduler(settings: Settings) -> None:
     global _scheduler
     pid = os.getpid()
-    if not settings.bamboo_sync_scheduler_enabled:
-        logger.info("BambooHR sync scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED=false.", pid)
+    want_sync = settings.bamboo_sync_scheduler_enabled
+    want_retention = getattr(settings, "audit_retention_job_enabled", False)
+    if not want_sync and not want_retention:
+        logger.info(
+            "Scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED and "
+            "AUDIT_RETENTION_JOB_ENABLED both false.", pid,
+        )
         return
     if _scheduler is not None:
-        logger.info("BambooHR sync scheduler already started (pid=%s) - ignoring duplicate start.", pid)
+        logger.info("Scheduler already started (pid=%s) - ignoring duplicate start.", pid)
         return
 
     _scheduler = BackgroundScheduler(daemon=True)
+    if want_retention:
+        # Daily 02:30 UTC (well clear of the sync slots). run_retention_job
+        # re-checks every gate; a tick with nothing eligible is a clean no-op.
+        _scheduler.add_job(
+            run_scheduled_retention,
+            trigger=CronTrigger(hour=2, minute=30, timezone=ZoneInfo("UTC")),
+            id=RETENTION_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Audit retention job registered (pid=%s): daily 02:30 UTC.", pid)
+    if not want_sync:
+        _scheduler.start()
+        logger.info("Scheduler started (pid=%s): retention job only.", pid)
+        return
     _scheduler.add_job(
         run_scheduled_sync,
         # Fixed wall-clock schedule (00:00/06:00/12:00/18:00 UTC), not an

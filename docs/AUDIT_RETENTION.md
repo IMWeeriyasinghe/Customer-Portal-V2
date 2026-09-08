@@ -1,11 +1,24 @@
 # Audit Retention Policy — Customer Portal V2
 
-> **Status (2026-09, Phase 7):** *policy + hot-path* only. The retention
-> **configuration** row, the missing **indexes**, PII **minimisation** in audit
-> details, and a **read-only projection** of what a sweep would touch ship now.
-> The archive-to-Blob job, the verified-purge job, and the `audit_hold` table
-> are **designed here but not built**. **This system never performs a physical
-> `audit_events` delete in this phase.**
+> **Status (2026-09, updated):** the retention **configuration** row (hot +
+> cold windows per class + job state), the **indexes**, PII **minimisation**,
+> the **read-only projection**, the **`audit_holds`** table, and the full
+> **archive → verify → purge job** (application side, `LocalFileArchiveAdapter`)
+> all ship. The job is **OFF by default** (`AUDIT_RETENTION_JOB_ENABLED=false`)
+> and additionally requires `cold_enabled` on the config **and** a configured
+> archive adapter (`AUDIT_ARCHIVE_LOCAL_DIR`) before it can delete anything; a
+> **dry run** works regardless and touches nothing. A row is deleted only when
+> it is (a) past hot+cold for its class, (b) written **and checksum-verified**
+> into this run's archive, and (c) free of any active hold — verified by tests.
+> **The only remaining piece is a real Azure Blob (cool + WORM) cold store — a
+> cloud resource, blocked pending approval.**
+>
+> **Operator run:** `POST /api/v1/admin/audit-retention/run` with
+> `{"dry_run": true}` (any `security_audit.view` holder) to preview;
+> `{"dry_run": false}` (Portal Administrator, and only after enabling the two
+> flags) for a live batch. Legal holds: `GET`/`POST`/`DELETE
+> /api/v1/admin/audit-holds`. A daily scheduler tick (02:30 UTC) runs the same
+> job when `AUDIT_RETENTION_JOB_ENABLED` is set; inert otherwise.
 
 ## 1. Scope
 

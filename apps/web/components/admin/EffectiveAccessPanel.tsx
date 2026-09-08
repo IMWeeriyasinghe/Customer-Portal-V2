@@ -14,7 +14,14 @@ import { ApiError } from "@/lib/api";
 import { ErrorState } from "../ui/EmptyState";
 import { SkeletonBlock } from "../ui/Skeleton";
 
-type UserOption = { id: string; email: string; display_name: string; is_active: boolean };
+type UserOption = {
+  id: string;
+  email: string;
+  display_name: string;
+  is_active: boolean;
+  roles?: string[];
+  direct_permission_keys?: string[];
+};
 
 /**
  * "Effective access" inspector - the admin UI for the per-user additive
@@ -41,6 +48,9 @@ export function EffectiveAccessPanel({
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [filter, setFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [permFilter, setPermFilter] = useState("");
+  const [directOnly, setDirectOnly] = useState(false);
   const [access, setAccess] = useState<EffectiveAccess | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -90,12 +100,21 @@ export function EffectiveAccessPanel({
 
   const filteredUsers = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const active = users.filter((u) => u.is_active);
-    if (!q) return active.slice(0, 50);
-    return active
-      .filter((u) => u.email.toLowerCase().includes(q) || u.display_name.toLowerCase().includes(q))
+    return users
+      .filter((u) => u.is_active)
+      .filter((u) => !q || u.email.toLowerCase().includes(q) || u.display_name.toLowerCase().includes(q))
+      .filter((u) => !roleFilter || (u.roles ?? []).includes(roleFilter))
+      .filter((u) => !directOnly || (u.direct_permission_keys ?? []).length > 0)
+      .filter(
+        (u) =>
+          !permFilter ||
+          (u.direct_permission_keys ?? []).includes(permFilter) ||
+          (u.roles ?? []).some((r) => (catalogue?.permissions ?? []).some(
+            (p) => p.key === permFilter && p.granted_by_roles.includes(r),
+          )),
+      )
       .slice(0, 50);
-  }, [users, filter]);
+  }, [users, filter, roleFilter, directOnly, permFilter, catalogue]);
 
   const grantable = useMemo(
     () => (catalogue ? catalogue.permissions.filter((p) => p.directly_grantable) : []),
@@ -183,6 +202,47 @@ export function EffectiveAccessPanel({
             placeholder="Search by name or email"
             className="mb-2 h-9 w-full max-w-md rounded-md border px-3 text-sm"
           />
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-1">
+              Role
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="h-8 rounded-md border px-2"
+                aria-label="Filter users by role"
+              >
+                <option value="">Any</option>
+                {Object.entries(catalogue?.roles ?? {}).map(([key, name]) => (
+                  <option key={key} value={key}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1">
+              Effective permission
+              <select
+                value={permFilter}
+                onChange={(e) => setPermFilter(e.target.value)}
+                className="h-8 rounded-md border px-2"
+                aria-label="Filter users by effective permission"
+              >
+                <option value="">Any</option>
+                {(catalogue?.permissions ?? [])
+                  .filter((p) => p.directly_grantable)
+                  .map((p) => (
+                    <option key={p.key} value={p.key}>{p.key}</option>
+                  ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={directOnly}
+                onChange={(e) => setDirectOnly(e.target.checked)}
+                aria-label="Only users with a direct grant"
+              />
+              Has a direct grant
+            </label>
+          </div>
           <div className="mb-4 max-h-40 overflow-y-auto rounded-md border">
             {filteredUsers.length === 0 ? (
               <p className="p-2 text-xs text-[var(--dt-text-secondary)]">No matching active users.</p>

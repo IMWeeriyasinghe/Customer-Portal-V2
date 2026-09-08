@@ -545,6 +545,8 @@ export interface AdminUser {
    *  Me.roles / PermissionSet.roles). Sorted. Optional in the type so an
    *  older cached response still parses; treated as [] when absent. */
   roles?: string[];
+  /** Active direct per-user permission grants (keys). [] for most users. */
+  direct_permission_keys?: string[];
   /**
    * Optional profile-photo URL for this user. The API does not populate
    * this today - the Users table renders a deterministic initials avatar
@@ -989,8 +991,10 @@ export interface OverviewDerivedAccess {
 export interface OverviewAuditEntry {
   id: string;
   action: string | null;
+  action_label: string;
   actor_label: string;
   target_label: string | null;
+  subject_label: string | null;
   created_at: string;
   category: string;
 }

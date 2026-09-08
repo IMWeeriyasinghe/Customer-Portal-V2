@@ -100,6 +100,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listAuditEvents: vi.fn(),
     listAuditTimeline: vi.fn(),
     listSyncRuns: vi.fn(),
+    listSyncRunsPaged: vi.fn(),
+    listAuditEventsPaged: vi.fn(),
+    listAdminUsersPaged: vi.fn(),
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
@@ -149,6 +152,26 @@ function mockAuditPage(
     page: 1,
     page_size: 50,
     category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0 },
+    ...over,
+  };
+}
+
+type OverviewSummaryT = Awaited<ReturnType<typeof api.getOverviewSummary>>;
+
+function mockOverviewSummary(over: Partial<OverviewSummaryT> = {}): OverviewSummaryT {
+  return {
+    status: {
+      environment: "test", version: "2.2.0", git_sha: "abc1234def",
+      build_id: "1", migration: "g1a2b3c4d5e6",
+    },
+    alerts: [],
+    access: null,
+    sync: null,
+    derived_access: null,
+    audit_recent: null,
+    content: null,
+    impersonation: null,
+    direct_grant_user_count: null,
     ...over,
   };
 }
@@ -217,6 +240,9 @@ describe("AdminView", () => {
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
     vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [], totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
@@ -243,55 +269,56 @@ describe("AdminView", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
-  it("Overview shows real, already-authorized aggregate counts, never fabricated numbers", async () => {
-    vi.mocked(api.listAdminClients).mockResolvedValue([
-      { id: "c1", name: "Acme Corp", is_active: true, is_internal_bench: false, classification: "external" },
-      { id: "c2", name: "Old Client", is_active: false, is_internal_bench: false, classification: "external" },
-    ]);
-    vi.mocked(api.listAdminEmployees).mockResolvedValue([
-      { id: "e1", display_name: "Nadia Silva", first_name: "Nadia", last_name: "Silva", preferred_name: "", employee_number: "1", bamboo_employee_id: "1", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external", employment_lifecycle_state: "ACTIVE", hire_date: null },
-    ]);
-    vi.mocked(api.listRelationships).mockResolvedValue([
-      { id: "r1", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" },
-      { id: "r2", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "REVOKED", revoked_at: "2026-01-01", source: "PORTAL" },
-    ]);
+  it("Overview renders permission-scoped counts from /admin/overview-summary, never from downloaded lists", async () => {
+    vi.mocked(api.getOverviewSummary).mockResolvedValue(
+      mockOverviewSummary({
+        access: {
+          active_users: 2,
+          active_clients: 1,
+          active_employees: 1,
+          pending_preassignments: 0,
+          relationships_by_role: {
+            client_user: 0, client_manager_wide: 0, client_manager_team: 0, diji_cs: 3, business_partner: 0,
+          },
+        },
+        direct_grant_user_count: 4,
+      }),
+    );
 
     render(<AdminView />);
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
-
-    // 2 active users from mockUsers, 1 active client (Old Client is inactive), 1 active employee.
     await waitFor(() => expect(screen.getByText("Active users")).toBeInTheDocument());
-    expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("Active clients")).toBeInTheDocument();
     expect(screen.getByText("Active employees")).toBeInTheDocument();
-    // Only the ACTIVE DIJI_CS relationship counts, the REVOKED one doesn't.
     expect(screen.getByText("Diji CS")).toBeInTheDocument();
+    // KPIs come straight from the summary payload - the Overview no longer
+    // downloads the full users/clients/employees/relationships lists.
+    expect(api.listAdminUsers).not.toHaveBeenCalled();
+    expect(api.listRelationships).not.toHaveBeenCalled();
   });
 
-  it("Recent admin activity shows who did what to whom, never a raw target id", async () => {
-    vi.mocked(api.listAuditEvents).mockResolvedValue([
-      {
-        id: "e1",
-        actor_user_id: "u1",
-        actor_label: "Madushanka Weeriyasinghe",
-        action: "user.portal_admin_revoked",
-        action_label: "Portal Admin Revoked",
-        correlation_id: "corr-1",
-        target_type: "user",
-        target_id: "b1349cb7-08f9-421b-aea2-79505b40c257",
-        target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
-        details: {},
-        created_at: "2026-09-03T02:20:00Z",
-      },
-    ]);
+  it("Recent activity shows a humanized action, subject and target, never a raw uuid", async () => {
+    vi.mocked(api.getOverviewSummary).mockResolvedValue(
+      mockOverviewSummary({
+        audit_recent: [
+          {
+            id: "audit:1",
+            action: "user.portal_admin_revoked",
+            action_label: "Portal Admin Revoked",
+            actor_label: "Madushanka Weeriyasinghe",
+            target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
+            subject_label: null,
+            created_at: "2026-09-03T02:20:00Z",
+            category: "users_access",
+          },
+        ],
+      }),
+    );
 
     render(<AdminView />);
-    await waitFor(() => expect(screen.getByText("Recent admin activity")).toBeInTheDocument());
-
+    await waitFor(() => expect(screen.getByText("Recent activity")).toBeInTheDocument());
     expect(screen.getByText("Portal Admin Revoked")).toBeInTheDocument();
     expect(screen.getByText(/Aslam Marikkar \(aslam\.marikkar@dijitalteam\.com\)/)).toBeInTheDocument();
     expect(screen.getByText(/by Madushanka Weeriyasinghe/)).toBeInTheDocument();
-    // The raw "user:<uuid>" shape must never appear anywhere on the page.
     expect(screen.queryByText(/user:b1349cb7/)).not.toBeInTheDocument();
   });
 
@@ -465,9 +492,9 @@ describe("AdminView", () => {
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true"));
 
-    expect(screen.getByText("Signed in as")).toBeVisible();
-    // Users content (Access & Relationships) is mounted (present in the
-    // document) but not visible while Overview is the active category.
+    // The permission-scoped Overview (portalStatus widget) is visible…
+    await waitFor(() => expect(screen.getByText("Environment")).toBeVisible());
+    // …and every other section is mounted (present) but hidden.
     const usersSection = document.getElementById("admin-users");
     expect(usersSection).not.toBeNull();
     expect(usersSection).toHaveAttribute("hidden");
@@ -726,51 +753,46 @@ describe("AdminView", () => {
   });
 
   it("Data Synchronization tab shows scheduled and manual runs with friendly, distinguishing labels", async () => {
-    vi.mocked(api.listSyncRuns).mockResolvedValue([
-      {
-        id: "11111111-2222-3333-4444-555555555555",
-        correlation_id: "corr-sched",
-        status: "SUCCESS",
-        mode: "LIVE",
-        source: "scheduled",
-        started_at: "2026-08-24T06:00:00Z",
-        completed_at: "2026-08-24T06:01:13Z",
-        step_results: {},
-        sanitized_error: "",
-      },
-      {
-        id: "66666666-7777-8888-9999-000000000000",
-        correlation_id: "corr-manual",
-        status: "RUNNING",
-        mode: "DRY_RUN",
-        source: "manual",
-        started_at: "2026-08-24T07:00:00Z",
-        completed_at: null,
-        step_results: {},
-        sanitized_error: "",
-      },
-    ]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [
+        {
+          id: "11111111-2222-3333-4444-555555555555", correlation_id: "corr-sched",
+          status: "SUCCESS", mode: "LIVE", source: "scheduled",
+          started_at: "2026-08-24T06:00:00Z", completed_at: "2026-08-24T06:01:13Z",
+          step_results: {}, sanitized_error: "",
+        },
+        {
+          id: "66666666-7777-8888-9999-000000000000", correlation_id: "corr-manual",
+          status: "RUNNING", mode: "DRY_RUN", source: "manual",
+          started_at: "2026-08-24T07:00:00Z", completed_at: null,
+          step_results: {}, sanitized_error: "",
+        },
+      ],
+      totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument());
     const user = userEvent.setup();
     await selectCategory(user, "Data Synchronization");
 
-    // Scoped to the sync panel - "Scheduled"/"Live" also appear as options in
-    // the Dashboard Content status filter, which is mounted (hidden) too.
-    const syncPanel = () => within(document.getElementById("admin-sync") as HTMLElement);
-    await waitFor(() => expect(syncPanel().getByText("Scheduled")).toBeInTheDocument());
-    expect(screen.getByText("Manual")).toBeInTheDocument();
+    // Scoped to the sync history TABLE (the panel also has a status <select>
+    // whose <option> labels are "Success"/"Failed"/"Running", and the
+    // Dashboard Content status filter is mounted hidden too).
+    const syncTable = () =>
+      within(within(document.getElementById("admin-sync") as HTMLElement).getByRole("table"));
+    await waitFor(() => expect(syncTable().getByText("Scheduled")).toBeInTheDocument());
+    expect(syncTable().getByText("Manual")).toBeInTheDocument();
     // Friendly labels, never the raw enum strings, for mode/status.
-    expect(syncPanel().getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Dry Run")).toBeInTheDocument();
-    expect(screen.getByText("Success")).toBeInTheDocument();
-    expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.queryByText("DRY_RUN")).not.toBeInTheDocument();
-    expect(screen.queryByText("SUCCESS")).not.toBeInTheDocument();
-    // Duration computed for the completed run; still-running run doesn't crash and shows a dash.
-    expect(screen.getByText("1m 13s")).toBeInTheDocument();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(syncTable().getByText("Live")).toBeInTheDocument();
+    expect(syncTable().getByText("Dry Run")).toBeInTheDocument();
+    expect(syncTable().getByText("Success")).toBeInTheDocument();
+    expect(syncTable().getByText("Running")).toBeInTheDocument();
+    expect(syncTable().queryByText("DRY_RUN")).not.toBeInTheDocument();
+    expect(syncTable().queryByText("SUCCESS")).not.toBeInTheDocument();
+    // Duration computed for the completed run; still-running run shows a dash.
+    expect(syncTable().getByText("1m 13s")).toBeInTheDocument();
+    expect(syncTable().getAllByText("—").length).toBeGreaterThan(0);
   });
 
   it("Audit Log tab shows scheduled sync activity under a System actor, distinct from a manual admin action", async () => {
@@ -885,11 +907,12 @@ describe("AdminView", () => {
     expect(auditPanel.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("a total load failure (every call rejects) shows the page-level error screen", async () => {
+  it("a total load failure surfaces an inline, retryable Overview error - the console never blanks", async () => {
     const allApiFns = [
       api.listAdminUsers, api.listAdminClients, api.listAdminEmployees, api.listRelationships,
       api.listPreassignments, api.listAnnouncementsAdmin, api.listAuditEvents, api.listSyncRuns,
       api.listAuditTimeline, api.listViewAsCandidates, api.getDerivedAccessStatus, api.getVersion,
+      api.getOverviewSummary,
     ];
     for (const fn of allApiFns) {
       vi.mocked(fn).mockRejectedValue(new ApiError(500, "Server error"));
@@ -897,8 +920,13 @@ describe("AdminView", () => {
 
     render(<AdminView />);
 
-    await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
-    expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+    // The Overview summary failed - its own inline error + Retry are shown,
+    // and the tablist stays on screen (genuine per-tab lazy loading means a
+    // failed load is never a full-page blank).
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+    const overview = within(document.getElementById("admin-overview") as HTMLElement);
+    await waitFor(() => expect(overview.getByText("Server error")).toBeInTheDocument());
+    expect(overview.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("shows the clean 'Access denied' screen for a non-admin, never a raw 403/error from the admin-only calls", async () => {
@@ -1651,16 +1679,20 @@ describe("AdminView", () => {
       void user;
     });
 
-    it("appends the role name to a role event in the Overview 'Recent admin activity' widget", async () => {
-      vi.mocked(api.listAuditEvents).mockResolvedValue([
-        {
-          id: "e1", actor_user_id: "a1", actor_label: "Madushanka", action: "role.granted",
-          action_label: "Role Granted", correlation_id: "u7", target_type: "user", target_id: "u7",
-          target_label: "appassistant (appassistant@dijitalteam.com)",
-          details: { role: "portal_operations_manager", old_roles: [], new_roles: ["portal_operations_manager"] },
-          created_at: "2026-09-04T10:00:00Z",
-        },
-      ]);
+    it("appends the role name to a role event in the Overview 'Recent activity' widget", async () => {
+      vi.mocked(api.getOverviewSummary).mockResolvedValue(
+        mockOverviewSummary({
+          audit_recent: [
+            {
+              id: "audit:e1", action: "role.granted", action_label: "Role Granted",
+              actor_label: "Madushanka",
+              target_label: "appassistant (appassistant@dijitalteam.com)",
+              subject_label: "Portal Operations Manager",
+              created_at: "2026-09-04T10:00:00Z", category: "users_access",
+            },
+          ],
+        }),
+      );
       render(<AdminView />);
       await waitFor(() => expect(screen.getByText(/Role Granted: Portal Operations Manager/)).toBeInTheDocument());
     });
@@ -1822,7 +1854,9 @@ describe("AdminView", () => {
       expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
 
-      expect(api.listSyncRuns).toHaveBeenCalled();
+      // The Sync tab's history is server-side keyset-paginated (its own
+      // self-contained panel) and loads when that (landing) tab is active.
+      await waitFor(() => expect(api.listSyncRunsPaged).toHaveBeenCalled());
       // Audit History is self-contained/lazy (like Data Explorer) - it only
       // fetches once its own tab is actually opened, not on every page load.
       expect(api.listAuditTimeline).not.toHaveBeenCalled();

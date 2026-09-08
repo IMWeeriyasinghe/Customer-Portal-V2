@@ -19,7 +19,7 @@ import {
   type AdminUser,
   type AdminUserDetail,
   type AuditCategory,
-  type AuditEvent,
+
   type AuditTimelineEntry,
   type AuditTimelinePage,
   type AuthHeaders,
@@ -37,7 +37,7 @@ import {
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
-import { buildInfo, config, shaMatches } from "@/lib/config";
+import { config } from "@/lib/config";
 import { formatTimestamp } from "@/lib/datetime";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
@@ -51,11 +51,13 @@ import {
   TeamAssignmentsIcon,
 } from "./adminIcons";
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
+import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
+import { OverviewSection } from "./admin/OverviewSection";
+import { SyncHistoryPanel } from "./admin/SyncHistoryPanel";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
 import { Pagination } from "./ui/Pagination";
-import { SkeletonBlock } from "./ui/Skeleton";
 import { Avatar } from "./ui/Avatar";
 import { RichText } from "./ui/RichText";
 import { RichTextEditor } from "./ui/RichTextEditor";
@@ -394,53 +396,6 @@ const MUTATION_KEYS = {
   userActive: ["users"],
 } as const;
 
-/**
- * First-load skeleton for the Management console - keeps the page STRUCTURE
- * (hero + tablist + an Overview-shaped grid) so the initial load never
- * flashes a bare "Loading…" line or a blank screen. Shown only until the
- * first data load completes; every later refetch is silent (see
- * AdminView's `loadedOnce` / `refreshing`). Static under reduced motion -
- * `.dt-skeleton` (globals.css) already suppresses its shimmer there.
- */
-function AdminSkeleton() {
-  return (
-    <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8" aria-hidden="true">
-      <SkeletonBlock className="h-3 w-40" />
-      <SkeletonBlock className="mt-2 h-7 w-56" />
-      <div className="mt-4 flex flex-wrap gap-2 border-b pb-3" style={{ borderColor: "var(--dt-border-base)" }}>
-        {Array.from({ length: 7 }).map((_, i) => (
-          <SkeletonBlock key={i} className="h-8 w-28 rounded-full" />
-        ))}
-      </div>
-      <SkeletonBlock className="mt-5 h-16 w-full rounded-lg" />
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="dt-card p-4">
-            <SkeletonBlock className="h-3 w-20" />
-            <SkeletonBlock className="mt-3 h-7 w-16" />
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="dt-card p-4">
-          <SkeletonBlock className="h-3 w-32" />
-          {Array.from({ length: 4 }).map((_, i) => (
-            <SkeletonBlock key={i} className="mt-2.5 h-4 w-full" />
-          ))}
-        </div>
-        <div className="dt-card p-4">
-          <SkeletonBlock className="h-3 w-32" />
-          {Array.from({ length: 4 }).map((_, i) => (
-            <SkeletonBlock key={i} className="mt-2.5 h-4 w-full" />
-          ))}
-        </div>
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">
-        Loading the Management console…
-      </span>
-    </div>
-  );
-}
 
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
@@ -460,20 +415,32 @@ export function AdminView() {
   const [viewAsCandidates, setViewAsCandidates] = useState<ViewAsCandidate[]>([]);
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
-  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
-  const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
-  const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
-  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
+  const [syncReloadKey, setSyncReloadKey] = useState(0);
+  const [, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
+  const [, setVersionInfo] = useState<VersionInfo | null>(null);
   // Permission-scoped Management Overview summary (GET /admin/overview-summary).
   // Fetched lazily and independently of refresh() when the Overview tab is
   // open - drives the operational alerts band. A fetch failure is silent
   // (the band simply doesn't render); no page-level error, no loader-array
   // coupling.
   const [overviewSummary, setOverviewSummary] = useState<OverviewSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overviewSummaryError, setOverviewSummaryError] = useState<string | null>(null);
+  const [overviewTick, setOverviewTick] = useState(0);
+  const [, setLoading] = useState(true);
   // True once the first load has completed at least once - after that the
   // full-page skeleton is never shown again (a later refetch is `silent`).
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  const [, setLoadedOnce] = useState(false);
+  // Management categories whose datasets have been fetched at least once -
+  // returning to one of these tabs does not re-fetch (genuine per-tab lazy
+  // loading + cached tab state).
+  const [loadedCategories, setLoadedCategories] = useState<Set<string>>(() => new Set());
+  // "Taking longer than expected" - a real elapsed-time hint on the loader,
+  // never a source of the percentage.
+  const [slowFirstLoad, setSlowFirstLoad] = useState(false);
+  // Flips true once and never back, when auth + the permission-scoped
+  // Overview summary have both settled - the point the branded first-entry
+  // loader hands off to the real console. Every later load is in-place.
+  const [consoleShown, setConsoleShown] = useState(false);
   // A background refetch (post-mutation or a manual retry) is in flight -
   // drives a thin top progress bar, never a page blank.
   const [refreshing, setRefreshing] = useState(false);
@@ -602,28 +569,49 @@ export function AdminView() {
     }
   }, [permittedCategories, activeCategory]);
 
-  // Overview summary: fetched once the Overview tab is opened by a user who
-  // holds at least one Management permission. Independent of refresh() -
-  // best-effort, silent on failure (the alerts band simply doesn't render).
-  // Re-fetched after a silent refresh so a mutation's effect on an alert
-  // (e.g. a pre-assignment approved) shows without a full reload.
+  // Overview summary: the ONLY dataset fetched on initial Management entry
+  // (plus /version). The permission-scoped, compact /admin/overview-summary
+  // replaces every list-derived Overview calculation. Re-fetched after a
+  // silent refresh so a mutation's effect on a widget (e.g. a pre-assignment
+  // approved) shows without a full reload.
   useEffect(() => {
-    if (!headers || activeCategory !== "overview" || !hasAnyManagementPermission(me)) return;
+    if (!headers || !hasAnyManagementPermission(me)) return;
     let cancelled = false;
-    // Promise.resolve().then(...) so even a synchronous throw (e.g. the
-    // method missing) rejects the chain rather than escaping the effect.
+    setOverviewSummaryError(null);
     Promise.resolve()
       .then(() => api.getOverviewSummary(headers))
       .then((s) => {
-        if (!cancelled) setOverviewSummary(s);
+        if (!cancelled) {
+          setOverviewSummary(s);
+          setOverviewSummaryError(null);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setOverviewSummary(null);
+      .catch((e) => {
+        if (!cancelled) {
+          setOverviewSummaryError(e instanceof ApiError ? e.message : "Could not load the Management overview");
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [headers, activeCategory, me, refreshing]);
+  }, [headers, me, refreshing, overviewTick]);
+
+  useEffect(() => {
+    if (consoleShown || authLoading || meLoading) return;
+    const overviewNeeded = Boolean(me) && hasAnyManagementPermission(me);
+    if (!overviewNeeded || overviewSummary !== null || overviewSummaryError !== null) {
+      setConsoleShown(true);
+    }
+  }, [consoleShown, authLoading, meLoading, me, overviewSummary, overviewSummaryError]);
+
+  useEffect(() => {
+    if (consoleShown) {
+      setSlowFirstLoad(false);
+      return;
+    }
+    const t = setTimeout(() => setSlowFirstLoad(true), 12000);
+    return () => clearTimeout(t);
+  }, [consoleShown]);
 
   const tabRefs = useRef<Record<AdminCategoryId, HTMLButtonElement | null>>(
     {} as Record<AdminCategoryId, HTMLButtonElement | null>
@@ -658,7 +646,12 @@ export function AdminView() {
   // mutation - runs `silent`: section state updates in place without
   // blanking the page (`refreshing` drives a thin top progress bar). `keys`
   // narrows the refetch to just the loaders a mutation could have touched.
-  function refresh(opts?: { keys?: readonly string[]; silent?: boolean }) {
+  function refresh(opts?: {
+    keys?: readonly string[];
+    /** Only run loaders whose data one of these categories needs (+ always-on loaders like `version`). */
+    categories?: readonly AdminCategoryId[];
+    silent?: boolean;
+  }) {
     if (!headers) return;
     // Waits on MeContext's own /me fetch (shared with the rest of the
     // app - see lib/MeContext.tsx) instead of AdminView fetching /me a
@@ -710,23 +703,31 @@ export function AdminView() {
       // their remit (the backend also 403s it independently). `undefined`
       // = always fetched (e.g. version).
       needs?: string | readonly string[];
+      // Which Management categories actually need this dataset. Undefined =
+      // always fetched regardless of the open tab (only `version`). Genuine
+      // per-tab lazy loading: a tab's datasets are fetched on first open,
+      // never all up front. `overview` needs nothing here (it uses the
+      // compact /admin/overview-summary via its own effect).
+      categories?: readonly AdminCategoryId[];
     };
     const allLoaders: Loader<unknown>[] = [
-      { key: "users", label: "users", needs: PERMISSIONS.accessManage, run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
-      { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
-      { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
-      { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
-      { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
-      { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
-      { key: "auditEvents", label: "recent activity", needs: PERMISSIONS.securityAuditView, run: () => api.listAuditEvents(headers), apply: (v) => setAuditEvents(v as AuditEvent[]) },
-      { key: "syncRuns", label: "sync runs", needs: PERMISSIONS.syncView, run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
-      { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
+      { key: "users", label: "users", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
+      { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, categories: ["access"], run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
+      { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
+      { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, categories: ["team"], run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
+      { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, categories: ["content"], run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
+      { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, categories: ["impersonation"], run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
     const keySet = opts?.keys ? new Set(opts.keys) : null;
+    const catSet = opts?.categories ? new Set<string>(opts.categories) : null;
     const loaders = allLoaders.filter(
       (l) =>
         (keySet === null || keySet.has(l.key)) &&
+        (catSet === null ||
+          l.categories === undefined ||
+          l.categories.some((c) => catSet.has(c))) &&
         (l.needs === undefined ||
           (typeof l.needs === "string" ? hasPermission(me, l.needs) : hasAnyPermission(me, l.needs))),
     );
@@ -767,10 +768,10 @@ export function AdminView() {
       if (anyAuth401) {
         setAuthError(anyAuth401);
         setError(null);
-      } else if (okCount === 0 && keySet === null) {
-        // A full refresh where nothing loaded = a real page-level failure.
-        // Surface the first real error message (matches prior behaviour),
-        // not a generic string.
+      } else if (okCount === 0 && keySet === null && catSet === null) {
+        // A truly-full refresh (no key or category scope) where nothing
+        // loaded = a real page-level failure. A scoped per-tab load that
+        // fails surfaces as that tab's own inline error, never a page blank.
         const firstMsg = Object.values(ranErrors).find((v): v is string => v !== null);
         setError(firstMsg ?? "Could not load admin data");
       } else {
@@ -782,10 +783,22 @@ export function AdminView() {
     });
   }
 
+  // Genuine per-tab lazy loading. On first entry we fetch ONLY the datasets
+  // the initial tab needs (Overview needs none - it uses /overview-summary).
+  // Each other tab's datasets load the first time it is opened; a tab already
+  // in `loadedCategories` is not re-fetched on return. Every tab-triggered
+  // load is SILENT - the console shell + tablist stay on screen and the
+  // opening section shows its own skeleton (the branded first-entry loader
+  // is gated only on auth + the Overview summary, below).
   useEffect(() => {
-    if (!authLoading) refresh();
+    if (authLoading || meLoading || !headers || !me) return;
+    setLoadedOnce(true);
+    if (!hasAnyManagementPermission(me)) return;
+    if (loadedCategories.has(activeCategory)) return;
+    setLoadedCategories((prev) => new Set(prev).add(activeCategory));
+    refresh({ categories: [activeCategory], silent: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [headers, authLoading, meLoading, me]);
+  }, [headers, authLoading, meLoading, me, activeCategory]);
 
   async function runAction(
     action: () => Promise<unknown>,
@@ -923,7 +936,7 @@ export function AdminView() {
       .triggerSync(headers, syncDryRun)
       .then((result) => {
         setLastSyncResult(result);
-        refresh();
+        setSyncReloadKey((k) => k + 1);
       })
       .catch((err) => setActionError(err instanceof ApiError ? err.message : "Sync failed"))
       .finally(() => setSyncRunning(false));
@@ -967,12 +980,60 @@ export function AdminView() {
     (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
   );
 
-  // Full-page skeleton ONLY for the very first load. Once `loadedOnce`,
-  // every refetch is silent and the real page stays on screen (a thin
-  // progress bar shows for `refreshing`) - a mutation never blanks the
-  // Management console again.
-  if (authLoading || (loading && !loadedOnce)) {
-    return <AdminSkeleton />;
+  // MeContext's own /me fetch failed - surface the sign-in error screen for
+  // a 401 (session expired), or a plain error for anything else, exactly as
+  // the pre-lazy-loading path did.
+  if (!authLoading && !meLoading && !me) {
+    if (meError instanceof ApiError && meError.status === 401) {
+      return (
+        <AuthErrorState
+          errorCode={meError.errorCode}
+          message={meError.message}
+          mode={mode}
+          onSignOutDev={mode === "dev" ? () => selectDevIdentity(null) : undefined}
+        />
+      );
+    }
+    return (
+      <div className="mx-auto max-w-6xl px-6 py-10">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          {meError?.message ?? "Could not load your account."}
+        </div>
+      </div>
+    );
+  }
+
+  // Branded, REAL-progress loader ONLY for the very first entry. Once the
+  // console is shown, every refetch is silent and the real page stays on
+  // screen (a thin progress bar shows for `refreshing`) - a mutation never
+  // blanks the Management console again. The percentage is
+  // (settled stages / total), never a timer.
+  if (!consoleShown && !authError) {
+    const overviewNeeded = Boolean(me) && hasAnyManagementPermission(me);
+    const stages: LoadStage[] = [
+      { id: "auth", label: "Authentication & effective permissions", done: !authLoading && !meLoading },
+      { id: "shell", label: "Management shell", done: !authLoading && !meLoading && Boolean(me) },
+      {
+        id: "summary",
+        label: "Permission-scoped Overview summary",
+        done: !authLoading && !meLoading && (!overviewNeeded || overviewSummary !== null),
+        failed: Boolean(overviewSummaryError) && overviewSummary === null,
+      },
+      { id: "ready", label: "Ready", done: false },
+    ];
+    return (
+      <div className="mx-auto max-w-6xl px-6 py-8">
+        <ManagementLoader
+          stages={stages}
+          takingLong={slowFirstLoad}
+          onRetry={() => {
+            setOverviewSummaryError(null);
+            setLoadedCategories(new Set());
+            refresh({ categories: [activeCategory] });
+          }}
+        />
+      </div>
+    );
   }
 
   if (authError) {
@@ -1012,22 +1073,14 @@ export function AdminView() {
   // Frontend build metadata (inlined at build) vs the live API's own
   // /version. Parity = same semantic version AND same commit. Only warn
   // when we actually have both sides to compare.
-  const versionMismatch =
-    versionInfo && buildInfo.gitSha && versionInfo.git_sha
-      ? !shaMatches(buildInfo.gitSha, versionInfo.git_sha) ||
-        (Boolean(buildInfo.appVersion) && buildInfo.appVersion !== versionInfo.version)
-      : false;
-  const commitParityLabel = !versionInfo
-    ? "API version unknown"
-    : !buildInfo.gitSha || !versionInfo.git_sha
-      ? "Commit metadata incomplete"
-      : versionMismatch
-        ? "Frontend / API mismatch"
-        : "Frontend & API in sync";
-
-  // Retry after a section error: a silent, non-blanking refetch (the page
-  // frame and every other section stay put).
-  const retryAll = () => refresh({ silent: true });
+  // Retry after a section error: a silent, non-blanking refetch of exactly
+  // the tabs whose data has already been loaded (the page frame and every
+  // other section stay put). Also re-pulls the Overview summary.
+  const retryAll = () => {
+    setOverviewSummaryError(null);
+    setOverviewTick((t) => t + 1);
+    refresh({ categories: [...loadedCategories] as AdminCategoryId[], silent: true });
+  };
 
   return (
     <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -1130,6 +1183,22 @@ export function AdminView() {
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
         )}
 
+        {Object.keys(partialErrors).length > 0 && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+            style={{ borderColor: "#f59e0b", background: "#fffbeb", color: "#92400e" }}
+          >
+            <span>
+              Some data failed to load: {Object.values(partialErrors)[0]}
+              {Object.keys(partialErrors).length > 1 ? ` (+${Object.keys(partialErrors).length - 1} more)` : ""}
+            </span>
+            <button type="button" onClick={retryAll} className="rounded-full border px-2.5 py-0.5 text-xs font-medium" style={{ borderColor: "#f59e0b" }}>
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* ---------------- Overview ---------------- */}
         <section
           id="admin-overview"
@@ -1140,312 +1209,18 @@ export function AdminView() {
           <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Overview
           </h2>
-
-          {/* Operational alerts band - server-composed and permission-scoped
-              (GET /admin/overview-summary): every alert here is one the
-              signed-in operator can act on. Only rendered when there is
-              something to show. */}
-          {overviewSummary && overviewSummary.alerts.length > 0 && (
-            <ul className="mt-3 flex flex-col gap-2" aria-label="Operational alerts">
-              {overviewSummary.alerts.map((a) => {
-                const tone =
-                  a.level === "danger"
-                    ? { border: "var(--dt-brand-red, #bf1e2e)", bg: "#fef2f2", fg: "#991b1b" }
-                    : a.level === "warn"
-                      ? { border: "#f59e0b", bg: "#fffbeb", fg: "#92400e" }
-                      : { border: "var(--dt-border-base)", bg: "var(--dt-surface-50)", fg: "var(--dt-text-secondary)" };
-                const target = a.cta_category as AdminCategoryId | null;
-                const canGoThere = target != null && permittedCategories.includes(target);
-                return (
-                  <li
-                    key={a.code}
-                    role={a.level === "danger" ? "alert" : "status"}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
-                    style={{ borderColor: tone.border, background: tone.bg, color: tone.fg }}
-                  >
-                    <span>{a.message}</span>
-                    {canGoThere && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveCategory(target)}
-                        className="rounded-full border px-2.5 py-0.5 text-xs font-medium"
-                        style={{ borderColor: tone.border, color: tone.fg }}
-                      >
-                        Open →
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+          {me && (
+            <OverviewSection
+              summary={overviewSummary}
+              loading={!overviewSummary && !overviewSummaryError}
+              error={overviewSummaryError}
+              onRetry={retryAll}
+              me={me}
+              viewAs={activeViewAsSession}
+              go={(cat) => setActiveCategory(cat)}
+              permittedCategories={permittedCategories}
+            />
           )}
-
-          {/* Compact status strip: environment / version / commit parity /
-              last sync / derived-access. Neutral chrome, no accent theme. */}
-          <dl
-            className="mt-3 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border px-4 py-3 text-sm"
-            style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
-          >
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Environment</dt>
-              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {(versionInfo?.environment || buildInfo.environment || "—").toUpperCase()}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Version</dt>
-              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {versionInfo?.version ? `v${versionInfo.version}` : buildInfo.appVersion ? `v${buildInfo.appVersion}` : "—"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Deployment</dt>
-              <dd className="font-medium" style={{ color: versionMismatch ? "var(--dt-danger, #b45309)" : "var(--dt-text-primary)" }}>
-                {commitParityLabel}
-                {versionInfo?.git_sha ? ` · ${versionInfo.git_sha.slice(0, 7)}` : ""}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Migration</dt>
-              <dd className="font-mono text-xs" style={{ color: "var(--dt-text-secondary)" }}>
-                {versionInfo?.migration ?? "—"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Last sync</dt>
-              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {partialErrors.syncRuns
-                  ? "Unavailable"
-                  : syncRuns.find((r) => r.status === "SUCCESS")
-                    ? formatTimestamp(syncRuns.find((r) => r.status === "SUCCESS")!.completed_at)
-                    : syncRuns[0]
-                      ? `${friendlyStatus(syncRuns[0].status)} (${friendlyMode(syncRuns[0].mode)})`
-                      : "No runs yet"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>Derived access</dt>
-              <dd className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {derivedStatusOverview?.display_state ?? "Open Access & Relationships to load"}
-              </dd>
-            </div>
-          </dl>
-
-          {versionMismatch && (
-            <div
-              role="alert"
-              className="mt-3 rounded-lg border px-4 py-3 text-sm"
-              style={{ borderColor: "#f59e0b", background: "#fffbeb", color: "#92400e" }}
-            >
-              <strong>Deployment mismatch.</strong> The loaded frontend and the API report different builds
-              {" "}(frontend {buildInfo.appVersion ? `v${buildInfo.appVersion} · ` : ""}
-              {buildInfo.gitSha ? buildInfo.gitSha.slice(0, 7) : "?"} vs API v{versionInfo?.version} ·{" "}
-              {versionInfo?.git_sha ? versionInfo.git_sha.slice(0, 7) : "?"}). A hard refresh usually resolves a
-              stale frontend; if it persists, a deployment did not complete.
-            </div>
-          )}
-
-          {/* Quick links to the sections an admin most often needs next. */}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {[
-              { label: "Manage Access", cat: "access" as AdminCategoryId },
-              { label: "Team Assignments", cat: "team" as AdminCategoryId },
-              { label: "Data Synchronization", cat: "sync" as AdminCategoryId },
-              { label: "Audit Log", cat: "audit" as AdminCategoryId },
-            ].map((q) => (
-              <button
-                key={q.cat}
-                type="button"
-                onClick={() => setActiveCategory(q.cat)}
-                className="rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:bg-(--dt-surface-50)"
-                style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-secondary)" }}
-              >
-                {q.label} →
-              </button>
-            ))}
-          </div>
-
-          <div className="admin-metric-grid mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="dt-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Signed in as
-              </p>
-              <p className="mt-1 font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {me?.display_name || me?.email}
-              </p>
-              <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                Portal Admin
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveCategory("sync")}
-              className="dt-card p-4 text-left"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Last sync
-              </p>
-              <p className="mt-1 font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {syncRuns[0] ? `${syncRuns[0].status} (${syncRuns[0].mode})` : "No sync runs yet"}
-              </p>
-              <p className="text-xs underline" style={{ color: "var(--dt-text-muted)" }}>
-                View Data Synchronization →
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveCategory("team")}
-              className="dt-card p-4 text-left"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Pending preassignments
-              </p>
-              <p className="mt-1 font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {preassignments.filter((p) => p.status === "PENDING").length}
-              </p>
-              <p className="text-xs underline" style={{ color: "var(--dt-text-muted)" }}>
-                View Team Assignments →
-              </p>
-            </button>
-          </div>
-
-          {/* Real, authorized aggregate counts - every number below is
-              derived from data this admin already fetched via its own
-              authorized endpoint (users/clients/employees/relationships/
-              audit) elsewhere on this page, never fabricated/hardcoded
-              and never computed from anything the admin isn't already
-              authorized to see in full. */}
-          <div className="admin-metric-grid mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <button type="button" onClick={() => setActiveCategory("access")} className="dt-card p-4 text-left">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Active users
-              </p>
-              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                {users.filter((u) => u.is_active).length}
-              </p>
-            </button>
-            <div className="dt-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Active clients
-              </p>
-              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                {clients.filter((c) => c.is_active).length}
-              </p>
-            </div>
-            <div className="dt-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Active employees
-              </p>
-              <p className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                {employees.filter((e) => e.status === "Active").length}
-              </p>
-            </div>
-            <button type="button" onClick={() => setActiveCategory("impersonation")} className="dt-card p-4 text-left">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                View-As session
-              </p>
-              <p className="mt-1 font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                {activeViewAsSession ? `Active — ${activeViewAsSession.target_email}` : "None active"}
-              </p>
-            </button>
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <div className="dt-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                Active relationships by role
-              </p>
-              {partialErrors.relationships ? (
-                <WidgetError message={partialErrors.relationships} onRetry={retryAll} />
-              ) : (() => {
-                // Always show the five known roles so a zero reads as a
-                // real "0", not a missing row / empty panel.
-                const active = relationships.filter((r) => r.status === "ACTIVE");
-                const counts: Record<string, number> = {
-                  "Client Users": 0,
-                  "Client Managers": 0,
-                  "Diji CS": 0,
-                  "Business Partners": 0,
-                };
-                for (const r of active) {
-                  if (r.assignment_type === "CLIENT_MANAGER") counts["Client Managers"] += 1;
-                  else if (r.assignment_type === "DIJI_CS") counts["Diji CS"] += 1;
-                  else if (r.assignment_type === "CLIENT_USER") counts["Client Users"] += 1;
-                  else if (r.assignment_type === "BUSINESS_PARTNER") counts["Business Partners"] += 1;
-                  else counts[r.assignment_type] = (counts[r.assignment_type] ?? 0) + 1;
-                }
-                const managerScoped = active.filter(
-                  (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED"
-                ).length;
-                const managerWide = counts["Client Managers"] - managerScoped;
-                return (
-                  <ul className="mt-2 space-y-1.5 text-sm">
-                    {Object.entries(counts).map(([label, count]) => (
-                      <li key={label} className="flex items-center justify-between">
-                        <span style={{ color: "var(--dt-text-secondary)" }}>
-                          {label}
-                          {label === "Client Managers" && count > 0 && (
-                            <span style={{ color: "var(--dt-text-muted)" }}>
-                              {" "}({managerWide} client-wide · {managerScoped} team-scoped)
-                            </span>
-                          )}
-                        </span>
-                        <span className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                );
-              })()}
-            </div>
-
-            <div className="dt-card p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-                  Recent admin activity
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveCategory("audit")}
-                  className="text-xs underline"
-                  style={{ color: "var(--dt-text-muted)" }}
-                >
-                  Full Audit Log →
-                </button>
-              </div>
-              {partialErrors.auditEvents ? (
-                <WidgetError message={partialErrors.auditEvents} onRetry={retryAll} />
-              ) : auditEvents.length === 0 ? (
-                <p className="mt-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                  No audit events yet.
-                </p>
-              ) : (
-                <ul className="mt-2 divide-y text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
-                  {auditEvents.slice(0, 6).map((event) => {
-                    const roleKey = auditRoleKey(event);
-                    return (
-                    <li key={event.id} className="flex items-start justify-between gap-3 py-1.5">
-                      <span className="min-w-0">
-                        <span className="block font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                          {event.action_label}
-                          {roleKey ? `: ${roleLabel(roleKey)}` : ""}
-                        </span>
-                        <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                          {event.target_label ? `${event.target_label} · ` : ""}by {event.actor_label}
-                        </span>
-                      </span>
-                      <span
-                        className="shrink-0 whitespace-nowrap text-xs"
-                        style={{ color: "var(--dt-text-muted)" }}
-                      >
-                        {formatTimestamp(event.created_at)}
-                      </span>
-                    </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
         </section>
 
         {/* ---------------- Users ---------------- */}
@@ -2600,22 +2375,10 @@ export function AdminView() {
           </div>
         )}
 
-        <Table
-          headers={["Started", "Completed", "Duration", "Source", "Mode", "Status", "Run ID"]}
-          rows={syncRuns.map((run) => [
-            <span key="s" className="whitespace-nowrap">{formatTimestamp(run.started_at)}</span>,
-            <span key="c" className="whitespace-nowrap">{run.completed_at ? formatTimestamp(run.completed_at) : "—"}</span>,
-            formatDurationBetween(run.started_at, run.completed_at),
-            friendlySource(run.source),
-            friendlyMode(run.mode),
-            <span key="status" className={statusBadgeCls(run.status)}>
-              {friendlyStatus(run.status)}
-            </span>,
-            <span key="id" className="font-mono text-xs" title={run.id}>
-              {run.id.slice(0, 8)}
-            </span>,
-          ])}
-          emptyMessage="No sync runs yet."
+        <SyncHistoryPanel
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-sync"]}
+          reloadKey={syncReloadKey}
         />
       </section>
 
@@ -3086,14 +2849,6 @@ function statusBadgeCls(status: string | null | undefined): string {
   if (status === "FAILED") return `${base} bg-red-100 text-red-800`;
   if (status === "RUNNING") return `${base} bg-blue-100 text-blue-800`;
   return `${base} bg-slate-100 text-slate-500`;
-}
-
-/** "1m 13s" style human duration - null when either timestamp is missing (still-running run). */
-function formatDurationBetween(startedAt: string, completedAt: string | null): string {
-  if (!completedAt) return "—";
-  const ms = new Date(completedAt).getTime() - new Date(startedAt).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return "—";
-  return formatDurationSeconds(ms / 1000);
 }
 
 function formatDurationSeconds(totalSeconds: number | null | undefined): string {

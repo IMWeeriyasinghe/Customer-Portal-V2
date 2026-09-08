@@ -314,15 +314,17 @@ def get_data_explorer_rows(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     q: str | None = Query(default=None, description="Case-insensitive contains search, applied where supported"),
+    export: bool = Query(default=False, description="Set when the caller is exporting this view to a file"),
     admin: User = Depends(require_permission("data_explorer.view")),
     db: Session = Depends(get_db),
 ) -> DataExplorerRowsOut:
     """
     Read-only page of rows for one allowlisted table. table_key must be one
     of the ALLOWLIST keys above (see GET /tables) - anything else is a 404,
-    never a dynamic lookup. Records one audit_events row per call (table
-    name, admin actor, timestamp - the created_at column) via the same
-    record_audit_event() helper every other admin action already uses.
+    never a dynamic lookup. Records one audit_events row per call
+    (data_explorer.view, or data_explorer.export when the caller passes
+    export=true) via the same record_audit_event() helper every other admin
+    action already uses.
     """
     spec = ALLOWLIST.get(table_key)
     if spec is None:
@@ -349,7 +351,7 @@ def get_data_explorer_rows(
     record_audit_event(
         db,
         actor_user_id=admin.id,
-        action="data_explorer.view",
+        action="data_explorer.export" if export else "data_explorer.view",
         correlation_id=str(uuid.uuid4()),
         target_type="data_explorer_table",
         target_id=table_key,
