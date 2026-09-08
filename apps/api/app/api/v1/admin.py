@@ -109,6 +109,7 @@ from app.schemas.admin import (
     AdminUserRelationshipOut,
     AnnouncementAdminOut,
     AuditEventOut,
+    AuditRetentionConfigOut,
     AuditTimelineEntryOut,
     AuditTimelineOut,
     CreateAnnouncementRequest,
@@ -147,12 +148,14 @@ from app.schemas.admin import (
     SetAutoMaintenanceRequest,
     SyncRunOut,
     UpdateAnnouncementRequest,
+    UpdateAuditRetentionConfigRequest,
     UserClientAssignmentOut,
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
 from app.services.audit_categories import ALL_AUDIT_CATEGORIES, audit_action_category
 from app.services.audit_classification import OPERATIONAL_AUDIT_ACTIONS
+from app.services.audit_retention import get_or_create_retention_config, plan_retention_sweep
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
     compute_prospective_scope,
@@ -1723,6 +1726,96 @@ def revoke_user_permission(
         )
         db.commit()
     return _effective_access_out(db, target)
+
+
+# ---------------------------------------------------------------------------
+# Audit retention (Phase 7 - policy + hot-path only)
+#
+# Read the retention config (security_audit.view), update it
+# (access.manage + Portal-Administrator actor + no active View-As, audited as
+# audit_retention.config_updated), and a READ-ONLY projection of how many
+# audit rows are past their hot window per class. No archive/purge job runs
+# yet and this system never performs a physical audit-row delete in this
+# phase - see docs/AUDIT_RETENTION.md.
+# ---------------------------------------------------------------------------
+
+
+def _retention_config_out(db: Session, cfg) -> AuditRetentionConfigOut:
+    label = None
+    if cfg.updated_by_user_id:
+        label = _actor_labels_by_id(db, {cfg.updated_by_user_id}).get(cfg.updated_by_user_id)
+    return AuditRetentionConfigOut(
+        auth_hot_days=cfg.auth_hot_days,
+        admin_hot_days=cfg.admin_hot_days,
+        operational_hot_days=cfg.operational_hot_days,
+        cold_enabled=cfg.cold_enabled,
+        archive_destination=cfg.archive_destination,
+        updated_by_label=label,
+        updated_at=cfg.updated_at,
+        last_reviewed_at=cfg.last_reviewed_at,
+    )
+
+
+@router.get("/audit-retention-config", response_model=AuditRetentionConfigOut)
+def get_audit_retention_config(
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+) -> AuditRetentionConfigOut:
+    return _retention_config_out(db, get_or_create_retention_config(db))
+
+
+@router.put("/audit-retention-config", response_model=AuditRetentionConfigOut)
+def update_audit_retention_config(
+    payload: UpdateAuditRetentionConfigRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AuditRetentionConfigOut:
+    _require_actor_is_portal_administrator(db, admin)
+    cfg = get_or_create_retention_config(db)
+    before = {
+        "auth_hot_days": cfg.auth_hot_days,
+        "admin_hot_days": cfg.admin_hot_days,
+        "operational_hot_days": cfg.operational_hot_days,
+        "cold_enabled": cfg.cold_enabled,
+        "archive_destination": cfg.archive_destination,
+    }
+    changes = payload.model_dump(exclude_none=True)
+    if not changes:
+        return _retention_config_out(db, cfg)
+    for field, value in changes.items():
+        setattr(cfg, field, value)
+    cfg.updated_by_user_id = admin.id
+    cfg.last_reviewed_at = datetime.now(UTC)
+    after = {
+        "auth_hot_days": cfg.auth_hot_days,
+        "admin_hot_days": cfg.admin_hot_days,
+        "operational_hot_days": cfg.operational_hot_days,
+        "cold_enabled": cfg.cold_enabled,
+        "archive_destination": cfg.archive_destination,
+    }
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="audit_retention.config_updated",
+        correlation_id="audit_retention_config",
+        target_type="audit_retention_config",
+        target_id="singleton",
+        details={"before": before, "after": after},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(cfg)
+    return _retention_config_out(db, cfg)
+
+
+@router.get("/audit-retention-projection")
+def get_audit_retention_projection(
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only: rows past their hot window per class. Never mutates or deletes anything."""
+    return plan_retention_sweep(db).as_dict()
 
 
 @router.get("/clients", response_model=list[AdminClientOut])

@@ -4,6 +4,7 @@ from app.models.assignment import (
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
+from app.models.audit_retention_config import AuditRetentionConfig
 from app.models.client import Client
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.derived_access import DerivedAccessGrant, DerivedAccessSuppression
@@ -19,6 +20,7 @@ from app.models.view_as import ViewAsSession
 
 __all__ = [
     "AuditEvent",
+    "AuditRetentionConfig",
     "Client",
     "ClientManager",
     "DerivedAccessConfig",

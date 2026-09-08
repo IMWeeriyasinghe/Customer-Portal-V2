@@ -608,3 +608,46 @@ class GrantPermissionRequest(BaseModel):
         if len(v) > 512:
             raise ValueError("reason must be 512 characters or fewer")
         return v
+
+
+# --------------------------------------------------------------------------- #
+# Audit retention (Phase 7 - policy + hot-path only)                          #
+# --------------------------------------------------------------------------- #
+
+_MIN_HOT_DAYS = 30
+_MAX_HOT_DAYS = 3650
+
+
+class AuditRetentionConfigOut(BaseModel):
+    auth_hot_days: int
+    admin_hot_days: int
+    operational_hot_days: int
+    cold_enabled: bool
+    archive_destination: str
+    updated_by_label: str | None = None
+    updated_at: datetime | None = None
+    last_reviewed_at: datetime | None = None
+
+
+class UpdateAuditRetentionConfigRequest(BaseModel):
+    auth_hot_days: int | None = None
+    admin_hot_days: int | None = None
+    operational_hot_days: int | None = None
+    cold_enabled: bool | None = None
+    archive_destination: str | None = None
+
+    @field_validator("auth_hot_days", "admin_hot_days", "operational_hot_days")
+    @classmethod
+    def _hot_days_range(cls, v: int | None) -> int | None:
+        if v is None:
+            return v
+        if not (_MIN_HOT_DAYS <= v <= _MAX_HOT_DAYS):
+            raise ValueError(f"hot-window days must be between {_MIN_HOT_DAYS} and {_MAX_HOT_DAYS}")
+        return v
+
+    @field_validator("archive_destination")
+    @classmethod
+    def _dest_len(cls, v: str | None) -> str | None:
+        if v is not None and len(v) > 256:
+            raise ValueError("archive_destination must be 256 characters or fewer")
+        return v
