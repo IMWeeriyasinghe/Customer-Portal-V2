@@ -49,6 +49,7 @@ import {
   SyncIcon,
   TeamAssignmentsIcon,
 } from "./adminIcons";
+import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
@@ -1693,6 +1694,8 @@ export function AdminView() {
         {usersSubView === "byRole" && (
           <ByRoleView users={users} canManage={canManageFunctionRoles} onManageAccess={manageRolesFor} />
         )}
+
+        <EffectiveAccessPanel headers={headers} users={users} canManage={canManageFunctionRoles} />
       </section>
 
       {/* ---------------- Relationships ---------------- */}
