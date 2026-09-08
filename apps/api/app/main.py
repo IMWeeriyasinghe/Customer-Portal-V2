@@ -138,7 +138,15 @@ app.add_middleware(
     # Non-secret diagnostic headers the browser JS may read cross-origin
     # (DevTools shows response headers regardless; this is for a future
     # in-app perf panel and for X-Total-Count-driven pagination).
-    expose_headers=["X-Correlation-Id", "X-Response-Time", "X-Total-Count"],
+    expose_headers=[
+        "X-Correlation-Id",
+        "X-Response-Time",
+        "X-Total-Count",
+        "X-Page",
+        "X-Page-Size",
+        "X-Total-Pages",
+        "X-Next-Cursor",
+    ],
 )
 
 

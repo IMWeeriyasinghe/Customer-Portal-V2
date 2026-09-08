@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import func, or_, text, true
 from sqlalchemy.orm import Session
@@ -12,6 +12,16 @@ from app.api.deps import (
     require_any_permission,
     require_no_active_view_as,
     require_permission,
+)
+from app.api.pagination import (
+    MAX_PAGE_SIZE,
+    clamp_keyset_limit,
+    decode_cursor,
+    encode_cursor,
+    keyset_predicate,
+    resolve_offset_page,
+    set_next_cursor_header,
+    set_offset_headers,
 )
 from app.core.config import AZURE_HOSTED_ENVIRONMENTS, Settings, get_settings
 from app.core.db import get_db
@@ -1015,8 +1025,11 @@ def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
 
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
+    response: Response,
     q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
+    page: int | None = Query(default=None, ge=1, description="1-based page; when set, offset-paginate + X-* headers"),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
@@ -1028,7 +1041,14 @@ def list_users(
         normalized = " ".join(q.strip().lower().split())
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
-    users = query.order_by(User.email).limit(limit).all()
+    query = query.order_by(User.email, User.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        total = query.order_by(None).count()
+        set_offset_headers(response, total=total, page=offset_page)
+        users = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        users = query.limit(limit).all()
     # One batched query for every listed user's active role grants - never
     # an N+1 across the list.
     roles_by_user = active_role_keys_for_users(db, [u.id for u in users])
@@ -1707,10 +1727,23 @@ def revoke_user_permission(
 
 @router.get("/clients", response_model=list[AdminClientOut])
 def list_clients(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of the client name"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminClientOut]:
-    clients = db.query(Client).order_by(Client.name).all()
+    query = db.query(Client)
+    if q:
+        query = query.filter(func.lower(Client.name).like(f"%{q.strip().lower()}%"))
+    query = query.order_by(Client.name, Client.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        clients = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        clients = query.all()
     return [
         AdminClientOut(
             id=c.id,
@@ -1725,6 +1758,10 @@ def list_clients(
 
 @router.get("/employees", response_model=list[AdminEmployeeOut])
 def list_employees(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of name / employee number"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
@@ -1737,15 +1774,28 @@ def list_employees(
     assignment, preassignment matching).
     """
     admin_scope = Scope(user_id=admin.id, is_portal_admin=True)
-    employees = (
-        db.query(Employee)
-        .filter(
-            (Employee.status == ACTIVE_STATUS_CANONICAL)
-            | (Employee.employment_lifecycle_state == FUTURE_STARTER)
-        )
-        .order_by(Employee.display_name)
-        .all()
+    query = db.query(Employee).filter(
+        (Employee.status == ACTIVE_STATUS_CANONICAL)
+        | (Employee.employment_lifecycle_state == FUTURE_STARTER)
     )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(Employee.display_name).like(like),
+                func.lower(Employee.first_name).like(like),
+                func.lower(Employee.last_name).like(like),
+                func.lower(Employee.preferred_name).like(like),
+                func.lower(Employee.employee_number).like(like),
+            )
+        )
+    query = query.order_by(Employee.display_name, Employee.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        employees = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        employees = query.all()
     # Batched the same way /staff's list endpoint was (see
     # visible_client_relationships_for_employees's own docstring) - this
     # used to call current_client_for_employee (and, underneath it,
@@ -1785,16 +1835,30 @@ def list_employees(
 
 @router.get("/relationships", response_model=list[RelationshipOut])
 def list_relationships(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of user email / client name"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
-    rows = (
+    query = (
         db.query(UserClientAssignment, User.email, Client.name)
         .join(User, User.id == UserClientAssignment.user_id)
         .join(Client, Client.id == UserClientAssignment.client_id)
-        .order_by(UserClientAssignment.status, User.email)
-        .all()
     )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(User.email).like(like), func.lower(Client.name).like(like))
+        )
+    query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
     return [
         RelationshipOut(
             id=assignment.id,
@@ -2106,11 +2170,33 @@ def _humanize_action_label(action: str) -> str:
 
 @router.get("/audit-events", response_model=list[AuditEventOut])
 def list_audit_events(
+    response: Response,
     admin: User = Depends(require_permission("security_audit.view")),
     db: Session = Depends(get_db),
     limit: int = 100,
+    cursor: str | None = Query(
+        default=None,
+        description="Opaque keyset cursor from a previous page's X-Next-Cursor header; "
+        "when set, returns the next page after that row (created_at DESC, id DESC).",
+    ),
 ) -> list[AuditEventOut]:
-    rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(min(limit, 500)).all()
+    keyset = decode_cursor(cursor)
+    page_limit = clamp_keyset_limit(limit) if cursor is not None else min(limit, 500)
+    query = db.query(AuditEvent)
+    if keyset is not None:
+        query = query.filter(keyset_predicate(AuditEvent.created_at, AuditEvent.id, keyset))
+    # Deterministic (created_at DESC, id DESC) - the composite index
+    # ix_audit_events_created_at_id (migration a1b2c3d4e5f6) serves this and
+    # the keyset predicate above.
+    rows = (
+        query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .limit(page_limit + 1)
+        .all()
+    )
+    has_more = len(rows) > page_limit
+    rows = rows[:page_limit]
+    if has_more and rows:
+        set_next_cursor_header(response, encode_cursor(rows[-1].created_at, rows[-1].id))
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
     target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows})
     return [
@@ -2406,10 +2492,29 @@ def _preassignment_out(row) -> PreassignmentOut:
 
 @router.get("/preassignments", response_model=list[PreassignmentOut])
 def list_preassignments_endpoint(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of the pre-assigned email"),
+    status_filter: str | None = Query(default=None, alias="status", description="Exact status filter"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
-    rows = list_preassignments(db)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is None and not q and not status_filter:
+        # Unchanged historical behaviour (repo ordering preserved).
+        return [_preassignment_out(r) for r in list_preassignments(db)]
+    query = db.query(PortalPreassignment)
+    if q:
+        query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
+    if status_filter:
+        query = query.filter(PortalPreassignment.status == status_filter)
+    query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
     return [_preassignment_out(r) for r in rows]
 
 
@@ -2504,8 +2609,11 @@ def patch_preassignment_endpoint(
 
 @router.get("/derived-access-grants", response_model=list[DerivedAccessGrantOut])
 def list_derived_access_grants(
+    response: Response,
     user_id: uuid.UUID | None = Query(default=None),
     include_revoked: bool = Query(default=True),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
 ) -> list[DerivedAccessGrantOut]:
@@ -2514,7 +2622,15 @@ def list_derived_access_grants(
         query = query.filter(DerivedAccessGrant.user_id == user_id)
     if not include_revoked:
         query = query.filter(DerivedAccessGrant.status == GRANT_ACTIVE)
-    grants = query.order_by(DerivedAccessGrant.kind, DerivedAccessGrant.source_key).all()
+    query = query.order_by(
+        DerivedAccessGrant.kind, DerivedAccessGrant.source_key, DerivedAccessGrant.id
+    )
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        grants = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        grants = query.all()
     return _derived_grants_out(db, grants)
 
 
@@ -3270,11 +3386,37 @@ def trigger_sync_run(
 
 @router.get("/sync-runs", response_model=list[SyncRunOut])
 def list_sync_runs(
+    response: Response,
     admin: User = Depends(require_permission("sync.view")),
     db: Session = Depends(get_db),
     limit: int = 50,
+    status_filter: str | None = Query(default=None, alias="status", description="Exact run status"),
+    mode: str | None = Query(default=None, description="Exact mode (LIVE/DRY_RUN)"),
+    source: str | None = Query(default=None, description="Exact source (manual/scheduled)"),
+    cursor: str | None = Query(
+        default=None,
+        description="Opaque keyset cursor from a previous page's X-Next-Cursor header; "
+        "returns the next page after that row (started_at DESC, id DESC).",
+    ),
 ) -> list[SyncRunOut]:
-    rows = db.query(SyncRun).order_by(SyncRun.started_at.desc()).limit(min(limit, 200)).all()
+    keyset = decode_cursor(cursor)
+    page_limit = clamp_keyset_limit(limit) if cursor is not None else min(limit, 200)
+    query = db.query(SyncRun)
+    if status_filter:
+        query = query.filter(SyncRun.status == status_filter)
+    if mode:
+        query = query.filter(SyncRun.mode == mode)
+    if source:
+        query = query.filter(SyncRun.source == source)
+    if keyset is not None:
+        query = query.filter(keyset_predicate(SyncRun.started_at, SyncRun.id, keyset))
+    rows = (
+        query.order_by(SyncRun.started_at.desc(), SyncRun.id.desc()).limit(page_limit + 1).all()
+    )
+    has_more = len(rows) > page_limit
+    rows = rows[:page_limit]
+    if has_more and rows:
+        set_next_cursor_header(response, encode_cursor(rows[-1].started_at, rows[-1].id))
     return [
         SyncRunOut(
             id=r.id,
