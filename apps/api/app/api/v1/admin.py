@@ -4,7 +4,7 @@ from time import monotonic as _time_monotonic
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, text, true
+from sqlalchemy import false, func, or_, text, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -837,19 +837,56 @@ def _overview_audit_recent(db: Session) -> list[OverviewAuditEntryOut]:
 
 def _overview_content(db: Session) -> OverviewContentOut:
     today = datetime.now(UTC).date()
-    hero = db.query(func.count(PortalAnnouncement.id)).filter(
+    soon = today + timedelta(days=7)
+
+    def _count(*conds) -> int:
+        return db.query(func.count(PortalAnnouncement.id)).filter(*conds).scalar() or 0
+
+    hero = _count(
         PortalAnnouncement.display_area == DISPLAY_AREA_HERO, PortalAnnouncement.is_active == true()
-    ).scalar()
-    news = db.query(func.count(PortalAnnouncement.id)).filter(
+    )
+    news = _count(
         PortalAnnouncement.display_area == DISPLAY_AREA_NEWS, PortalAnnouncement.is_active == true()
-    ).scalar()
-    expired = db.query(func.count(PortalAnnouncement.id)).filter(
+    )
+    expired = _count(
         PortalAnnouncement.is_active == true(),
         PortalAnnouncement.end_date.isnot(None),
         PortalAnnouncement.end_date < today,
-    ).scalar()
+    )
+    scheduled = _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.start_date.isnot(None),
+        PortalAnnouncement.start_date > today,
+    )
+    expiring_soon = _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.end_date.isnot(None),
+        PortalAnnouncement.end_date >= today,
+        PortalAnnouncement.end_date <= soon,
+    )
+    inactive = _count(PortalAnnouncement.is_active == false())
+    # "Active" here = live now: is_active, started (or no start), not expired.
+    active = _count(
+        PortalAnnouncement.is_active == true(),
+        or_(PortalAnnouncement.start_date.is_(None), PortalAnnouncement.start_date <= today),
+        or_(PortalAnnouncement.end_date.is_(None), PortalAnnouncement.end_date >= today),
+    )
+    needs_attention = expired + _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.image_url != "",
+        PortalAnnouncement.image_url.isnot(None),
+        or_(PortalAnnouncement.alt_text == "", PortalAnnouncement.alt_text.is_(None)),
+    )
     return OverviewContentOut(
-        hero_count=hero or 0, news_count=news or 0, expired_still_active=expired or 0
+        hero_count=hero,
+        news_count=news,
+        expired_still_active=expired,
+        active=active,
+        scheduled=scheduled,
+        expiring_soon=expiring_soon,
+        expired=expired,
+        inactive=inactive,
+        needs_attention=needs_attention,
     )
 
 

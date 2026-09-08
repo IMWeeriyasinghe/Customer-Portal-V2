@@ -161,7 +161,10 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
 // its permissions (architecture plan §8). Backend enforcement is
 // authoritative - this list only decides what the UI offers.
 const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonly string[]> = {
-  access: [PERMISSIONS.accessManage],
+  // `access` also opens for a Portal Operations Manager (derived_access.*) so
+  // they can reach the Derived Access sub-section; the Users / Relationships
+  // sub-sections stay independently gated on access.manage in their own markup.
+  access: [PERMISSIONS.accessManage, PERMISSIONS.derivedAccessView, PERMISSIONS.derivedAccessManage],
   team: [PERMISSIONS.teamAssignmentsManage],
   content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
   sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
@@ -173,13 +176,12 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
 function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
   const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
   const areas = allAreas.filter((id) => hasAnyPermission(me, CATEGORY_PERMISSIONS[id]));
-  // Overview carries cross-domain widgets (sync status, access counts,
-  // derived-access, ...), so it is shown ONLY to a user who holds EVERY
-  // Management area - effectively a full Portal Administrator. A delegated
-  // user (even one with two areas) skips Overview and lands directly on
-  // their first permitted area, never seeing a widget outside their remit
-  // (architecture plan §8 - "no generic status strip").
-  return areas.length === allAreas.length ? ["overview", ...areas] : areas;
+  // The Overview is shown to ANY caller holding at least one Management
+  // permission. It is safe because /admin/overview-summary composes each
+  // block only behind that block's permission, and OverviewSection filters
+  // each widget by `w.requires` - a single-permission holder sees only their
+  // own widgets, never a metric outside their remit.
+  return areas.length > 0 ? ["overview", ...areas] : areas;
 }
 
 // Presentation-only "alive" treatment (mirrors DashboardView/LeaveView/
@@ -610,6 +612,22 @@ export function AdminView() {
     if (overviewBumpTimer.current) clearTimeout(overviewBumpTimer.current);
     overviewBumpTimer.current = setTimeout(() => setOverviewTick((t) => t + 1), 400);
   }, []);
+
+  // Deep-link from an Overview widget (or elsewhere) to a Management tab,
+  // optionally carrying a filter/sub-view intent. The intent is reflected into
+  // the URL query string so the view is shareable and survives a reload; each
+  // section reads its own slice of those params. `tab` is always set.
+  const goToCategory = useCallback(
+    (cat: AdminCategoryId, target?: Record<string, string>) => {
+      setActiveCategory(cat);
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams();
+      params.set("tab", cat);
+      if (target) for (const [k, v] of Object.entries(target)) if (v) params.set(k, v);
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (consoleShown || authLoading || meLoading) return;
@@ -1240,7 +1258,7 @@ export function AdminView() {
               onRetry={retryAll}
               me={me}
               viewAs={activeViewAsSession}
-              go={(cat) => setActiveCategory(cat)}
+              go={goToCategory}
               permittedCategories={permittedCategories}
             />
           )}

@@ -1002,6 +1002,12 @@ export interface OverviewContent {
   hero_count: number;
   news_count: number;
   expired_still_active: number;
+  active: number;
+  scheduled: number;
+  expiring_soon: number;
+  expired: number;
+  inactive: number;
+  needs_attention: number;
 }
 export interface OverviewImpersonation {
   active_target_email: string | null;

@@ -20,10 +20,11 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 |----|-------|------|-------|-----------|
 | 0 | Baseline & traceability | ✅ (plan §3, this file) | n/a | — |
 | 1 | Backend latency | ✅ | ✅ 6F/1032P/8E (baseline) | `79650c8` |
-| 2 | Inline-mutation architecture | ✅ core | ✅ FE 99 + suite green; BE relationship/role green | ⏳ committing |
-| 3 | Full decomposition | — | — | — |
-| 4 | Table standard + URL state | — | — | — |
-| 5 | Overview uplift + Effective Access | — | — | — |
+| 2 | Inline-mutation architecture | ✅ core | ✅ FE 287; BE relationship/role green | `34ab70b` |
+| 3 | Full decomposition | — (deferred to last — pure refactor, no user value) | — | — |
+| 4 | Table standard + URL state | ⏳ | — | — |
+| 5 | Overview uplift | ✅ core (KPI fix, personas, Dashboard-Content widget, deep-link URL) | ✅ FE 287+, BE overview/persona green | ⏳ committing |
+| 5b | Effective Access redesign | — | — | — |
 | 6 | Session/sign-in audit correction | — | — | — |
 | 7 | Portal Invitations | — | — | — |
 | 8 | Consolidation + retention UI + version bump | — | — | — |
@@ -68,6 +69,39 @@ New tests: `tests/test_request_cache.py`, `tests/test_session_track_throttle.py`
   - **Migrated to splice + inline feedback**: function-role editor (now one `api.setUserRoles` bulk call + `is_portal_admin` boolean sync, splices the row + `bumpOverview` + `refetchMe` if self; atomic failure re-syncs from `getAdminUserDetail`); user activate/deactivate (`userMut` per-row spinner "Deactivating…/Activating…" + inline error + Retry, splices the row); relationship grant/revoke (splice `relationships`); announcement toggle-active (splice).
   - **Scoped (no longer full fan-out)**: preassignment create + reject, announcement create/update + delete — now pass `MUTATION_KEYS.*` + `bumpOverview`.
 - **`apps/web/__tests__/AdminView.test.tsx`** — role-editor test group rewritten to the bulk `setUserRoles` contract (6 tests): single bulk call, splice-not-refetch, atomic-failure re-sync, portal_administrator boolean sync. `setUserRoles` added to the api mock + a `beforeEach` default.
+
+## Phase 5 (core) — Overview uplift — change log
+
+- **`components/admin/OverviewSection.tsx`**
+  - `KpiCard` — the 5 KPI cards now use a gradient-background outer button + a
+    solid inner box (`rounded-[calc(0.5rem-3px)]`), fixing the square-corner bug
+    (`border-image` suppressed `border-radius`). `.dt-card` hover-lift, pointer
+    cursor, real `<button>`.
+  - `StackedBar` — hand-rolled inline-SVG horizontal stacked bar (no chart dep),
+    cumulative offsets computed with `reduce` (no render-time mutation).
+  - `Dot` "warn" tone → `--dt-brand-orange-happy` token (was a bare `#f59e0b`).
+  - `contentSummary` widget redesigned: active / scheduled / expiring-soon /
+    expired / inactive `StackedBar` + hero·news line + a "N need attention →"
+    deep-link. (was just "N hero · M news").
+  - `OverviewGo` type: `go(cat, target?: Record<string,string>)`. KPI/`content`
+    deep-links now carry `{sub, status, has_direct_grant}` intent.
+- **`components/AdminView.tsx`**
+  - `visibleCategories(me)` — Overview shown to **any** caller with ≥1 Management
+    permission (was: only a holder of *every* area). Safe: the summary endpoint
+    and the widget registry both filter per-permission.
+  - `CATEGORY_PERMISSIONS.access` widened with `derived_access.view/.manage` so a
+    Portal Operations Manager can reach the Derived Access sub-section.
+  - `goToCategory(cat, target?)` — sets the tab and reflects `target` into the
+    URL query string (`?tab=…&sub=…&status=…`) via `history.replaceState`
+    (shareable / reload-safe; sections consume the params in Phase 4).
+- **`apps/api/app/api/v1/admin.py` `_overview_content`** + **`OverviewContentOut`**
+  — new fields `active / scheduled / expiring_soon / expired / inactive /
+  needs_attention` (image-without-alt + expired-still-active). `false()` import
+  added. `apps/web/lib/api.ts` `OverviewContent` type extended.
+- **`__tests__/AdminView.test.tsx`** — the 4 persona/nav tests updated: delegated
+  personas now get an Overview tab; Ops Manager lands on Overview (Sync tab
+  clicked explicitly for the keyset-paged history assertion).
+- Fixed one pre-existing E501 in `schemas/admin.py` (touched file).
 
 ### Deferred within Phase 1 (deliberate, not scope reduction)
 - Audit `commit=True`→`commit=False` on the relationship/team/preassignment paths: the repo helpers (`grant_client_assignment`, `add_team_member`, `create_preassignment`, …) all commit internally, so converting needs 6 repo fns + their callers + tests changed for a ~1-transaction/mutation saving that is dominated by the Phase 2 fan-out removal. Revisit only if perf numbers require it.

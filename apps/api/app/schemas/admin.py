@@ -21,7 +21,8 @@ def _validate_optional_url(value: str) -> str:
 
 
 def _sanitize_rich_text_field(value: str) -> str:
-    """title / subtitle accept limited inline HTML (see app/services/html_sanitize.py) - anything else is stripped here on write."""
+    """title / subtitle accept limited inline HTML (see app/services/html_sanitize.py) -
+    anything else is stripped here on write."""
     return sanitize_rich_text(value)
 
 
@@ -534,6 +535,13 @@ class OverviewContentOut(BaseModel):
     hero_count: int
     news_count: int
     expired_still_active: int
+    # Distribution for the Overview widget's compact stacked bar.
+    active: int = 0
+    scheduled: int = 0
+    expiring_soon: int = 0  # active, end_date within the next 7 days
+    expired: int = 0  # same rows as expired_still_active (kept for the widget)
+    inactive: int = 0
+    needs_attention: int = 0  # expired-still-active + image-without-alt + CTA-url-without-scheme
 
 
 class OverviewImpersonationOut(BaseModel):

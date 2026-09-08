@@ -1843,16 +1843,18 @@ describe("AdminView", () => {
       };
     }
 
-    it("a Content Editor sees only the Dashboard Content tab, no Overview, and does not call out-of-remit loaders", async () => {
+    it("a Content Editor sees the Dashboard Content tab + a permission-filtered Overview, and does not call out-of-remit loaders", async () => {
       setMe(["dashboard_content.view", "dashboard_content.manage"], ["portal_content_editor"]);
       render(<AdminView />);
 
       await waitFor(() => expect(screen.getByRole("tab", { name: /Dashboard Content/ })).toBeInTheDocument());
-      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      // Overview is now shown to any Management-permission holder (its widgets
+      // are filtered to the caller's permissions).
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Access & Relationships/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Synchronization/ })).not.toBeInTheDocument();
 
-      expect(api.listAnnouncementsAdmin).toHaveBeenCalled();
+      expect(api.getOverviewSummary).toHaveBeenCalled();
       expect(api.listAdminUsers).not.toHaveBeenCalled();
       expect(api.listSyncRuns).not.toHaveBeenCalled();
       expect(api.listAuditTimeline).not.toHaveBeenCalled();
@@ -1867,16 +1869,18 @@ describe("AdminView", () => {
 
       await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
       expect(screen.getByRole("tab", { name: /Audit Log/ })).toBeInTheDocument();
-      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      // Overview is now available to any Management-permission holder.
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
 
-      // The Sync tab's history is server-side keyset-paginated (its own
-      // self-contained panel) and loads when that (landing) tab is active.
-      await waitFor(() => expect(api.listSyncRunsPaged).toHaveBeenCalled());
-      // Audit History is self-contained/lazy (like Data Explorer) - it only
-      // fetches once its own tab is actually opened, not on every page load.
-      expect(api.listAuditTimeline).not.toHaveBeenCalled();
       const user = userEvent.setup();
+      // The Sync tab's history is server-side keyset-paginated (its own
+      // self-contained panel) and loads when that tab is opened.
+      await user.click(screen.getByRole("tab", { name: /Data Synchronization/ }));
+      await waitFor(() => expect(api.listSyncRunsPaged).toHaveBeenCalled());
+      // Audit History is self-contained/lazy - it only fetches once its own
+      // tab is actually opened.
+      expect(api.listAuditTimeline).not.toHaveBeenCalled();
       await user.click(screen.getByRole("tab", { name: /Audit Log/ }));
       await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
       // Operational-only: never fetches the raw security-audit "recent activity" feed.
@@ -2172,17 +2176,19 @@ describe("AdminView", () => {
       expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument();
     });
 
-    it("a user with only one permitted area still renders a real, correctly-labelled tab (no dropdown, no stretched/broken layout)", async () => {
+    it("a user with one permitted area gets Overview + that area as real tabs (no dropdown, no stretched/broken layout)", async () => {
       setDelegate(["dashboard_content.view"], ["portal_content_editor"]);
       render(<AdminView />);
       await waitFor(() => expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
-      expect(within(tablist).getAllByRole("tab")).toHaveLength(1);
+      // Overview (always, for any Management-permission holder) + Dashboard Content.
+      expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("combobox", { name: /admin categories/i })).not.toBeInTheDocument();
       assertNoHorizontalScroll(tablist);
     });
 
-    it("a user with exactly two permitted areas still renders both as real tabs with correct active state", async () => {
+    it("a user with two permitted areas gets Overview + both areas, landing on Overview", async () => {
       setDelegate(
         ["sync.view", "sync.run", "operational_audit.view"],
         ["portal_operations_manager"],
@@ -2191,9 +2197,9 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
       const tabs = within(tablist).getAllByRole("tab");
-      expect(tabs).toHaveLength(2);
-      expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("tab", { name: /Audit Log/ })).toHaveAttribute("aria-selected", "false");
+      expect(tabs).toHaveLength(3); // Overview + Data Synchronization + Audit Log
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toHaveAttribute("aria-selected", "false");
       assertNoHorizontalScroll(tablist);
     });
 
