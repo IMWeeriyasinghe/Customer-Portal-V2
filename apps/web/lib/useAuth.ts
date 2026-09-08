@@ -124,6 +124,12 @@ export function useAuth() {
 
   /** Signs out of whichever identity is currently active - dev selector or real MSAL account. */
   function signOut() {
+    // Best-effort: tell the API to close this application session (Phase 6
+    // auth.session_ended, reason "logout"). Fire-and-forget - a logout must
+    // never appear to fail, and the redirect below must not wait on it.
+    if (headers) {
+      void api.endAppSession(headers).catch(() => {});
+    }
     setViewAsKey(null);
     if (mode === "dev") {
       selectDevIdentity(null);

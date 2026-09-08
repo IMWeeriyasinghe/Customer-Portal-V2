@@ -95,6 +95,69 @@ async function apiFetch<T>(
   return response.json() as Promise<T>;
 }
 
+/**
+ * Like apiFetch, but also surfaces the server-side pagination headers the
+ * Management list endpoints emit (X-Total-Count / X-Total-Pages for offset
+ * pages, X-Next-Cursor for keyset pages). The body shape is unchanged
+ * (still a plain list[X]), so callers that don't need paging keep using
+ * apiFetch.
+ */
+export interface PagedResult<T> {
+  items: T[];
+  totalCount: number | null;
+  totalPages: number | null;
+  page: number | null;
+  nextCursor: string | null;
+}
+
+async function apiFetchPaged<T>(
+  path: string,
+  auth: AuthHeaders,
+  init?: { method?: string; body?: unknown }
+): Promise<PagedResult<T>> {
+  if (!auth) {
+    throw new ApiError(401, "Not signed in", "not_signed_in");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiBaseUrl}${path}`, {
+      method: init?.method ?? "GET",
+      headers: { ...auth, ...(init?.body ? { "Content-Type": "application/json" } : {}) },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach the API", "network_unavailable");
+  }
+  if (!response.ok) {
+    let message = response.statusText;
+    let errorCode: ApiErrorCode = "unknown";
+    try {
+      const body = await response.json();
+      if (body && typeof body.detail === "object" && body.detail) {
+        message = body.detail.message ?? message;
+        errorCode = (body.detail.error_code as ApiErrorCode) ?? "unknown";
+      } else if (typeof body.detail === "string") {
+        message = body.detail;
+      }
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(response.status, message, errorCode);
+  }
+  const num = (h: string): number | null => {
+    const v = response.headers.get(h);
+    return v == null || v === "" ? null : Number(v);
+  };
+  const items = (response.status === 204 ? [] : await response.json()) as T[];
+  return {
+    items,
+    totalCount: num("X-Total-Count"),
+    totalPages: num("X-Total-Pages"),
+    page: num("X-Page"),
+    nextCursor: response.headers.get("X-Next-Cursor") || null,
+  };
+}
+
 /** Multipart upload, separate from apiFetch since that always JSON-encodes its body. */
 async function apiUpload<T>(path: string, auth: AuthHeaders, file: File): Promise<T> {
   if (!auth) {
@@ -877,6 +940,124 @@ export interface VersionInfo {
   migration: string | null;
 }
 
+// --- Management Overview summary (GET /admin/overview-summary) ---
+// Every optional block is present ONLY when the caller holds the permission
+// it requires (the endpoint is the authorization boundary, not the widget).
+export interface OverviewStatus {
+  environment: string;
+  version: string;
+  git_sha: string;
+  build_id: string;
+  migration: string | null;
+}
+export interface OverviewAlert {
+  level: "info" | "warn" | "danger";
+  code: string;
+  message: string;
+  cta_category: string | null;
+}
+export interface OverviewRelationshipsByRole {
+  client_user: number;
+  client_manager_wide: number;
+  client_manager_team: number;
+  diji_cs: number;
+  business_partner: number;
+}
+export interface OverviewAccess {
+  active_users: number;
+  active_clients: number;
+  active_employees: number;
+  pending_preassignments: number;
+  relationships_by_role: OverviewRelationshipsByRole;
+}
+export interface OverviewSync {
+  last_status: string | null;
+  last_mode: string | null;
+  last_started_at: string | null;
+  last_completed_at: string | null;
+  scheduler_enabled: boolean;
+  consecutive_failures: number;
+  last_run_counts: Record<string, number>;
+}
+export interface OverviewDerivedAccess {
+  phase: string;
+  display_state: string;
+  active_grants: number;
+  quarantined_users: number;
+  last_reconcile_at: string | null;
+}
+export interface OverviewAuditEntry {
+  id: string;
+  action: string | null;
+  actor_label: string;
+  target_label: string | null;
+  created_at: string;
+  category: string;
+}
+export interface OverviewContent {
+  hero_count: number;
+  news_count: number;
+  expired_still_active: number;
+}
+export interface OverviewImpersonation {
+  active_target_email: string | null;
+  active_expires_at: string | null;
+}
+export interface OverviewSummary {
+  status: OverviewStatus;
+  alerts: OverviewAlert[];
+  access: OverviewAccess | null;
+  sync: OverviewSync | null;
+  derived_access: OverviewDerivedAccess | null;
+  audit_recent: OverviewAuditEntry[] | null;
+  content: OverviewContent | null;
+  impersonation: OverviewImpersonation | null;
+  direct_grant_user_count: number | null;
+}
+
+// --- Per-user additive entitlements (Phase 5) ---
+export interface PermissionCatalogueEntry {
+  key: string;
+  description: string;
+  granted_by_roles: string[];
+  directly_grantable: boolean;
+}
+export interface PermissionCatalogue {
+  permissions: PermissionCatalogueEntry[];
+  roles: Record<string, string>;
+}
+export interface DirectGrant {
+  permission_key: string;
+  granted_by_label: string | null;
+  granted_at: string;
+  reason: string;
+  revoked_at: string | null;
+  revoked_by_label: string | null;
+}
+export interface EffectiveAccess {
+  user_id: string;
+  email: string;
+  display_name: string;
+  is_portal_admin: boolean;
+  roles: string[];
+  role_permissions: string[];
+  direct_permissions: string[];
+  direct_grants: DirectGrant[];
+  effective_permissions: string[];
+}
+
+// --- Audit retention (Phase 7) ---
+export interface AuditRetentionConfig {
+  auth_hot_days: number;
+  admin_hot_days: number;
+  operational_hot_days: number;
+  cold_enabled: boolean;
+  archive_destination: string;
+  updated_by_label: string | null;
+  updated_at: string | null;
+  last_reviewed_at: string | null;
+}
+
 export const api = {
   getPublicConfig: () => apiFetch<PublicConfig>("/api/v1/config", {}),
   getVersion: () => apiFetch<VersionInfo>("/api/v1/version", {}),
@@ -1099,4 +1280,78 @@ export const api = {
   // pattern already used for `users`/`relationships`/`derivedGrants`.
   listViewAsCandidates: (auth: AuthHeaders, q?: string) =>
     apiFetch<ViewAsCandidate[]>(`/api/v1/admin/view-as/candidates${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),
+
+  // --- Management Overview (permission-scoped summary; replaces deriving
+  // counts client-side from the full lists) ---
+  getOverviewSummary: (auth: AuthHeaders) =>
+    apiFetch<OverviewSummary>("/api/v1/admin/overview-summary", auth),
+
+  // --- Per-user additive entitlements (Phase 5) ---
+  getPermissionCatalogue: (auth: AuthHeaders) =>
+    apiFetch<PermissionCatalogue>("/api/v1/admin/permission-catalogue", auth),
+  getEffectiveAccess: (auth: AuthHeaders, userId: string) =>
+    apiFetch<EffectiveAccess>(`/api/v1/admin/users/${userId}/effective-access`, auth),
+  grantUserPermission: (auth: AuthHeaders, userId: string, permissionKey: string, reason: string) =>
+    apiFetch<EffectiveAccess>(`/api/v1/admin/users/${userId}/permissions`, auth, {
+      method: "POST",
+      body: { permission_key: permissionKey, reason },
+    }),
+  revokeUserPermission: (auth: AuthHeaders, userId: string, permissionKey: string) =>
+    apiFetch<EffectiveAccess>(
+      `/api/v1/admin/users/${userId}/permissions/${encodeURIComponent(permissionKey)}`,
+      auth,
+      { method: "DELETE" },
+    ),
+
+  // --- Audit retention (Phase 7) ---
+  getAuditRetentionConfig: (auth: AuthHeaders) =>
+    apiFetch<AuditRetentionConfig>("/api/v1/admin/audit-retention-config", auth),
+  updateAuditRetentionConfig: (
+    auth: AuthHeaders,
+    body: Partial<{
+      auth_hot_days: number;
+      admin_hot_days: number;
+      operational_hot_days: number;
+      cold_enabled: boolean;
+      archive_destination: string;
+    }>,
+  ) => apiFetch<AuditRetentionConfig>("/api/v1/admin/audit-retention-config", auth, { method: "PUT", body }),
+  getAuditRetentionProjection: (auth: AuthHeaders) =>
+    apiFetch<{ now: string; total_rows: number; by_class: Record<string, { hot_days: number; cutoff: string; rows_past_hot_window: number }>; note: string }>(
+      "/api/v1/admin/audit-retention-projection",
+      auth,
+    ),
+
+  // --- Paginated Management lists (server-side; page metadata in headers) ---
+  listAdminUsersPaged: (auth: AuthHeaders, opts: { q?: string; page: number; pageSize: number }) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    return apiFetchPaged<AdminUser>(`/api/v1/admin/users?${p.toString()}`, auth);
+  },
+  listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (opts.cursor) p.set("cursor", opts.cursor);
+    if (opts.limit) p.set("limit", String(opts.limit));
+    const qs = p.toString();
+    return apiFetchPaged<AuditEvent>(`/api/v1/admin/audit-events${qs ? `?${qs}` : ""}`, auth);
+  },
+  listSyncRunsPaged: (
+    auth: AuthHeaders,
+    opts: { cursor?: string | null; limit?: number; status?: string; mode?: string; source?: string } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.cursor) p.set("cursor", opts.cursor);
+    if (opts.limit) p.set("limit", String(opts.limit));
+    if (opts.status) p.set("status", opts.status);
+    if (opts.mode) p.set("mode", opts.mode);
+    if (opts.source) p.set("source", opts.source);
+    const qs = p.toString();
+    return apiFetchPaged<SyncRun>(`/api/v1/admin/sync-runs${qs ? `?${qs}` : ""}`, auth);
+  },
+
+  // --- Application session (Phase 6) - best-effort logout close ---
+  endAppSession: (auth: AuthHeaders, appSessionId?: string) =>
+    apiFetch<void>("/api/v1/me/session/end", appSessionId ? { ...(auth ?? {}), "X-App-Session": appSessionId } : auth, {
+      method: "POST",
+    }),
 };

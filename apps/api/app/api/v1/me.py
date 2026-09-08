@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
+from app.services.user_sessions import end_session
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -154,3 +155,20 @@ def read_me(
         roles=sorted(permission_set.roles),
         permissions=sorted(permission_set.permissions),
     )
+
+
+@router.post("/session/end", status_code=status.HTTP_204_NO_CONTENT)
+def end_my_session(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    app_session_id: str | None = Header(default=None, alias="X-App-Session"),
+) -> None:
+    """
+    Explicit logout (Phase 6). Called best-effort by the SPA on signOut()
+    (keepalive). Closes the caller's matching application session - or, with
+    no X-App-Session header, every active session for the user - and writes
+    one auth.session_ended (reason "logout") per row closed. Always 204: a
+    logout must never appear to fail from the client's side.
+    """
+    end_session(db, user_id=current_user.id, session_id=app_session_id, reason="logout")
+    return None

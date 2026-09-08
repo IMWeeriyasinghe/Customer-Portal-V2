@@ -115,6 +115,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
     startViewAs: vi.fn(),
     endViewAs: vi.fn(),
     getActiveViewAs: vi.fn(),
+    getOverviewSummary: vi.fn(),
+    getPermissionCatalogue: vi.fn(),
+    getEffectiveAccess: vi.fn(),
+    grantUserPermission: vi.fn(),
+    revokeUserPermission: vi.fn(),
   },
   };
 });
@@ -215,6 +220,12 @@ describe("AdminView", () => {
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
+    vi.mocked(api.getOverviewSummary).mockResolvedValue({
+      status: { environment: "test", version: "2.2.0", git_sha: "abc1234", build_id: "b", migration: "f9d0e1f2a3b4" },
+      alerts: [],
+      access: null, sync: null, derived_access: null, audit_recent: null,
+      content: null, impersonation: null, direct_grant_user_count: null,
+    });
     vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,

@@ -4,6 +4,7 @@ from app.models.assignment import (
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
+from app.models.audit_retention_config import AuditRetentionConfig
 from app.models.client import Client
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.derived_access import DerivedAccessGrant, DerivedAccessSuppression
@@ -11,13 +12,15 @@ from app.models.derived_access_config import DerivedAccessConfig
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.preassignment import PortalPreassignment
-from app.models.rbac import Permission, Role, RolePermission, UserRole
+from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
 from app.models.sync import SyncRun
 from app.models.user import User
+from app.models.user_session import UserSession
 from app.models.view_as import ViewAsSession
 
 __all__ = [
     "AuditEvent",
+    "AuditRetentionConfig",
     "Client",
     "ClientManager",
     "DerivedAccessConfig",
@@ -38,6 +41,8 @@ __all__ = [
     "SyncRun",
     "User",
     "UserClientAssignment",
+    "UserPermissionGrant",
     "UserRole",
+    "UserSession",
     "ViewAsSession",
 ]

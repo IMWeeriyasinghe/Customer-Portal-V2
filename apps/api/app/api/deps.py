@@ -1,7 +1,7 @@
 import logging
 from datetime import UTC, datetime
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -27,6 +27,7 @@ from app.services.derived_access_config import resolve_effective_config
 from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, compute_permissions
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
+from app.services.user_sessions import close_idle_sessions_for_user, establish_or_touch_session
 from app.services.view_as_security import session_key_matches
 
 logger = logging.getLogger("app.auth")
@@ -115,7 +116,60 @@ def _maybe_reconcile_derived_access(db: Session, user: User, settings: Settings)
             db.rollback()
 
 
+def _request_ua_ip(request: "Request | None") -> tuple[str | None, str | None]:
+    if request is None:
+        return None, None
+    ua = request.headers.get("user-agent")
+    ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else None)
+    if ip and "," in ip:
+        ip = ip.split(",", 1)[0].strip()
+    return ua, ip
+
+
+def _audit_login_failed(db: Session, *, user: User, reason: str) -> None:
+    """Best-effort: a token/header WAS presented and resolved to a known identity, but is refused."""
+    try:
+        record_audit_event(
+            db,
+            actor_user_id=user.id,
+            action="auth.login_failed",
+            correlation_id=str(user.id),
+            target_type="user",
+            target_id=str(user.id),
+            details={"reason": reason},
+        )
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("auth.login_failed audit write failed for user=%s: %s", user.id, exc)
+
+
+def _track_session(
+    db: Session, user: User, *, settings: Settings, auth_method: str, sid: str | None, request: "Request | None"
+) -> None:
+    """Best-effort application-session establishment/touch + lazy idle sweep. Never breaks auth."""
+    try:
+        ua, ip = _request_ua_ip(request)
+        session_row = establish_or_touch_session(
+            db,
+            user,
+            settings=settings,
+            auth_method=auth_method,
+            entra_sid=sid,
+            user_agent=ua,
+            client_ip=ip,
+        )
+        if session_row is not None:
+            close_idle_sessions_for_user(db, user.id)
+    except Exception as exc:  # noqa: BLE001 - session bookkeeping must never break auth
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        logger.warning("session tracking failed for user=%s: %s", user.id, exc)
+
+
 def get_current_user(
+    request: Request = None,
     authorization: str | None = Header(default=None),
     dev_user_email: str | None = Header(default=None, alias=DEV_USER_HEADER),
     db: Session = Depends(get_db),
@@ -132,6 +186,12 @@ def get_current_user(
     is authenticated as that already-seeded user without validating a real
     Entra token. This never runs in uat/prod: is_dev_auth_available checks
     the server's own environment setting, not anything the client sends.
+
+    Side effect (Phase 6, best-effort, flag-gated by SESSION_AUDIT_ENABLED):
+    on a successful auth this establishes/touches the caller's application
+    session (user_sessions) and writes auth.session_started once per session;
+    on a presented-but-refused identity (deactivated account) it writes
+    auth.login_failed. Neither can break the request.
     """
     if is_dev_auth_available(settings) and dev_user_email and not authorization:
         user = resolve_dev_user(db, settings=settings, email=dev_user_email)
@@ -144,11 +204,13 @@ def get_current_user(
                 },
             )
         if not user.is_active:
+            _audit_login_failed(db, user=user, reason="account_deactivated")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
             )
         _maybe_reconcile_derived_access(db, user, settings)
+        _track_session(db, user, settings=settings, auth_method="dev", sid=None, request=request)
         return user
 
     token = extract_bearer_token(authorization)
@@ -178,11 +240,15 @@ def get_current_user(
 
     user = get_or_provision_user(db, entra_object_id=object_id, email=email, display_name=display_name)
     if not user.is_active:
+        _audit_login_failed(db, user=user, reason="account_deactivated")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error_code": "account_deactivated", "message": "Account is deactivated"},
         )
     _maybe_reconcile_derived_access(db, user, settings)
+    _track_session(
+        db, user, settings=settings, auth_method="entra", sid=claims.get("sid"), request=request
+    )
     return user
 
 

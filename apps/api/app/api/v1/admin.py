@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import func, or_, text, true
 from sqlalchemy.orm import Session
@@ -12,6 +12,16 @@ from app.api.deps import (
     require_any_permission,
     require_no_active_view_as,
     require_permission,
+)
+from app.api.pagination import (
+    MAX_PAGE_SIZE,
+    clamp_keyset_limit,
+    decode_cursor,
+    encode_cursor,
+    keyset_predicate,
+    resolve_offset_page,
+    set_next_cursor_header,
+    set_offset_headers,
 )
 from app.core.config import AZURE_HOSTED_ENVIRONMENTS, Settings, get_settings
 from app.core.db import get_db
@@ -48,8 +58,13 @@ from app.models.preassignment import (
 )
 from app.models.rbac import (
     FIXED_GRANTABLE_ROLES,
+    GRANTABLE_DIRECT_PERMISSIONS,
     MANAGEMENT_PERMISSIONS,
+    PERMISSION_CATALOGUE,
+    ROLE_CATALOGUE,
+    ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    UserPermissionGrant,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
@@ -75,10 +90,14 @@ from app.repositories.preassignments import (
     update_preassignment_status,
 )
 from app.repositories.rbac import (
+    active_permission_keys_for_user,
     active_role_keys_for_user,
     active_role_keys_for_users,
     count_other_active_full_admins,
+    direct_permission_grants_for_user,
+    grant_permission,
     grant_role,
+    revoke_permission,
     revoke_role,
 )
 from app.schemas.admin import (
@@ -90,6 +109,7 @@ from app.schemas.admin import (
     AdminUserRelationshipOut,
     AnnouncementAdminOut,
     AuditEventOut,
+    AuditRetentionConfigOut,
     AuditTimelineEntryOut,
     AuditTimelineOut,
     CreateAnnouncementRequest,
@@ -100,6 +120,9 @@ from app.schemas.admin import (
     DerivedAccessGrantOut,
     DerivedAccessStatusOut,
     DerivedAccessSuppressionOut,
+    DirectGrantOut,
+    EffectiveAccessOut,
+    GrantPermissionRequest,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
     OverviewAccessOut,
@@ -117,18 +140,22 @@ from app.schemas.admin import (
     PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
     PatchUserPortalAdminRequest,
+    PermissionCatalogueEntryOut,
+    PermissionCatalogueOut,
     PreassignmentOut,
     ReconcileUserResultOut,
     RelationshipOut,
     SetAutoMaintenanceRequest,
     SyncRunOut,
     UpdateAnnouncementRequest,
+    UpdateAuditRetentionConfigRequest,
     UserClientAssignmentOut,
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
 from app.services.audit_categories import ALL_AUDIT_CATEGORIES, audit_action_category
 from app.services.audit_classification import OPERATIONAL_AUDIT_ACTIONS
+from app.services.audit_retention import get_or_create_retention_config, plan_retention_sweep
 from app.services.content_storage import ContentStorageError, delete_stored_media, save_raw, save_upload
 from app.services.derived_access import (
     compute_prospective_scope,
@@ -912,6 +939,14 @@ def get_overview_summary(
     )
 
     access = _overview_access(db) if permission_set.has("access.manage") else None
+    direct_grant_user_count = None
+    if access is not None:
+        direct_grant_user_count = (
+            db.query(func.count(func.distinct(UserPermissionGrant.user_id)))
+            .filter(UserPermissionGrant.revoked_at.is_(None))
+            .scalar()
+            or 0
+        )
     sync = (
         _overview_sync(db, settings)
         if permission_set.has_any(("sync.view", "sync.run"))
@@ -968,6 +1003,7 @@ def get_overview_summary(
         audit_recent=audit_recent,
         content=content,
         impersonation=impersonation,
+        direct_grant_user_count=direct_grant_user_count,
     )
 
 
@@ -992,8 +1028,11 @@ def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
 
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
+    response: Response,
     q: str | None = Query(default=None, description="Search over email and display name, case-insensitive"),
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
+    page: int | None = Query(default=None, ge=1, description="1-based page; offset-paginate + X-* headers"),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
@@ -1005,7 +1044,14 @@ def list_users(
         normalized = " ".join(q.strip().lower().split())
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
-    users = query.order_by(User.email).limit(limit).all()
+    query = query.order_by(User.email, User.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        total = query.order_by(None).count()
+        set_offset_headers(response, total=total, page=offset_page)
+        users = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        users = query.limit(limit).all()
     # One batched query for every listed user's active role grants - never
     # an N+1 across the list.
     roles_by_user = active_role_keys_for_users(db, [u.id for u in users])
@@ -1461,12 +1507,336 @@ def revoke_user_role(
     return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
 
 
+# ---------------------------------------------------------------------------
+# Per-user additive entitlements (Phase 5)
+#
+# Roles stay the source of DEFAULT capability (code-defined ROLE_PERMISSIONS).
+# These endpoints layer a grant-only per-user permission on top - e.g. "this
+# one Organisation-wide Viewer also needs Impersonation" without inventing a
+# fifth role. Enforcement is unchanged: every Management route already calls
+# require_permission(), which calls compute_permissions(), which now unions in
+# a user's active direct grants - so a grant flows through automatically with
+# no per-route change. Hidden frontend tabs are never the authorization
+# boundary; the route dependency is.
+#
+# Guardrails (DB/service-enforced, never only the UI):
+#   * grant/revoke require access.manage AND the actor holding the
+#     portal_administrator role (_require_actor_is_portal_administrator);
+#   * no self-escalation - an actor cannot grant a permission to themselves
+#     (revoking your own is allowed);
+#   * the protected system owner's direct grants cannot be revoked here;
+#   * only a non-baseline Management capability is grantable (400 otherwise) -
+#     the four baseline *.view keys are held implicitly by everyone;
+#   * mutations are blocked during an active View-As (require_no_active_view_as)
+#     and are atomic with their audit row (permission.granted / .revoked).
+# ---------------------------------------------------------------------------
+
+
+_ROLES_GRANTING: dict[str, list[str]] = {
+    key: sorted(role_key for role_key, perms in ROLE_PERMISSIONS.items() if key in perms)
+    for key in PERMISSION_CATALOGUE
+}
+
+
+@router.get("/permission-catalogue", response_model=PermissionCatalogueOut)
+def get_permission_catalogue(
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+) -> PermissionCatalogueOut:
+    """
+    The fixed permission catalogue + which roles grant each key + whether the
+    key is directly grantable to an individual user. Read straight from the
+    code constants - the single source of truth; no DB read of the catalogue.
+    """
+    grantable = set(GRANTABLE_DIRECT_PERMISSIONS)
+    return PermissionCatalogueOut(
+        permissions=[
+            PermissionCatalogueEntryOut(
+                key=key,
+                description=description,
+                granted_by_roles=_ROLES_GRANTING.get(key, []),
+                directly_grantable=key in grantable,
+            )
+            for key, description in PERMISSION_CATALOGUE.items()
+        ],
+        roles={key: meta["display_name"] for key, meta in ROLE_CATALOGUE.items()},
+    )
+
+
+def _effective_access_out(db: Session, target: User) -> EffectiveAccessOut:
+    permission_set = compute_permissions(db, target)
+    grant_rows = direct_permission_grants_for_user(db, target.id)
+    actor_ids = {r.granted_by_user_id for r in grant_rows if r.granted_by_user_id} | {
+        r.revoked_by_user_id for r in grant_rows if r.revoked_by_user_id
+    }
+    labels = _actor_labels_by_id(db, actor_ids) if actor_ids else {}
+    return EffectiveAccessOut(
+        user_id=target.id,
+        email=target.email,
+        display_name=target.display_name,
+        is_portal_admin=target.is_portal_admin,
+        roles=sorted(permission_set.roles),
+        role_permissions=sorted(permission_set.role_permissions),
+        direct_permissions=sorted(permission_set.direct_permissions),
+        direct_grants=[
+            DirectGrantOut(
+                permission_key=r.permission_key,
+                granted_by_label=labels.get(r.granted_by_user_id) if r.granted_by_user_id else None,
+                granted_at=r.granted_at,
+                reason=r.reason,
+                revoked_at=r.revoked_at,
+                revoked_by_label=labels.get(r.revoked_by_user_id) if r.revoked_by_user_id else None,
+            )
+            for r in grant_rows
+        ],
+        effective_permissions=sorted(permission_set.permissions),
+    )
+
+
+@router.get("/users/{user_id}/effective-access", response_model=EffectiveAccessOut)
+def get_user_effective_access(
+    user_id: uuid.UUID,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+) -> EffectiveAccessOut:
+    """Assigned roles, role-inherited permissions, direct grants (with history) and the enforced union."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return _effective_access_out(db, target)
+
+
+@router.post(
+    "/users/{user_id}/permissions", response_model=EffectiveAccessOut, status_code=status.HTTP_201_CREATED
+)
+def grant_user_permission(
+    user_id: uuid.UUID,
+    payload: GrantPermissionRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> EffectiveAccessOut:
+    """
+    Grant one non-baseline Management capability directly to a user, additively.
+    Idempotent (an already-active grant just refreshes its reason, no audit).
+    Atomic grant + audit row (permission.granted). Returns the recomputed
+    effective access.
+    """
+    if not settings.entitlements_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The per-user entitlement layer is currently disabled (ENTITLEMENTS_ENABLED).",
+        )
+    _require_actor_is_portal_administrator(db, admin)
+    if payload.permission_key not in GRANTABLE_DIRECT_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "permission_key must be a non-baseline Management capability "
+                f"(one of {sorted(GRANTABLE_DIRECT_PERMISSIONS)})"
+            ),
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not target.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only an active user can be granted a permission.",
+        )
+    if target.id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot grant a permission to yourself. Ask another Portal Administrator.",
+        )
+
+    before = sorted(active_permission_keys_for_user(db, target.id))
+    _row, changed = grant_permission(
+        db,
+        user_id=target.id,
+        permission_key=payload.permission_key,
+        granted_by_user_id=admin.id,
+        reason=payload.reason,
+    )
+    if changed:
+        after = sorted(active_permission_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="permission.granted",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={
+                "permission": payload.permission_key,
+                "reason": payload.reason,
+                "old_direct_permissions": before,
+                "new_direct_permissions": after,
+            },
+            commit=False,
+        )
+        db.commit()
+    return _effective_access_out(db, target)
+
+
+@router.delete("/users/{user_id}/permissions/{permission_key}", response_model=EffectiveAccessOut)
+def revoke_user_permission(
+    user_id: uuid.UUID,
+    permission_key: str,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> EffectiveAccessOut:
+    """
+    Remove a direct per-user grant. Never touches roles or is_portal_admin, so
+    it can never cause admin lockout. The protected system owner's grants
+    cannot be revoked here (403). Idempotent; atomic revoke + audit
+    (permission.revoked).
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if is_protected_identity(target):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This Portal Administrator is protected; their access cannot be revoked.",
+        )
+
+    before = sorted(active_permission_keys_for_user(db, target.id))
+    row = revoke_permission(
+        db, user_id=target.id, permission_key=permission_key, revoked_by_user_id=admin.id
+    )
+    if row is not None and row.revoked_at is not None and permission_key in before:
+        after = sorted(active_permission_keys_for_user(db, target.id))
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="permission.revoked",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={
+                "permission": permission_key,
+                "old_direct_permissions": before,
+                "new_direct_permissions": after,
+            },
+            commit=False,
+        )
+        db.commit()
+    return _effective_access_out(db, target)
+
+
+# ---------------------------------------------------------------------------
+# Audit retention (Phase 7 - policy + hot-path only)
+#
+# Read the retention config (security_audit.view), update it
+# (access.manage + Portal-Administrator actor + no active View-As, audited as
+# audit_retention.config_updated), and a READ-ONLY projection of how many
+# audit rows are past their hot window per class. No archive/purge job runs
+# yet and this system never performs a physical audit-row delete in this
+# phase - see docs/AUDIT_RETENTION.md.
+# ---------------------------------------------------------------------------
+
+
+def _retention_config_out(db: Session, cfg) -> AuditRetentionConfigOut:
+    label = None
+    if cfg.updated_by_user_id:
+        label = _actor_labels_by_id(db, {cfg.updated_by_user_id}).get(cfg.updated_by_user_id)
+    return AuditRetentionConfigOut(
+        auth_hot_days=cfg.auth_hot_days,
+        admin_hot_days=cfg.admin_hot_days,
+        operational_hot_days=cfg.operational_hot_days,
+        cold_enabled=cfg.cold_enabled,
+        archive_destination=cfg.archive_destination,
+        updated_by_label=label,
+        updated_at=cfg.updated_at,
+        last_reviewed_at=cfg.last_reviewed_at,
+    )
+
+
+@router.get("/audit-retention-config", response_model=AuditRetentionConfigOut)
+def get_audit_retention_config(
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+) -> AuditRetentionConfigOut:
+    return _retention_config_out(db, get_or_create_retention_config(db))
+
+
+@router.put("/audit-retention-config", response_model=AuditRetentionConfigOut)
+def update_audit_retention_config(
+    payload: UpdateAuditRetentionConfigRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> AuditRetentionConfigOut:
+    _require_actor_is_portal_administrator(db, admin)
+    cfg = get_or_create_retention_config(db)
+    before = {
+        "auth_hot_days": cfg.auth_hot_days,
+        "admin_hot_days": cfg.admin_hot_days,
+        "operational_hot_days": cfg.operational_hot_days,
+        "cold_enabled": cfg.cold_enabled,
+        "archive_destination": cfg.archive_destination,
+    }
+    changes = payload.model_dump(exclude_none=True)
+    if not changes:
+        return _retention_config_out(db, cfg)
+    for field, value in changes.items():
+        setattr(cfg, field, value)
+    cfg.updated_by_user_id = admin.id
+    cfg.last_reviewed_at = datetime.now(UTC)
+    after = {
+        "auth_hot_days": cfg.auth_hot_days,
+        "admin_hot_days": cfg.admin_hot_days,
+        "operational_hot_days": cfg.operational_hot_days,
+        "cold_enabled": cfg.cold_enabled,
+        "archive_destination": cfg.archive_destination,
+    }
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="audit_retention.config_updated",
+        correlation_id="audit_retention_config",
+        target_type="audit_retention_config",
+        target_id="singleton",
+        details={"before": before, "after": after},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(cfg)
+    return _retention_config_out(db, cfg)
+
+
+@router.get("/audit-retention-projection")
+def get_audit_retention_projection(
+    admin: User = Depends(require_permission("security_audit.view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only: rows past their hot window per class. Never mutates or deletes anything."""
+    return plan_retention_sweep(db).as_dict()
+
+
 @router.get("/clients", response_model=list[AdminClientOut])
 def list_clients(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of the client name"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminClientOut]:
-    clients = db.query(Client).order_by(Client.name).all()
+    query = db.query(Client)
+    if q:
+        query = query.filter(func.lower(Client.name).like(f"%{q.strip().lower()}%"))
+    query = query.order_by(Client.name, Client.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        clients = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        clients = query.all()
     return [
         AdminClientOut(
             id=c.id,
@@ -1481,6 +1851,10 @@ def list_clients(
 
 @router.get("/employees", response_model=list[AdminEmployeeOut])
 def list_employees(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of name / employee number"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
@@ -1493,15 +1867,28 @@ def list_employees(
     assignment, preassignment matching).
     """
     admin_scope = Scope(user_id=admin.id, is_portal_admin=True)
-    employees = (
-        db.query(Employee)
-        .filter(
-            (Employee.status == ACTIVE_STATUS_CANONICAL)
-            | (Employee.employment_lifecycle_state == FUTURE_STARTER)
-        )
-        .order_by(Employee.display_name)
-        .all()
+    query = db.query(Employee).filter(
+        (Employee.status == ACTIVE_STATUS_CANONICAL)
+        | (Employee.employment_lifecycle_state == FUTURE_STARTER)
     )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(Employee.display_name).like(like),
+                func.lower(Employee.first_name).like(like),
+                func.lower(Employee.last_name).like(like),
+                func.lower(Employee.preferred_name).like(like),
+                func.lower(Employee.employee_number).like(like),
+            )
+        )
+    query = query.order_by(Employee.display_name, Employee.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        employees = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        employees = query.all()
     # Batched the same way /staff's list endpoint was (see
     # visible_client_relationships_for_employees's own docstring) - this
     # used to call current_client_for_employee (and, underneath it,
@@ -1541,16 +1928,30 @@ def list_employees(
 
 @router.get("/relationships", response_model=list[RelationshipOut])
 def list_relationships(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of user email / client name"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
-    rows = (
+    query = (
         db.query(UserClientAssignment, User.email, Client.name)
         .join(User, User.id == UserClientAssignment.user_id)
         .join(Client, Client.id == UserClientAssignment.client_id)
-        .order_by(UserClientAssignment.status, User.email)
-        .all()
     )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(User.email).like(like), func.lower(Client.name).like(like))
+        )
+    query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
     return [
         RelationshipOut(
             id=assignment.id,
@@ -1862,11 +2263,33 @@ def _humanize_action_label(action: str) -> str:
 
 @router.get("/audit-events", response_model=list[AuditEventOut])
 def list_audit_events(
+    response: Response,
     admin: User = Depends(require_permission("security_audit.view")),
     db: Session = Depends(get_db),
     limit: int = 100,
+    cursor: str | None = Query(
+        default=None,
+        description="Opaque keyset cursor from a previous page's X-Next-Cursor header; "
+        "when set, returns the next page after that row (created_at DESC, id DESC).",
+    ),
 ) -> list[AuditEventOut]:
-    rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(min(limit, 500)).all()
+    keyset = decode_cursor(cursor)
+    page_limit = clamp_keyset_limit(limit) if cursor is not None else min(limit, 500)
+    query = db.query(AuditEvent)
+    if keyset is not None:
+        query = query.filter(keyset_predicate(AuditEvent.created_at, AuditEvent.id, keyset))
+    # Deterministic (created_at DESC, id DESC) - the composite index
+    # ix_audit_events_created_at_id (migration a1b2c3d4e5f6) serves this and
+    # the keyset predicate above.
+    rows = (
+        query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .limit(page_limit + 1)
+        .all()
+    )
+    has_more = len(rows) > page_limit
+    rows = rows[:page_limit]
+    if has_more and rows:
+        set_next_cursor_header(response, encode_cursor(rows[-1].created_at, rows[-1].id))
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
     target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows})
     return [
@@ -2162,10 +2585,29 @@ def _preassignment_out(row) -> PreassignmentOut:
 
 @router.get("/preassignments", response_model=list[PreassignmentOut])
 def list_preassignments_endpoint(
+    response: Response,
+    q: str | None = Query(default=None, description="Case-insensitive substring of the pre-assigned email"),
+    status_filter: str | None = Query(default=None, alias="status", description="Exact status filter"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
-    rows = list_preassignments(db)
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is None and not q and not status_filter:
+        # Unchanged historical behaviour (repo ordering preserved).
+        return [_preassignment_out(r) for r in list_preassignments(db)]
+    query = db.query(PortalPreassignment)
+    if q:
+        query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
+    if status_filter:
+        query = query.filter(PortalPreassignment.status == status_filter)
+    query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
     return [_preassignment_out(r) for r in rows]
 
 
@@ -2260,8 +2702,11 @@ def patch_preassignment_endpoint(
 
 @router.get("/derived-access-grants", response_model=list[DerivedAccessGrantOut])
 def list_derived_access_grants(
+    response: Response,
     user_id: uuid.UUID | None = Query(default=None),
     include_revoked: bool = Query(default=True),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("derived_access.view")),
     db: Session = Depends(get_db),
 ) -> list[DerivedAccessGrantOut]:
@@ -2270,7 +2715,15 @@ def list_derived_access_grants(
         query = query.filter(DerivedAccessGrant.user_id == user_id)
     if not include_revoked:
         query = query.filter(DerivedAccessGrant.status == GRANT_ACTIVE)
-    grants = query.order_by(DerivedAccessGrant.kind, DerivedAccessGrant.source_key).all()
+    query = query.order_by(
+        DerivedAccessGrant.kind, DerivedAccessGrant.source_key, DerivedAccessGrant.id
+    )
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        grants = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        grants = query.all()
     return _derived_grants_out(db, grants)
 
 
@@ -3026,11 +3479,37 @@ def trigger_sync_run(
 
 @router.get("/sync-runs", response_model=list[SyncRunOut])
 def list_sync_runs(
+    response: Response,
     admin: User = Depends(require_permission("sync.view")),
     db: Session = Depends(get_db),
     limit: int = 50,
+    status_filter: str | None = Query(default=None, alias="status", description="Exact run status"),
+    mode: str | None = Query(default=None, description="Exact mode (LIVE/DRY_RUN)"),
+    source: str | None = Query(default=None, description="Exact source (manual/scheduled)"),
+    cursor: str | None = Query(
+        default=None,
+        description="Opaque keyset cursor from a previous page's X-Next-Cursor header; "
+        "returns the next page after that row (started_at DESC, id DESC).",
+    ),
 ) -> list[SyncRunOut]:
-    rows = db.query(SyncRun).order_by(SyncRun.started_at.desc()).limit(min(limit, 200)).all()
+    keyset = decode_cursor(cursor)
+    page_limit = clamp_keyset_limit(limit) if cursor is not None else min(limit, 200)
+    query = db.query(SyncRun)
+    if status_filter:
+        query = query.filter(SyncRun.status == status_filter)
+    if mode:
+        query = query.filter(SyncRun.mode == mode)
+    if source:
+        query = query.filter(SyncRun.source == source)
+    if keyset is not None:
+        query = query.filter(keyset_predicate(SyncRun.started_at, SyncRun.id, keyset))
+    rows = (
+        query.order_by(SyncRun.started_at.desc(), SyncRun.id.desc()).limit(page_limit + 1).all()
+    )
+    has_more = len(rows) > page_limit
+    rows = rows[:page_limit]
+    if has_more and rows:
+        set_next_cursor_header(response, encode_cursor(rows[-1].started_at, rows[-1].id))
     return [
         SyncRunOut(
             id=r.id,

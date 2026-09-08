@@ -116,6 +116,16 @@ ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
 # "Management" nav entry.
 MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS)
 
+# Permission keys that may be granted to an individual user through the
+# per-user additive entitlement layer (``user_permission_grants`` /
+# app/services/permissions.py::compute_permissions). Deliberately EXACTLY the
+# non-baseline Management capabilities: the four baseline ``*.view`` keys are
+# held implicitly by every active user, so a "direct grant" of one would be a
+# no-op and is rejected with a 400 at the API boundary. Roles stay the source
+# of *default* capability; this layer only ever ADDS a capability to one user
+# (grant-only - there is no per-user deny in this phase).
+GRANTABLE_DIRECT_PERMISSIONS: tuple[str, ...] = MANAGEMENT_PERMISSIONS
+
 # --------------------------------------------------------------------------- #
 # Role catalogue                                                              #
 # --------------------------------------------------------------------------- #
@@ -284,3 +294,40 @@ class UserRole(UUIDPKMixin, TimestampMixin, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class UserPermissionGrant(UUIDPKMixin, TimestampMixin, Base):
+    """
+    A single *additive* per-user capability grant - the granular successor to
+    "give this one Organisation-wide Viewer Impersonation too, without inventing
+    a fifth role". Roles remain the source of default capability
+    (``ROLE_PERMISSIONS``, code-defined); a row here only ever ADDS a permission
+    key to one user's effective set (grant-only - no per-user deny in this
+    phase). ``permission_key`` must be in ``GRANTABLE_DIRECT_PERMISSIONS``,
+    validated at the API boundary against the code catalogue - there is no FK to
+    ``permissions`` so the catalogue stays the single source of truth (mirrors
+    how ``user_roles`` validates ``role_key`` against ``FIXED_GRANTABLE_ROLES``).
+
+    Same soft-revoke UPSERT lifecycle as ``UserRole`` (see that class's
+    docstring): a plain DB ``UNIQUE(user_id, permission_key)`` constraint means
+    exactly one row per pair for the table's lifetime; grant / revoke / re-grant
+    are all UPDATEs of that one row, never a fresh INSERT per event. Active ==
+    ``revoked_at IS NULL``. The full grant/revoke history lives in the audit log
+    (``permission.granted`` / ``permission.revoked``), not this table.
+
+    ``reason`` is required non-empty at grant time (governance: every direct
+    escalation must carry a why).
+    """
+
+    __tablename__ = "user_permission_grants"
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission_key", name="uq_user_permission_grants_user_id_permission_key"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    permission_key: Mapped[str] = mapped_column(String(64), index=True)
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(String(512), default="", nullable=False)

@@ -81,6 +81,22 @@ class Settings(BaseSettings):
     bamboo_api_key: str = ""
 
     # Feature flags
+    #
+    # Per-user additive entitlement layer (user_permission_grants). When True
+    # (the default, everywhere), compute_permissions() folds a user's active
+    # direct grants into their effective permission set - purely additive to
+    # role-derived capability, never a per-user deny. Set False to disable the
+    # whole layer with one setting and no redeploy: every existing grant row is
+    # then ignored (rows remain, harmless), effective permissions fall back to
+    # exactly role + baseline, and the admin grant/revoke endpoints 409.
+    entitlements_enabled: bool = True
+    # Application-session auditing (user_sessions + audit_events.app_session_id).
+    # When True (the default), an authenticated request establishes/refreshes a
+    # coarse session row and an auth.session_started audit event once per
+    # application session. Best-effort and fully wrapped - a session-write
+    # failure never breaks the request. Set False to disable the whole layer.
+    session_audit_enabled: bool = True
+
     enable_bamboo_sync_writes: bool = False
     # Off by default everywhere (local dev, test, and a freshly-provisioned
     # environment) - an environment opts in explicitly once BambooHR sync
