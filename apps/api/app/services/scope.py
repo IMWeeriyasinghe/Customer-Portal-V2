@@ -204,8 +204,14 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
         # (never replaces) whatever relationship-derived breadth the loop
         # above already computed, so a user who is BOTH org_wide_viewer and,
         # say, a Client Manager somewhere loses nothing.
+        #
+        # hr_detail_visible is left at its default True (2026-09 correction,
+        # user-directed): an Organisation-wide Viewer sees date_of_birth in
+        # Assigned Team for employees WITHIN their authorised scope, exactly
+        # as a Client Manager does - never for an out-of-scope employee
+        # (date_of_birth only ever rides scope-filtered rows). This reverses
+        # the earlier "redact DOB for org_wide_viewer" decision.
         scope.all_clients_read = True
-        scope.hr_detail_visible = False
         external_client_ids = _all_external_client_ids(db, bench_client_ids)
         scope.visible_client_ids |= external_client_ids
         for client_id in external_client_ids:

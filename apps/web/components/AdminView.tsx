@@ -53,6 +53,7 @@ import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
 import { Pagination } from "./ui/Pagination";
+import { SkeletonBlock } from "./ui/Skeleton";
 import { Avatar } from "./ui/Avatar";
 import { RichText } from "./ui/RichText";
 import { RichTextEditor } from "./ui/RichTextEditor";
@@ -358,6 +359,7 @@ const ADMIN_UI_STYLES = `
 
   @keyframes admin-pulse { 70%, 100% { box-shadow: 0 0 0 7px rgba(241,89,42,0); } }
   @keyframes admin-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes admin-progress { 0% { transform: translateX(-120%); } 100% { transform: translateX(420%); } }
 
   @media (prefers-reduced-motion: reduce) {
     .admin-alive *, .admin-alive *::before, .admin-alive *::after {
@@ -375,6 +377,68 @@ const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
 // could never actually activate on first login (see admin.py's
 // _VALID_PREASSIGNMENT_ROLES for the full explanation).
 const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
+
+// Loaders (refresh() keys) a given mutation could have changed. Passing
+// these to runAction refetches only what's affected instead of the whole
+// ~10-endpoint fan-out, and the refetch is always `silent` so the page
+// frame + every other section stay on screen.
+const MUTATION_KEYS = {
+  relationships: ["relationships", "users", "employees"],
+  roles: ["users"],
+  team: ["relationships", "employees"],
+  preassignments: ["preassignments", "users", "relationships"],
+  announcements: ["announcements"],
+  viewAs: ["viewAsCandidates"],
+  userActive: ["users"],
+} as const;
+
+/**
+ * First-load skeleton for the Management console - keeps the page STRUCTURE
+ * (hero + tablist + an Overview-shaped grid) so the initial load never
+ * flashes a bare "Loading…" line or a blank screen. Shown only until the
+ * first data load completes; every later refetch is silent (see
+ * AdminView's `loadedOnce` / `refreshing`). Static under reduced motion -
+ * `.dt-skeleton` (globals.css) already suppresses its shimmer there.
+ */
+function AdminSkeleton() {
+  return (
+    <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8" aria-hidden="true">
+      <SkeletonBlock className="h-3 w-40" />
+      <SkeletonBlock className="mt-2 h-7 w-56" />
+      <div className="mt-4 flex flex-wrap gap-2 border-b pb-3" style={{ borderColor: "var(--dt-border-base)" }}>
+        {Array.from({ length: 7 }).map((_, i) => (
+          <SkeletonBlock key={i} className="h-8 w-28 rounded-full" />
+        ))}
+      </div>
+      <SkeletonBlock className="mt-5 h-16 w-full rounded-lg" />
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="dt-card p-4">
+            <SkeletonBlock className="h-3 w-20" />
+            <SkeletonBlock className="mt-3 h-7 w-16" />
+          </div>
+        ))}
+      </div>
+      <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="dt-card p-4">
+          <SkeletonBlock className="h-3 w-32" />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <SkeletonBlock key={i} className="mt-2.5 h-4 w-full" />
+          ))}
+        </div>
+        <div className="dt-card p-4">
+          <SkeletonBlock className="h-3 w-32" />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <SkeletonBlock key={i} className="mt-2.5 h-4 w-full" />
+          ))}
+        </div>
+      </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        Loading the Management console…
+      </span>
+    </div>
+  );
+}
 
 export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
@@ -399,6 +463,12 @@ export function AdminView() {
   const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  // True once the first load has completed at least once - after that the
+  // full-page skeleton is never shown again (a later refetch is `silent`).
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  // A background refetch (post-mutation or a manual retry) is in flight -
+  // drives a thin top progress bar, never a page blank.
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<ApiError | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -552,7 +622,12 @@ export function AdminView() {
     }
   }
 
-  function refresh() {
+  // `loading` gates the full-page skeleton and is only ever true for the
+  // FIRST load (until `loadedOnce`). Every later refetch - including after a
+  // mutation - runs `silent`: section state updates in place without
+  // blanking the page (`refreshing` drives a thin top progress bar). `keys`
+  // narrows the refetch to just the loaders a mutation could have touched.
+  function refresh(opts?: { keys?: readonly string[]; silent?: boolean }) {
     if (!headers) return;
     // Waits on MeContext's own /me fetch (shared with the rest of the
     // app - see lib/MeContext.tsx) instead of AdminView fetching /me a
@@ -564,7 +639,9 @@ export function AdminView() {
     // fetch existed to avoid. Gating on meLoading/me here reproduces that
     // same guarantee without AdminView owning its own /me request.
     if (meLoading) return;
-    setLoading(true);
+    const silent = opts?.silent === true;
+    if (silent) setRefreshing(true);
+    else setLoading(true);
 
     if (!me) {
       // MeContext's own /me fetch failed - replicate the same 401-vs-other
@@ -576,6 +653,7 @@ export function AdminView() {
         setError(meError.message);
       }
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
@@ -583,6 +661,7 @@ export function AdminView() {
       setError(null);
       setAuthError(null);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
@@ -613,37 +692,62 @@ export function AdminView() {
       { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
+    const keySet = opts?.keys ? new Set(opts.keys) : null;
     const loaders = allLoaders.filter(
       (l) =>
-        l.needs === undefined ||
-        (typeof l.needs === "string" ? hasPermission(me, l.needs) : hasAnyPermission(me, l.needs)),
+        (keySet === null || keySet.has(l.key)) &&
+        (l.needs === undefined ||
+          (typeof l.needs === "string" ? hasPermission(me, l.needs) : hasAnyPermission(me, l.needs))),
     );
+    if (loaders.length === 0) {
+      setRefreshing(false);
+      return;
+    }
 
     Promise.allSettled(loaders.map((l) => l.run())).then((results) => {
       let anyAuth401: ApiError | null = null;
       let okCount = 0;
-      const nextPartial: Record<string, string> = {};
+      // Compute everything synchronously first (a state updater must be a
+      // pure reducer - side effects and counters can't live inside it).
+      const ranErrors: Record<string, string | null> = {};
       results.forEach((res, i) => {
         const l = loaders[i];
         if (res.status === "fulfilled") {
           l.apply(res.value);
+          ranErrors[l.key] = null; // clear this key's error
           okCount += 1;
         } else {
           const err = res.reason;
           if (err instanceof ApiError && err.status === 401) anyAuth401 = err;
-          nextPartial[l.key] = err instanceof ApiError ? err.message : `Could not load ${l.label}`;
+          ranErrors[l.key] = err instanceof ApiError ? err.message : `Could not load ${l.label}`;
         }
       });
-      setPartialErrors(nextPartial);
+      // Only touch the partial-error entries for the loaders we actually
+      // ran - a scoped post-mutation refetch must not clear (or re-raise)
+      // another section's error, or re-blank the page.
+      setPartialErrors((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(ranErrors)) {
+          if (v === null) delete next[k];
+          else next[k] = v;
+        }
+        return next;
+      });
       if (anyAuth401) {
         setAuthError(anyAuth401);
         setError(null);
-      } else if (okCount === 0) {
-        setError(Object.values(nextPartial)[0] ?? "Could not load admin data");
+      } else if (okCount === 0 && keySet === null) {
+        // A full refresh where nothing loaded = a real page-level failure.
+        // Surface the first real error message (matches prior behaviour),
+        // not a generic string.
+        const firstMsg = Object.values(ranErrors).find((v): v is string => v !== null);
+        setError(firstMsg ?? "Could not load admin data");
       } else {
         setError(null);
       }
       setLoading(false);
+      setRefreshing(false);
+      setLoadedOnce(true);
     });
   }
 
@@ -652,20 +756,27 @@ export function AdminView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [headers, authLoading, meLoading, me]);
 
-  async function runAction(action: () => Promise<unknown>) {
+  async function runAction(
+    action: () => Promise<unknown>,
+    keys?: readonly string[],
+  ) {
     setActionError(null);
     try {
       await action();
-      refresh();
+      refresh({ keys, silent: true });
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : "Action failed");
     }
   }
 
   /** Safe confirmation prompt before a destructive/consequential action - never fires the action silently. */
-  function confirmedAction(message: string, action: () => Promise<unknown>) {
+  function confirmedAction(
+    message: string,
+    action: () => Promise<unknown>,
+    keys?: readonly string[],
+  ) {
     if (!window.confirm(message)) return;
-    runAction(action);
+    runAction(action, keys);
   }
 
   /** Best-effort cleanup of a THIS-SESSION staged (not-yet-saved) upload
@@ -825,8 +936,12 @@ export function AdminView() {
     (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
   );
 
-  if (authLoading || loading) {
-    return <div className="mx-auto max-w-6xl px-6 py-10 text-sm text-slate-500">Loading admin console…</div>;
+  // Full-page skeleton ONLY for the very first load. Once `loadedOnce`,
+  // every refetch is silent and the real page stays on screen (a thin
+  // progress bar shows for `refreshing`) - a mutation never blanks the
+  // Management console again.
+  if (authLoading || (loading && !loadedOnce)) {
+    return <AdminSkeleton />;
   }
 
   if (authError) {
@@ -879,11 +994,23 @@ export function AdminView() {
         ? "Frontend / API mismatch"
         : "Frontend & API in sync";
 
-  const retryAll = () => refresh();
+  // Retry after a section error: a silent, non-blanking refetch (the page
+  // frame and every other section stay put).
+  const retryAll = () => refresh({ silent: true });
 
   return (
     <div className="admin-alive mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <style>{ADMIN_UI_STYLES}</style>
+      {refreshing && (
+        <div
+          className="fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
+          role="status"
+          aria-live="polite"
+          aria-label="Refreshing"
+        >
+          <div className="h-full w-1/3 animate-[admin-progress_1s_ease-in-out_infinite]" style={{ background: "var(--dt-gradient-brand)" }} />
+        </div>
+      )}
       <div className="admin-hero">
         <p className="admin-kicker">
           <span className="admin-kicker-dot" aria-hidden="true" /> Portal administration
@@ -1583,13 +1710,15 @@ export function AdminView() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!grantUserId || !grantClientId) return;
-            runAction(() =>
-              api.grantRelationship(headers, {
-                user_id: grantUserId,
-                client_id: grantClientId,
-                assignment_type: grantType,
-                manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
-              })
+            runAction(
+              () =>
+                api.grantRelationship(headers, {
+                  user_id: grantUserId,
+                  client_id: grantClientId,
+                  assignment_type: grantType,
+                  manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
+                }),
+              MUTATION_KEYS.relationships,
             );
           }}
           className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
@@ -1657,7 +1786,8 @@ export function AdminView() {
                 onClick={() =>
                   confirmedAction(
                     `Revoke ${r.user_email}'s ${r.assignment_type} relationship with ${r.client_name}?`,
-                    () => api.revokeRelationship(headers, r.id)
+                    () => api.revokeRelationship(headers, r.id),
+                    MUTATION_KEYS.relationships,
                   )
                 }
                 className="text-red-700 underline"
@@ -1702,7 +1832,10 @@ export function AdminView() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!teamAssignmentId || !teamEmployeeId) return;
-            runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId));
+            runAction(
+              () => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId),
+              MUTATION_KEYS.team,
+            );
           }}
           className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
           style={{ borderColor: "var(--dt-border-base)" }}
@@ -1828,7 +1961,12 @@ export function AdminView() {
               <div key="actions" className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => runAction(() => api.patchPreassignment(headers, p.id, "APPROVED"))}
+                  onClick={() =>
+                    runAction(
+                      () => api.patchPreassignment(headers, p.id, "APPROVED"),
+                      MUTATION_KEYS.preassignments,
+                    )
+                  }
                   className="text-emerald-700 underline"
                 >
                   Approve
@@ -2180,7 +2318,12 @@ export function AdminView() {
           statusOf={announcementStatus}
           statusBadgeCls={announcementStatusBadgeCls}
           onEdit={beginEditAnnouncement}
-          onToggleActive={(a) => runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }))}
+          onToggleActive={(a) =>
+            runAction(
+              () => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }),
+              MUTATION_KEYS.announcements,
+            )
+          }
           onDelete={(a) =>
             confirmedAction(
               `Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`,

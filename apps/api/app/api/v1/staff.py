@@ -59,10 +59,11 @@ def _to_list_items_for_employee(
         job_title=employee.job_title,
         status=employee.status,
         mobile_phone=employee.mobile_phone,
-        # Redacted for a viewer without manager-equivalent HR detail (e.g.
-        # org_wide_viewer - architecture plan §6: retains everything a
-        # manager already sees except date of birth). Every other field
-        # here matches the existing manager-scoped view unchanged.
+        # Redacted only for a viewer without manager-equivalent HR detail.
+        # As of the 2026-09 correction org_wide_viewer keeps hr_detail_visible
+        # (sees DOB for in-scope employees, like a Client Manager); DOB still
+        # only ever rides scope-filtered rows, so an out-of-scope employee's
+        # DOB is never reachable regardless of this flag.
         date_of_birth=employee.date_of_birth if hr_detail_visible else None,
         has_photo=bool(employee.photo_url),
         employment_lifecycle_state=employee.employment_lifecycle_state,

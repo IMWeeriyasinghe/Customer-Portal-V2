@@ -448,3 +448,97 @@ class DerivedAccessActivateRequest(BaseModel):
 
 class SetAutoMaintenanceRequest(BaseModel):
     enabled: bool
+
+
+# --------------------------------------------------------------------------- #
+# Management Overview summary (GET /admin/overview-summary)                    #
+# --------------------------------------------------------------------------- #
+# Server-composed, permission-scoped. Every optional block is present ONLY
+# when the caller holds the permission that section requires - a block the
+# caller may not see is None (never populated), so the payload itself never
+# carries out-of-scope data. Replaces the old Overview pattern of deriving
+# counts client-side from full /admin/{users,clients,employees,relationships,
+# audit-events,sync-runs} lists fetched up front.
+
+
+class OverviewStatusOut(BaseModel):
+    environment: str
+    version: str
+    git_sha: str
+    build_id: str
+    migration: str | None
+
+
+class OverviewAlertOut(BaseModel):
+    level: str  # "info" | "warn" | "danger"
+    code: str
+    message: str
+    # Management category id the CTA should open, or None for an
+    # informational alert with no action (e.g. a deployment mismatch).
+    cta_category: str | None = None
+
+
+class OverviewRelationshipsByRole(BaseModel):
+    client_user: int = 0
+    client_manager_wide: int = 0
+    client_manager_team: int = 0
+    diji_cs: int = 0
+    business_partner: int = 0
+
+
+class OverviewAccessOut(BaseModel):
+    active_users: int
+    active_clients: int
+    active_employees: int
+    pending_preassignments: int
+    relationships_by_role: OverviewRelationshipsByRole
+
+
+class OverviewSyncOut(BaseModel):
+    last_status: str | None = None
+    last_mode: str | None = None
+    last_started_at: datetime | None = None
+    last_completed_at: datetime | None = None
+    scheduler_enabled: bool = False
+    consecutive_failures: int = 0
+    # Selected top-level counts from the newest run's step_results, if any.
+    last_run_counts: dict = {}
+
+
+class OverviewDerivedAccessOut(BaseModel):
+    phase: str
+    display_state: str
+    active_grants: int
+    quarantined_users: int
+    last_reconcile_at: datetime | None = None
+
+
+class OverviewAuditEntryOut(BaseModel):
+    id: str
+    action: str | None
+    actor_label: str
+    target_label: str | None
+    created_at: datetime
+    category: str
+
+
+class OverviewContentOut(BaseModel):
+    hero_count: int
+    news_count: int
+    expired_still_active: int
+
+
+class OverviewImpersonationOut(BaseModel):
+    active_target_email: str | None = None
+    active_expires_at: datetime | None = None
+
+
+class OverviewSummaryOut(BaseModel):
+    status: OverviewStatusOut
+    alerts: list[OverviewAlertOut] = []
+    access: OverviewAccessOut | None = None
+    sync: OverviewSyncOut | None = None
+    derived_access: OverviewDerivedAccessOut | None = None
+    audit_recent: list[OverviewAuditEntryOut] | None = None
+    content: OverviewContentOut | None = None
+    impersonation: OverviewImpersonationOut | None = None

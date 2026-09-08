@@ -165,9 +165,11 @@ export interface Me {
   // act on.
   represented_client_count: number;
   // Role/assignment-type derived label bucket, never cardinality-derived
-  // - "all" (Portal Admin), "assigned" (Diji CS), "client" (Client User/
-  // Client Manager, any relationship count), "employee" (Business Partner).
-  client_scope_kind: "all" | "assigned" | "client" | "employee";
+  // - "all" (Portal Admin), "org_wide" (Organisation-wide Viewer: every
+  // EXTERNAL client, internal bench excluded - counts are an external-only
+  // span, not raw active totals), "assigned" (Diji CS), "client" (Client
+  // User/Client Manager, any relationship count), "employee" (Business Partner).
+  client_scope_kind: "all" | "org_wide" | "assigned" | "client" | "employee";
   // True when the caller holds at least one active derived Business
   // Partner grant (employee-level visibility from BambooHR Reports-To).
   is_business_partner: boolean;

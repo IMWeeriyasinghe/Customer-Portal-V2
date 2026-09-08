@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, String
+from sqlalchemy import JSON, DateTime, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -20,6 +20,10 @@ class SyncRun(UUIDPKMixin, TimestampMixin, Base):
     """
 
     __tablename__ = "sync_runs"
+
+    # The run list / audit timeline order by started_at DESC with id as the
+    # keyset tiebreaker. Migration a1b2c3d4e5f6.
+    __table_args__ = (Index("ix_sync_runs_started_at_id", "started_at", "id"),)
 
     correlation_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(16), default="RUNNING")  # RUNNING | SUCCESS | FAILED

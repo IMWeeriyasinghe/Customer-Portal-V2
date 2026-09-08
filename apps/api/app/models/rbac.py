@@ -109,6 +109,13 @@ PERMISSION_CATALOGUE: dict[str, str] = {
 
 ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
 
+# Every permission that, if held, makes the Management area relevant to the
+# caller (mirrors apps/web/lib/api.ts MANAGEMENT_PERMISSIONS). The four
+# baseline *.view permissions are deliberately excluded - every active user
+# holds them. Used to gate GET /admin/overview-summary and (frontend) the
+# "Management" nav entry.
+MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS)
+
 # --------------------------------------------------------------------------- #
 # Role catalogue                                                              #
 # --------------------------------------------------------------------------- #
@@ -117,8 +124,9 @@ ROLE_CATALOGUE: dict[str, dict[str, str]] = {
         "display_name": "Organisation-wide Viewer",
         "description": (
             "Manager-equivalent read of Dashboard, Assigned Team, Leave and Calendar across all "
-            "external clients and teams. No Management capability. Excludes internal-bench and "
-            "needs-review clients; date of birth is redacted."
+            "external clients and teams, including date of birth for employees within scope "
+            "(same as a Client Manager). No Management capability. Excludes internal-bench and "
+            "needs-review clients."
         ),
     },
     ROLE_PORTAL_CONTENT_EDITOR: {
@@ -170,9 +178,12 @@ ROLES_IMPLYING_ALL_CLIENTS: tuple[str, ...] = (
 ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
 
 # Roles whose holders see manager-restricted HR detail (e.g. date of birth).
-# org_wide_viewer is deliberately absent - it gets the manager-equivalent view
-# minus the redacted fields (report §6).
-ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
+# org_wide_viewer is included (2026-09 correction, user-directed): it gets the
+# full manager-equivalent view, date_of_birth included, for employees within
+# its authorised scope - identical to a Client Manager. (Informational; the
+# actual gate is Scope.hr_detail_visible, left at its default True for this
+# role in compute_scope.)
+ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR)
 
 
 def permissions_for_role_keys(role_keys: set[str] | frozenset[str]) -> set[str]:
