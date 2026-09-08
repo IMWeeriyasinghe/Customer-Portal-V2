@@ -841,12 +841,20 @@ export function DashboardView() {
         <section className="dash-summary-band" aria-label="Your access summary">
           <div className="dash-summary-track grid grid-cols-1 gap-2 sm:grid-cols-3">
           {clientCountCardLabel(me) && (
-            <SummaryCard value={clientCountCardValue(me)} label={clientCountCardLabel(me)!} icon="🏢" accent="#f97316" delayIndex={0} />
+            <SummaryCard
+              value={clientCountCardValue(me)}
+              label={clientCountCardLabel(me)!}
+              hint={ORG_WIDE_SCOPE_HINT(me)}
+              icon="🏢"
+              accent="#f97316"
+              delayIndex={0}
+            />
           )}
           <Link href="/staff" className="block">
             <SummaryCard
               value={me.visible_employee_count}
               label={me.is_portal_admin ? "Active Team Members" : "Active Team Members in Your Scope"}
+              hint={ORG_WIDE_SCOPE_HINT(me)}
               icon="👥"
               action="View Assigned Staff →"
               accent="#fbbf24"
@@ -1228,6 +1236,8 @@ function clientCountCardLabel(me: Me): string | null {
   switch (me.client_scope_kind) {
     case "all":
       return "Total clients";
+    case "org_wide":
+      return "External clients";
     case "assigned":
       return "Assigned Clients";
     case "employee":
@@ -1236,6 +1246,18 @@ function clientCountCardLabel(me: Me): string | null {
     default:
       return me.visible_client_count === 1 ? null : "Client(s) you have access to";
   }
+}
+
+/**
+ * Clarifying note for an Organisation-wide Viewer: their client / team-member
+ * counts span every EXTERNAL client, not the raw active totals a Portal
+ * Administrator sees - internal bench and unreconciled clients are excluded
+ * by the role's definition (2026-09 correction). Empty for every other scope.
+ */
+function ORG_WIDE_SCOPE_HINT(me: Me): string | undefined {
+  return me.client_scope_kind === "org_wide"
+    ? "Organisation-wide Viewer sees every external client. Internal bench and unreconciled clients are excluded, so these totals are lower than a Portal Administrator's raw active counts."
+    : undefined;
 }
 
 /**
@@ -1257,6 +1279,7 @@ function SummaryCard({
   isLink,
   accent,
   delayIndex = 0,
+  hint,
 }: {
   value: number | string;
   label: string;
@@ -1265,6 +1288,10 @@ function SummaryCard({
   isLink?: boolean;
   accent?: string;
   delayIndex?: number;
+  // Optional clarifying note (rendered as a hover/focus title + a small ⓘ)
+  // - used e.g. for an Organisation-wide Viewer, whose client / team-member
+  // counts span external clients only, not the raw active totals.
+  hint?: string;
 }) {
   return (
     <div
@@ -1279,8 +1306,20 @@ function SummaryCard({
           {icon}
         </span>
       </div>
-      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        {label}
+      <p className="mt-1 flex items-center gap-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        <span>{label}</span>
+        {hint && (
+          <span
+            tabIndex={0}
+            role="note"
+            aria-label={hint}
+            title={hint}
+            className="cursor-help text-xs"
+            style={{ color: "var(--dt-text-placeholder)" }}
+          >
+            ⓘ
+          </span>
+        )}
       </p>
       {action && (
         <p className="mt-2 text-xs font-medium" style={{ color: "var(--dt-brand-orange)" }}>

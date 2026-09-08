@@ -37,6 +37,15 @@ def _client_scope_kind(scope: Scope) -> str:
     """
     if scope.is_portal_admin:
         return "all"
+    # org_wide_viewer: reads every EXTERNAL client (internal bench and
+    # needs-review deliberately excluded), so its "clients" / "team members"
+    # counts are an external-only span, not the raw active totals a Portal
+    # Admin sees. A distinct bucket lets the dashboard label + tooltip say so
+    # (2026-09 correction) without changing any count. Checked before the
+    # relationship branches so a viewer who is ALSO e.g. a Client Manager
+    # somewhere still reads as "org_wide" (the broader span).
+    if scope.all_clients_read:
+        return "org_wide"
     if any(r.assignment_type == DIJI_CS for r in scope.client_relationships):
         return "assigned"
     if scope.client_relationships:
