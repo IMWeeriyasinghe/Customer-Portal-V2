@@ -169,6 +169,32 @@ def close_idle_sessions_for_user(db: Session, user_id: uuid.UUID) -> int:
         return 0
 
 
+def close_all_idle_sessions(db: Session) -> int:
+    """
+    Global form of ``close_idle_sessions_for_user`` - close every user's active
+    sessions whose ``last_seen_at`` is older than ``SESSION_MAX_IDLE``
+    (``ended_reason`` 'idle'). Runs on the scheduler (a 30-minute tick) so no
+    authenticated request pays for a lazy per-user sweep. Best-effort.
+    """
+    try:
+        cutoff = datetime.now(UTC) - SESSION_MAX_IDLE
+        stale = (
+            db.query(UserSession)
+            .filter(UserSession.ended_at.is_(None), UserSession.last_seen_at < cutoff)
+            .all()
+        )
+        for row in stale:
+            row.ended_at = datetime.now(UTC)
+            row.ended_reason = "idle"
+        if stale:
+            db.commit()
+        return len(stale)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("global idle-session sweep failed: %s", exc)
+        return 0
+
+
 def end_session(db: Session, *, user_id: uuid.UUID, session_id: str | None, reason: str) -> bool:
     """
     Explicit close (logout). Closes the caller's matching active session, or -

@@ -15,10 +15,20 @@ one-setting kill switch).
 """
 from dataclasses import dataclass, field
 
+from sqlalchemy import event as _sa_event
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import object_session as _object_session
 
 from app.core.config import Settings, get_settings
-from app.models.rbac import ALL_PERMISSIONS, BASELINE_PERMISSIONS, ROLE_PORTAL_ADMINISTRATOR
+from app.core.request_cache import cached
+from app.core.request_cache import invalidate as _invalidate_request_cache
+from app.models.rbac import (
+    ALL_PERMISSIONS,
+    BASELINE_PERMISSIONS,
+    ROLE_PORTAL_ADMINISTRATOR,
+    UserPermissionGrant,
+    UserRole,
+)
 from app.models.user import User
 from app.repositories.rbac import (
     active_permission_keys_for_user,
@@ -71,14 +81,27 @@ def compute_permissions(db: Session, user: User, *, settings: Settings | None = 
     architecture plan's staged retirement, grants every permission regardless
     of stored role/grant rows - it remains authoritative until every route is
     converted and the boolean is retired in a later PR.
+
+    Memoised per request (keyed on this Session): a single admin request
+    resolves permissions for the actor 2-3 times (route dependency +
+    actor-admin guard + View-As-aware resolver). The role/permission mutation
+    repo helpers call ``request_cache.invalidate(db, "perms")`` so a read
+    after a change in the same request still recomputes.
     """
+    settings = settings or get_settings()
+    return cached(
+        db,
+        ("perms", user.id, bool(settings.entitlements_enabled)),
+        lambda: _compute_permissions_uncached(db, user, settings),
+    )
+
+
+def _compute_permissions_uncached(db: Session, user: User, settings: Settings) -> PermissionSet:
     if not user.is_active:
         # get_current_user already 401s an inactive user before this can be
         # reached on a real request; this guard just keeps the function
         # correct in isolation (e.g. a direct unit-test call).
         return EMPTY_PERMISSION_SET
-
-    settings = settings or get_settings()
 
     active_roles = active_role_keys_for_user(db, user.id)
     role_permissions = permission_keys_for_role_keys(db, active_roles)
@@ -100,3 +123,22 @@ def compute_permissions(db: Session, user: User, *, settings: Settings | None = 
         role_permissions=frozenset(role_permissions),
         direct_permissions=frozenset(direct_permissions),
     )
+
+
+def _bust_perms_request_cache(_mapper, _connection, target) -> None:
+    """
+    Any insert/update/delete of a row ``compute_permissions`` reads
+    (``user_roles``, ``user_permission_grants``, or ``users.is_portal_admin``)
+    drops this request's memoised permission sets, so a later read in the same
+    request/session recomputes - including a direct ORM mutation
+    (``grant.revoked_at = ...``) that bypasses the repo helpers. Fires on
+    flush; ``invalidate`` never itself flushes, so there is no recursion.
+    """
+    session = _object_session(target)
+    if session is not None:
+        _invalidate_request_cache(session, "perms")
+
+
+for _perm_source_model in (UserRole, UserPermissionGrant, User):
+    for _perm_source_event in ("after_insert", "after_update", "after_delete"):
+        _sa_event.listen(_perm_source_model, _perm_source_event, _bust_perms_request_cache)

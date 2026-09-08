@@ -1,0 +1,59 @@
+# Management Release 2.3.0 — Build Progress
+
+Worktree: `C:/Projects/cpv2-2.3.0` · branch `feat/mgmt-2.3.0` · from `origin/develop @ 9e8c73e` · Alembic head at start `g1a2b3c4d5e6`.
+Delivery: all phases built continuously; phased commits + full test suite are the internal gates; **one combined Dev deployment** at the end once every §24 DoD item is met. UAT/Prod untouched.
+
+## Baselines (this Windows box, before any change)
+
+- **Backend `pytest`**: 1012 passed · 7 failed · 8 errored — all pre-existing environmental:
+  `test_live_bamboo_sync_cli_safety` (1F + 8E, subprocess/alembic on Windows),
+  `test_migration_employee_number` (3F, migration subprocess),
+  `test_migration_audit_retention_config::test_full_chain_single_head_ends_here` (1F — stale hard-pinned head; **fixed in this branch**),
+  `test_scheduler::test_scheduled_sync_retries_transient_db_error_then_continues` + `::…after_a_failed_tick…` (2F — scheduler hits a real DB under load).
+  Gate = no NEW failures beyond this set.
+- **`ruff check .`**: 43× E501 + 3× RUF100 pre-existing in test files/scripts not touched here (present on `origin/develop`). All files changed in this branch are ruff-clean.
+- **Frontend `vitest`**: full-parallel worker-startup timeouts on this box (documented flake). Gate runs use `--no-file-parallelism` / targeted files.
+
+## Phase status
+
+| Ph | Title | Code | Tests | Committed |
+|----|-------|------|-------|-----------|
+| 0 | Baseline & traceability | ✅ (plan §3, this file) | n/a | — |
+| 1 | Backend latency | ✅ built | ⏳ verifying | — |
+| 2 | Inline-mutation architecture | — | — | — |
+| 3 | Full decomposition | — | — | — |
+| 4 | Table standard + URL state | — | — | — |
+| 5 | Overview uplift + Effective Access | — | — | — |
+| 6 | Session/sign-in audit correction | — | — | — |
+| 7 | Portal Invitations | — | — | — |
+| 8 | Consolidation + retention UI + version bump | — | — | — |
+
+## Phase 1 — Backend latency — change log
+
+New/changed files (all additive, reversible):
+
+- **`app/core/request_cache.py`** (new) — `cached(db, key, factory)` / `invalidate(db, *prefixes)`; Session-scoped memo on `Session.info`.
+- **`app/services/permissions.py`** — `compute_permissions` split into a `cached(...)`-wrapped shell + `_compute_permissions_uncached`; keyed `("perms", user.id, entitlements_enabled)`. Mapper-event listeners on `UserRole` / `UserPermissionGrant` / `User` (`after_insert|update|delete`) bust the `perms` memo — covers direct ORM mutations that skip the repo helpers.
+- **`app/repositories/rbac.py`** — `grant_role` / `revoke_role` / `grant_permission` / `revoke_permission` also call `invalidate(db, "perms")` (belt-and-braces, fires before flush).
+- **`app/services/derived_access_config.py`** — `resolve_effective_config` split into a `cached(("eff_derived_cfg",))` shell + `_resolve_effective_config_uncached`; `after_insert|update` listener on `DerivedAccessConfig` busts it.
+- **`app/api/deps.py`** — `_track_session` now process-locally throttled (`session_track_request_throttle_seconds`, default 600; `_SESSION_TRACK_SEEN` dict keyed `(user.id, sid|fingerprint)`, self-pruning at 20k). The per-request `close_idle_sessions_for_user` call is **removed** (moved to the scheduler).
+- **`app/services/user_sessions.py`** — new `close_all_idle_sessions(db)` (global form; scheduler runs it).
+- **`app/services/scheduler.py`** — new `run_idle_session_sweep()` + `IDLE_SESSION_JOB_ID`; registered on a `*/30` cron **only when the scheduler is already running for sync/retention AND `session_idle_sweep_enabled` is true**. Test/local behaviour unchanged (flag defaults False).
+- **`app/api/v1/admin.py`**
+  - `grant_user_role` / `revoke_user_role` — `active_role_keys_for_user` calls collapsed 3→≤2; reuse `after_roles` for the response.
+  - **new `PUT /admin/users/{user_id}/roles`** (`set_user_roles`) — bulk "set roles to exactly this set", one txn, one audit event per delta, the `portal_administrator`-removal guards apply. Replaces the role editor's N sequential POST/DELETE + portal-admin PATCH.
+  - `patch_user_portal_admin` — `invalidate(db, "perms")` after the boolean flip.
+  - `GET /admin/overview-summary` — `?fresh` param + a process-local TTL cache (`overview_summary_cache_seconds`, default 15), keyed `(engine id, sorted perms, view-as id)`.
+- **`app/core/config.py`** — new settings: `session_track_request_throttle_seconds=600`, `session_idle_sweep_enabled=False`, `overview_summary_cache_seconds=15`.
+- **`tests/test_migration_audit_retention_config.py`** — `test_full_chain_single_head_ends_here` → `test_full_chain_is_a_single_linear_head` (revision-agnostic; guards linearity, not a pinned final revision).
+
+New tests: `tests/test_request_cache.py`, `tests/test_session_track_throttle.py`,
+`tests/authorization/test_set_user_roles_bulk.py`, +1 case in `tests/authorization/test_overview_summary.py`.
+`tests/authorization/conftest.py` — `client_factory` teardown clears `_OVERVIEW_SUMMARY_CACHE`.
+
+### Deploy-time config for Phase 1 (Dev app settings, applied at the single combined deploy)
+- `SESSION_IDLE_SWEEP_ENABLED=true` (enables the 30-min global idle sweep; the per-request sweep is gone).
+- Others default fine; `OVERVIEW_SUMMARY_CACHE_SECONDS` / `SESSION_TRACK_REQUEST_THROTTLE_SECONDS` can stay default.
+
+### Deferred within Phase 1 (deliberate, not scope reduction)
+- Audit `commit=True`→`commit=False` on the relationship/team/preassignment paths: the repo helpers (`grant_client_assignment`, `add_team_member`, `create_preassignment`, …) all commit internally, so converting needs 6 repo fns + their callers + tests changed for a ~1-transaction/mutation saving that is dominated by the Phase 2 fan-out removal. Revisit only if perf numbers require it.

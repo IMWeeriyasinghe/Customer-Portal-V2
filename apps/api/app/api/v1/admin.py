@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from time import monotonic as _time_monotonic
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
@@ -26,6 +27,7 @@ from app.api.pagination import (
 from app.core.config import AZURE_HOSTED_ENVIRONMENTS, Settings, get_settings
 from app.core.db import get_db
 from app.core.protected_admin import is_protected_identity
+from app.core.request_cache import invalidate as _invalidate_request_cache
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
 from app.models.announcement import DISPLAY_AREA_HERO, DISPLAY_AREA_NEWS, PortalAnnouncement
@@ -929,8 +931,16 @@ def _overview_alerts(
     return alerts
 
 
+# Process-local TTL cache for the Overview summary. Key: (sorted effective
+# permission keys, View-As target id). A mutation-driven refresh passes
+# ?fresh=1 to bypass + repopulate. Small and self-pruning.
+_OVERVIEW_SUMMARY_CACHE: dict[tuple, tuple[float, "OverviewSummaryOut"]] = {}
+_OVERVIEW_SUMMARY_CACHE_MAX = 500
+
+
 @router.get("/overview-summary", response_model=OverviewSummaryOut)
 def get_overview_summary(
+    fresh: bool = False,
     settings: Settings = Depends(get_settings),
     permission_set=Depends(get_permissions),
     active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
@@ -942,11 +952,31 @@ def get_overview_summary(
     is composed only for the permission it requires - a Content Editor's
     response has no `access` / `sync` / `audit_recent`, a Portal Admin's has
     everything.
+
+    Served from a short process-local TTL cache
+    (``settings.overview_summary_cache_seconds``, default 15) keyed on the
+    effective permission set + View-As target; ``?fresh=1`` bypasses and
+    repopulates it (the Management console sends this on its post-mutation
+    refresh).
     """
     if not permission_set.has_any(MANAGEMENT_PERMISSIONS):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="No Management permission"
         )
+
+    ttl = getattr(settings, "overview_summary_cache_seconds", 0) or 0
+    cache_key = (
+        # The engine identity keeps the process-global cache from bleeding
+        # across the many independent in-memory test databases; in a real
+        # deployment there is exactly one engine, so this is a constant.
+        id(db.get_bind()),
+        tuple(sorted(permission_set.permissions)),
+        str(active_view_as.id) if active_view_as is not None else "",
+    )
+    if ttl and not fresh:
+        hit = _OVERVIEW_SUMMARY_CACHE.get(cache_key)
+        if hit is not None and (_time_monotonic() - hit[0]) < ttl:
+            return hit[1]
 
     status_out = OverviewStatusOut(
         environment=settings.environment,
@@ -1012,7 +1042,7 @@ def get_overview_summary(
         settings=settings,
     )
 
-    return OverviewSummaryOut(
+    summary = OverviewSummaryOut(
         status=status_out,
         alerts=alerts,
         access=access,
@@ -1023,6 +1053,13 @@ def get_overview_summary(
         impersonation=impersonation,
         direct_grant_user_count=direct_grant_user_count,
     )
+    if ttl:
+        if len(_OVERVIEW_SUMMARY_CACHE) > _OVERVIEW_SUMMARY_CACHE_MAX:
+            cutoff = _time_monotonic() - ttl
+            for k in [k for k, (ts, _v) in _OVERVIEW_SUMMARY_CACHE.items() if ts < cutoff]:
+                _OVERVIEW_SUMMARY_CACHE.pop(k, None)
+        _OVERVIEW_SUMMARY_CACHE[cache_key] = (_time_monotonic(), summary)
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -1359,6 +1396,10 @@ def patch_user_portal_admin(
 
     if user.is_portal_admin != granting:
         user.is_portal_admin = granting
+        # The is_portal_admin shim feeds compute_permissions; drop this
+        # request's memoised permission sets so any later read in the same
+        # request reflects the change.
+        _invalidate_request_cache(db, "perms")
         # Atomic: role change + audit row in one transaction. If the audit
         # insert fails, the role change rolls back with it - never a
         # silently unaudited privilege change.
@@ -1443,20 +1484,21 @@ def grant_user_role(
 
     before_roles = sorted(active_role_keys_for_user(db, target.id))
     _row, changed = grant_role(db, user_id=target.id, role_key=payload.role_key, granted_by_user_id=admin.id)
-    if changed:
-        after_roles = sorted(active_role_keys_for_user(db, target.id))
-        record_audit_event(
-            db,
-            actor_user_id=admin.id,
-            action="role.granted",
-            correlation_id=str(target.id),
-            target_type="user",
-            target_id=str(target.id),
-            details={"role": payload.role_key, "old_roles": before_roles, "new_roles": after_roles},
-            commit=False,
-        )
-        db.commit()
-    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+    if not changed:
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="role.granted",
+        correlation_id=str(target.id),
+        target_type="user",
+        target_id=str(target.id),
+        details={"role": payload.role_key, "old_roles": before_roles, "new_roles": after_roles},
+        commit=False,
+    )
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
 
 
 @router.delete("/users/{user_id}/roles/{role_key}", response_model=UserRolesOut)
@@ -1512,8 +1554,108 @@ def revoke_user_role(
 
     before_roles = sorted(active_role_keys_for_user(db, target.id))
     row = revoke_role(db, user_id=target.id, role_key=role_key, revoked_by_user_id=admin.id)
-    if row is not None and row.revoked_at is not None and role_key in before_roles:
-        after_roles = sorted(active_role_keys_for_user(db, target.id))
+    if not (row is not None and row.revoked_at is not None and role_key in before_roles):
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="role.revoked",
+        correlation_id=str(target.id),
+        target_type="user",
+        target_id=str(target.id),
+        details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
+        commit=False,
+    )
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
+
+
+class SetUserRolesRequest(BaseModel):
+    role_keys: list[str]
+
+
+@router.put("/users/{user_id}/roles", response_model=UserRolesOut)
+def set_user_roles(
+    user_id: uuid.UUID,
+    payload: SetUserRolesRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> UserRolesOut:
+    """
+    Set a user's assignable function roles to exactly ``role_keys`` in one
+    transaction - the bulk form the Management role editor calls instead of N
+    sequential POST/DELETE round-trips (plus a separate portal-admin PATCH).
+    Diffs against the current active set; each add/remove writes its own
+    ``role.granted`` / ``role.revoked`` audit event; the portal_administrator
+    guards from ``revoke_user_role`` (protected owner, no self-demote,
+    last-admin) apply to a removal of that role here too. Idempotent: an
+    unchanged set is a no-op with no audit events.
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    desired = set(payload.role_keys)
+    unknown = desired - set(FIXED_GRANTABLE_ROLES)
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"role_keys must each be one of {sorted(FIXED_GRANTABLE_ROLES)}",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    before_roles = sorted(active_role_keys_for_user(db, target.id))
+    current = set(before_roles)
+    to_add = sorted(desired - current)
+    to_remove = sorted(current - desired)
+
+    if to_add and not target.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only an active user can be granted a role."
+        )
+
+    if ROLE_PORTAL_ADMINISTRATOR in to_remove:
+        if is_protected_identity(target):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Portal Administrator is protected and cannot be demoted.",
+            )
+        if target.id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You cannot remove your own Portal Administrator role. "
+                    "Promote another administrator first."
+                ),
+            )
+        if count_other_active_full_admins(db, exclude_user_id=target.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="At least one active Portal Administrator must remain.",
+            )
+
+    if not to_add and not to_remove:
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+
+    for role_key in to_add:
+        grant_role(db, user_id=target.id, role_key=role_key, granted_by_user_id=admin.id)
+    for role_key in to_remove:
+        revoke_role(db, user_id=target.id, role_key=role_key, revoked_by_user_id=admin.id)
+
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    for role_key in to_add:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="role.granted",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
+            commit=False,
+        )
+    for role_key in to_remove:
         record_audit_event(
             db,
             actor_user_id=admin.id,
@@ -1524,8 +1666,8 @@ def revoke_user_role(
             details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
             commit=False,
         )
-        db.commit()
-    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
 
 
 # ---------------------------------------------------------------------------

@@ -96,6 +96,30 @@ class Settings(BaseSettings):
     # application session. Best-effort and fully wrapped - a session-write
     # failure never breaks the request. Set False to disable the whole layer.
     session_audit_enabled: bool = True
+    # Process-local throttle (seconds) for the per-request application-session
+    # establish/touch in app/api/deps.py::_track_session. Within this window a
+    # repeat authenticated request for the same (user, session key) skips the
+    # establish/touch SELECTs entirely - the touch is itself 10-minute
+    # throttled and no new session row can appear for an unchanged key, so the
+    # Management screen's ~10-request fan-out stops re-running it each time.
+    # 0 disables the throttle (every request runs establish/touch, the old
+    # behaviour). Default matches SESSION_TOUCH_INTERVAL.
+    session_track_request_throttle_seconds: int = 600
+    # Global idle application-session sweep on the scheduler (every 30 min):
+    # closes user_sessions rows idle past SESSION_MAX_IDLE. Replaces the lazy
+    # per-request sweep get_current_user used to run. OFF by default so test /
+    # local behaviour is unchanged (a Settings() built without this stays
+    # exactly as before); set SESSION_IDLE_SWEEP_ENABLED=true in the deployed
+    # environments. Only takes effect where the scheduler is already running
+    # (BAMBOO_SYNC_SCHEDULER_ENABLED or AUDIT_RETENTION_JOB_ENABLED).
+    session_idle_sweep_enabled: bool = False
+    # Process-local TTL (seconds) for GET /admin/overview-summary. The summary
+    # is ~20-30 sequential COUNT/GROUP BY queries; within this window an
+    # identical request (same effective permission set + View-As target) is
+    # served from a small in-process cache. A caller that needs the current
+    # value after a mutation passes ?fresh=1 (the Management console does this
+    # on its post-mutation refresh). 0 disables the cache.
+    overview_summary_cache_seconds: int = 15
     # Audit retention archive+purge job (app/services/audit_retention.py).
     # OFF by default everywhere. A physical audit-row delete only happens when
     # this AND audit_retention_config.cold_enabled are both on, and only after

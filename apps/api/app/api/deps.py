@@ -1,4 +1,5 @@
 import logging
+import time as _time
 from datetime import UTC, datetime
 
 from fastapi import Depends, Header, HTTPException, Request, status
@@ -27,12 +28,23 @@ from app.services.derived_access_config import resolve_effective_config
 from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, compute_permissions
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
-from app.services.user_sessions import close_idle_sessions_for_user, establish_or_touch_session
+from app.services.user_sessions import compute_fingerprint, establish_or_touch_session
 from app.services.view_as_security import session_key_matches
 
 logger = logging.getLogger("app.auth")
 
 VIEW_AS_SESSION_HEADER = "X-View-As-Session"
+
+# Process-local throttle for the per-request application-session
+# establish/touch. Within SESSION_TOUCH_INTERVAL the same (user, session key)
+# has nothing to do - the touch is itself 10-min throttled and no new session
+# row can appear for an unchanged key - so the 2-3 SELECTs establish_or_touch
+# would run on every authenticated request (times ~10 for the Management
+# fan-out) are skipped. Keyed on (user_id, sid-or-fingerprint); a genuinely
+# new sign-in has a different key and is never throttled. The global idle
+# sweep moved to the scheduler (see app/services/scheduler.py).
+_SESSION_TRACK_SEEN: dict[tuple, float] = {}
+_SESSION_TRACK_SEEN_MAX = 20_000
 
 
 def _should_reconcile_derived_access(db: Session, user: User) -> bool:
@@ -146,9 +158,26 @@ def _audit_login_failed(db: Session, *, user: User, reason: str) -> None:
 def _track_session(
     db: Session, user: User, *, settings: Settings, auth_method: str, sid: str | None, request: "Request | None"
 ) -> None:
-    """Best-effort application-session establishment/touch + lazy idle sweep. Never breaks auth."""
+    """
+    Best-effort application-session establishment/touch. Never breaks auth.
+
+    Throttled process-locally: within ``settings.session_track_request_throttle_seconds``
+    (default 600, matching SESSION_TOUCH_INTERVAL; 0 disables the throttle) a
+    repeat call for the same (user, session key) is a no-op, so the fan-out of
+    ~10 authenticated requests behind one Management screen no longer each pays
+    the establish/touch SELECTs. The global idle sweep runs on the scheduler.
+    """
+    if not getattr(settings, "session_audit_enabled", True):
+        return
+    ua, ip = _request_ua_ip(request)
+    throttle = getattr(settings, "session_track_request_throttle_seconds", 600)
+    key = (user.id, (sid or "").strip() or compute_fingerprint(ua, ip))
+    now = _time.monotonic()
+    if throttle:
+        last = _SESSION_TRACK_SEEN.get(key)
+        if last is not None and (now - last) < throttle:
+            return
     try:
-        ua, ip = _request_ua_ip(request)
         session_row = establish_or_touch_session(
             db,
             user,
@@ -158,8 +187,12 @@ def _track_session(
             user_agent=ua,
             client_ip=ip,
         )
-        if session_row is not None:
-            close_idle_sessions_for_user(db, user.id)
+        if session_row is not None and throttle:
+            _SESSION_TRACK_SEEN[key] = now
+            if len(_SESSION_TRACK_SEEN) > _SESSION_TRACK_SEEN_MAX:
+                cutoff = now - throttle
+                for k in [k for k, ts in _SESSION_TRACK_SEEN.items() if ts < cutoff]:
+                    _SESSION_TRACK_SEEN.pop(k, None)
     except Exception as exc:  # noqa: BLE001 - session bookkeeping must never break auth
         try:
             db.rollback()

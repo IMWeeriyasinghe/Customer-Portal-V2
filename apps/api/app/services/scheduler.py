@@ -53,6 +53,30 @@ _scheduler: BackgroundScheduler | None = None
 
 JOB_ID = "bamboo_sync"
 RETENTION_JOB_ID = "audit_retention"
+IDLE_SESSION_JOB_ID = "idle_session_sweep"
+
+
+def run_idle_session_sweep() -> None:
+    """
+    Close application sessions idle past ``SESSION_MAX_IDLE``, globally, every
+    30 minutes. Replaces the per-user lazy sweep ``get_current_user`` used to
+    run on every authenticated request. Gated by SESSION_AUDIT_ENABLED;
+    best-effort - a failure is logged and swallowed.
+    """
+    from app.services.user_sessions import close_all_idle_sessions
+
+    if not getattr(get_settings(), "session_audit_enabled", True):
+        return
+    db = SessionLocal()
+    try:
+        closed = close_all_idle_sessions(db)
+        if closed:
+            logger.info("Idle session sweep closed %d stale application session(s).", closed)
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Idle session sweep tick failed: %s", exc)
+    finally:
+        db.close()
 
 
 def run_scheduled_retention() -> None:
@@ -235,7 +259,27 @@ def start_scheduler(settings: Settings) -> None:
         logger.info("Scheduler already started (pid=%s) - ignoring duplicate start.", pid)
         return
 
+    # The idle application-session sweep only rides along when the scheduler is
+    # already running for another reason (sync or retention) AND is explicitly
+    # enabled (SESSION_IDLE_SWEEP_ENABLED). Environments that enable neither
+    # keep exactly today's behaviour: no scheduler here, and the per-request
+    # lazy sweep is simply gone (sessions still close on the next establishing
+    # sign-in and on explicit logout; the deployed environments set the flag).
+    want_idle_sweep = (
+        getattr(settings, "session_idle_sweep_enabled", False)
+        and getattr(settings, "session_audit_enabled", True)
+    )
+
     _scheduler = BackgroundScheduler(daemon=True)
+    if want_idle_sweep:
+        _scheduler.add_job(
+            run_idle_session_sweep,
+            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
+            id=IDLE_SESSION_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Idle session sweep registered (pid=%s): every 30 minutes.", pid)
     if want_retention:
         # Daily 02:30 UTC (well clear of the sync slots). run_retention_job
         # re-checks every gate; a tick with nothing eligible is a clean no-op.
@@ -247,9 +291,23 @@ def start_scheduler(settings: Settings) -> None:
             coalesce=True,
         )
         logger.info("Audit retention job registered (pid=%s): daily 02:30 UTC.", pid)
+    if want_idle_sweep:
+        # Every 30 minutes: the global replacement for the per-request lazy
+        # idle sweep get_current_user used to run. close_all_idle_sessions is
+        # a clean no-op when nothing is stale.
+        _scheduler.add_job(
+            run_idle_session_sweep,
+            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
+            id=IDLE_SESSION_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Idle session sweep registered (pid=%s): every 30 minutes.", pid)
     if not want_sync:
         _scheduler.start()
-        logger.info("Scheduler started (pid=%s): retention job only.", pid)
+        logger.info(
+            "Scheduler started (pid=%s): retention/idle-sweep jobs only (no BambooHR sync).", pid
+        )
         return
     _scheduler.add_job(
         run_scheduled_sync,

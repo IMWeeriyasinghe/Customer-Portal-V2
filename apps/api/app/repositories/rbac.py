@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
+from app.core.request_cache import invalidate as _invalidate_request_cache
 from app.models.rbac import (
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
@@ -140,6 +141,7 @@ def grant_role(
     validate against FIXED_GRANTABLE_ROLES first for a clean 400, this is a
     defensive backstop.
     """
+    _invalidate_request_cache(db, "perms")
     role = get_role_by_key(db, role_key)
     if role is None:
         raise ValueError(f"Unknown role key: {role_key}")
@@ -170,6 +172,7 @@ def revoke_role(
     revoked. The caller checks `row.revoked_at` against the pre-call state
     to decide whether anything actually changed.
     """
+    _invalidate_request_cache(db, "perms")
     role = get_role_by_key(db, role_key)
     if role is None:
         return None
@@ -244,6 +247,7 @@ def grant_permission(
     audit + commit. Key validation (against GRANTABLE_DIRECT_PERMISSIONS) is the
     caller's responsibility for a clean 400.
     """
+    _invalidate_request_cache(db, "perms")
     now = datetime.now(UTC)
     existing = (
         db.query(UserPermissionGrant)
@@ -284,6 +288,7 @@ def revoke_permission(
     checks ``row.revoked_at`` against the pre-call state to decide whether
     anything actually changed.
     """
+    _invalidate_request_cache(db, "perms")
     existing = (
         db.query(UserPermissionGrant)
         .filter(
