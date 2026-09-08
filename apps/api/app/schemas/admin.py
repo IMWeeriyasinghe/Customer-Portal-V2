@@ -43,6 +43,10 @@ class AdminUserOut(BaseModel):
     # compatibility window. Sorted, for stable diffable responses. Populated
     # in a single batched query by the list/detail endpoints (never N+1).
     roles: list[str] = []
+    # Active direct per-user permission grants (user_permission_grants), keys
+    # only - lets the admin UI filter "users with a direct grant" and by an
+    # effective permission without an N+1. Empty for most users.
+    direct_permission_keys: list[str] = []
 
 
 class AdminUserRelationshipOut(BaseModel):

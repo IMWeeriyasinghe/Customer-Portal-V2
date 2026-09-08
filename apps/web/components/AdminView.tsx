@@ -53,6 +53,7 @@ import {
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
 import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
 import { OverviewSection } from "./admin/OverviewSection";
+import { SyncHistoryPanel } from "./admin/SyncHistoryPanel";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
 import { Combobox, CONTROL_HEIGHT_CLS, type ComboboxOption } from "./ui/Combobox";
@@ -414,7 +415,7 @@ export function AdminView() {
   const [viewAsCandidates, setViewAsCandidates] = useState<ViewAsCandidate[]>([]);
   const [preassignments, setPreassignments] = useState<Preassignment[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncementAdmin[]>([]);
-  const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
+  const [syncReloadKey, setSyncReloadKey] = useState(0);
   const [, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
   const [, setVersionInfo] = useState<VersionInfo | null>(null);
   // Permission-scoped Management Overview summary (GET /admin/overview-summary).
@@ -716,7 +717,6 @@ export function AdminView() {
       { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
       { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, categories: ["team"], run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
       { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, categories: ["content"], run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
-      { key: "syncRuns", label: "sync runs", needs: PERMISSIONS.syncView, categories: ["sync"], run: () => api.listSyncRuns(headers), apply: (v) => setSyncRuns(v as SyncRun[]) },
       { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, categories: ["impersonation"], run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },
       { key: "version", label: "version", run: () => api.getVersion(), apply: (v) => setVersionInfo(v as VersionInfo) },
     ];
@@ -936,7 +936,7 @@ export function AdminView() {
       .triggerSync(headers, syncDryRun)
       .then((result) => {
         setLastSyncResult(result);
-        refresh();
+        setSyncReloadKey((k) => k + 1);
       })
       .catch((err) => setActionError(err instanceof ApiError ? err.message : "Sync failed"))
       .finally(() => setSyncRunning(false));
@@ -2375,22 +2375,10 @@ export function AdminView() {
           </div>
         )}
 
-        <Table
-          headers={["Started", "Completed", "Duration", "Source", "Mode", "Status", "Run ID"]}
-          rows={syncRuns.map((run) => [
-            <span key="s" className="whitespace-nowrap">{formatTimestamp(run.started_at)}</span>,
-            <span key="c" className="whitespace-nowrap">{run.completed_at ? formatTimestamp(run.completed_at) : "—"}</span>,
-            formatDurationBetween(run.started_at, run.completed_at),
-            friendlySource(run.source),
-            friendlyMode(run.mode),
-            <span key="status" className={statusBadgeCls(run.status)}>
-              {friendlyStatus(run.status)}
-            </span>,
-            <span key="id" className="font-mono text-xs" title={run.id}>
-              {run.id.slice(0, 8)}
-            </span>,
-          ])}
-          emptyMessage="No sync runs yet."
+        <SyncHistoryPanel
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-sync"]}
+          reloadKey={syncReloadKey}
         />
       </section>
 
@@ -2861,14 +2849,6 @@ function statusBadgeCls(status: string | null | undefined): string {
   if (status === "FAILED") return `${base} bg-red-100 text-red-800`;
   if (status === "RUNNING") return `${base} bg-blue-100 text-blue-800`;
   return `${base} bg-slate-100 text-slate-500`;
-}
-
-/** "1m 13s" style human duration - null when either timestamp is missing (still-running run). */
-function formatDurationBetween(startedAt: string, completedAt: string | null): string {
-  if (!completedAt) return "—";
-  const ms = new Date(completedAt).getTime() - new Date(startedAt).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return "—";
-  return formatDurationSeconds(ms / 1000);
 }
 
 function formatDurationSeconds(totalSeconds: number | null | undefined): string {

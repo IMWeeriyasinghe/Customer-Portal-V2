@@ -100,6 +100,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listAuditEvents: vi.fn(),
     listAuditTimeline: vi.fn(),
     listSyncRuns: vi.fn(),
+    listSyncRunsPaged: vi.fn(),
+    listAuditEventsPaged: vi.fn(),
+    listAdminUsersPaged: vi.fn(),
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
@@ -237,6 +240,9 @@ describe("AdminView", () => {
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
     vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [], totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
@@ -747,51 +753,46 @@ describe("AdminView", () => {
   });
 
   it("Data Synchronization tab shows scheduled and manual runs with friendly, distinguishing labels", async () => {
-    vi.mocked(api.listSyncRuns).mockResolvedValue([
-      {
-        id: "11111111-2222-3333-4444-555555555555",
-        correlation_id: "corr-sched",
-        status: "SUCCESS",
-        mode: "LIVE",
-        source: "scheduled",
-        started_at: "2026-08-24T06:00:00Z",
-        completed_at: "2026-08-24T06:01:13Z",
-        step_results: {},
-        sanitized_error: "",
-      },
-      {
-        id: "66666666-7777-8888-9999-000000000000",
-        correlation_id: "corr-manual",
-        status: "RUNNING",
-        mode: "DRY_RUN",
-        source: "manual",
-        started_at: "2026-08-24T07:00:00Z",
-        completed_at: null,
-        step_results: {},
-        sanitized_error: "",
-      },
-    ]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [
+        {
+          id: "11111111-2222-3333-4444-555555555555", correlation_id: "corr-sched",
+          status: "SUCCESS", mode: "LIVE", source: "scheduled",
+          started_at: "2026-08-24T06:00:00Z", completed_at: "2026-08-24T06:01:13Z",
+          step_results: {}, sanitized_error: "",
+        },
+        {
+          id: "66666666-7777-8888-9999-000000000000", correlation_id: "corr-manual",
+          status: "RUNNING", mode: "DRY_RUN", source: "manual",
+          started_at: "2026-08-24T07:00:00Z", completed_at: null,
+          step_results: {}, sanitized_error: "",
+        },
+      ],
+      totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument());
     const user = userEvent.setup();
     await selectCategory(user, "Data Synchronization");
 
-    // Scoped to the sync panel - "Scheduled"/"Live" also appear as options in
-    // the Dashboard Content status filter, which is mounted (hidden) too.
-    const syncPanel = () => within(document.getElementById("admin-sync") as HTMLElement);
-    await waitFor(() => expect(syncPanel().getByText("Scheduled")).toBeInTheDocument());
-    expect(screen.getByText("Manual")).toBeInTheDocument();
+    // Scoped to the sync history TABLE (the panel also has a status <select>
+    // whose <option> labels are "Success"/"Failed"/"Running", and the
+    // Dashboard Content status filter is mounted hidden too).
+    const syncTable = () =>
+      within(within(document.getElementById("admin-sync") as HTMLElement).getByRole("table"));
+    await waitFor(() => expect(syncTable().getByText("Scheduled")).toBeInTheDocument());
+    expect(syncTable().getByText("Manual")).toBeInTheDocument();
     // Friendly labels, never the raw enum strings, for mode/status.
-    expect(syncPanel().getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Dry Run")).toBeInTheDocument();
-    expect(screen.getByText("Success")).toBeInTheDocument();
-    expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.queryByText("DRY_RUN")).not.toBeInTheDocument();
-    expect(screen.queryByText("SUCCESS")).not.toBeInTheDocument();
-    // Duration computed for the completed run; still-running run doesn't crash and shows a dash.
-    expect(screen.getByText("1m 13s")).toBeInTheDocument();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(syncTable().getByText("Live")).toBeInTheDocument();
+    expect(syncTable().getByText("Dry Run")).toBeInTheDocument();
+    expect(syncTable().getByText("Success")).toBeInTheDocument();
+    expect(syncTable().getByText("Running")).toBeInTheDocument();
+    expect(syncTable().queryByText("DRY_RUN")).not.toBeInTheDocument();
+    expect(syncTable().queryByText("SUCCESS")).not.toBeInTheDocument();
+    // Duration computed for the completed run; still-running run shows a dash.
+    expect(syncTable().getByText("1m 13s")).toBeInTheDocument();
+    expect(syncTable().getAllByText("—").length).toBeGreaterThan(0);
   });
 
   it("Audit Log tab shows scheduled sync activity under a System actor, distinct from a manual admin action", async () => {
@@ -1853,7 +1854,9 @@ describe("AdminView", () => {
       expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
 
-      expect(api.listSyncRuns).toHaveBeenCalled();
+      // The Sync tab's history is server-side keyset-paginated (its own
+      // self-contained panel) and loads when that (landing) tab is active.
+      await waitFor(() => expect(api.listSyncRunsPaged).toHaveBeenCalled());
       // Audit History is self-contained/lazy (like Data Explorer) - it only
       // fetches once its own tab is actually opened, not on every page load.
       expect(api.listAuditTimeline).not.toHaveBeenCalled();

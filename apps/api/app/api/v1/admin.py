@@ -92,6 +92,7 @@ from app.repositories.preassignments import (
 )
 from app.repositories.rbac import (
     active_permission_keys_for_user,
+    active_permission_keys_for_users,
     active_role_keys_for_user,
     active_role_keys_for_users,
     count_other_active_full_admins,
@@ -1069,15 +1070,18 @@ def list_users(
         users = query.offset(offset_page.offset).limit(offset_page.page_size).all()
     else:
         users = query.limit(limit).all()
-    # One batched query for every listed user's active role grants - never
-    # an N+1 across the list.
-    roles_by_user = active_role_keys_for_users(db, [u.id for u in users])
+    # One batched query each for every listed user's active role grants and
+    # active direct permission grants - never an N+1 across the list.
+    user_ids = [u.id for u in users]
+    roles_by_user = active_role_keys_for_users(db, user_ids)
+    direct_by_user = active_permission_keys_for_users(db, user_ids)
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
             is_portal_admin=u.is_portal_admin, is_active=u.is_active,
             is_protected=is_protected_identity(u),
             roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
+            direct_permission_keys=sorted(direct_by_user.get(u.id, set())),
         )
         for u in users
     ]
