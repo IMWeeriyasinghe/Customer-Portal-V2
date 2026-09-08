@@ -1,0 +1,6 @@
+{
+  "version": "2.2.0",
+  "classification": "minor",
+  "notes": "Management phase - additive & backward-compatible throughout: per-user entitlements, server-side pagination, session auditing, audit retention (config + archive/verify/purge job with local-file adapter + legal holds), permission-aware Overview widget registry, stage-based loading, genuine per-tab lazy loading. New endpoints and additive migrations only; no removed field, no breaking contract change, no major bump.",
+  "approved_major": false
+}
