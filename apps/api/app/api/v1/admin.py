@@ -3,25 +3,28 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, true
+from sqlalchemy import func, or_, text, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
     get_active_view_as_session,
+    get_permissions,
     require_any_permission,
     require_no_active_view_as,
     require_permission,
 )
-from app.core.config import Settings, get_settings
+from app.core.config import AZURE_HOSTED_ENVIRONMENTS, Settings, get_settings
 from app.core.db import get_db
 from app.core.protected_admin import is_protected_identity
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
-from app.models.announcement import PortalAnnouncement
+from app.models.announcement import DISPLAY_AREA_HERO, DISPLAY_AREA_NEWS, PortalAnnouncement
 from app.models.assignment import (
     CLIENT_MANAGER,
     CLIENT_USER,
+    CLIENT_WIDE,
     DIJI_CS,
+    STATUS_ACTIVE,
     STATUS_REVOKED,
     ManagerEmployeeAssignment,
     UserClientAssignment,
@@ -31,6 +34,7 @@ from app.models.client import Client
 from app.models.client_manager import ClientManager
 from app.models.derived_access import (
     GRANT_ACTIVE,
+    KIND_BUSINESS_PARTNER,
     DerivedAccessGrant,
     DerivedAccessSuppression,
 )
@@ -42,7 +46,11 @@ from app.models.preassignment import (
     SUPPORTED_MODES,
     PortalPreassignment,
 )
-from app.models.rbac import FIXED_GRANTABLE_ROLES, ROLE_PORTAL_ADMINISTRATOR
+from app.models.rbac import (
+    FIXED_GRANTABLE_ROLES,
+    MANAGEMENT_PERMISSIONS,
+    ROLE_PORTAL_ADMINISTRATOR,
+)
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, TARGET_KIND_PROVISIONED, ViewAsSession
@@ -94,6 +102,16 @@ from app.schemas.admin import (
     DerivedAccessSuppressionOut,
     GrantUserClientAssignmentRequest,
     ManagerEmployeeAssignmentOut,
+    OverviewAccessOut,
+    OverviewAlertOut,
+    OverviewAuditEntryOut,
+    OverviewContentOut,
+    OverviewDerivedAccessOut,
+    OverviewImpersonationOut,
+    OverviewRelationshipsByRole,
+    OverviewStatusOut,
+    OverviewSummaryOut,
+    OverviewSyncOut,
     PatchPreassignmentRequest,
     PatchSuppressionRequest,
     PatchUserActiveRequest,
@@ -635,6 +653,322 @@ def list_view_as_candidates(
         )
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Management Overview summary
+# ---------------------------------------------------------------------------
+# One permission-scoped endpoint that replaces the old Overview pattern of
+# fetching every /admin/{users,clients,employees,relationships,audit-events,
+# sync-runs} list up front and aggregating client-side. Every optional block
+# is composed ONLY when the (View-As-aware) effective identity holds the
+# permission that section needs - a block the caller may not see is left
+# None, so the payload itself never carries out-of-scope data.
+
+
+def _alembic_head(db: Session) -> str | None:
+    try:
+        return db.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    except Exception:  # noqa: BLE001 - a status probe must never 500
+        return None
+
+
+def _overview_access(db: Session) -> OverviewAccessOut:
+    by_role = OverviewRelationshipsByRole()
+    rows = (
+        db.query(UserClientAssignment.assignment_type, UserClientAssignment.manager_scope, func.count())
+        .filter(UserClientAssignment.status == STATUS_ACTIVE)
+        .group_by(UserClientAssignment.assignment_type, UserClientAssignment.manager_scope)
+        .all()
+    )
+    for atype, mscope, count in rows:
+        if atype == CLIENT_USER:
+            by_role.client_user += count
+        elif atype == DIJI_CS:
+            by_role.diji_cs += count
+        elif atype == CLIENT_MANAGER:
+            if mscope == CLIENT_WIDE:
+                by_role.client_manager_wide += count
+            else:
+                by_role.client_manager_team += count
+    by_role.business_partner = (
+        db.query(func.count(DerivedAccessGrant.id))
+        .filter(
+            DerivedAccessGrant.status == GRANT_ACTIVE,
+            DerivedAccessGrant.kind == KIND_BUSINESS_PARTNER,
+        )
+        .scalar()
+        or 0
+    )
+    return OverviewAccessOut(
+        active_users=db.query(func.count(User.id)).filter(User.is_active == true()).scalar() or 0,
+        active_clients=db.query(func.count(Client.id)).filter(Client.is_active == true()).scalar() or 0,
+        active_employees=(
+            db.query(func.count(Employee.id))
+            .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+            .scalar()
+            or 0
+        ),
+        pending_preassignments=(
+            db.query(func.count(PortalPreassignment.id))
+            .filter(PortalPreassignment.status == STATUS_PENDING)
+            .scalar()
+            or 0
+        ),
+        relationships_by_role=by_role,
+    )
+
+
+def _overview_sync(db: Session, settings: Settings) -> OverviewSyncOut:
+    runs = db.query(SyncRun).order_by(SyncRun.started_at.desc()).limit(20).all()
+    newest = runs[0] if runs else None
+    consecutive_failures = 0
+    for run in runs:
+        if run.status == "FAILED":
+            consecutive_failures += 1
+        elif run.status in ("SUCCESS", "RUNNING"):
+            break
+    counts: dict = {}
+    if newest and isinstance(newest.step_results, dict):
+        for stage, detail in newest.step_results.items():
+            if isinstance(detail, dict):
+                for k, v in detail.items():
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        counts[f"{stage}.{k}"] = v
+    return OverviewSyncOut(
+        last_status=newest.status if newest else None,
+        last_mode=newest.mode if newest else None,
+        last_started_at=newest.started_at if newest else None,
+        last_completed_at=newest.completed_at if newest else None,
+        scheduler_enabled=bool(settings.bamboo_sync_scheduler_enabled),
+        consecutive_failures=consecutive_failures,
+        last_run_counts=dict(list(counts.items())[:12]),
+    )
+
+
+def _overview_derived_access(db: Session) -> OverviewDerivedAccessOut:
+    cfg = get_or_create_config(db)
+    phase = getattr(cfg, "phase", "NEW") or "NEW"
+    display = {"NEW": "Not activated", "ACTIVE": "Active", "PAUSED": "Paused"}.get(phase, phase)
+    return OverviewDerivedAccessOut(
+        phase=phase,
+        display_state=display,
+        active_grants=(
+            db.query(func.count(DerivedAccessGrant.id))
+            .filter(DerivedAccessGrant.status == GRANT_ACTIVE)
+            .scalar()
+            or 0
+        ),
+        quarantined_users=(
+            db.query(func.count(User.id))
+            .filter(User.derived_access_quarantined_at.isnot(None))
+            .scalar()
+            or 0
+        ),
+        last_reconcile_at=getattr(cfg, "last_reconcile_at", None),
+    )
+
+
+def _overview_audit_recent(db: Session) -> list[OverviewAuditEntryOut]:
+    rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(8).all()
+    actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
+    target_pairs = {(r.target_type, r.target_id) for r in rows if r.target_type and r.target_id}
+    target_labels = _resolve_target_labels(db, target_pairs)
+    out: list[OverviewAuditEntryOut] = []
+    for r in rows:
+        out.append(
+            OverviewAuditEntryOut(
+                id=f"audit:{r.id}",
+                action=r.action,
+                actor_label=actor_labels.get(r.actor_user_id, "Unknown"),
+                target_label=_target_label(r.target_type, r.target_id, target_labels),
+                created_at=r.created_at,
+                category=audit_action_category(r.action),
+            )
+        )
+    return out
+
+
+def _overview_content(db: Session) -> OverviewContentOut:
+    today = datetime.now(UTC).date()
+    hero = db.query(func.count(PortalAnnouncement.id)).filter(
+        PortalAnnouncement.display_area == DISPLAY_AREA_HERO, PortalAnnouncement.is_active == true()
+    ).scalar()
+    news = db.query(func.count(PortalAnnouncement.id)).filter(
+        PortalAnnouncement.display_area == DISPLAY_AREA_NEWS, PortalAnnouncement.is_active == true()
+    ).scalar()
+    expired = db.query(func.count(PortalAnnouncement.id)).filter(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.end_date.isnot(None),
+        PortalAnnouncement.end_date < today,
+    ).scalar()
+    return OverviewContentOut(
+        hero_count=hero or 0, news_count=news or 0, expired_still_active=expired or 0
+    )
+
+
+def _overview_alerts(
+    *,
+    sync: OverviewSyncOut | None,
+    access: OverviewAccessOut | None,
+    derived: OverviewDerivedAccessOut | None,
+    content: OverviewContentOut | None,
+    impersonation_active: bool,
+    settings: Settings,
+) -> list[OverviewAlertOut]:
+    alerts: list[OverviewAlertOut] = []
+    if sync is not None:
+        if sync.consecutive_failures >= 2 or sync.last_status == "FAILED":
+            alerts.append(
+                OverviewAlertOut(
+                    level="danger",
+                    code="sync_failing",
+                    message="The last BambooHR synchronization run failed.",
+                    cta_category="sync",
+                )
+            )
+        if not sync.scheduler_enabled and settings.environment in AZURE_HOSTED_ENVIRONMENTS:
+            alerts.append(
+                OverviewAlertOut(
+                    level="warn",
+                    code="scheduler_off",
+                    message="The BambooHR synchronization scheduler is disabled in this environment.",
+                    cta_category="sync",
+                )
+            )
+    if derived is not None:
+        if derived.quarantined_users > 0:
+            alerts.append(
+                OverviewAlertOut(
+                    level="warn",
+                    code="derived_quarantine",
+                    message=f"{derived.quarantined_users} identity(ies) are quarantined from derived access.",
+                    cta_category="access",
+                )
+            )
+        if derived.phase == "PAUSED":
+            alerts.append(
+                OverviewAlertOut(
+                    level="warn",
+                    code="derived_paused",
+                    message="Derived access is paused.",
+                    cta_category="access",
+                )
+            )
+    if access is not None and access.pending_preassignments > 0:
+        alerts.append(
+            OverviewAlertOut(
+                level="info",
+                code="pending_preassignments",
+                message=f"{access.pending_preassignments} pre-assignment(s) awaiting approval.",
+                cta_category="team",
+            )
+        )
+    if content is not None and content.expired_still_active > 0:
+        n = content.expired_still_active
+        alerts.append(
+            OverviewAlertOut(
+                level="info",
+                code="announcement_expired_active",
+                message=f"{n} announcement(s) are past their end date but still active.",
+                cta_category="content",
+            )
+        )
+    if impersonation_active:
+        alerts.append(
+            OverviewAlertOut(
+                level="info", code="view_as_active", message="You have an active View-As session.",
+                cta_category="impersonation",
+            )
+        )
+    return alerts
+
+
+@router.get("/overview-summary", response_model=OverviewSummaryOut)
+def get_overview_summary(
+    settings: Settings = Depends(get_settings),
+    permission_set=Depends(get_permissions),
+    active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
+    db: Session = Depends(get_db),
+) -> OverviewSummaryOut:
+    """
+    Permission-scoped Management Overview. 403 unless the (View-As-aware)
+    effective identity holds at least one Management permission. Each block
+    is composed only for the permission it requires - a Content Editor's
+    response has no `access` / `sync` / `audit_recent`, a Portal Admin's has
+    everything.
+    """
+    if not permission_set.has_any(MANAGEMENT_PERMISSIONS):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="No Management permission"
+        )
+
+    status_out = OverviewStatusOut(
+        environment=settings.environment,
+        version=settings.app_version,
+        git_sha=settings.git_sha,
+        build_id=settings.build_id,
+        migration=_alembic_head(db),
+    )
+
+    access = _overview_access(db) if permission_set.has("access.manage") else None
+    sync = (
+        _overview_sync(db, settings)
+        if permission_set.has_any(("sync.view", "sync.run"))
+        else None
+    )
+    derived = (
+        _overview_derived_access(db) if permission_set.has("derived_access.view") else None
+    )
+    audit_recent = (
+        _overview_audit_recent(db)
+        if permission_set.has_any(("operational_audit.view", "security_audit.view"))
+        else None
+    )
+    content = (
+        _overview_content(db)
+        if permission_set.has_any(("dashboard_content.view", "dashboard_content.manage"))
+        else None
+    )
+    impersonation = None
+    if permission_set.has("impersonation.use"):
+        provisioned = (
+            active_view_as
+            if active_view_as is not None and active_view_as.target_kind == TARGET_KIND_PROVISIONED
+            else None
+        )
+        target_email = None
+        if active_view_as is not None:
+            if provisioned is not None:
+                tgt = db.query(User).filter(User.id == active_view_as.target_user_id).first()
+                target_email = tgt.email if tgt else None
+            else:
+                target_email = active_view_as.prospective_email_normalized or None
+        impersonation = OverviewImpersonationOut(
+            active_target_email=target_email,
+            active_expires_at=active_view_as.expires_at if active_view_as is not None else None,
+        )
+
+    alerts = _overview_alerts(
+        sync=sync,
+        access=access,
+        derived=derived,
+        content=content,
+        impersonation_active=active_view_as is not None
+        and permission_set.has("impersonation.use"),
+        settings=settings,
+    )
+
+    return OverviewSummaryOut(
+        status=status_out,
+        alerts=alerts,
+        access=access,
+        sync=sync,
+        derived_access=derived,
+        audit_recent=audit_recent,
+        content=content,
+        impersonation=impersonation,
+    )
 
 
 # ---------------------------------------------------------------------------

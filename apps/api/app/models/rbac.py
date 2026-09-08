@@ -109,6 +109,13 @@ PERMISSION_CATALOGUE: dict[str, str] = {
 
 ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
 
+# Every permission that, if held, makes the Management area relevant to the
+# caller (mirrors apps/web/lib/api.ts MANAGEMENT_PERMISSIONS). The four
+# baseline *.view permissions are deliberately excluded - every active user
+# holds them. Used to gate GET /admin/overview-summary and (frontend) the
+# "Management" nav entry.
+MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS)
+
 # --------------------------------------------------------------------------- #
 # Role catalogue                                                              #
 # --------------------------------------------------------------------------- #
