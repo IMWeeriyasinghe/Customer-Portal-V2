@@ -28,6 +28,7 @@ import {
   type DerivedAccessActionResult,
   type DerivedAccessStatus,
   type Me,
+  type OverviewSummary,
   type PortalAnnouncementAdmin,
   type Preassignment,
   type Relationship,
@@ -463,6 +464,12 @@ export function AdminView() {
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [derivedStatusOverview, setDerivedStatusOverview] = useState<DerivedAccessStatus | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
+  // Permission-scoped Management Overview summary (GET /admin/overview-summary).
+  // Fetched lazily and independently of refresh() when the Overview tab is
+  // open - drives the operational alerts band. A fetch failure is silent
+  // (the band simply doesn't render); no page-level error, no loader-array
+  // coupling.
+  const [overviewSummary, setOverviewSummary] = useState<OverviewSummary | null>(null);
   const [loading, setLoading] = useState(true);
   // True once the first load has completed at least once - after that the
   // full-page skeleton is never shown again (a later refetch is `silent`).
@@ -594,6 +601,29 @@ export function AdminView() {
       setActiveCategory(permittedCategories[0]);
     }
   }, [permittedCategories, activeCategory]);
+
+  // Overview summary: fetched once the Overview tab is opened by a user who
+  // holds at least one Management permission. Independent of refresh() -
+  // best-effort, silent on failure (the alerts band simply doesn't render).
+  // Re-fetched after a silent refresh so a mutation's effect on an alert
+  // (e.g. a pre-assignment approved) shows without a full reload.
+  useEffect(() => {
+    if (!headers || activeCategory !== "overview" || !hasAnyManagementPermission(me)) return;
+    let cancelled = false;
+    // Promise.resolve().then(...) so even a synchronous throw (e.g. the
+    // method missing) rejects the chain rather than escaping the effect.
+    Promise.resolve()
+      .then(() => api.getOverviewSummary(headers))
+      .then((s) => {
+        if (!cancelled) setOverviewSummary(s);
+      })
+      .catch(() => {
+        if (!cancelled) setOverviewSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, activeCategory, me, refreshing]);
 
   const tabRefs = useRef<Record<AdminCategoryId, HTMLButtonElement | null>>(
     {} as Record<AdminCategoryId, HTMLButtonElement | null>
@@ -1110,6 +1140,45 @@ export function AdminView() {
           <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Overview
           </h2>
+
+          {/* Operational alerts band - server-composed and permission-scoped
+              (GET /admin/overview-summary): every alert here is one the
+              signed-in operator can act on. Only rendered when there is
+              something to show. */}
+          {overviewSummary && overviewSummary.alerts.length > 0 && (
+            <ul className="mt-3 flex flex-col gap-2" aria-label="Operational alerts">
+              {overviewSummary.alerts.map((a) => {
+                const tone =
+                  a.level === "danger"
+                    ? { border: "var(--dt-brand-red, #bf1e2e)", bg: "#fef2f2", fg: "#991b1b" }
+                    : a.level === "warn"
+                      ? { border: "#f59e0b", bg: "#fffbeb", fg: "#92400e" }
+                      : { border: "var(--dt-border-base)", bg: "var(--dt-surface-50)", fg: "var(--dt-text-secondary)" };
+                const target = a.cta_category as AdminCategoryId | null;
+                const canGoThere = target != null && permittedCategories.includes(target);
+                return (
+                  <li
+                    key={a.code}
+                    role={a.level === "danger" ? "alert" : "status"}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                    style={{ borderColor: tone.border, background: tone.bg, color: tone.fg }}
+                  >
+                    <span>{a.message}</span>
+                    {canGoThere && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory(target)}
+                        className="rounded-full border px-2.5 py-0.5 text-xs font-medium"
+                        style={{ borderColor: tone.border, color: tone.fg }}
+                      >
+                        Open →
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
           {/* Compact status strip: environment / version / commit parity /
               last sync / derived-access. Neutral chrome, no accent theme. */}
