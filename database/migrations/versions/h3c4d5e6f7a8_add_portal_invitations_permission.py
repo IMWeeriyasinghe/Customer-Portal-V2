@@ -31,13 +31,15 @@ _DESC = (
 
 
 def _delete_existing() -> None:
+    # "key" is a reserved word in T-SQL - bracket-quote it (SQLite accepts
+    # the same [ ] quoting, so this stays dialect-portable).
     op.execute(
         sa.text(
             "DELETE FROM role_permissions WHERE permission_id IN "
-            "(SELECT id FROM permissions WHERE key = :k)"
+            "(SELECT id FROM permissions WHERE [key] = :k)"
         ).bindparams(k=_KEY)
     )
-    op.execute(sa.text("DELETE FROM permissions WHERE key = :k").bindparams(k=_KEY))
+    op.execute(sa.text("DELETE FROM permissions WHERE [key] = :k").bindparams(k=_KEY))
 
 
 def upgrade() -> None:
@@ -58,7 +60,7 @@ def upgrade() -> None:
     )
 
     admin_role_id = op.get_bind().execute(
-        sa.text("SELECT id FROM roles WHERE key = 'portal_administrator'")
+        sa.text("SELECT id FROM roles WHERE [key] = 'portal_administrator'")
     ).scalar()
     if admin_role_id is not None:
         op.bulk_insert(
