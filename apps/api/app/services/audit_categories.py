@@ -92,6 +92,16 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "derived_access_config.emergency_rollback": "users_access",
     "derived_access_config.auto_maintenance_enabled": "users_access",
     "derived_access_config.auto_maintenance_disabled": "users_access",
+    # --- Portal Invitations (2.3.0) ---
+    "invitation.created": "users_access",
+    "invitation.sent": "users_access",
+    "invitation.send_failed": "users_access",
+    "invitation.resent": "users_access",
+    "invitation.revoked": "users_access",
+    "invitation.entra_b2b_invited": "users_access",
+    "invitation.welcome_submitted": "users_access",
+    "invitation.first_login_completed": "users_access",
+    "invitation.directory_refreshed": "users_access",
 }
 
 

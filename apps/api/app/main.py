@@ -13,6 +13,7 @@ from app.api.v1 import calendar as calendar_router
 from app.api.v1 import dashboard as dashboard_router
 from app.api.v1 import data_explorer as data_explorer_router
 from app.api.v1 import dev as dev_router
+from app.api.v1 import invitations as invitations_router
 from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
 from app.api.v1 import public_config as public_config_router
@@ -180,6 +181,7 @@ async def validation_exception_handler(request, exc: RequestValidationError):
 app.include_router(me_router.router, prefix="/api/v1")
 app.include_router(staff_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
+app.include_router(invitations_router.router, prefix="/api/v1")
 app.include_router(data_explorer_router.router, prefix="/api/v1")
 app.include_router(dashboard_router.router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
