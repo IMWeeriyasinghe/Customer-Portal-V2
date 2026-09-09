@@ -72,4 +72,32 @@ def test_announcements_no_param_call_unchanged(client_factory):
     assert "X-Page" not in r.headers
 
 
+def test_manager_employee_assignments_list_has_joined_labels(client_factory):
+    r = client_factory("admin").get("/api/v1/admin/manager-employee-assignments")
+    assert r.status_code == 200
+    rows = r.json()
+    assert rows, "conftest seeds one team member (emp_b1 under manager_team_b)"
+    row = rows[0]
+    assert row["manager_email"] == "mgr.team.b@example.com"
+    assert row["client_name"] == "Beta Logistics"
+    assert row["employee_display_name"]
+    assert row["status"] == "ACTIVE"
+
+
+def test_manager_employee_assignments_filter_by_relationship(client_factory):
+    all_rows = client_factory("admin").get("/api/v1/admin/manager-employee-assignments").json()
+    rel_id = all_rows[0]["user_client_assignment_id"]
+    scoped = client_factory("admin").get(
+        f"/api/v1/admin/manager-employee-assignments?user_client_assignment_id={rel_id}"
+    )
+    assert scoped.status_code == 200
+    assert all(row["user_client_assignment_id"] == rel_id for row in scoped.json())
+
+
+def test_manager_employee_assignments_requires_team_or_access_permission(client_factory):
+    # a Client User has neither team_assignments.manage nor access.manage
+    r = client_factory("client_user_a").get("/api/v1/admin/manager-employee-assignments")
+    assert r.status_code == 403
+
+
 _ = date

@@ -730,6 +730,20 @@ export interface Relationship {
   source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
+/** One row of the Team Assignments roster (GET /admin/manager-employee-assignments). */
+export interface ManagerEmployeeAssignmentRow {
+  id: string;
+  user_client_assignment_id: string;
+  employee_id: string;
+  status: string;
+  source: string;
+  manager_email: string | null;
+  client_name: string | null;
+  employee_display_name: string | null;
+  revoked_at: string | null;
+  created_at: string | null;
+}
+
 export interface AuditEvent {
   id: string;
   actor_user_id: string;
@@ -1194,6 +1208,31 @@ export const api = {
       method: "POST",
       body: { user_client_assignment_id: userClientAssignmentId, employee_id: employeeId },
     }),
+  listManagerEmployeeAssignmentsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      userClientAssignmentId?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.userClientAssignmentId) p.set("user_client_assignment_id", opts.userClientAssignmentId);
+    return apiFetchPaged<ManagerEmployeeAssignmentRow>(
+      `/api/v1/admin/manager-employee-assignments?${p.toString()}`,
+      auth,
+    );
+  },
   revokeTeamMember: (auth: AuthHeaders, id: string) =>
     apiFetch<{ id: string }>(`/api/v1/admin/manager-employee-assignments/${id}`, auth, {
       method: "PATCH",

@@ -2598,6 +2598,83 @@ def patch_user_client_assignment(
     return _relationship_out(db, assignment)
 
 
+_MEA_SORT_COLUMNS: dict[str, object] = {
+    "manager_email": User.email,
+    "employee_display_name": Employee.display_name,
+    "status": ManagerEmployeeAssignment.status,
+    "created_at": ManagerEmployeeAssignment.created_at,
+}
+
+
+@router.get("/manager-employee-assignments", response_model=list[ManagerEmployeeAssignmentOut])
+def list_manager_employee_assignments(
+    response: Response,
+    q: str | None = Query(default=None, description="Substring of manager email / employee name"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    user_client_assignment_id: uuid.UUID | None = Query(default=None),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_MEA_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    admin: User = Depends(require_any_permission("team_assignments.manage", "access.manage")),
+    db: Session = Depends(get_db),
+) -> list[ManagerEmployeeAssignmentOut]:
+    """
+    The team-member roster for every TEAM_SCOPED Client Manager
+    relationship - the server-driven list the Team Assignments tab was
+    missing (it previously had only an add form). Manager email / client
+    name / employee display name are joined once (never N+1).
+    """
+    query = (
+        db.query(ManagerEmployeeAssignment, User.email, Client.name, Employee.display_name)
+        .join(UserClientAssignment, UserClientAssignment.id == ManagerEmployeeAssignment.user_client_assignment_id)
+        .join(User, User.id == UserClientAssignment.user_id)
+        .join(Client, Client.id == UserClientAssignment.client_id)
+        .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
+    )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(User.email).like(like), func.lower(Employee.display_name).like(like))
+        )
+    if status_filter:
+        query = query.filter(ManagerEmployeeAssignment.status == status_filter)
+    if user_client_assignment_id:
+        query = query.filter(
+            ManagerEmployeeAssignment.user_client_assignment_id == user_client_assignment_id
+        )
+    sort_col = _MEA_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), ManagerEmployeeAssignment.id
+        )
+    else:
+        query = query.order_by(
+            ManagerEmployeeAssignment.status, User.email, ManagerEmployeeAssignment.id
+        )
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
+    return [
+        ManagerEmployeeAssignmentOut(
+            id=mea.id,
+            user_client_assignment_id=mea.user_client_assignment_id,
+            employee_id=mea.employee_id,
+            status=mea.status,
+            source=mea.source,
+            manager_email=manager_email,
+            client_name=client_name,
+            employee_display_name=employee_display_name,
+            revoked_at=mea.revoked_at,
+            created_at=mea.created_at,
+        )
+        for mea, manager_email, client_name, employee_display_name in rows
+    ]
+
+
 @router.post(
     "/manager-employee-assignments",
     response_model=ManagerEmployeeAssignmentOut,

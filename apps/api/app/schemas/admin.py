@@ -224,6 +224,14 @@ class ManagerEmployeeAssignmentOut(BaseModel):
     employee_id: uuid.UUID
     status: str
     source: str = "PORTAL"
+    # Batched display labels - populated by the list endpoint (plan §10),
+    # left None by the create/patch endpoints which the console splices
+    # into a row it already has the labels for. Never an N+1.
+    manager_email: str | None = None
+    client_name: str | None = None
+    employee_display_name: str | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class AuditEventOut(BaseModel):
