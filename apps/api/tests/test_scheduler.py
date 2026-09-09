@@ -468,6 +468,41 @@ def test_cron_trigger_next_fire_time_always_lands_on_a_fixed_utc_boundary():
         assert next_fire.minute == 0
 
 
+def test_start_scheduler_with_sync_and_idle_sweep_registers_exactly_two_jobs(
+    _started_scheduler_guard, _stub_job_body
+):
+    """
+    The deployed Dev/UAT/Prod config sets BOTH BAMBOO_SYNC_SCHEDULER_ENABLED
+    and SESSION_IDLE_SWEEP_ENABLED. Regression guard: start_scheduler must
+    register the sync job + the idle-session sweep exactly once each and
+    NOT raise apscheduler ConflictingIdError (the idle-sweep add_job used to
+    run twice in this branch).
+    """
+    settings = Settings(
+        environment="test",
+        database_url="sqlite:///:memory:",
+        bamboo_sync_scheduler_enabled=True,
+        session_idle_sweep_enabled=True,
+    )
+    scheduler_module.start_scheduler(settings)  # must not raise
+
+    job_ids = {j.id for j in scheduler_module._scheduler.get_jobs()}
+    assert job_ids == {scheduler_module.JOB_ID, scheduler_module.IDLE_SESSION_JOB_ID}
+
+
+def test_start_scheduler_idle_sweep_only_registers_it_once(_started_scheduler_guard, _stub_job_body):
+    settings = Settings(
+        environment="test",
+        database_url="sqlite:///:memory:",
+        audit_retention_job_enabled=True,
+        session_idle_sweep_enabled=True,
+    )
+    scheduler_module.start_scheduler(settings)  # must not raise
+
+    job_ids = [j.id for j in scheduler_module._scheduler.get_jobs()]
+    assert job_ids.count(scheduler_module.IDLE_SESSION_JOB_ID) == 1
+
+
 def test_start_scheduler_called_twice_does_not_duplicate_the_job(_started_scheduler_guard, _stub_job_body):
     settings = Settings(
         environment="test", database_url="sqlite:///:memory:",

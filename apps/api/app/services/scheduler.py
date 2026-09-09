@@ -291,18 +291,6 @@ def start_scheduler(settings: Settings) -> None:
             coalesce=True,
         )
         logger.info("Audit retention job registered (pid=%s): daily 02:30 UTC.", pid)
-    if want_idle_sweep:
-        # Every 30 minutes: the global replacement for the per-request lazy
-        # idle sweep get_current_user used to run. close_all_idle_sessions is
-        # a clean no-op when nothing is stale.
-        _scheduler.add_job(
-            run_idle_session_sweep,
-            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
-            id=IDLE_SESSION_JOB_ID,
-            max_instances=1,
-            coalesce=True,
-        )
-        logger.info("Idle session sweep registered (pid=%s): every 30 minutes.", pid)
     if not want_sync:
         _scheduler.start()
         logger.info(
