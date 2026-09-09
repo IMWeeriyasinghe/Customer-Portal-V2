@@ -172,6 +172,30 @@ export type AnnSortKey = "sort_order" | "title" | "display_area" | "status" | "s
  * area/status filters. Read-only presentation of what the API returns -
  * every mutation still goes through the parent's handlers.
  */
+/**
+ * `server` (optional) turns this into a server-driven table: search /
+ * area / status filters, column sort and pagination all round-trip to the
+ * API via a useServerTable handle, and the row list is `server.rows`.
+ * Without it, the table keeps its self-contained client-side behaviour
+ * (used by the adminShared unit test).
+ */
+type AnnouncementsServerHandle = {
+  rows: PortalAnnouncementAdmin[];
+  loading: boolean;
+  page: number;
+  totalPages: number;
+  totalCount: number | null;
+  q: string;
+  sort: string | null;
+  dir: "asc" | "desc";
+  filters: Record<string, string>;
+  setQ: (v: string) => void;
+  setPage: (p: number) => void;
+  setFilter: (k: string, v: string) => void;
+  clearFilters: () => void;
+  toggleSort: (col: string, opts?: { firstDir?: "asc" | "desc" }) => void;
+};
+
 export function AnnouncementsTable({
   announcements,
   statusOf,
@@ -179,6 +203,8 @@ export function AnnouncementsTable({
   onEdit,
   onToggleActive,
   onDelete,
+  server,
+  Pagination: PaginationCmp,
 }: {
   announcements: PortalAnnouncementAdmin[];
   statusOf: (a: PortalAnnouncementAdmin) => AnnouncementStatus;
@@ -186,6 +212,8 @@ export function AnnouncementsTable({
   onEdit: (a: PortalAnnouncementAdmin) => void;
   onToggleActive: (a: PortalAnnouncementAdmin) => void;
   onDelete: (a: PortalAnnouncementAdmin) => void;
+  server?: AnnouncementsServerHandle;
+  Pagination?: (props: { page: number; totalPages: number; onChange: (p: number) => void }) => React.ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [area, setArea] = useState<"All" | "Hero" | "News">("All");
@@ -193,7 +221,38 @@ export function AnnouncementsTable({
   const [sortKey, setSortKey] = useState<AnnSortKey>("sort_order");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
+  // Map the client status enum ("Live") to the server's ("active") and back.
+  const STATUS_TO_SERVER: Record<string, string> = {
+    Live: "active",
+    Scheduled: "scheduled",
+    Expired: "expired",
+    Inactive: "inactive",
+  };
+  const STATUS_FROM_SERVER: Record<string, "All" | AnnouncementStatus> = {
+    "": "All",
+    active: "Live",
+    scheduled: "Scheduled",
+    expired: "Expired",
+    inactive: "Inactive",
+  };
+
+  const effQuery = server ? server.q : query;
+  const effArea = server ? ((server.filters.display_area || "All") as "All" | "Hero" | "News") : area;
+  const effStatus = server ? STATUS_FROM_SERVER[server.filters.status ?? ""] ?? "All" : statusFilter;
+  const effSortKey = (server ? server.sort ?? "sort_order" : sortKey) as AnnSortKey;
+  const effSortDir = server ? server.dir : sortDir;
+
+  const setQ = (v: string) => (server ? server.setQ(v) : setQuery(v));
+  const setAreaFilter = (v: "All" | "Hero" | "News") =>
+    server ? server.setFilter("display_area", v === "All" ? "" : v) : setArea(v);
+  const setStatus = (v: "All" | AnnouncementStatus) =>
+    server ? server.setFilter("status", v === "All" ? "" : STATUS_TO_SERVER[v] ?? "") : setStatusFilter(v);
+
   function toggleSort(k: AnnSortKey) {
+    if (server) {
+      server.toggleSort(k, { firstDir: "asc" });
+      return;
+    }
     if (k === sortKey) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -202,9 +261,11 @@ export function AnnouncementsTable({
     }
   }
 
-  const filtersActive = query.trim() !== "" || area !== "All" || statusFilter !== "All";
+  const filtersActive = server
+    ? Boolean(server.q) || Object.values(server.filters).some(Boolean)
+    : query.trim() !== "" || area !== "All" || statusFilter !== "All";
 
-  const visible = useMemo(() => {
+  const clientVisible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rows = announcements.filter((a) => {
       if (area !== "All" && a.display_area !== area) return false;
@@ -241,6 +302,8 @@ export function AnnouncementsTable({
     });
   }, [announcements, query, area, statusFilter, sortKey, sortDir, statusOf]);
 
+  const visible = server ? server.rows : clientVisible;
+
   const th = (label: string, key: AnnSortKey, extra?: string) => (
     <th className={`px-3 py-2 whitespace-nowrap ${extra ?? ""}`}>
       <button
@@ -250,7 +313,7 @@ export function AnnouncementsTable({
       >
         {label}
         <span aria-hidden="true" className="text-[10px]" style={{ color: "var(--dt-text-muted)" }}>
-          {sortKey === key ? (sortDir === "asc" ? "▲" : "▼") : "↕"}
+          {effSortKey === key ? (effSortDir === "asc" ? "▲" : "▼") : "↕"}
         </span>
       </button>
     </th>
@@ -268,8 +331,8 @@ export function AnnouncementsTable({
           </label>
           <input
             id="ann-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={effQuery}
+            onChange={(e) => setQ(e.target.value)}
             placeholder="Search…"
             className={`${selectCls} w-56`}
             style={selectStyle}
@@ -281,8 +344,8 @@ export function AnnouncementsTable({
           </label>
           <select
             id="ann-area"
-            value={area}
-            onChange={(e) => setArea(e.target.value as typeof area)}
+            value={effArea}
+            onChange={(e) => setAreaFilter(e.target.value as "All" | "Hero" | "News")}
             className={selectCls}
             style={selectStyle}
           >
@@ -297,8 +360,8 @@ export function AnnouncementsTable({
           </label>
           <select
             id="ann-status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            value={effStatus}
+            onChange={(e) => setStatus(e.target.value as "All" | AnnouncementStatus)}
             className={selectCls}
             style={selectStyle}
           >
@@ -313,9 +376,13 @@ export function AnnouncementsTable({
           <button
             type="button"
             onClick={() => {
-              setQuery("");
-              setArea("All");
-              setStatusFilter("All");
+              if (server) {
+                server.clearFilters();
+              } else {
+                setQuery("");
+                setArea("All");
+                setStatusFilter("All");
+              }
             }}
             className={filterOutlineBtnCls}
           >
@@ -323,7 +390,9 @@ export function AnnouncementsTable({
           </button>
         )}
         <span className="ml-auto text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          {visible.length} of {announcements.length}
+          {server
+            ? `${server.totalCount ?? "…"} total${server.loading ? " · loading…" : ""}`
+            : `${visible.length} of ${announcements.length}`}
         </span>
       </div>
 
@@ -346,7 +415,11 @@ export function AnnouncementsTable({
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-3 py-4 text-center text-slate-500">
-                  {announcements.length === 0 ? "No announcements yet." : "No announcements match the current filters."}
+                  {server?.loading
+                    ? "Loading…"
+                    : (server ? server.totalCount === 0 : announcements.length === 0)
+                      ? "No announcements yet."
+                      : "No announcements match the current filters."}
                 </td>
               </tr>
             ) : (
@@ -407,6 +480,11 @@ export function AnnouncementsTable({
           </tbody>
         </table>
       </div>
+      {server && PaginationCmp && (
+        <div className="mt-3">
+          {PaginationCmp({ page: server.page, totalPages: server.totalPages, onChange: server.setPage })}
+        </div>
+      )}
     </div>
   );
 }

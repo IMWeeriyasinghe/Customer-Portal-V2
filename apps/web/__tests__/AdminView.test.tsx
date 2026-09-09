@@ -104,6 +104,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listSyncRunsPaged: vi.fn(),
     listAuditEventsPaged: vi.fn(),
     listAdminUsersPaged: vi.fn(),
+    listRelationshipsPaged: vi.fn(),
+    listPreassignmentsPaged: vi.fn(),
+    listAnnouncementsAdminPaged: vi.fn(),
+    listManagerEmployeeAssignmentsPaged: vi.fn(),
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
@@ -263,6 +267,40 @@ describe("AdminView", () => {
       };
     });
     vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "", roles: [] });
+    // Server-driven tables (Phase 4) - faithful mini-servers delegating to
+    // the plain list mocks so existing `.mockResolvedValue([...])` overrides
+    // still drive them; each applies its own q + pagination.
+    const pagedOf = <T,>(items: T[], opts: { page?: number; pageSize?: number }) => {
+      const size = opts.pageSize ?? 25;
+      const start = ((opts.page ?? 1) - 1) * size;
+      return {
+        items: items.slice(start, start + size),
+        totalCount: items.length,
+        totalPages: Math.max(1, Math.ceil(items.length / size)),
+        page: opts.page ?? 1,
+        nextCursor: null,
+      };
+    };
+    vi.mocked(api.listRelationshipsPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listRelationships(auth);
+      if (opts.q) items = items.filter((r) => `${r.user_email} ${r.client_name}`.toLowerCase().includes(opts.q!.toLowerCase()));
+      if (opts.status) items = items.filter((r) => r.status === opts.status);
+      if (opts.assignmentType) items = items.filter((r) => r.assignment_type === opts.assignmentType);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listPreassignmentsPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listPreassignments(auth);
+      if (opts.q) items = items.filter((p) => p.email.toLowerCase().includes(opts.q!.toLowerCase()));
+      if (opts.status) items = items.filter((p) => p.status === opts.status);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listAnnouncementsAdminPaged).mockImplementation(async (auth, opts) => {
+      const items = await api.listAnnouncementsAdmin(auth);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listManagerEmployeeAssignmentsPaged).mockResolvedValue(
+      pagedOf([], {}),
+    );
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);

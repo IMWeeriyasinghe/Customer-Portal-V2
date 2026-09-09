@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { api, ApiError, type AuthHeaders, type PortalAnnouncementAdmin } from "@/lib/api";
 import { config } from "@/lib/config";
 import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
+import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { AuthenticatedImage } from "../ui/AuthenticatedImage";
+import { Pagination } from "../ui/Pagination";
 import { RichTextEditor } from "../ui/RichTextEditor";
 import {
   AnnouncementsTable,
@@ -36,7 +38,6 @@ export function AnnouncementsSection({
   announcements,
   setAnnouncements,
   runAction,
-  confirmedAction,
   announcementKeys,
   onError,
 }: {
@@ -45,7 +46,6 @@ export function AnnouncementsSection({
   announcements: PortalAnnouncementAdmin[];
   setAnnouncements: React.Dispatch<React.SetStateAction<PortalAnnouncementAdmin[]>>;
   runAction: RunAction;
-  confirmedAction: (message: string, action: () => Promise<unknown>, keys?: readonly string[]) => void;
   announcementKeys: readonly string[];
   onError: (message: string | null) => void;
 }) {
@@ -68,6 +68,29 @@ export function AnnouncementsSection({
   const [annDownloading, setAnnDownloading] = useState(false);
   const [annStagedImageUrl, setAnnStagedImageUrl] = useState<string | null>(null);
   const [annStagedAttachmentUrl, setAnnStagedAttachmentUrl] = useState<string | null>(null);
+
+  // Server-driven existing-content table (Phase 4): search / area / status
+  // / column sort / pagination all round-trip to the API.
+  const annFetcher = useCallback(
+    (q: ServerTableQuery) =>
+      api.listAnnouncementsAdminPaged(headers, {
+        q: q.q || undefined,
+        page: q.page,
+        pageSize: q.pageSize,
+        sort: q.sort,
+        dir: q.dir,
+        displayArea: q.filters.display_area || undefined,
+        status: q.filters.status || undefined,
+      }),
+    [headers],
+  );
+  const annTable = useServerTable<PortalAnnouncementAdmin>({
+    urlKey: "ann",
+    fetcher: annFetcher,
+    enabled: !hidden,
+    defaultSort: { col: "sort_order", dir: "asc" },
+    filterKeys: ["display_area", "status"],
+  });
 
   /** Best-effort cleanup of a THIS-SESSION staged (not-yet-saved) upload. */
   function cleanupStagedUpload(url: string | null) {
@@ -158,10 +181,23 @@ export function AnnouncementsSection({
             start_date: annStartDate || null,
             end_date: annEndDate || null,
           };
-          const action = annEditingId
-            ? () => api.updateAnnouncement(headers, annEditingId, body)
+          const editingId = annEditingId;
+          const action = editingId
+            ? () => api.updateAnnouncement(headers, editingId, body)
             : () => api.createAnnouncement(headers, { ...body, is_active: true });
-          runAction(action, announcementKeys, { bumpOverview: true }).then(() => clearAnnouncementFormFields());
+          runAction(action, announcementKeys, {
+            apply: (row) => {
+              const ann = row as PortalAnnouncementAdmin;
+              setAnnouncements((prev) =>
+                editingId
+                  ? prev.map((x) => (x.id === ann.id ? ann : x))
+                  : [ann, ...prev.filter((x) => x.id !== ann.id)],
+              );
+              if (editingId) annTable.mutateRow((x) => x.id === ann.id, () => ann);
+              else annTable.reload();
+            },
+            bumpOverview: true,
+          }).then(() => clearAnnouncementFormFields());
         }}
         data-testid="announcement-form"
         className="mt-3 space-y-4 rounded-lg border p-4"
@@ -416,6 +452,8 @@ export function AnnouncementsSection({
 
       <AnnouncementsTable
         announcements={announcements}
+        server={annTable}
+        Pagination={Pagination}
         statusOf={announcementStatus}
         statusBadgeCls={announcementStatusBadgeCls}
         onEdit={beginEditAnnouncement}
@@ -424,17 +462,21 @@ export function AnnouncementsSection({
             apply: (row) => {
               const ann = row as PortalAnnouncementAdmin;
               setAnnouncements((prev) => prev.map((x) => (x.id === ann.id ? ann : x)));
+              annTable.mutateRow((x) => x.id === ann.id, () => ann);
             },
             bumpOverview: true,
           })
         }
-        onDelete={(a) =>
-          confirmedAction(
-            `Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`,
-            () => api.deleteAnnouncement(headers, a.id),
-            announcementKeys,
-          )
-        }
+        onDelete={(a) => {
+          if (!window.confirm(`Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`)) return;
+          runAction(() => api.deleteAnnouncement(headers, a.id), announcementKeys, {
+            apply: () => {
+              setAnnouncements((prev) => prev.filter((x) => x.id !== a.id));
+              annTable.removeRow((x) => x.id === a.id);
+            },
+            bumpOverview: true,
+          });
+        }}
       />
     </section>
   );

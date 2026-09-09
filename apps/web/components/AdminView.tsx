@@ -759,16 +759,6 @@ export function AdminView() {
     }
   }
 
-  /** Safe confirmation prompt before a destructive/consequential action - never fires the action silently. */
-  function confirmedAction(
-    message: string,
-    action: () => Promise<unknown>,
-    keys?: readonly string[],
-  ) {
-    if (!window.confirm(message)) return;
-    runAction(action, keys);
-  }
-
 
   // MeContext's own /me fetch failed - surface the sign-in error screen for
   // a 401 (session expired), or a plain error for anything else, exactly as
@@ -1031,7 +1021,6 @@ export function AdminView() {
         headers={headers}
         users={users}
         clients={clients}
-        relationships={relationships}
         setRelationships={setRelationships}
         runAction={runAction}
       />
@@ -1066,9 +1055,8 @@ export function AdminView() {
         hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"]}
         headers={headers}
         clients={clients}
-        preassignments={preassignments}
+        setPreassignments={setPreassignments}
         runAction={runAction}
-        confirmedAction={confirmedAction}
         preassignmentKeys={MUTATION_KEYS.preassignments}
       />
 
@@ -1079,7 +1067,6 @@ export function AdminView() {
         announcements={announcements}
         setAnnouncements={setAnnouncements}
         runAction={runAction}
-        confirmedAction={confirmedAction}
         announcementKeys={MUTATION_KEYS.announcements}
         onError={setActionError}
       />
