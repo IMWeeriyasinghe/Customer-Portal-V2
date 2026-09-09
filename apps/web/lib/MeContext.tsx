@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAuthContext } from "./AuthContext";
 import { api, ApiError, type Me } from "./api";
+import { clearInteractiveAuthHint } from "./msal";
+import { setStoredAppSessionId } from "./useAuth";
 
 interface MeContextValue {
   me: Me | null;
@@ -65,6 +67,11 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setMe(m);
         setError(null);
+        // Remember the resolved application-session id (for signOut targeting)
+        // and mark the interactive-sign-in hint consumed - the API has now
+        // seen this session at least once.
+        setStoredAppSessionId(m.app_session_id ?? null);
+        clearInteractiveAuthHint();
         // Self-heals a stale sessionStorage key (UAT Round 3 §6): if we
         // sent a key but the server reports no active session for it
         // (already expired, or ended from elsewhere), stop sending it -

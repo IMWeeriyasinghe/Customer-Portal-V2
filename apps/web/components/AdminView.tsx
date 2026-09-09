@@ -3882,6 +3882,7 @@ function DerivedAccessSection({
  */
 const AUDIT_CATEGORY_TABS: { key: AuditCategory | "all"; label: string }[] = [
   { key: "all", label: "All Activity" },
+  { key: "sessions", label: "Sessions & sign-in" },
   { key: "users_access", label: "Users & Access" },
   { key: "sync_operations", label: "Sync & Operations" },
   { key: "dashboard_content", label: "Dashboard Content" },

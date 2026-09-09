@@ -4,9 +4,29 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type AuthHeaders, type PublicConfig } from "./api";
 import { isEntraConfigured } from "./config";
 import { getStoredDevIdentity, setStoredDevIdentity } from "./devIdentity";
-import { signOutRedirect, startInteractiveSignIn } from "./msal";
+import { getSessionHints, signOutRedirect, startInteractiveSignIn } from "./msal";
 import { useAccessToken } from "./useAccessToken";
 import { getStoredViewAsKey, setStoredViewAsKey } from "./viewAsStorage";
+
+// The current application-session id (user_sessions.id) as last reported by
+// /me - stored in sessionStorage so signOut() can end exactly this session
+// and it survives a same-tab reload. Never a secret.
+const APP_SESSION_KEY = "cpv2:app-session-id";
+export function setStoredAppSessionId(id: string | null): void {
+  try {
+    if (id) sessionStorage.setItem(APP_SESSION_KEY, id);
+    else sessionStorage.removeItem(APP_SESSION_KEY);
+  } catch {
+    /* storage disabled - the header just won't be sent */
+  }
+}
+function getStoredAppSessionId(): string | null {
+  try {
+    return sessionStorage.getItem(APP_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export type AuthMode =
   | "loading"
@@ -94,9 +114,20 @@ export function useAuth() {
   const headers = useMemo((): AuthHeaders => {
     if (loading) return null;
     let base: AuthHeaders = null;
-    if (token) base = { Authorization: `Bearer ${token}` };
-    else if (devAuthAvailable && devEmail) base = { "X-Dev-User-Email": devEmail };
+    if (token) {
+      base = { Authorization: `Bearer ${token}` };
+      // Session/sign-in audit HINTS (never authoritative - the API trusts a
+      // real auth_time/sid claim over these). Only for the real-token path.
+      const h = getSessionHints();
+      base["X-Auth-Event"] = h.authEvent;
+      if (h.authTime != null) base["X-Auth-Time"] = String(h.authTime);
+      if (h.sid) base["X-Id-Sid"] = h.sid;
+    } else if (devAuthAvailable && devEmail) {
+      base = { "X-Dev-User-Email": devEmail };
+    }
     if (!base) return null;
+    const appSessionId = getStoredAppSessionId();
+    if (appSessionId) base["X-App-Session"] = appSessionId;
     // The View-As header is request-scoped, not identity-scoped - it
     // rides along on every call once set, but a request from a tab that
     // never received the key (or after Exit View) simply omits it,
@@ -124,12 +155,14 @@ export function useAuth() {
 
   /** Signs out of whichever identity is currently active - dev selector or real MSAL account. */
   function signOut() {
-    // Best-effort: tell the API to close this application session (Phase 6
-    // auth.session_ended, reason "logout"). Fire-and-forget - a logout must
-    // never appear to fail, and the redirect below must not wait on it.
+    // Best-effort: tell the API to close THIS application session (Phase 6
+    // auth.session_ended, reason "logout"). Passing the id closes exactly this
+    // session, not every open session the user has on other devices.
+    // Fire-and-forget - a logout must never appear to fail.
     if (headers) {
-      void api.endAppSession(headers).catch(() => {});
+      void api.endAppSession(headers, getStoredAppSessionId() ?? undefined).catch(() => {});
     }
+    setStoredAppSessionId(null);
     setViewAsKey(null);
     if (mode === "dev") {
       selectDevIdentity(null);

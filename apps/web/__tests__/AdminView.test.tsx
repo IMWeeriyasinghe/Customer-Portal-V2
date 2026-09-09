@@ -152,7 +152,7 @@ function mockAuditPage(
     total: entries.length,
     page: 1,
     page_size: 50,
-    category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0 },
+    category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0, sessions: 0 },
     ...over,
   };
 }
@@ -840,7 +840,7 @@ describe("AdminView", () => {
             details: {},
           },
         ],
-        { category_counts: { users_access: 1, sync_operations: 1, dashboard_content: 0 } },
+        { category_counts: { users_access: 1, sync_operations: 1, dashboard_content: 0, sessions: 0 } },
       ),
     );
 
@@ -1725,7 +1725,7 @@ describe("AdminView", () => {
 
     it("defaults to the All Activity tab and shows category counts on the other tabs", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(
-        mockAuditPage([], { category_counts: { users_access: 3, sync_operations: 5, dashboard_content: 1 } }),
+        mockAuditPage([], { category_counts: { users_access: 3, sync_operations: 5, dashboard_content: 1, sessions: 0 } }),
       );
       const { panel } = await openAuditTab();
       await waitFor(() => expect(panel.getByRole("tab", { name: "All Activity" })).toHaveAttribute("aria-selected", "true"));
@@ -2237,7 +2237,7 @@ describe("AdminView", () => {
 
     it("Audit History category switching and counts still work in the redesigned sub-nav", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(
-        mockAuditPage([], { category_counts: { users_access: 2, sync_operations: 4, dashboard_content: 0 } }),
+        mockAuditPage([], { category_counts: { users_access: 2, sync_operations: 4, dashboard_content: 0, sessions: 0 } }),
       );
       const user = userEvent.setup();
       render(<AdminView />);

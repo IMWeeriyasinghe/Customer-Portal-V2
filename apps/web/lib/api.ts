@@ -248,6 +248,10 @@ export interface Me {
   // treats a missing value as an empty list (deny by default).
   roles?: string[];
   permissions?: string[];
+  // This request's application-session id (user_sessions.id), when session
+  // auditing resolved one. The SPA stores it and sends it back as
+  // X-App-Session so signOut() ends exactly this session.
+  app_session_id?: string | null;
 }
 
 // Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
@@ -758,7 +762,7 @@ export interface AuditTimelineEntry {
   // UI display category - a presentational grouping, independent of (and
   // never a substitute for) the operational_audit.view/security_audit.view
   // permission split already enforced server-side.
-  category: "users_access" | "sync_operations" | "dashboard_content";
+  category: "users_access" | "sync_operations" | "dashboard_content" | "sessions";
   source: "scheduled" | "manual" | null;
   mode: "DRY_RUN" | "LIVE" | null;
   status: "RUNNING" | "SUCCESS" | "FAILED" | null;

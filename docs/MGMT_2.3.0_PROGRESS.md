@@ -25,6 +25,7 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | 4 | Table standard + URL state | ⏳ | — | — |
 | 5 | Overview uplift | ✅ core (KPI fix, personas, Dashboard-Content widget, deep-link URL) | ✅ FE 287+, BE overview/persona green | ⏳ committing |
 | 5b | Effective Access redesign | — | — | — |
+| 6 | Session/sign-in audit correction | ✅ backend + SPA hints | ⏳ suites running; +8 new tests green | ⏳ committing |
 | 6 | Session/sign-in audit correction | — | — | — |
 | 7 | Portal Invitations | — | — | — |
 | 8 | Consolidation + retention UI + version bump | — | — | — |
@@ -102,6 +103,49 @@ New tests: `tests/test_request_cache.py`, `tests/test_session_track_throttle.py`
   personas now get an Overview tab; Ops Manager lands on Overview (Sync tab
   clicked explicitly for the keyset-paged history assertion).
 - Fixed one pre-existing E501 in `schemas/admin.py` (touched file).
+
+## Phase 6 — Session/sign-in audit correction — change log
+
+**Migration `h1a2b3c4d5e6`** (off `g1a2b3c4d5e6`, additive) — `user_sessions` +=
+`auth_event VARCHAR(16) NOT NULL DEFAULT ''`, `last_auth_at DATETIMEOFFSET NULL`,
+`renewal_count INT NOT NULL DEFAULT 0`; index `ix_user_sessions_user_id_ended_at`.
+mssql-safe downgrade. + `tests/test_migration_user_session_auth_event.py`. **New head: `h1a2b3c4d5e6`.**
+
+- **`services/user_sessions.py`** — `establish_or_touch_session` rewritten:
+  - Trust model: a real `sid` + `auth_time` claim are authoritative. The SPA's
+    `X-Auth-Event` header is a **hint only** — it never makes an event
+    `interactive` without a trusted `auth_time`.
+  - `auth_time` is the discriminator: a trusted **newer** `auth_time` for the
+    same session key → close the old row (`superseded` + `auth.session_ended`),
+    open a new one + `auth.session_started` with `event="reauth"`. Same/older →
+    a throttled touch; a `renew` hint bumps `renewal_count`, no audit.
+  - New-session event terminology: `interactive` (claim-backed), `portal_session`
+    (hint-only establishment — technically accurate, not a confirmed sign-in),
+    `dev`. `SESSION_FINGERPRINT_WINDOW` 12 h → **4 h**.
+  - `close_all_idle_sessions` now writes `auth.session_ended` (reason `idle`) per row.
+  - `end_session` with **no** `session_id` now closes only the user's **newest**
+    open row (was: every open row).
+- **`api/deps.py`** — `_track_session` reads `X-Auth-Event`/`X-Auth-Time` (hints)
+  and the `auth_time` **claim** (trusted); passes both to
+  `establish_or_touch_session`; stashes `request.state.app_session_id`; the
+  throttle bypasses for an `interactive` hint / new `auth_time` so a genuine
+  sign-in is always recorded.
+- **`api/v1/me.py` + `schemas/me.py`** — `MeOut.app_session_id` (from
+  `request.state`). `read_me` takes `request: Request`.
+- **`services/audit_categories.py`** — new 4th category `sessions`;
+  `auth.session_*` / `auth.login_failed` / `view_as.*` remapped to it.
+- **SPA**: `lib/msal.ts` `getSessionHints()` (+ `clearInteractiveAuthHint()`) —
+  `authEvent` = "interactive" for the first call after a fresh redirect account,
+  "renew" otherwise; `authTime`/`sid` from `account.idTokenClaims`.
+  `lib/useAuth.ts` — real-token `headers` carry `X-Auth-Event`/`X-Auth-Time`/
+  `X-Id-Sid` + `X-App-Session`; `signOut()` passes the app-session id (closes
+  exactly that row). `setStoredAppSessionId` in `sessionStorage`. `MeContext`
+  stores `me.app_session_id` + clears the interactive hint after the first `/me`.
+  `Me` type + `getOverviewSummary` unaffected.
+- Tests: `tests/test_user_session_auth_event.py` (+7) — reauth on newer
+  auth_time, touch on same, renew-count bump, portal_session vs interactive,
+  idle-sweep audit, end_session newest-only. `useAuth.test.tsx` updated for the
+  hint header. **Remaining (this phase): the Audit Log UI "Sessions & sign-in" tab.**
 
 ### Deferred within Phase 1 (deliberate, not scope reduction)
 - Audit `commit=True`→`commit=False` on the relationship/team/preassignment paths: the repo helpers (`grant_client_assignment`, `add_team_member`, `create_preassignment`, …) all commit internally, so converting needs 6 repo fns + their callers + tests changed for a ~1-transaction/mutation saving that is dominated by the Phase 2 fan-out removal. Revisit only if perf numbers require it.

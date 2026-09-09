@@ -23,11 +23,23 @@ EXECUTION RESULTS -> sync_operations.
 """
 from typing import Literal
 
-AuditCategory = Literal["users_access", "sync_operations", "dashboard_content"]
+AuditCategory = Literal["users_access", "sync_operations", "dashboard_content", "sessions"]
 
-ALL_AUDIT_CATEGORIES: tuple[AuditCategory, ...] = ("users_access", "sync_operations", "dashboard_content")
+ALL_AUDIT_CATEGORIES: tuple[AuditCategory, ...] = (
+    "users_access",
+    "sync_operations",
+    "dashboard_content",
+    "sessions",
+)
 
 AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
+    # --- Sessions & sign-in ------------------------------------------------
+    "auth.session_started": "sessions",
+    "auth.session_ended": "sessions",
+    "auth.login_failed": "sessions",
+    "view_as.start": "sessions",
+    "view_as.end": "sessions",
+    "view_as.expired": "sessions",
     # --- Sync & Operations -------------------------------------------------
     "sync_run.trigger": "sync_operations",
     "derived_access.verify": "sync_operations",
@@ -43,9 +55,6 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "role.revoked": "users_access",
     "permission.granted": "users_access",
     "permission.revoked": "users_access",
-    "auth.session_started": "users_access",
-    "auth.session_ended": "users_access",
-    "auth.login_failed": "users_access",
     "audit_retention.config_updated": "users_access",
     "audit_retention.dry_run": "users_access",
     "audit_retention.refused": "users_access",
@@ -71,9 +80,6 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "preassignment.rejected": "users_access",
     "preassignment.reopen": "users_access",
     "preassignment.convert": "users_access",
-    "view_as.start": "users_access",
-    "view_as.end": "users_access",
-    "view_as.expired": "users_access",
     "data_explorer.view": "users_access",
     "employee.purge": "users_access",
     "derived_access.create": "users_access",

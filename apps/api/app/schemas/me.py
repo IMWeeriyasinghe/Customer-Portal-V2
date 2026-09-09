@@ -98,3 +98,8 @@ class MeOut(BaseModel):
     # informational only until the corresponding permission-family cutover
     # lands.
     permissions: list[str] = []
+    # The caller's current application-session id (user_sessions.id), when
+    # session auditing established/resolved one for this request. The SPA
+    # stores it and sends it back as X-App-Session so an explicit sign-out
+    # closes exactly this session. Never a secret.
+    app_session_id: str | None = None

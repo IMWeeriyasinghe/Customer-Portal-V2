@@ -55,6 +55,33 @@ export const msalInstance =
 // already-settled operation.
 let readyPromise: Promise<AccountInfo | null> | null = null;
 
+// Set true right after handleRedirectPromise() returns a fresh account;
+// consumed once by getSessionHints(). A page-load that resolves an existing
+// cached account (silent) leaves it false.
+let lastAuthWasInteractive = false;
+
+/**
+ * Session hints for the API's session/sign-in audit. These are HINTS ONLY -
+ * the API treats a trusted `auth_time` / `sid` claim as authoritative and uses
+ * `authEvent` only to bias the decision when no such claim is present.
+ *
+ * - authEvent: "interactive" for the first call after an interactive redirect
+ *   sign-in this page-load, "renew" otherwise (a silent-token page load).
+ * - authTime / sid: read straight from the active account's ID-token claims
+ *   (MSAL always caches these), when present.
+ */
+export function getSessionHints(): { authEvent: "interactive" | "renew"; authTime?: number; sid?: string } {
+  const claims = (msalInstance?.getActiveAccount()?.idTokenClaims ?? {}) as Record<string, unknown>;
+  const authTime = typeof claims.auth_time === "number" ? claims.auth_time : undefined;
+  const sid = typeof claims.sid === "string" ? claims.sid : undefined;
+  return { authEvent: lastAuthWasInteractive ? "interactive" : "renew", authTime, sid };
+}
+
+/** Called once the app has made its first authenticated call after a sign-in. */
+export function clearInteractiveAuthHint(): void {
+  lastAuthWasInteractive = false;
+}
+
 export function ensureMsalReady(): Promise<AccountInfo | null> {
   if (!msalInstance) {
     return Promise.resolve(null);
@@ -70,6 +97,11 @@ export function ensureMsalReady(): Promise<AccountInfo | null> {
       log("handleRedirectPromise: complete", { accountReturned: Boolean(result?.account) });
 
       if (result?.account) {
+        // A fresh interactive redirect sign-in just completed. Mark it so the
+        // first API call can send `X-Auth-Event: interactive` (a hint - the
+        // API still requires a trusted auth_time/sid claim to record a
+        // confirmed interactive sign-in).
+        lastAuthWasInteractive = true;
         msalInstance.setActiveAccount(result.account);
         return result.account;
       }
