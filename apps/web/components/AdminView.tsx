@@ -473,7 +473,14 @@ export function AdminView() {
   // above for the full rationale and capability mapping. Sections
   // themselves stay mounted (hidden, not removed) so no form loses
   // in-progress state when switching categories.
-  const [activeCategory, setActiveCategory] = useState<AdminCategoryId>("overview");
+  // The active tab is reflected into `?tab=` so it survives a reload and a
+  // shared link (DoD: tab + search + filter + sort + page live in the URL).
+  const [activeCategory, setActiveCategory] = useState<AdminCategoryId>(() => {
+    if (typeof window === "undefined") return "overview";
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
+    return wanted && ids.includes(wanted) ? (wanted as AdminCategoryId) : "overview";
+  });
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
   // active-category fallback below all operate on this, not the full set.
@@ -490,6 +497,18 @@ export function AdminView() {
       setActiveCategory(permittedCategories[0]);
     }
   }, [permittedCategories, activeCategory]);
+
+  // Reflect the active tab into `?tab=` (merging, so a section's own
+  // search/sort/filter/page params are left untouched). Covers every entry
+  // point - tab click, keyboard nav, the permission-snap above - so a
+  // reload or shared link reopens the same tab.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === activeCategory) return;
+    params.set("tab", activeCategory);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  }, [activeCategory]);
 
   // Overview summary: the ONLY dataset fetched on initial Management entry
   // (plus /version). The permission-scoped, compact /admin/overview-summary

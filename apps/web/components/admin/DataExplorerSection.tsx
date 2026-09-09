@@ -99,15 +99,15 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
 
   return (
     <div className="mt-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Table">
+      <div className="flex min-w-0 flex-wrap items-end gap-3">
+        <Field label="Table" className="min-w-0 max-w-full">
           <select
             value={selectedTable}
             onChange={(e) => {
               setSelectedTable(e.target.value);
               setPage(1);
             }}
-            className={selectCls}
+            className={`${selectCls} w-full min-w-0 max-w-[16rem] sm:w-auto`}
             style={{ borderColor: "var(--dt-border-medium)" }}
             aria-label="Data Explorer table"
           >
