@@ -17,6 +17,10 @@ class DataExplorerColumnOut(BaseModel):
     key: str
     label: str
     diagnostic: bool = False
+    # Every allowlisted column maps to a real model attribute, so the
+    # server can safely ORDER BY it; the frontend renders a clickable
+    # header only where this is True.
+    sortable: bool = True
 
 
 class DataExplorerTableOut(BaseModel):

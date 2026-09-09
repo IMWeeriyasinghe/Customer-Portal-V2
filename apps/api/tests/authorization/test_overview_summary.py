@@ -105,3 +105,33 @@ def test_content_editor_response_cannot_be_coerced_to_leak_access(rbac_seeded, c
     assert s["access"] is None
     assert s["sync"] is None
     assert s["audit_recent"] is None
+
+
+def test_summary_is_served_from_a_short_ttl_cache_and_fresh_bypasses_it(rbac_seeded, client_factory, monkeypatch):
+    """
+    Phase 1: /admin/overview-summary is memoised process-locally for a few
+    seconds (same effective permission set + View-As target). ?fresh=1 - which
+    the Management console sends on its post-mutation refresh - bypasses and
+    repopulates it.
+    """
+    import app.api.v1.admin as admin_mod
+
+    admin_mod._OVERVIEW_SUMMARY_CACHE.clear()
+    calls = {"n": 0}
+    real_access = admin_mod._overview_access
+
+    def _counting_access(db):
+        calls["n"] += 1
+        return real_access(db)
+
+    monkeypatch.setattr(admin_mod, "_overview_access", _counting_access)
+    admin = client_factory("admin")
+
+    assert admin.get("/api/v1/admin/overview-summary").status_code == 200
+    assert admin.get("/api/v1/admin/overview-summary").status_code == 200
+    assert calls["n"] == 1  # second request served from cache
+
+    assert admin.get("/api/v1/admin/overview-summary?fresh=1").status_code == 200
+    assert calls["n"] == 2  # fresh=1 bypassed and recomputed
+
+    admin_mod._OVERVIEW_SUMMARY_CACHE.clear()

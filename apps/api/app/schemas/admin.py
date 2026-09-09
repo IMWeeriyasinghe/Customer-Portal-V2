@@ -21,7 +21,8 @@ def _validate_optional_url(value: str) -> str:
 
 
 def _sanitize_rich_text_field(value: str) -> str:
-    """title / subtitle accept limited inline HTML (see app/services/html_sanitize.py) - anything else is stripped here on write."""
+    """title / subtitle accept limited inline HTML (see app/services/html_sanitize.py) -
+    anything else is stripped here on write."""
     return sanitize_rich_text(value)
 
 
@@ -47,6 +48,12 @@ class AdminUserOut(BaseModel):
     # only - lets the admin UI filter "users with a direct grant" and by an
     # effective permission without an N+1. Empty for most users.
     direct_permission_keys: list[str] = []
+    # "Access basis" chips (plan §10.1) - WHY this user has portal access:
+    # always "baseline", plus "role:<key>", "portal_admin_flag",
+    # "direct_grant", "portal_relationship", "client_manager", "derived_cm",
+    # "derived_bp", "org_wide", "derived_suppressed", "quarantined". Batched,
+    # never N+1. Sorted for stable diffs.
+    access_basis: list[str] = []
 
 
 class AdminUserRelationshipOut(BaseModel):
@@ -217,6 +224,14 @@ class ManagerEmployeeAssignmentOut(BaseModel):
     employee_id: uuid.UUID
     status: str
     source: str = "PORTAL"
+    # Batched display labels - populated by the list endpoint (plan §10),
+    # left None by the create/patch endpoints which the console splices
+    # into a row it already has the labels for. Never an N+1.
+    manager_email: str | None = None
+    client_name: str | None = None
+    employee_display_name: str | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class AuditEventOut(BaseModel):
@@ -301,6 +316,9 @@ class AuditTimelineOut(BaseModel):
     # other active filters (actor/date/search), but ignoring the `category`
     # filter itself - drives the category tab badges without an N+1.
     category_counts: dict[str, int]
+    # Keyset cursor for the next page - only set for the default
+    # (timestamp, desc) sort when more rows remain; None otherwise.
+    next_cursor: str | None = None
 
 
 class CreatePreassignmentRequest(BaseModel):
@@ -395,6 +413,9 @@ class AnnouncementAdminOut(BaseModel):
     is_active: bool
     start_date: date | None
     end_date: date | None
+    # Last modification time (TimestampMixin.updated_at) - surfaced so the
+    # Dashboard Content table can offer an "updated" sort column (plan §10).
+    updated_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -534,11 +555,32 @@ class OverviewContentOut(BaseModel):
     hero_count: int
     news_count: int
     expired_still_active: int
+    # Distribution for the Overview widget's compact stacked bar.
+    active: int = 0
+    scheduled: int = 0
+    expiring_soon: int = 0  # active, end_date within the next 7 days
+    expired: int = 0  # same rows as expired_still_active (kept for the widget)
+    inactive: int = 0
+    needs_attention: int = 0  # expired-still-active + image-without-alt + CTA-url-without-scheme
 
 
 class OverviewImpersonationOut(BaseModel):
     active_target_email: str | None = None
     active_expires_at: datetime | None = None
+
+
+class OverviewInvitationsOut(BaseModel):
+    """Present only for a caller with portal_invitations.manage."""
+
+    total: int = 0
+    ready_to_send: int = 0
+    submitted: int = 0
+    send_failed: int = 0
+    entra_unmatched: int = 0
+    logged_in: int = 0
+    revoked: int = 0
+    # send_failed + entra_unmatched - drives the tab badge, clears at 0.
+    needs_attention: int = 0
 
 
 class OverviewSummaryOut(BaseModel):
@@ -550,6 +592,7 @@ class OverviewSummaryOut(BaseModel):
     audit_recent: list[OverviewAuditEntryOut] | None = None
     content: OverviewContentOut | None = None
     impersonation: OverviewImpersonationOut | None = None
+    invitations: OverviewInvitationsOut | None = None
     # Present only for a caller with access.manage: how many portal users
     # currently hold at least one direct (per-user) permission grant.
     direct_grant_user_count: int | None = None

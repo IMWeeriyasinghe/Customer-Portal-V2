@@ -59,11 +59,22 @@ def test_roundtrip(scratch_db):
     assert _alembic("upgrade", _THIS, db_path=scratch_db).returncode == 0
 
 
-def test_full_chain_single_head_ends_here(scratch_db):
-    r = _alembic("heads", db_path=scratch_db)
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.count("(head)") == 1
-    r2 = _alembic("upgrade", "head", db_path=scratch_db)
-    assert r2.returncode == 0, r2.stderr
-    r3 = _alembic("current", db_path=scratch_db)
-    assert _THIS in r3.stdout
+def test_full_chain_is_a_single_linear_head(scratch_db):
+    """
+    The whole migration chain must resolve to exactly one head, and a plain
+    ``upgrade head`` must land on it. Revision-agnostic on purpose: later
+    additive migrations (the 2.3.0 Management release adds several) extend the
+    chain, and this test must keep passing as the head advances - it guards
+    linearity, not a specific final revision.
+    """
+    heads = _alembic("heads", db_path=scratch_db)
+    assert heads.returncode == 0, heads.stderr
+    assert heads.stdout.count("(head)") == 1, heads.stdout
+    head_rev = heads.stdout.split()[0].strip()
+
+    up = _alembic("upgrade", "head", db_path=scratch_db)
+    assert up.returncode == 0, up.stderr
+
+    current = _alembic("current", db_path=scratch_db)
+    assert current.returncode == 0, current.stderr
+    assert head_rev in current.stdout, (head_rev, current.stdout)

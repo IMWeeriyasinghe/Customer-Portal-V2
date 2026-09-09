@@ -248,6 +248,10 @@ export interface Me {
   // treats a missing value as an empty list (deny by default).
   roles?: string[];
   permissions?: string[];
+  // This request's application-session id (user_sessions.id), when session
+  // auditing resolved one. The SPA stores it and sends it back as
+  // X-App-Session so signOut() ends exactly this session.
+  app_session_id?: string | null;
 }
 
 // Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
@@ -264,6 +268,7 @@ export const PERMISSIONS = {
   derivedAccessView: "derived_access.view",
   derivedAccessManage: "derived_access.manage",
   dataExplorerView: "data_explorer.view",
+  portalInvitationsManage: "portal_invitations.manage",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -282,6 +287,7 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.derivedAccessView,
   PERMISSIONS.derivedAccessManage,
   PERMISSIONS.dataExplorerView,
+  PERMISSIONS.portalInvitationsManage,
 ];
 
 export function hasPermission(me: Me | null | undefined, key: string): boolean {
@@ -547,6 +553,12 @@ export interface AdminUser {
   roles?: string[];
   /** Active direct per-user permission grants (keys). [] for most users. */
   direct_permission_keys?: string[];
+  /** "Access basis" chips explaining WHY this user has portal access
+   *  (plan 10.1): always "baseline", plus "role:<key>",
+   *  "portal_admin_flag", "direct_grant", "portal_relationship",
+   *  "client_manager", "derived_cm", "derived_bp", "org_wide",
+   *  "derived_suppressed", "quarantined". Sorted; [] when absent. */
+  access_basis?: string[];
   /**
    * Optional profile-photo URL for this user. The API does not populate
    * this today - the Users table renders a deterministic initials avatar
@@ -720,6 +732,74 @@ export interface Relationship {
   source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
+/** One row of the Team Assignments roster (GET /admin/manager-employee-assignments). */
+export interface ManagerEmployeeAssignmentRow {
+  id: string;
+  user_client_assignment_id: string;
+  employee_id: string;
+  status: string;
+  source: string;
+  manager_email: string | null;
+  client_name: string | null;
+  employee_display_name: string | null;
+  revoked_at: string | null;
+  created_at: string | null;
+}
+
+// --- Portal Invitations (2.3.0) ---
+export interface InvitationCandidate {
+  email: string;
+  display_name: string | null;
+  has_logged_in: boolean;
+  roles: string[];
+  target_user_id: string | null;
+  entra_object_id: string | null;
+  entra_tenant_id: string | null;
+  entra_match: "oid" | "email" | "none";
+  entra_external_state: string | null;
+  invitation_state: string;
+  welcome_state: string;
+  first_login_state: "completed" | "pending";
+  client_labels: string[];
+}
+export interface Invitation {
+  id: string;
+  email: string;
+  email_normalized: string;
+  status: string;
+  welcome_state: string;
+  match_confidence: string;
+  entra_object_id: string;
+  cohort: string;
+  correlation_id: string;
+  send_attempts: number;
+  sent_at: string | null;
+  last_attempt_at: string | null;
+  first_login_at: string | null;
+  last_error: string;
+  graph_message_id: string;
+  b2b_redeem_url: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface InvitationPreview {
+  subject: string;
+  html_body: string;
+  text_body: string;
+  recipient_email: string;
+  recipient_roles: string[];
+}
+export interface MailHealth {
+  transport: string;
+  sends_email: boolean;
+  allowlist_enforced?: boolean;
+  allowlist?: string[];
+  shared_mailbox?: string | null;
+  dev_outbox?: string;
+  configured?: boolean;
+  note?: string;
+}
+
 export interface AuditEvent {
   id: string;
   actor_user_id: string;
@@ -758,7 +838,7 @@ export interface AuditTimelineEntry {
   // UI display category - a presentational grouping, independent of (and
   // never a substitute for) the operational_audit.view/security_audit.view
   // permission split already enforced server-side.
-  category: "users_access" | "sync_operations" | "dashboard_content";
+  category: "users_access" | "sync_operations" | "dashboard_content" | "sessions";
   source: "scheduled" | "manual" | null;
   mode: "DRY_RUN" | "LIVE" | null;
   status: "RUNNING" | "SUCCESS" | "FAILED" | null;
@@ -781,6 +861,8 @@ export interface AuditTimelinePage {
   page: number;
   page_size: number;
   category_counts: Record<AuditCategory, number>;
+  /** Present on the default timestamp/desc sort when more pages remain. */
+  next_cursor?: string | null;
 }
 
 export interface AuditTimelineFilters {
@@ -790,6 +872,11 @@ export interface AuditTimelineFilters {
   since?: string;
   until?: string;
   q?: string;
+  /** timestamp (default) | action | actor | category */
+  sort?: "timestamp" | "action" | "actor" | "category";
+  dir?: "asc" | "desc";
+  /** Keyset cursor - only honoured for the default timestamp/desc sort. */
+  cursor?: string | null;
   page?: number;
   page_size?: number;
 }
@@ -805,6 +892,8 @@ export interface DataExplorerColumn {
   // Internal UUID primary/foreign key - shown for diagnostic purposes
   // only, never a business identifier.
   diagnostic: boolean;
+  /** The server will ORDER BY this column (allowlisted). Absent = true. */
+  sortable?: boolean;
 }
 
 export interface DataExplorerRows {
@@ -895,6 +984,8 @@ export interface PortalAnnouncementAdmin {
   is_active: boolean;
   start_date: string | null;
   end_date: string | null;
+  /** Last modification time - drives the Dashboard Content "updated" sort. */
+  updated_at?: string | null;
 }
 
 export interface AnnouncementFormFields {
@@ -1002,10 +1093,26 @@ export interface OverviewContent {
   hero_count: number;
   news_count: number;
   expired_still_active: number;
+  active: number;
+  scheduled: number;
+  expiring_soon: number;
+  expired: number;
+  inactive: number;
+  needs_attention: number;
 }
 export interface OverviewImpersonation {
   active_target_email: string | null;
   active_expires_at: string | null;
+}
+export interface OverviewInvitations {
+  total: number;
+  ready_to_send: number;
+  submitted: number;
+  send_failed: number;
+  entra_unmatched: number;
+  logged_in: number;
+  revoked: number;
+  needs_attention: number;
 }
 export interface OverviewSummary {
   status: OverviewStatus;
@@ -1016,6 +1123,7 @@ export interface OverviewSummary {
   audit_recent: OverviewAuditEntry[] | null;
   content: OverviewContent | null;
   impersonation: OverviewImpersonation | null;
+  invitations: OverviewInvitations | null;
   direct_grant_user_count: number | null;
 }
 
@@ -1060,6 +1168,26 @@ export interface AuditRetentionConfig {
   updated_by_label: string | null;
   updated_at: string | null;
   last_reviewed_at: string | null;
+}
+export interface AuditRetentionProjection {
+  now: string;
+  total_rows: number;
+  by_class: Record<
+    string,
+    { hot_days: number; cutoff: string; rows_past_hot_window: number }
+  >;
+  note: string;
+}
+export interface AuditHold {
+  id: string;
+  scope_kind: "all" | "action" | "actor" | "target";
+  scope_value: string;
+  reason: string;
+  placed_by_label: string | null;
+  placed_at: string;
+  released_by_label: string | null;
+  released_at: string | null;
+  active: boolean;
 }
 
 export const api = {
@@ -1130,6 +1258,14 @@ export const api = {
       auth,
       { method: "DELETE" },
     ),
+  // Bulk "set this user's assignable roles to exactly this set" - one txn,
+  // one audit event per delta. The role editor calls this instead of N
+  // sequential grant/revoke round-trips. Returns the full active role-key list.
+  setUserRoles: (auth: AuthHeaders, userId: string, roleKeys: string[]) =>
+    apiFetch<{ user_id: string; roles: string[] }>(`/api/v1/admin/users/${userId}/roles`, auth, {
+      method: "PUT",
+      body: { role_keys: roleKeys },
+    }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
@@ -1148,6 +1284,31 @@ export const api = {
       method: "POST",
       body: { user_client_assignment_id: userClientAssignmentId, employee_id: employeeId },
     }),
+  listManagerEmployeeAssignmentsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      userClientAssignmentId?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.userClientAssignmentId) p.set("user_client_assignment_id", opts.userClientAssignmentId);
+    return apiFetchPaged<ManagerEmployeeAssignmentRow>(
+      `/api/v1/admin/manager-employee-assignments?${p.toString()}`,
+      auth,
+    );
+  },
   revokeTeamMember: (auth: AuthHeaders, id: string) =>
     apiFetch<{ id: string }>(`/api/v1/admin/manager-employee-assignments/${id}`, auth, {
       method: "PATCH",
@@ -1235,6 +1396,13 @@ export const api = {
     if (filters.since) search.set("since", filters.since);
     if (filters.until) search.set("until", filters.until);
     if (filters.q) search.set("q", filters.q);
+    if (filters.sort && filters.sort !== "timestamp") {
+      search.set("sort", filters.sort);
+      search.set("dir", filters.dir ?? "desc");
+    } else if (filters.dir === "asc") {
+      search.set("dir", "asc");
+    }
+    if (filters.cursor) search.set("cursor", filters.cursor);
     if (filters.page) search.set("page", String(filters.page));
     if (filters.page_size) search.set("page_size", String(filters.page_size));
     const qs = search.toString();
@@ -1249,12 +1417,16 @@ export const api = {
   getDataExplorerRows: (
     auth: AuthHeaders,
     tableKey: string,
-    params: { page?: number; page_size?: number; q?: string } = {}
+    params: { page?: number; page_size?: number; q?: string; sort?: string | null; dir?: "asc" | "desc" } = {}
   ) => {
     const search = new URLSearchParams();
     if (params.page) search.set("page", String(params.page));
     if (params.page_size) search.set("page_size", String(params.page_size));
     if (params.q) search.set("q", params.q);
+    if (params.sort) {
+      search.set("sort", params.sort);
+      search.set("dir", params.dir ?? "asc");
+    }
     const qs = search.toString();
     return apiFetch<DataExplorerRows>(
       `/api/v1/admin/data-explorer/${encodeURIComponent(tableKey)}${qs ? `?${qs}` : ""}`,
@@ -1287,8 +1459,13 @@ export const api = {
 
   // --- Management Overview (permission-scoped summary; replaces deriving
   // counts client-side from the full lists) ---
-  getOverviewSummary: (auth: AuthHeaders) =>
-    apiFetch<OverviewSummary>("/api/v1/admin/overview-summary", auth),
+  // `fresh` bypasses the server's short TTL cache - the console passes it on a
+  // post-mutation refresh so a widget reflects the change immediately.
+  getOverviewSummary: (auth: AuthHeaders, fresh?: boolean) =>
+    apiFetch<OverviewSummary>(
+      `/api/v1/admin/overview-summary${fresh ? "?fresh=1" : ""}`,
+      auth,
+    ),
 
   // --- Per-user additive entitlements (Phase 5) ---
   getPermissionCatalogue: (auth: AuthHeaders) =>
@@ -1321,17 +1498,181 @@ export const api = {
     }>,
   ) => apiFetch<AuditRetentionConfig>("/api/v1/admin/audit-retention-config", auth, { method: "PUT", body }),
   getAuditRetentionProjection: (auth: AuthHeaders) =>
-    apiFetch<{ now: string; total_rows: number; by_class: Record<string, { hot_days: number; cutoff: string; rows_past_hot_window: number }>; note: string }>(
-      "/api/v1/admin/audit-retention-projection",
+    apiFetch<AuditRetentionProjection>("/api/v1/admin/audit-retention-projection", auth),
+  // Manual archive-eligibility check. dry_run: true (the only mode this UI
+  // sends) reports what WOULD be archived/purged and touches nothing.
+  runAuditRetentionDryRun: (auth: AuthHeaders) =>
+    apiFetch<Record<string, unknown>>("/api/v1/admin/audit-retention/run", auth, {
+      method: "POST",
+      body: { dry_run: true },
+    }),
+  listAuditHolds: (auth: AuthHeaders, includeReleased = true) =>
+    apiFetch<AuditHold[]>(
+      `/api/v1/admin/audit-holds?include_released=${includeReleased ? "true" : "false"}`,
       auth,
     ),
+  createAuditHold: (
+    auth: AuthHeaders,
+    body: { scope_kind: "all" | "action" | "actor" | "target"; scope_value: string; reason: string },
+  ) => apiFetch<AuditHold>("/api/v1/admin/audit-holds", auth, { method: "POST", body }),
+  releaseAuditHold: (auth: AuthHeaders, id: string) =>
+    apiFetch<AuditHold>(`/api/v1/admin/audit-holds/${id}`, auth, { method: "DELETE" }),
 
   // --- Paginated Management lists (server-side; page metadata in headers) ---
-  listAdminUsersPaged: (auth: AuthHeaders, opts: { q?: string; page: number; pageSize: number }) => {
+  listAdminUsersPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      role?: string;
+      active?: boolean;
+      hasDirectGrant?: boolean;
+      accessBasis?: string[];
+    },
+  ) => {
     const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
     if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.role) p.set("role", opts.role);
+    if (opts.active !== undefined) p.set("active", String(opts.active));
+    if (opts.hasDirectGrant !== undefined) p.set("has_direct_grant", String(opts.hasDirectGrant));
+    for (const b of opts.accessBasis ?? []) p.append("access_basis", b);
     return apiFetchPaged<AdminUser>(`/api/v1/admin/users?${p.toString()}`, auth);
   },
+  listRelationshipsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      assignmentType?: string;
+      source?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.assignmentType) p.set("assignment_type", opts.assignmentType);
+    if (opts.source) p.set("source", opts.source);
+    return apiFetchPaged<Relationship>(`/api/v1/admin/relationships?${p.toString()}`, auth);
+  },
+  listPreassignmentsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      intendedRole?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.intendedRole) p.set("intended_role", opts.intendedRole);
+    return apiFetchPaged<Preassignment>(`/api/v1/admin/preassignments?${p.toString()}`, auth);
+  },
+  listAnnouncementsAdminPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      displayArea?: string;
+      status?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.displayArea) p.set("display_area", opts.displayArea);
+    if (opts.status) p.set("status", opts.status);
+    return apiFetchPaged<PortalAnnouncementAdmin>(`/api/v1/admin/announcements?${p.toString()}`, auth);
+  },
+  // --- Portal Invitations ---
+  listInvitationCandidates: (
+    auth: AuthHeaders,
+    opts: { q?: string; identityType?: string; invitationState?: string; firstLoginState?: string } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.q) p.set("q", opts.q);
+    if (opts.identityType) p.set("identity_type", opts.identityType);
+    if (opts.invitationState) p.set("invitation_state", opts.invitationState);
+    if (opts.firstLoginState) p.set("first_login_state", opts.firstLoginState);
+    const qs = p.toString();
+    return apiFetch<InvitationCandidate[]>(
+      `/api/v1/admin/invitation-candidates${qs ? `?${qs}` : ""}`,
+      auth,
+    );
+  },
+  listInvitationsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      cohort?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "desc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.cohort) p.set("cohort", opts.cohort);
+    return apiFetchPaged<Invitation>(`/api/v1/admin/invitations?${p.toString()}`, auth);
+  },
+  createInvitation: (auth: AuthHeaders, body: { email: string; cohort?: string }) =>
+    apiFetch<Invitation>("/api/v1/admin/invitations", auth, { method: "POST", body }),
+  sendInvitation: (auth: AuthHeaders, id: string, force = false) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/send`, auth, { method: "POST", body: { force } }),
+  resendInvitation: (auth: AuthHeaders, id: string, force = false) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/resend`, auth, { method: "POST", body: { force } }),
+  sendInvitationBatch: (auth: AuthHeaders, body: { ids?: string[]; cohort?: string; force?: boolean }) =>
+    apiFetch<Invitation[]>("/api/v1/admin/invitations/send-batch", auth, { method: "POST", body }),
+  revokeInvitation: (auth: AuthHeaders, id: string) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/revoke`, auth, { method: "POST" }),
+  previewInvitation: (auth: AuthHeaders, id: string) =>
+    apiFetch<InvitationPreview>(`/api/v1/admin/invitations/${id}/preview`, auth),
+  entraB2bInvite: (auth: AuthHeaders, id: string) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/entra-b2b-invite`, auth, { method: "POST" }),
+  getMailHealth: (auth: AuthHeaders) => apiFetch<MailHealth>("/api/v1/admin/mail/health", auth),
+  refreshEntraDirectory: (auth: AuthHeaders) =>
+    apiFetch<{ rows: number; synced: boolean; note: string }>(
+      "/api/v1/admin/entra-directory/refresh",
+      auth,
+      { method: "POST" },
+    ),
+
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
     const p = new URLSearchParams();
     if (opts.cursor) p.set("cursor", opts.cursor);

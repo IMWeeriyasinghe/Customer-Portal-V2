@@ -313,3 +313,8 @@ def client_factory(seeded):
     yield make
 
     app.dependency_overrides.clear()
+    # The Overview summary endpoint keeps a small process-global TTL cache;
+    # clear it between tests so one test's in-memory DB can't serve another's.
+    from app.api.v1.admin import _OVERVIEW_SUMMARY_CACHE
+
+    _OVERVIEW_SUMMARY_CACHE.clear()

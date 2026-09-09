@@ -1,9 +1,12 @@
+import base64
+import binascii
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from time import monotonic as _time_monotonic
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, text, true
+from sqlalchemy import and_, false, func, or_, text, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -26,6 +29,7 @@ from app.api.pagination import (
 from app.core.config import AZURE_HOSTED_ENVIRONMENTS, Settings, get_settings
 from app.core.db import get_db
 from app.core.protected_admin import is_protected_identity
+from app.core.request_cache import invalidate as _invalidate_request_cache
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError, sanitize_bamboo_error
 from app.integrations.bamboo.source import build_sync_input
 from app.models.announcement import DISPLAY_AREA_HERO, DISPLAY_AREA_NEWS, PortalAnnouncement
@@ -46,6 +50,7 @@ from app.models.client_manager import ClientManager
 from app.models.derived_access import (
     GRANT_ACTIVE,
     KIND_BUSINESS_PARTNER,
+    KIND_CLIENT_MANAGER,
     DerivedAccessGrant,
     DerivedAccessSuppression,
 )
@@ -63,9 +68,12 @@ from app.models.rbac import (
     MANAGEMENT_PERMISSIONS,
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
+    ROLE_ORG_WIDE_VIEWER,
     ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    Role,
     UserPermissionGrant,
+    UserRole,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
@@ -135,6 +143,7 @@ from app.schemas.admin import (
     OverviewContentOut,
     OverviewDerivedAccessOut,
     OverviewImpersonationOut,
+    OverviewInvitationsOut,
     OverviewRelationshipsByRole,
     OverviewStatusOut,
     OverviewSummaryOut,
@@ -154,7 +163,6 @@ from app.schemas.admin import (
     SyncRunOut,
     UpdateAnnouncementRequest,
     UpdateAuditRetentionConfigRequest,
-    UserClientAssignmentOut,
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
@@ -836,19 +844,78 @@ def _overview_audit_recent(db: Session) -> list[OverviewAuditEntryOut]:
 
 def _overview_content(db: Session) -> OverviewContentOut:
     today = datetime.now(UTC).date()
-    hero = db.query(func.count(PortalAnnouncement.id)).filter(
+    soon = today + timedelta(days=7)
+
+    def _count(*conds) -> int:
+        return db.query(func.count(PortalAnnouncement.id)).filter(*conds).scalar() or 0
+
+    hero = _count(
         PortalAnnouncement.display_area == DISPLAY_AREA_HERO, PortalAnnouncement.is_active == true()
-    ).scalar()
-    news = db.query(func.count(PortalAnnouncement.id)).filter(
+    )
+    news = _count(
         PortalAnnouncement.display_area == DISPLAY_AREA_NEWS, PortalAnnouncement.is_active == true()
-    ).scalar()
-    expired = db.query(func.count(PortalAnnouncement.id)).filter(
+    )
+    expired = _count(
         PortalAnnouncement.is_active == true(),
         PortalAnnouncement.end_date.isnot(None),
         PortalAnnouncement.end_date < today,
-    ).scalar()
+    )
+    scheduled = _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.start_date.isnot(None),
+        PortalAnnouncement.start_date > today,
+    )
+    expiring_soon = _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.end_date.isnot(None),
+        PortalAnnouncement.end_date >= today,
+        PortalAnnouncement.end_date <= soon,
+    )
+    inactive = _count(PortalAnnouncement.is_active == false())
+    # "Active" here = live now: is_active, started (or no start), not expired.
+    active = _count(
+        PortalAnnouncement.is_active == true(),
+        or_(PortalAnnouncement.start_date.is_(None), PortalAnnouncement.start_date <= today),
+        or_(PortalAnnouncement.end_date.is_(None), PortalAnnouncement.end_date >= today),
+    )
+    needs_attention = expired + _count(
+        PortalAnnouncement.is_active == true(),
+        PortalAnnouncement.image_url != "",
+        PortalAnnouncement.image_url.isnot(None),
+        or_(PortalAnnouncement.alt_text == "", PortalAnnouncement.alt_text.is_(None)),
+    )
     return OverviewContentOut(
-        hero_count=hero or 0, news_count=news or 0, expired_still_active=expired or 0
+        hero_count=hero,
+        news_count=news,
+        expired_still_active=expired,
+        active=active,
+        scheduled=scheduled,
+        expiring_soon=expiring_soon,
+        expired=expired,
+        inactive=inactive,
+        needs_attention=needs_attention,
+    )
+
+
+def _overview_invitations(db: Session) -> OverviewInvitationsOut:
+    from app.models.invitation import PortalInvitation
+
+    counts: dict[str, int] = dict(
+        db.query(PortalInvitation.status, func.count(PortalInvitation.id))
+        .group_by(PortalInvitation.status)
+        .all()
+    )
+    send_failed = counts.get("send_failed", 0)
+    entra_unmatched = counts.get("entra_unmatched", 0)
+    return OverviewInvitationsOut(
+        total=sum(counts.values()),
+        ready_to_send=counts.get("ready_to_send", 0),
+        submitted=counts.get("submitted", 0) + counts.get("retried", 0),
+        send_failed=send_failed,
+        entra_unmatched=entra_unmatched,
+        logged_in=counts.get("first_login_completed", 0) + counts.get("welcome_submitted", 0),
+        revoked=counts.get("revoked", 0),
+        needs_attention=send_failed + entra_unmatched,
     )
 
 
@@ -858,6 +925,7 @@ def _overview_alerts(
     access: OverviewAccessOut | None,
     derived: OverviewDerivedAccessOut | None,
     content: OverviewContentOut | None,
+    invitations: "OverviewInvitationsOut | None",
     impersonation_active: bool,
     settings: Settings,
 ) -> list[OverviewAlertOut]:
@@ -919,6 +987,25 @@ def _overview_alerts(
                 cta_category="content",
             )
         )
+    if invitations is not None:
+        if invitations.send_failed > 0:
+            alerts.append(
+                OverviewAlertOut(
+                    level="danger",
+                    code="invitations_failed",
+                    message=f"{invitations.send_failed} portal invitation(s) failed to send.",
+                    cta_category="invitations",
+                )
+            )
+        if invitations.entra_unmatched > 0:
+            alerts.append(
+                OverviewAlertOut(
+                    level="warn",
+                    code="invitations_unmatched",
+                    message=f"{invitations.entra_unmatched} invitation(s) have no matched Entra identity.",
+                    cta_category="invitations",
+                )
+            )
     if impersonation_active:
         alerts.append(
             OverviewAlertOut(
@@ -929,8 +1016,16 @@ def _overview_alerts(
     return alerts
 
 
+# Process-local TTL cache for the Overview summary. Key: (sorted effective
+# permission keys, View-As target id). A mutation-driven refresh passes
+# ?fresh=1 to bypass + repopulate. Small and self-pruning.
+_OVERVIEW_SUMMARY_CACHE: dict[tuple, tuple[float, "OverviewSummaryOut"]] = {}
+_OVERVIEW_SUMMARY_CACHE_MAX = 500
+
+
 @router.get("/overview-summary", response_model=OverviewSummaryOut)
 def get_overview_summary(
+    fresh: bool = False,
     settings: Settings = Depends(get_settings),
     permission_set=Depends(get_permissions),
     active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
@@ -942,11 +1037,31 @@ def get_overview_summary(
     is composed only for the permission it requires - a Content Editor's
     response has no `access` / `sync` / `audit_recent`, a Portal Admin's has
     everything.
+
+    Served from a short process-local TTL cache
+    (``settings.overview_summary_cache_seconds``, default 15) keyed on the
+    effective permission set + View-As target; ``?fresh=1`` bypasses and
+    repopulates it (the Management console sends this on its post-mutation
+    refresh).
     """
     if not permission_set.has_any(MANAGEMENT_PERMISSIONS):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="No Management permission"
         )
+
+    ttl = getattr(settings, "overview_summary_cache_seconds", 0) or 0
+    cache_key = (
+        # The engine identity keeps the process-global cache from bleeding
+        # across the many independent in-memory test databases; in a real
+        # deployment there is exactly one engine, so this is a constant.
+        id(db.get_bind()),
+        tuple(sorted(permission_set.permissions)),
+        str(active_view_as.id) if active_view_as is not None else "",
+    )
+    if ttl and not fresh:
+        hit = _OVERVIEW_SUMMARY_CACHE.get(cache_key)
+        if hit is not None and (_time_monotonic() - hit[0]) < ttl:
+            return hit[1]
 
     status_out = OverviewStatusOut(
         environment=settings.environment,
@@ -1002,17 +1117,22 @@ def get_overview_summary(
             active_expires_at=active_view_as.expires_at if active_view_as is not None else None,
         )
 
+    invitations = (
+        _overview_invitations(db) if permission_set.has("portal_invitations.manage") else None
+    )
+
     alerts = _overview_alerts(
         sync=sync,
         access=access,
         derived=derived,
         content=content,
+        invitations=invitations,
         impersonation_active=active_view_as is not None
         and permission_set.has("impersonation.use"),
         settings=settings,
     )
 
-    return OverviewSummaryOut(
+    summary = OverviewSummaryOut(
         status=status_out,
         alerts=alerts,
         access=access,
@@ -1021,8 +1141,16 @@ def get_overview_summary(
         audit_recent=audit_recent,
         content=content,
         impersonation=impersonation,
+        invitations=invitations,
         direct_grant_user_count=direct_grant_user_count,
     )
+    if ttl:
+        if len(_OVERVIEW_SUMMARY_CACHE) > _OVERVIEW_SUMMARY_CACHE_MAX:
+            cutoff = _time_monotonic() - ttl
+            for k in [k for k, (ts, _v) in _OVERVIEW_SUMMARY_CACHE.items() if ts < cutoff]:
+                _OVERVIEW_SUMMARY_CACHE.pop(k, None)
+        _OVERVIEW_SUMMARY_CACHE[cache_key] = (_time_monotonic(), summary)
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -1044,6 +1172,17 @@ def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
     return sorted(keys)
 
 
+# Sortable columns for GET /admin/users (plan §10) - an allowlist, never a
+# free-form ORDER BY. Every sort ends with a deterministic ", User.id"
+# secondary key so a page boundary is stable.
+_USER_SORT_COLUMNS = {
+    "email": User.email,
+    "display_name": User.display_name,
+    "created_at": User.created_at,
+    "is_active": User.is_active,
+}
+
+
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
     response: Response,
@@ -1051,6 +1190,12 @@ def list_users(
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
     page: int | None = Query(default=None, ge=1, description="1-based page; offset-paginate + X-* headers"),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_USER_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    role: str | None = Query(default=None, description="Only users actively holding this function-role key"),
+    active: bool | None = Query(default=None, description="Filter by is_active"),
+    has_direct_grant: bool | None = Query(default=None, description="Has an active direct permission grant"),
+    access_basis: list[str] | None = Query(default=None, description="Match ANY access-basis token"),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
@@ -1062,7 +1207,39 @@ def list_users(
         normalized = " ".join(q.strip().lower().split())
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
-    query = query.order_by(User.email, User.id)
+
+    if active is not None:
+        query = query.filter(User.is_active == (true() if active else false()))
+
+    if role:
+        role_exists = (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(UserRole.user_id == User.id, UserRole.revoked_at.is_(None), Role.key == role)
+            .exists()
+        )
+        if role == ROLE_PORTAL_ADMINISTRATOR:
+            query = query.filter(or_(role_exists, User.is_portal_admin == true()))
+        else:
+            query = query.filter(role_exists)
+
+    if has_direct_grant is not None:
+        grant_exists = (
+            db.query(UserPermissionGrant.id)
+            .filter(UserPermissionGrant.user_id == User.id, UserPermissionGrant.revoked_at.is_(None))
+            .exists()
+        )
+        query = query.filter(grant_exists if has_direct_grant else ~grant_exists)
+
+    if access_basis:
+        conds = [c for c in (_user_access_basis_predicate(db, t) for t in access_basis) if c is not None]
+        if conds:
+            query = query.filter(or_(*conds))
+
+    sort_col = _USER_SORT_COLUMNS.get(sort or "", User.email)
+    order = sort_col.desc() if dir == "desc" else sort_col.asc()
+    query = query.order_by(order, User.id)
+
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is not None:
         total = query.order_by(None).count()
@@ -1075,6 +1252,7 @@ def list_users(
     user_ids = [u.id for u in users]
     roles_by_user = active_role_keys_for_users(db, user_ids)
     direct_by_user = active_permission_keys_for_users(db, user_ids)
+    basis_by_user = _access_basis_batch(db, users, roles_by_user, direct_by_user)
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
@@ -1082,9 +1260,153 @@ def list_users(
             is_protected=is_protected_identity(u),
             roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
             direct_permission_keys=sorted(direct_by_user.get(u.id, set())),
+            access_basis=basis_by_user.get(u.id, []),
         )
         for u in users
     ]
+
+
+def _user_access_basis_predicate(db: Session, token: str):
+    """
+    A correlated predicate for one ``access_basis`` filter token (plan
+    §10.1). Column checks where possible, else a correlated EXISTS against
+    the relationship / grant / derived tables. Unknown token -> None.
+    """
+    if token == "baseline":
+        return true()
+    if token == "portal_admin_flag":
+        return User.is_portal_admin == true()
+    if token == "quarantined":
+        return User.derived_access_quarantined_at.isnot(None)
+    if token == "direct_grant":
+        return (
+            db.query(UserPermissionGrant.id)
+            .filter(UserPermissionGrant.user_id == User.id, UserPermissionGrant.revoked_at.is_(None))
+            .exists()
+        )
+    if token == "org_wide":
+        return (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                UserRole.user_id == User.id,
+                UserRole.revoked_at.is_(None),
+                Role.key == ROLE_ORG_WIDE_VIEWER,
+            )
+            .exists()
+        )
+    if token == "portal_relationship":
+        return (
+            db.query(UserClientAssignment.id)
+            .filter(
+                UserClientAssignment.user_id == User.id,
+                UserClientAssignment.source == "PORTAL",
+                UserClientAssignment.status == STATUS_ACTIVE,
+            )
+            .exists()
+        )
+    if token == "client_manager":
+        return (
+            db.query(UserClientAssignment.id)
+            .filter(
+                UserClientAssignment.user_id == User.id,
+                UserClientAssignment.assignment_type == CLIENT_MANAGER,
+                UserClientAssignment.status == STATUS_ACTIVE,
+            )
+            .exists()
+        )
+    if token in ("derived_cm", "derived_bp"):
+        kind = KIND_CLIENT_MANAGER if token == "derived_cm" else KIND_BUSINESS_PARTNER
+        return (
+            db.query(DerivedAccessGrant.id)
+            .filter(
+                DerivedAccessGrant.user_id == User.id,
+                DerivedAccessGrant.kind == kind,
+                DerivedAccessGrant.status == GRANT_ACTIVE,
+            )
+            .exists()
+        )
+    if token == "derived_suppressed":
+        return (
+            db.query(DerivedAccessSuppression.id)
+            .filter(
+                DerivedAccessSuppression.user_id == User.id,
+                DerivedAccessSuppression.is_active == true(),
+            )
+            .exists()
+        )
+    if token.startswith("role:"):
+        return (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                UserRole.user_id == User.id,
+                UserRole.revoked_at.is_(None),
+                Role.key == token.split(":", 1)[1],
+            )
+            .exists()
+        )
+    return None
+
+
+def _access_basis_batch(
+    db: Session,
+    users: list[User],
+    roles_by_user: dict[uuid.UUID, set[str]],
+    direct_by_user: dict[uuid.UUID, set[str]],
+) -> dict[uuid.UUID, list[str]]:
+    """
+    The "Access basis" chip set for every listed user, in batched queries
+    (never N+1) - plan §10.1. Explains *why* a user has portal access:
+    baseline, function roles, the legacy portal-admin flag, a direct grant,
+    a portal-granted client relationship, an explicit Client Manager
+    relationship, derived Client-Manager / Business-Partner access, org-wide
+    breadth, an active derived-access suppression, and quarantine.
+    """
+    ids = [u.id for u in users]
+    if not ids:
+        return {}
+    out: dict[uuid.UUID, set[str]] = {u.id: {"baseline"} for u in users}
+
+    for u in users:
+        for rk in roles_by_user.get(u.id, set()):
+            out[u.id].add(f"role:{rk}")
+            if rk == ROLE_ORG_WIDE_VIEWER:
+                out[u.id].add("org_wide")
+        stored = roles_by_user.get(u.id, set())
+        if u.is_portal_admin and ROLE_PORTAL_ADMINISTRATOR not in stored:
+            out[u.id].add("portal_admin_flag")
+        if direct_by_user.get(u.id):
+            out[u.id].add("direct_grant")
+        if u.derived_access_quarantined_at is not None:
+            out[u.id].add("quarantined")
+
+    for user_id, atype, source in (
+        db.query(UserClientAssignment.user_id, UserClientAssignment.assignment_type, UserClientAssignment.source)
+        .filter(UserClientAssignment.user_id.in_(ids), UserClientAssignment.status == STATUS_ACTIVE)
+        .all()
+    ):
+        if source == "PORTAL":
+            out[user_id].add("portal_relationship")
+        if atype == CLIENT_MANAGER:
+            out[user_id].add("client_manager")
+
+    for user_id, kind in (
+        db.query(DerivedAccessGrant.user_id, DerivedAccessGrant.kind)
+        .filter(DerivedAccessGrant.user_id.in_(ids), DerivedAccessGrant.status == GRANT_ACTIVE)
+        .all()
+    ):
+        out[user_id].add("derived_cm" if kind == KIND_CLIENT_MANAGER else "derived_bp")
+
+    for (user_id,) in (
+        db.query(DerivedAccessSuppression.user_id)
+        .filter(DerivedAccessSuppression.user_id.in_(ids), DerivedAccessSuppression.is_active == true())
+        .all()
+    ):
+        if user_id in out:
+            out[user_id].add("derived_suppressed")
+
+    return {uid: sorted(tokens) for uid, tokens in out.items()}
 
 
 def _derived_grants_out(
@@ -1359,6 +1681,10 @@ def patch_user_portal_admin(
 
     if user.is_portal_admin != granting:
         user.is_portal_admin = granting
+        # The is_portal_admin shim feeds compute_permissions; drop this
+        # request's memoised permission sets so any later read in the same
+        # request reflects the change.
+        _invalidate_request_cache(db, "perms")
         # Atomic: role change + audit row in one transaction. If the audit
         # insert fails, the role change rolls back with it - never a
         # silently unaudited privilege change.
@@ -1443,20 +1769,21 @@ def grant_user_role(
 
     before_roles = sorted(active_role_keys_for_user(db, target.id))
     _row, changed = grant_role(db, user_id=target.id, role_key=payload.role_key, granted_by_user_id=admin.id)
-    if changed:
-        after_roles = sorted(active_role_keys_for_user(db, target.id))
-        record_audit_event(
-            db,
-            actor_user_id=admin.id,
-            action="role.granted",
-            correlation_id=str(target.id),
-            target_type="user",
-            target_id=str(target.id),
-            details={"role": payload.role_key, "old_roles": before_roles, "new_roles": after_roles},
-            commit=False,
-        )
-        db.commit()
-    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+    if not changed:
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="role.granted",
+        correlation_id=str(target.id),
+        target_type="user",
+        target_id=str(target.id),
+        details={"role": payload.role_key, "old_roles": before_roles, "new_roles": after_roles},
+        commit=False,
+    )
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
 
 
 @router.delete("/users/{user_id}/roles/{role_key}", response_model=UserRolesOut)
@@ -1512,8 +1839,108 @@ def revoke_user_role(
 
     before_roles = sorted(active_role_keys_for_user(db, target.id))
     row = revoke_role(db, user_id=target.id, role_key=role_key, revoked_by_user_id=admin.id)
-    if row is not None and row.revoked_at is not None and role_key in before_roles:
-        after_roles = sorted(active_role_keys_for_user(db, target.id))
+    if not (row is not None and row.revoked_at is not None and role_key in before_roles):
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="role.revoked",
+        correlation_id=str(target.id),
+        target_type="user",
+        target_id=str(target.id),
+        details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
+        commit=False,
+    )
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
+
+
+class SetUserRolesRequest(BaseModel):
+    role_keys: list[str]
+
+
+@router.put("/users/{user_id}/roles", response_model=UserRolesOut)
+def set_user_roles(
+    user_id: uuid.UUID,
+    payload: SetUserRolesRequest,
+    admin: User = Depends(require_permission("access.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> UserRolesOut:
+    """
+    Set a user's assignable function roles to exactly ``role_keys`` in one
+    transaction - the bulk form the Management role editor calls instead of N
+    sequential POST/DELETE round-trips (plus a separate portal-admin PATCH).
+    Diffs against the current active set; each add/remove writes its own
+    ``role.granted`` / ``role.revoked`` audit event; the portal_administrator
+    guards from ``revoke_user_role`` (protected owner, no self-demote,
+    last-admin) apply to a removal of that role here too. Idempotent: an
+    unchanged set is a no-op with no audit events.
+    """
+    _require_actor_is_portal_administrator(db, admin)
+    desired = set(payload.role_keys)
+    unknown = desired - set(FIXED_GRANTABLE_ROLES)
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"role_keys must each be one of {sorted(FIXED_GRANTABLE_ROLES)}",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    before_roles = sorted(active_role_keys_for_user(db, target.id))
+    current = set(before_roles)
+    to_add = sorted(desired - current)
+    to_remove = sorted(current - desired)
+
+    if to_add and not target.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only an active user can be granted a role."
+        )
+
+    if ROLE_PORTAL_ADMINISTRATOR in to_remove:
+        if is_protected_identity(target):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Portal Administrator is protected and cannot be demoted.",
+            )
+        if target.id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You cannot remove your own Portal Administrator role. "
+                    "Promote another administrator first."
+                ),
+            )
+        if count_other_active_full_admins(db, exclude_user_id=target.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="At least one active Portal Administrator must remain.",
+            )
+
+    if not to_add and not to_remove:
+        return UserRolesOut(user_id=target.id, roles=before_roles)
+
+    for role_key in to_add:
+        grant_role(db, user_id=target.id, role_key=role_key, granted_by_user_id=admin.id)
+    for role_key in to_remove:
+        revoke_role(db, user_id=target.id, role_key=role_key, revoked_by_user_id=admin.id)
+
+    after_roles = sorted(active_role_keys_for_user(db, target.id))
+    for role_key in to_add:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="role.granted",
+            correlation_id=str(target.id),
+            target_type="user",
+            target_id=str(target.id),
+            details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
+            commit=False,
+        )
+    for role_key in to_remove:
         record_audit_event(
             db,
             actor_user_id=admin.id,
@@ -1524,8 +1951,8 @@ def revoke_user_role(
             details={"role": role_key, "old_roles": before_roles, "new_roles": after_roles},
             commit=False,
         )
-        db.commit()
-    return UserRolesOut(user_id=target.id, roles=sorted(active_role_keys_for_user(db, target.id)))
+    db.commit()
+    return UserRolesOut(user_id=target.id, roles=after_roles)
 
 
 # ---------------------------------------------------------------------------
@@ -2072,12 +2499,25 @@ def list_employees(
     return out
 
 
+_RELATIONSHIP_SORT_COLUMNS: dict[str, object] = {
+    "user_email": User.email,
+    "client_name": Client.name,
+    "assignment_type": UserClientAssignment.assignment_type,
+    "status": UserClientAssignment.status,
+}
+
+
 @router.get("/relationships", response_model=list[RelationshipOut])
 def list_relationships(
     response: Response,
     q: str | None = Query(default=None, description="Case-insensitive substring of user email / client name"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_RELATIONSHIP_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    assignment_type: str | None = Query(default=None),
+    source: str | None = Query(default=None),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
@@ -2091,7 +2531,19 @@ def list_relationships(
         query = query.filter(
             or_(func.lower(User.email).like(like), func.lower(Client.name).like(like))
         )
-    query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
+    if status_filter:
+        query = query.filter(UserClientAssignment.status == status_filter)
+    if assignment_type:
+        query = query.filter(UserClientAssignment.assignment_type == assignment_type)
+    if source:
+        query = query.filter(UserClientAssignment.source == source)
+    sort_col = _RELATIONSHIP_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), UserClientAssignment.id
+        )
+    else:
+        query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is not None:
         set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
@@ -2115,15 +2567,39 @@ def list_relationships(
     ]
 
 
+def _relationship_out(db: Session, assignment) -> RelationshipOut:
+    """
+    The full Relationships-table row shape for a single assignment - the
+    mutation endpoints return this (not the thinner UserClientAssignmentOut)
+    so the console can splice the returned row straight into its list without
+    a follow-up refetch. RelationshipOut is a superset of
+    UserClientAssignmentOut, so existing consumers are unaffected.
+    """
+    user_email = db.query(User.email).filter(User.id == assignment.user_id).scalar() or ""
+    client_name = db.query(Client.name).filter(Client.id == assignment.client_id).scalar() or ""
+    return RelationshipOut(
+        id=assignment.id,
+        user_id=assignment.user_id,
+        user_email=user_email,
+        client_id=assignment.client_id,
+        client_name=client_name,
+        assignment_type=assignment.assignment_type,
+        manager_scope=assignment.manager_scope,
+        status=assignment.status,
+        revoked_at=assignment.revoked_at,
+        source=assignment.source,
+    )
+
+
 @router.post(
-    "/user-client-assignments", response_model=UserClientAssignmentOut, status_code=status.HTTP_201_CREATED
+    "/user-client-assignments", response_model=RelationshipOut, status_code=status.HTTP_201_CREATED
 )
 def create_user_client_assignment(
     payload: GrantUserClientAssignmentRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
-) -> UserClientAssignmentOut:
+) -> RelationshipOut:
     assignment, created = grant_client_assignment(
         db,
         user_id=payload.user_id,
@@ -2142,25 +2618,17 @@ def create_user_client_assignment(
             target_id=str(assignment.id),
             details={"assignment_type": assignment.assignment_type},
         )
-    return UserClientAssignmentOut(
-        id=assignment.id,
-        user_id=assignment.user_id,
-        client_id=assignment.client_id,
-        assignment_type=assignment.assignment_type,
-        manager_scope=assignment.manager_scope,
-        status=assignment.status,
-        source=assignment.source,
-    )
+    return _relationship_out(db, assignment)
 
 
-@router.patch("/user-client-assignments/{assignment_id}", response_model=UserClientAssignmentOut)
+@router.patch("/user-client-assignments/{assignment_id}", response_model=RelationshipOut)
 def patch_user_client_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
-) -> UserClientAssignmentOut:
+) -> RelationshipOut:
     if payload.status != STATUS_REVOKED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only status={STATUS_REVOKED!r} is supported"
@@ -2178,15 +2646,84 @@ def patch_user_client_assignment(
         target_type="user_client_assignment",
         target_id=str(assignment.id),
     )
-    return UserClientAssignmentOut(
-        id=assignment.id,
-        user_id=assignment.user_id,
-        client_id=assignment.client_id,
-        assignment_type=assignment.assignment_type,
-        manager_scope=assignment.manager_scope,
-        status=assignment.status,
-        source=assignment.source,
+    return _relationship_out(db, assignment)
+
+
+_MEA_SORT_COLUMNS: dict[str, object] = {
+    "manager_email": User.email,
+    "employee_display_name": Employee.display_name,
+    "status": ManagerEmployeeAssignment.status,
+    "created_at": ManagerEmployeeAssignment.created_at,
+}
+
+
+@router.get("/manager-employee-assignments", response_model=list[ManagerEmployeeAssignmentOut])
+def list_manager_employee_assignments(
+    response: Response,
+    q: str | None = Query(default=None, description="Substring of manager email / employee name"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    user_client_assignment_id: uuid.UUID | None = Query(default=None),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_MEA_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    admin: User = Depends(require_any_permission("team_assignments.manage", "access.manage")),
+    db: Session = Depends(get_db),
+) -> list[ManagerEmployeeAssignmentOut]:
+    """
+    The team-member roster for every TEAM_SCOPED Client Manager
+    relationship - the server-driven list the Team Assignments tab was
+    missing (it previously had only an add form). Manager email / client
+    name / employee display name are joined once (never N+1).
+    """
+    query = (
+        db.query(ManagerEmployeeAssignment, User.email, Client.name, Employee.display_name)
+        .join(UserClientAssignment, UserClientAssignment.id == ManagerEmployeeAssignment.user_client_assignment_id)
+        .join(User, User.id == UserClientAssignment.user_id)
+        .join(Client, Client.id == UserClientAssignment.client_id)
+        .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
     )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(User.email).like(like), func.lower(Employee.display_name).like(like))
+        )
+    if status_filter:
+        query = query.filter(ManagerEmployeeAssignment.status == status_filter)
+    if user_client_assignment_id:
+        query = query.filter(
+            ManagerEmployeeAssignment.user_client_assignment_id == user_client_assignment_id
+        )
+    sort_col = _MEA_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), ManagerEmployeeAssignment.id
+        )
+    else:
+        query = query.order_by(
+            ManagerEmployeeAssignment.status, User.email, ManagerEmployeeAssignment.id
+        )
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
+    return [
+        ManagerEmployeeAssignmentOut(
+            id=mea.id,
+            user_client_assignment_id=mea.user_client_assignment_id,
+            employee_id=mea.employee_id,
+            status=mea.status,
+            source=mea.source,
+            manager_email=manager_email,
+            client_name=client_name,
+            employee_display_name=employee_display_name,
+            revoked_at=mea.revoked_at,
+            created_at=mea.created_at,
+        )
+        for mea, manager_email, client_name, employee_display_name in rows
+    ]
 
 
 @router.post(
@@ -2579,8 +3116,27 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
 _AUDIT_TIMELINE_QUERY_SAFETY_CAP = 5000
 
 
+_AUDIT_TIMELINE_SORTS = ("timestamp", "action", "actor", "category")
+
+
+def _audit_timeline_cursor_encode(entry: "AuditTimelineEntryOut") -> str:
+    ts = entry.timestamp
+    ts = ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
+    return base64.urlsafe_b64encode(f"{ts.isoformat()}|{entry.id}".encode()).decode("ascii")
+
+
+def _audit_timeline_cursor_decode(raw: str) -> tuple[datetime, str]:
+    try:
+        decoded = base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8")
+        ts_str, entry_id = decoded.split("|", 1)
+        return datetime.fromisoformat(ts_str), entry_id
+    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed cursor") from exc
+
+
 @router.get("/audit-timeline", response_model=AuditTimelineOut)
 def list_audit_timeline(
+    response: Response,
     admin: User = Depends(require_any_permission("operational_audit.view", "security_audit.view")),
     db: Session = Depends(get_db),
     category: str | None = Query(default=None, description="Filter to one UI category"),
@@ -2589,6 +3145,9 @@ def list_audit_timeline(
     since: datetime | None = Query(default=None),
     until: datetime | None = Query(default=None),
     q: str | None = Query(default=None, description="Matches action or actor name/email only"),
+    sort: str = Query(default="timestamp", description=f"One of {_AUDIT_TIMELINE_SORTS}"),
+    dir: str = Query(default="desc", pattern="^(asc|desc)$"),
+    cursor: str | None = Query(default=None, description="Keyset cursor (default timestamp/desc sort only)"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> AuditTimelineOut:
@@ -2690,11 +3249,24 @@ def list_audit_timeline(
     # datetime while one fetched straight from the DB is naive. Both
     # represent the same UTC clock value either way, so normalize to
     # naive for the sort comparison only - never mutates what's returned.
-    def _sort_key(entry: AuditTimelineEntryOut) -> datetime:
+    def _ts_naive(entry: AuditTimelineEntryOut) -> datetime:
         ts = entry.timestamp
         return ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
 
-    entries.sort(key=_sort_key, reverse=True)
+    # Deterministic total order. Column sorts always break ties on
+    # (timestamp desc, id desc) so a page boundary is stable.
+    sort = sort if sort in _AUDIT_TIMELINE_SORTS else "timestamp"
+    if sort == "action":
+        entries.sort(
+            key=lambda e: ((e.action or e.action_label or "").lower(), _ts_naive(e), e.id),
+            reverse=(dir == "desc"),
+        )
+    elif sort == "actor":
+        entries.sort(key=lambda e: (e.actor_label.lower(), _ts_naive(e), e.id), reverse=(dir == "desc"))
+    elif sort == "category":
+        entries.sort(key=lambda e: (e.category, _ts_naive(e), e.id), reverse=(dir == "desc"))
+    else:  # timestamp
+        entries.sort(key=lambda e: (_ts_naive(e), e.id), reverse=(dir == "desc"))
 
     category_counts: dict[str, int] = {c: 0 for c in ALL_AUDIT_CATEGORIES}
     for e in entries:
@@ -2704,8 +3276,26 @@ def list_audit_timeline(
         entries = [e for e in entries if e.category == category]
 
     total = len(entries)
-    start = (page - 1) * page_size
-    page_entries = entries[start : start + page_size]
+
+    # Keyset paging is only meaningful for the default (timestamp, desc)
+    # order - every other sort falls back to offset over the same exact,
+    # fully-materialised set (bounded by the query safety cap).
+    next_cursor: str | None = None
+    keyset = sort == "timestamp" and dir == "desc" and cursor is not None
+    if keyset:
+        c_ts, c_id = _audit_timeline_cursor_decode(cursor)
+        entries = [e for e in entries if (_ts_naive(e), e.id) < (c_ts, c_id)]
+        page_entries = entries[:page_size]
+        if len(entries) > page_size:
+            next_cursor = _audit_timeline_cursor_encode(page_entries[-1])
+    else:
+        start = (page - 1) * page_size
+        page_entries = entries[start : start + page_size]
+        if sort == "timestamp" and dir == "desc" and page_entries and start + page_size < total:
+            next_cursor = _audit_timeline_cursor_encode(page_entries[-1])
+
+    if next_cursor:
+        response.headers["X-Next-Cursor"] = next_cursor
 
     return AuditTimelineOut(
         entries=page_entries,
@@ -2713,6 +3303,7 @@ def list_audit_timeline(
         page=page,
         page_size=page_size,
         category_counts=category_counts,
+        next_cursor=next_cursor,
     )
 
 
@@ -2729,18 +3320,29 @@ def _preassignment_out(row) -> PreassignmentOut:
     )
 
 
+_PREASSIGNMENT_SORT_COLUMNS: dict[str, object] = {
+    "email": PortalPreassignment.email,
+    "intended_role": PortalPreassignment.intended_role,
+    "status": PortalPreassignment.status,
+    "created_at": PortalPreassignment.created_at,
+}
+
+
 @router.get("/preassignments", response_model=list[PreassignmentOut])
 def list_preassignments_endpoint(
     response: Response,
     q: str | None = Query(default=None, description="Case-insensitive substring of the pre-assigned email"),
     status_filter: str | None = Query(default=None, alias="status", description="Exact status filter"),
+    intended_role: str | None = Query(default=None, description="Exact intended_role filter"),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_PREASSIGNMENT_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
     offset_page = resolve_offset_page(page, page_size)
-    if offset_page is None and not q and not status_filter:
+    if offset_page is None and not q and not status_filter and not intended_role and not sort:
         # Unchanged historical behaviour (repo ordering preserved).
         return [_preassignment_out(r) for r in list_preassignments(db)]
     query = db.query(PortalPreassignment)
@@ -2748,7 +3350,15 @@ def list_preassignments_endpoint(
         query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
     if status_filter:
         query = query.filter(PortalPreassignment.status == status_filter)
-    query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
+    if intended_role:
+        query = query.filter(PortalPreassignment.intended_role == intended_role)
+    sort_col = _PREASSIGNMENT_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), PortalPreassignment.id.desc()
+        )
+    else:
+        query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
     if offset_page is not None:
         set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
         rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
@@ -3324,6 +3934,7 @@ def _announcement_out(row) -> AnnouncementAdminOut:
         attachment_mime=row.attachment_mime,
         display_area=row.display_area, sort_order=row.sort_order,
         is_active=row.is_active, start_date=row.start_date, end_date=row.end_date,
+        updated_at=getattr(row, "updated_at", None),
     )
 
 
@@ -3401,12 +4012,83 @@ async def upload_announcement_attachment(
     return {"url": url, "name": file.filename or "attachment.pdf", "mime": PDF_CONTENT_TYPE}
 
 
+_ANNOUNCEMENT_SORT_COLUMNS: dict[str, object] = {
+    "sort_order": PortalAnnouncement.sort_order,
+    "title": PortalAnnouncement.title,
+    "display_area": PortalAnnouncement.display_area,
+    "start_date": PortalAnnouncement.start_date,
+    "end_date": PortalAnnouncement.end_date,
+    "updated_at": PortalAnnouncement.updated_at,
+}
+
+
+def _announcement_status_condition(status_key: str, today: date):
+    """
+    A SQL predicate for the derived Dashboard-Content status (plan §10) -
+    there is deliberately no status column; the state is is_active plus the
+    optional start/end window vs. today.
+    """
+    live_window = and_(
+        or_(PortalAnnouncement.start_date.is_(None), PortalAnnouncement.start_date <= today),
+        or_(PortalAnnouncement.end_date.is_(None), PortalAnnouncement.end_date >= today),
+    )
+    if status_key == "inactive":
+        return PortalAnnouncement.is_active == false()
+    if status_key == "scheduled":
+        return and_(PortalAnnouncement.is_active == true(), PortalAnnouncement.start_date.isnot(None),
+                    PortalAnnouncement.start_date > today)
+    if status_key == "expired":
+        return and_(PortalAnnouncement.is_active == true(), PortalAnnouncement.end_date.isnot(None),
+                    PortalAnnouncement.end_date < today)
+    if status_key == "active":
+        return and_(PortalAnnouncement.is_active == true(), live_window)
+    return None
+
+
 @router.get("/announcements", response_model=list[AnnouncementAdminOut])
 def list_announcements_endpoint(
+    response: Response,
+    q: str | None = Query(default=None, description="Substring of title / subtitle"),
+    display_area: str | None = Query(default=None, description="Hero | News"),
+    status_filter: str | None = Query(default=None, alias="status", description="derived status"),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_ANNOUNCEMENT_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("dashboard_content.view")),
     db: Session = Depends(get_db),
 ) -> list[AnnouncementAdminOut]:
-    return [_announcement_out(r) for r in list_all_announcements(db)]
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is None and not q and not display_area and not status_filter and not sort:
+        # Unchanged historical behaviour (repo ordering preserved).
+        return [_announcement_out(r) for r in list_all_announcements(db)]
+    query = db.query(PortalAnnouncement)
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(PortalAnnouncement.title).like(like),
+                func.lower(PortalAnnouncement.subtitle).like(like))
+        )
+    if display_area:
+        query = query.filter(PortalAnnouncement.display_area == display_area)
+    if status_filter:
+        cond = _announcement_status_condition(status_filter, datetime.now(UTC).date())
+        if cond is not None:
+            query = query.filter(cond)
+    sort_col = _ANNOUNCEMENT_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), PortalAnnouncement.id
+        )
+    else:
+        query = query.order_by(PortalAnnouncement.display_area, PortalAnnouncement.sort_order,
+                               PortalAnnouncement.id)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
+    return [_announcement_out(r) for r in rows]
 
 
 @router.post("/announcements", response_model=AnnouncementAdminOut, status_code=status.HTTP_201_CREATED)

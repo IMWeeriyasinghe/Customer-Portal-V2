@@ -103,25 +103,44 @@ Rough planning figure: ~200 admin actions/day + ~50 sessions/day + ~10 sync/day
 policy**, not storage cost. Range-partitioning `audit_events` on `created_at`
 is the lever if hot volume ever exceeds ~5M rows — not needed now.
 
-## 7. Cold archive + purge — DESIGN (not built)
+## 7. Cold archive + purge — BUILT, DISABLED
 
-1. **`archive_audit_batch`** (scheduled, Dev-first, behind a flag): select
-   rows past their class hot window **and** not under a legal hold; write them
-   as newline-delimited JSON to `archive_destination` (Blob **cool** tier, and
-   **WORM/immutability** for the `admin` class); verify by row count +
-   checksum; audit `audit_retention.archived` (count + date range + destination).
-2. **`purge_archived_batch`** (scheduled, after step 1 verifies): physically
-   delete **only** rows that are (a) past **both** the hot and the cold window,
-   (b) present and checksum-verified in an archive run, and (c) not under a
-   legal hold. Audit `audit_retention.purged` (count + range + the archival run
-   id it verified against). **No manual/ad-hoc purge endpoint is offered** —
-   security records are never casually deleted.
-3. **`audit_hold`** (design): `{scope, filter, placed_by, placed_at, reason,
-   released_at}`. While any hold matches a row, that row is exempt from purge.
-   Only a *place hold* and *archive now* are manual operator actions.
+The archive → verify → purge pipeline is **implemented**
+(`app/services/audit_retention.py::run_retention_job`,
+`app/services/audit_archive.py`) and wired to the scheduler
+(`run_scheduled_retention`, daily 02:30 UTC), but stays **inert**: a physical
+`audit_events` delete only happens when `AUDIT_RETENTION_JOB_ENABLED` **and**
+the config's `cold_enabled` are both on **and** an archive adapter is
+configured, and only after the archive step verifies (row count + sha256).
+None of those are set in any environment.
+
+1. **`run_retention_job(dry_run=True)`** — reports what *would* be archived /
+   purged (`audit_retention.dry_run`); works regardless of the flags. Surfaced
+   in the Management UI as the read-only archive-eligibility projection.
+2. **`run_retention_job(dry_run=False)`** — archives rows past **both** the hot
+   and cold window (and not under a legal hold) via the adapter, verifies, then
+   physically deletes **only** the verified rows; audits
+   `audit_retention.archived` + `.purged`; refuses the purge on a verify
+   failure. **No manual ad-hoc purge endpoint exists.** Requires Portal
+   Administrator + both flags.
+3. **`audit_holds`** (migration `g1a2b3c4d5e6`) — `{scope_kind, scope_value,
+   reason, placed_by, placed_at, released_at}`. While any active hold matches a
+   row, that row is exempt from purge. Place / release are Portal-Administrator
+   actions, exposed in the Management UI.
+
+Adapters: `LocalFileArchiveAdapter` (NDJSON + sha256, Dev rehearsal only) and
+`NullArchiveAdapter` (dry run). A real Azure Blob **cool + WORM** cold store is
+the only remaining piece and is **blocked pending approval** of the storage
+resource.
 
 Azure SQL PITR (7–35 days) already covers the hot window for disaster
 recovery; cold archive is for policy retention beyond that.
+
+**Release 2.3.0:** the Management UI now exposes the retention policy, the
+archive-eligibility projection, and legal-hold place/release, plus a 12-month
+soft searchable-window default on the Audit Log (older records stay accessible
+to an authorised administrator). Purge stays disabled; no audit records are
+deleted.
 
 ## 8. Decisions still needing business sign-off
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,7 @@ def _client_scope_kind(scope: Scope) -> str:
 
 @router.get("", response_model=MeOut)
 def read_me(
+    request: Request,
     current_user: User = Depends(get_effective_user),
     real_user: User = Depends(get_current_user),
     scope: Scope = Depends(get_scope),
@@ -154,6 +155,7 @@ def read_me(
         ),
         roles=sorted(permission_set.roles),
         permissions=sorted(permission_set.permissions),
+        app_session_id=getattr(request.state, "app_session_id", None),
     )
 
 

@@ -407,3 +407,39 @@ def test_operational_only_caller_category_counts_never_include_security_only_cat
     assert body["category_counts"]["dashboard_content"] == 0
     assert body["category_counts"]["users_access"] == 0
     assert body["category_counts"]["sync_operations"] >= 1
+
+
+def test_timeline_column_sort_by_action_is_deterministic(client_factory, seeded):
+    for _ in range(3):
+        _add_scheduled_run(seeded["db"])
+    admin = client_factory("admin")
+    asc = admin.get("/api/v1/admin/audit-timeline?sort=action&dir=asc&page_size=200").json()["entries"]
+    desc = admin.get("/api/v1/admin/audit-timeline?sort=action&dir=desc&page_size=200").json()["entries"]
+    keys_asc = [(e["action"] or e["action_label"] or "").lower() for e in asc]
+    assert keys_asc == sorted(keys_asc)
+    keys_desc = [(e["action"] or e["action_label"] or "").lower() for e in desc]
+    assert keys_desc == sorted(keys_desc, reverse=True)
+
+
+def test_timeline_keyset_cursor_pages_forward_without_overlap(client_factory, seeded):
+    for _ in range(6):
+        _add_scheduled_run(seeded["db"])
+    admin = client_factory("admin")
+    p1 = admin.get("/api/v1/admin/audit-timeline?page_size=3")
+    assert p1.status_code == 200
+    cur = p1.headers.get("X-Next-Cursor")
+    assert cur, "more than one page of entries -> a next cursor is emitted"
+    ids1 = [e["id"] for e in p1.json()["entries"]]
+
+    p2 = admin.get(f"/api/v1/admin/audit-timeline?page_size=3&cursor={cur}")
+    assert p2.status_code == 200
+    ids2 = [e["id"] for e in p2.json()["entries"]]
+    assert set(ids1).isdisjoint(ids2)
+    # total + category_counts stay exact regardless of the cursor
+    assert p1.json()["total"] == p2.json()["total"]
+    assert p1.json()["category_counts"] == p2.json()["category_counts"]
+
+
+def test_timeline_malformed_cursor_is_400(client_factory):
+    r = client_factory("admin").get("/api/v1/admin/audit-timeline?cursor=not-base64!!")
+    assert r.status_code == 400

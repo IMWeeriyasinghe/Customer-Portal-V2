@@ -1,4 +1,5 @@
 import logging
+import time as _time
 from datetime import UTC, datetime
 
 from fastapi import Depends, Header, HTTPException, Request, status
@@ -27,12 +28,23 @@ from app.services.derived_access_config import resolve_effective_config
 from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, compute_permissions
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
-from app.services.user_sessions import close_idle_sessions_for_user, establish_or_touch_session
+from app.services.user_sessions import compute_fingerprint, establish_or_touch_session
 from app.services.view_as_security import session_key_matches
 
 logger = logging.getLogger("app.auth")
 
 VIEW_AS_SESSION_HEADER = "X-View-As-Session"
+
+# Process-local throttle for the per-request application-session
+# establish/touch. Within SESSION_TOUCH_INTERVAL the same (user, session key)
+# has nothing to do - the touch is itself 10-min throttled and no new session
+# row can appear for an unchanged key - so the 2-3 SELECTs establish_or_touch
+# would run on every authenticated request (times ~10 for the Management
+# fan-out) are skipped. Keyed on (user_id, sid-or-fingerprint); a genuinely
+# new sign-in has a different key and is never throttled. The global idle
+# sweep moved to the scheduler (see app/services/scheduler.py).
+_SESSION_TRACK_SEEN: dict[tuple, float] = {}
+_SESSION_TRACK_SEEN_MAX = 20_000
 
 
 def _should_reconcile_derived_access(db: Session, user: User) -> bool:
@@ -143,12 +155,66 @@ def _audit_login_failed(db: Session, *, user: User, reason: str) -> None:
         logger.warning("auth.login_failed audit write failed for user=%s: %s", user.id, exc)
 
 
+def _auth_hints(request: "Request | None") -> tuple[str | None, int | None]:
+    """
+    The SPA's session hints: X-Auth-Event ("interactive" | "renew") and
+    X-Auth-Time (epoch seconds). Hints only - never authoritative Entra sign-in
+    evidence; a trusted `auth_time` claim always wins. A missing/garbage header
+    is simply ignored.
+    """
+    if request is None:
+        return None, None
+    event = request.headers.get("x-auth-event")
+    raw_time = request.headers.get("x-auth-time")
+    auth_time: int | None = None
+    if raw_time:
+        try:
+            auth_time = int(float(raw_time))
+        except (TypeError, ValueError):
+            auth_time = None
+    return event, auth_time
+
+
 def _track_session(
-    db: Session, user: User, *, settings: Settings, auth_method: str, sid: str | None, request: "Request | None"
+    db: Session,
+    user: User,
+    *,
+    settings: Settings,
+    auth_method: str,
+    sid: str | None,
+    request: "Request | None",
+    claim_auth_time: int | float | None = None,
 ) -> None:
-    """Best-effort application-session establishment/touch + lazy idle sweep. Never breaks auth."""
+    """
+    Best-effort application-session establishment/touch. Never breaks auth.
+    Stashes the resolved app-session id on ``request.state.app_session_id`` for
+    ``/me`` and audit correlation.
+
+    Throttled process-locally: within ``settings.session_track_request_throttle_seconds``
+    a repeat call for the same (user, session key, auth instant) is a no-op, so
+    the ~10-request Management fan-out no longer each pays the establish/touch
+    SELECTs. An interactive/re-auth signal (a new ``auth_time``, or the SPA's
+    ``X-Auth-Event: interactive`` hint) bypasses the throttle so a genuine new
+    sign-in is always recorded. The global idle sweep runs on the scheduler.
+    """
+    if not getattr(settings, "session_audit_enabled", True):
+        return
+    ua, ip = _request_ua_ip(request)
+    hint_event, hint_auth_time = _auth_hints(request)
+    auth_time = claim_auth_time if claim_auth_time is not None else hint_auth_time
+    throttle = getattr(settings, "session_track_request_throttle_seconds", 600)
+    key = (
+        user.id,
+        (sid or "").strip() or compute_fingerprint(ua, ip),
+        int(auth_time) if auth_time else 0,
+    )
+    now = _time.monotonic()
+    bypass_throttle = (hint_event or "").strip().lower() == "interactive"
+    if throttle and not bypass_throttle:
+        last = _SESSION_TRACK_SEEN.get(key)
+        if last is not None and (now - last) < throttle:
+            return
     try:
-        ua, ip = _request_ua_ip(request)
         session_row = establish_or_touch_session(
             db,
             user,
@@ -157,9 +223,18 @@ def _track_session(
             entra_sid=sid,
             user_agent=ua,
             client_ip=ip,
+            auth_time=auth_time,
+            auth_event_hint=hint_event,
         )
         if session_row is not None:
-            close_idle_sessions_for_user(db, user.id)
+            if request is not None:
+                request.state.app_session_id = str(session_row.id)
+            if throttle:
+                _SESSION_TRACK_SEEN[key] = now
+                if len(_SESSION_TRACK_SEEN) > _SESSION_TRACK_SEEN_MAX:
+                    cutoff = now - throttle
+                    for k in [k for k, ts in _SESSION_TRACK_SEEN.items() if ts < cutoff]:
+                        _SESSION_TRACK_SEEN.pop(k, None)
     except Exception as exc:  # noqa: BLE001 - session bookkeeping must never break auth
         try:
             db.rollback()
@@ -247,7 +322,16 @@ def get_current_user(
         )
     _maybe_reconcile_derived_access(db, user, settings)
     _track_session(
-        db, user, settings=settings, auth_method="entra", sid=claims.get("sid"), request=request
+        db,
+        user,
+        settings=settings,
+        auth_method="entra",
+        sid=claims.get("sid"),
+        request=request,
+        # `auth_time` is a standard OIDC claim (epoch seconds of the last
+        # interactive authentication). Present only when the app registration
+        # emits it as an access-token optional claim - trusted when it is.
+        claim_auth_time=claims.get("auth_time"),
     )
     return user
 

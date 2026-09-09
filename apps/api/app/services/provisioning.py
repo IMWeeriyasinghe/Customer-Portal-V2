@@ -281,6 +281,30 @@ def _maybe_convert_preassignment(db: Session, user: User) -> bool:
     return True
 
 
+def _maybe_complete_invitation_first_login(db: Session, user: User) -> None:
+    """
+    Portal Invitations hook: on a successful first provision, promote a
+    non-terminal invitation for this user's email to
+    first_login_completed + audit. Additive, best-effort, same transaction;
+    never blocks sign-in.
+    """
+    try:
+        from app.services.invitations import record_first_login
+
+        inv = record_first_login(db, user=user)
+        if inv is not None:
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="invitation.first_login_completed",
+                target_type="portal_invitation",
+                target_id=str(inv.id),
+                details={"email_normalized": inv.email_normalized},
+            )
+    except Exception:  # noqa: BLE001 - invitations must never break auth
+        pass
+
+
 def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, display_name: str) -> User:
     """
     entra_object_id (oid) is the sole stable identity: once a User row
@@ -363,6 +387,7 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
         )
 
     _maybe_convert_preassignment(db, user)
+    _maybe_complete_invitation_first_login(db, user)
 
     # The system owner is protected + Portal Admin from their very first
     # login - never a window where the owner exists without protection.

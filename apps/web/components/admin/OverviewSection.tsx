@@ -15,13 +15,20 @@ import { formatTimestamp } from "@/lib/datetime";
 import { SkeletonBlock } from "../ui/Skeleton";
 
 export type AdminCategoryId =
-  | "overview" | "access" | "team" | "content" | "sync" | "impersonation" | "audit" | "explorer";
+  | "overview" | "access" | "team" | "content" | "sync" | "invitations" | "impersonation" | "audit" | "explorer";
+
+/**
+ * Deep-link from an Overview widget to a Management tab, optionally with a
+ * filter/sub-view intent. AdminView reflects `target` into the URL query
+ * string; each section reads its slice of those params (Phase 4 tables).
+ */
+export type OverviewGo = (cat: AdminCategoryId, target?: Record<string, string>) => void;
 
 type Ctx = {
   summary: OverviewSummary;
   me: Me;
   viewAs: ViewAsSession | null;
-  go: (cat: AdminCategoryId) => void;
+  go: OverviewGo;
   permittedCategories: AdminCategoryId[];
 };
 
@@ -38,17 +45,90 @@ type Widget = {
 
 const card = "rounded-xl border p-4";
 const cardStyle = { borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" };
-const kpiTop = { borderTop: "3px solid transparent", borderImage: "var(--dt-gradient-brand) 1" };
 const muted = { color: "var(--dt-text-muted)" };
 const primary = { color: "var(--dt-text-primary)" };
+// Amber "warn" tone as a token, not a bare hex, for design-system consistency.
+const WARN_AMBER = "var(--dt-brand-orange-happy, #fcb040)";
 
 function Dot({ tone }: { tone: "ok" | "warn" | "danger" | "muted" }) {
   const c =
     tone === "ok" ? "var(--dt-brand-green, #056839)"
-    : tone === "warn" ? "#f59e0b"
+    : tone === "warn" ? WARN_AMBER
     : tone === "danger" ? "var(--dt-brand-red, #bf1e2e)"
     : "var(--dt-text-muted)";
   return <span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ background: c }} />;
+}
+
+/**
+ * A KPI stat card with the brand gradient as a top accent. The accent is a
+ * gradient *background* on the outer button with a solid inner box - NOT
+ * `border-image`, which suppresses `border-radius` and left the old cards
+ * square-cornered.
+ */
+function KpiCard({ label, value, onClick }: { label: string; value: number | string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="dt-card block w-full rounded-lg p-0 text-left"
+      style={{ background: "var(--dt-gradient-brand)", cursor: "pointer" }}
+    >
+      <span
+        className="block rounded-[calc(0.5rem-3px)] p-3"
+        style={{ marginTop: "3px", background: "var(--dt-surface-50)" }}
+      >
+        <span className="block text-xs font-semibold uppercase tracking-wide" style={muted}>
+          {label}
+        </span>
+        <span className="mt-1 block text-2xl font-semibold" style={primary}>
+          {value}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** A compact inline-SVG horizontal stacked bar - no charting dependency. */
+function StackedBar({ parts }: { parts: { label: string; value: number; color: string }[] }) {
+  const shown = parts.filter((p) => p.value > 0);
+  const total = shown.reduce((s, p) => s + p.value, 0);
+  if (total === 0) {
+    return (
+      <p className="text-sm" style={muted}>
+        Nothing published.
+      </p>
+    );
+  }
+  // Precompute cumulative x offsets so nothing is mutated during render.
+  const segs: { label: string; color: string; x: number; w: number }[] = [];
+  shown.reduce((acc, p) => {
+    const w = (p.value / total) * 100;
+    segs.push({ label: p.label, color: p.color, x: acc, w });
+    return acc + w;
+  }, 0);
+  return (
+    <div>
+      <svg
+        viewBox="0 0 100 8"
+        preserveAspectRatio="none"
+        className="h-2.5 w-full overflow-hidden rounded-full"
+        role="img"
+        aria-label={shown.map((p) => `${p.label}: ${p.value}`).join(", ")}
+      >
+        {segs.map((s) => (
+          <rect key={s.label} x={s.x} y={0} width={s.w} height={8} fill={s.color} />
+        ))}
+      </svg>
+      <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs" style={muted}>
+        {shown.map((p) => (
+          <li key={p.label} className="flex items-center gap-1">
+            <span aria-hidden className="inline-block h-2 w-2 rounded-full" style={{ background: p.color }} />
+            {p.label} {p.value}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function H3({ children }: { children: ReactNode }) {
@@ -242,27 +322,25 @@ const WIDGETS: Widget[] = [
     render: ({ summary, go }) => {
       const a = summary.access;
       if (!a) return null;
-      const kpi = (label: string, value: number | string) => (
-        <button
-          key={label}
-          type="button"
-          onClick={() => go("access")}
-          className="rounded-lg border p-3 text-left"
-          style={{ ...cardStyle, ...kpiTop }}
-        >
-          <p className="text-xs font-semibold uppercase tracking-wide" style={muted}>{label}</p>
-          <p className="mt-1 text-2xl font-semibold" style={primary}>{value}</p>
-        </button>
-      );
       return (
         <div className={card} style={cardStyle}>
           <H3>Access</H3>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {kpi("Active users", a.active_users)}
-            {kpi("Active clients", a.active_clients)}
-            {kpi("Active employees", a.active_employees)}
-            {kpi("Pending pre-assignments", a.pending_preassignments)}
-            {summary.direct_grant_user_count != null && kpi("Users w/ direct grants", summary.direct_grant_user_count)}
+            <KpiCard label="Active users" value={a.active_users} onClick={() => go("access", { sub: "byUser" })} />
+            <KpiCard label="Active clients" value={a.active_clients} onClick={() => go("access", { sub: "relationships" })} />
+            <KpiCard label="Active employees" value={a.active_employees} onClick={() => go("team")} />
+            <KpiCard
+              label="Pending pre-assignments"
+              value={a.pending_preassignments}
+              onClick={() => go("team", { sub: "preassignments", status: "PENDING" })}
+            />
+            {summary.direct_grant_user_count != null && (
+              <KpiCard
+                label="Users w/ direct grants"
+                value={summary.direct_grant_user_count}
+                onClick={() => go("access", { sub: "byUser", has_direct_grant: "true" })}
+              />
+            )}
           </div>
         </div>
       );
@@ -347,12 +425,30 @@ const WIDGETS: Widget[] = [
               </button>
             )}
           </div>
-          <ul className="mt-2 space-y-1 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
-            <li>{c.hero_count} hero item(s) · {c.news_count} news item(s)</li>
-            {c.expired_still_active > 0 && (
-              <li style={{ color: "#92400e" }}>{c.expired_still_active} expired but still active</li>
-            )}
-          </ul>
+          <div className="mt-3">
+            <StackedBar
+              parts={[
+                { label: "Active", value: c.active, color: "var(--dt-brand-green, #056839)" },
+                { label: "Scheduled", value: c.scheduled, color: "var(--dt-brand-orange, #f1592a)" },
+                { label: "Expiring soon", value: c.expiring_soon, color: WARN_AMBER },
+                { label: "Expired", value: c.expired, color: "var(--dt-brand-red, #bf1e2e)" },
+                { label: "Inactive", value: c.inactive, color: "var(--dt-text-muted)" },
+              ]}
+            />
+          </div>
+          <p className="mt-2 text-xs" style={muted}>
+            {c.hero_count} hero · {c.news_count} news
+          </p>
+          {c.needs_attention > 0 && (
+            <button
+              type="button"
+              onClick={() => go("content", { status: "expired" })}
+              className="mt-1 text-xs underline"
+              style={{ color: "#92400e" }}
+            >
+              {c.needs_attention} item(s) need attention →
+            </button>
+          )}
         </div>
       );
     },
@@ -428,6 +524,55 @@ const WIDGETS: Widget[] = [
     },
   },
   {
+    id: "invitationsSummary",
+    requires: [PERMISSIONS.portalInvitationsManage],
+    priority: 40,
+    span: "half",
+    render: ({ summary, go, permittedCategories }) => {
+      const inv = summary.invitations;
+      if (!inv) return null;
+      const parts = [
+        { label: "Ready", value: inv.ready_to_send, color: "var(--dt-text-secondary)" },
+        { label: "Submitted", value: inv.submitted, color: "var(--dt-brand-orange, #f1592a)" },
+        { label: "Logged in", value: inv.logged_in, color: "var(--dt-brand-green, #056839)" },
+        { label: "Failed", value: inv.send_failed, color: "var(--dt-brand-red, #bf1e2e)" },
+        { label: "Unmatched", value: inv.entra_unmatched, color: "var(--dt-brand-orange-happy, #fcb040)" },
+      ];
+      return (
+        <div className={card} style={cardStyle}>
+          <div className="flex items-center justify-between">
+            <H3>Portal Invitations</H3>
+            {permittedCategories.includes("invitations") && (
+              <button type="button" onClick={() => go("invitations")} className="text-xs underline" style={muted}>
+                Invitations →
+              </button>
+            )}
+          </div>
+          <p className="mt-2 text-sm" style={primary}>
+            <span className="font-semibold">{inv.total}</span> total
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {parts.map((p) => (
+              <span key={p.label} style={{ color: p.value ? p.color : "var(--dt-text-muted)" }}>
+                {p.label}: <strong>{p.value}</strong>
+              </span>
+            ))}
+          </div>
+          {inv.needs_attention > 0 && permittedCategories.includes("invitations") && (
+            <button
+              type="button"
+              onClick={() => go("invitations", { status: inv.send_failed > 0 ? "send_failed" : "entra_unmatched" })}
+              className="mt-2 text-xs underline"
+              style={{ color: "var(--dt-brand-red, #bf1e2e)" }}
+            >
+              {inv.needs_attention} need attention →
+            </button>
+          )}
+        </div>
+      );
+    },
+  },
+  {
     id: "shortcuts",
     requires: [],
     priority: 90,
@@ -478,7 +623,7 @@ export function OverviewSection({
   onRetry: () => void;
   me: Me;
   viewAs: ViewAsSession | null;
-  go: (cat: AdminCategoryId) => void;
+  go: OverviewGo;
   permittedCategories: AdminCategoryId[];
 }) {
   if (loading && !summary) {

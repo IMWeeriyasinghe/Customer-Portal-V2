@@ -74,8 +74,6 @@ describe("EffectiveAccessPanel", () => {
       ],
       effective_permissions: ["dashboard.view", "staff.view", "impersonation.use"],
     });
-    const promptSpy = vi.spyOn(window, "prompt").mockReturnValue("on-call cover");
-
     render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
 
     fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
@@ -89,14 +87,18 @@ describe("EffectiveAccessPanel", () => {
     // baseline (non-grantable) key is not shown as a card
     expect(screen.queryByText("staff.view")).not.toBeInTheDocument();
 
-    const toggle = screen.getByLabelText("Grant impersonation.use");
-    fireEvent.click(toggle);
+    // toggling opens an inline reason field (no window.prompt) + a preview
+    fireEvent.click(screen.getByLabelText("Grant impersonation.use"));
+    expect(screen.getByText(/will be able to/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Reason for granting impersonation.use"), {
+      target: { value: "on-call cover" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Grant" }));
     await waitFor(() =>
       expect(api.grantUserPermission).toHaveBeenCalledWith(HEADERS, "u1", "impersonation.use", "on-call cover"),
     );
     await waitFor(() => expect(screen.getByLabelText("Remove impersonation.use")).toBeChecked());
     expect(screen.getByText(/Reason: on-call cover/)).toBeInTheDocument();
-    promptSpy.mockRestore();
   });
 
   it("locks a role-inherited capability", async () => {
@@ -112,5 +114,73 @@ describe("EffectiveAccessPanel", () => {
     fireEvent.click(screen.getByText("Vera Viewer"));
     await waitFor(() => expect(screen.getByText(/via portal_operations_manager/)).toBeInTheDocument());
     expect(screen.getByLabelText("Remove sync.view")).toBeDisabled();
+  });
+
+  it("groups capabilities by Management area and shows what each area unlocks", async () => {
+    render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+    fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+    await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("Vera Viewer"));
+    await waitFor(() => expect(screen.getByText("Impersonation")).toBeInTheDocument());
+    expect(screen.getByText("Data Synchronization")).toBeInTheDocument();
+    expect(screen.getByText(/Unlocks: view the portal as another user/)).toBeInTheDocument();
+    // plain-English name + the raw key both shown
+    expect(screen.getByText("Start/stop View-As")).toBeInTheDocument();
+  });
+
+  it("renders who granted a direct permission, when, and why", async () => {
+    vi.mocked(api.getEffectiveAccess).mockResolvedValue({
+      ...ACCESS_BASE,
+      direct_permissions: ["impersonation.use"],
+      direct_grants: [
+        {
+          permission_key: "impersonation.use",
+          granted_by_label: "Priya Admin",
+          granted_at: "2026-08-01T00:00:00Z",
+          reason: "incident #42",
+          revoked_at: null,
+          revoked_by_label: null,
+        },
+      ],
+      effective_permissions: ["dashboard.view", "staff.view", "impersonation.use"],
+    });
+    render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+    fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+    await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("Vera Viewer"));
+    await waitFor(() => expect(screen.getByText(/Granted by Priya Admin on/)).toBeInTheDocument());
+    expect(screen.getByText(/Reason: incident #42/)).toBeInTheDocument();
+    expect(screen.getAllByText("Direct grant").length).toBeGreaterThan(0);
+  });
+
+  it("revoking a direct grant asks for inline confirmation (no window.confirm)", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    vi.mocked(api.getEffectiveAccess).mockResolvedValue({
+      ...ACCESS_BASE,
+      direct_permissions: ["impersonation.use"],
+      direct_grants: [
+        {
+          permission_key: "impersonation.use",
+          granted_by_label: "Admin",
+          granted_at: "2026-08-01T00:00:00Z",
+          reason: "cover",
+          revoked_at: null,
+          revoked_by_label: null,
+        },
+      ],
+      effective_permissions: ["dashboard.view", "staff.view", "impersonation.use"],
+    });
+    vi.mocked(api.revokeUserPermission).mockResolvedValue({ ...ACCESS_BASE });
+    render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+    fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+    await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("Vera Viewer"));
+    await waitFor(() => expect(screen.getByLabelText("Remove impersonation.use")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Remove impersonation.use"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove grant" }));
+    await waitFor(() => expect(api.revokeUserPermission).toHaveBeenCalledWith(HEADERS, "u1", "impersonation.use"));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 });

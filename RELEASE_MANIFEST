@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "classification": "minor",
-  "notes": "Management phase - additive & backward-compatible throughout: per-user entitlements, server-side pagination, session auditing, audit retention (config + archive/verify/purge job with local-file adapter + legal holds), permission-aware Overview widget registry, stage-based loading, genuine per-tab lazy loading. New endpoints and additive migrations only; no removed field, no breaking contract change, no major bump.",
+  "notes": "Management release 2.3.0 - additive & backward-compatible throughout. Backend latency (request-scoped permission memo, session-track throttle, bulk PUT /admin/users/{id}/roles, overview-summary TTL cache). Inline-mutation architecture (apply the server's returned entity, per-row spinner/disable/retry, no full-screen reload; useResource/useMutation, MeContext.refetchMe). Overview uplift (persona-aware visibility, KPI corner fix, Dashboard-Content distribution widget + compact SVG bar, deep-link URL intent). Session/sign-in audit correction (auth_time-driven re-auth detection, SPA hint headers treated as hints only, MeOut.app_session_id, 4th 'sessions' audit category; additive migration h1a2b3c4d5e6). New endpoints and additive migrations only; no removed field, no breaking contract change, no major bump.",
   "approved_major": false
 }

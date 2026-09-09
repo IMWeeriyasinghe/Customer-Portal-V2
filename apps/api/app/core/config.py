@@ -96,6 +96,30 @@ class Settings(BaseSettings):
     # application session. Best-effort and fully wrapped - a session-write
     # failure never breaks the request. Set False to disable the whole layer.
     session_audit_enabled: bool = True
+    # Process-local throttle (seconds) for the per-request application-session
+    # establish/touch in app/api/deps.py::_track_session. Within this window a
+    # repeat authenticated request for the same (user, session key) skips the
+    # establish/touch SELECTs entirely - the touch is itself 10-minute
+    # throttled and no new session row can appear for an unchanged key, so the
+    # Management screen's ~10-request fan-out stops re-running it each time.
+    # 0 disables the throttle (every request runs establish/touch, the old
+    # behaviour). Default matches SESSION_TOUCH_INTERVAL.
+    session_track_request_throttle_seconds: int = 600
+    # Global idle application-session sweep on the scheduler (every 30 min):
+    # closes user_sessions rows idle past SESSION_MAX_IDLE. Replaces the lazy
+    # per-request sweep get_current_user used to run. OFF by default so test /
+    # local behaviour is unchanged (a Settings() built without this stays
+    # exactly as before); set SESSION_IDLE_SWEEP_ENABLED=true in the deployed
+    # environments. Only takes effect where the scheduler is already running
+    # (BAMBOO_SYNC_SCHEDULER_ENABLED or AUDIT_RETENTION_JOB_ENABLED).
+    session_idle_sweep_enabled: bool = False
+    # Process-local TTL (seconds) for GET /admin/overview-summary. The summary
+    # is ~20-30 sequential COUNT/GROUP BY queries; within this window an
+    # identical request (same effective permission set + View-As target) is
+    # served from a small in-process cache. A caller that needs the current
+    # value after a mutation passes ?fresh=1 (the Management console does this
+    # on its post-mutation refresh). 0 disables the cache.
+    overview_summary_cache_seconds: int = 15
     # Audit retention archive+purge job (app/services/audit_retention.py).
     # OFF by default everywhere. A physical audit-row delete only happens when
     # this AND audit_retention_config.cold_enabled are both on, and only after
@@ -106,6 +130,34 @@ class Settings(BaseSettings):
     # a real Azure Blob container is blocked pending approval). Empty => the
     # live job refuses; a dry run still works.
     audit_archive_local_dir: str = ""
+
+    # --- Portal Invitations (2.3.0) ---
+    # Which MailTransport actually sends. "null" (default everywhere) logs +
+    # writes to a dev_outbox file and sends NOTHING. "graph" uses Microsoft
+    # Graph Mail.Send via the API managed identity + a shared mailbox - it
+    # stays inert until IT completes the prerequisites (mailbox + Graph
+    # app permission + admin consent) and this is set.
+    mail_transport: str = "null"
+    # Even the graph transport refuses any recipient not on this
+    # comma-separated allowlist (emails or @domains) unless
+    # mail_allowlist_disabled is true - so no environment can accidentally
+    # email the ~345 guests. The first and only permitted live recipient is
+    # the explicitly allowlisted Gmail test address.
+    mail_allowlist: str = ""
+    mail_allowlist_disabled: bool = False
+    # The shared mailbox the graph transport draft-then-sends from
+    # (proposed customerportal@dijitalteam.com, pending IT).
+    mail_shared_mailbox: str = ""
+    # "From" display name on the branded invitation email.
+    mail_from_name: str = "Dijital Team Portal"
+    # Directory the null transport writes its dev_outbox_*.json files to.
+    mail_dev_outbox_dir: str = ""
+    # Refuse a resend while status is submitted/first_login_completed and
+    # sent_at is within this many hours, unless a Portal Administrator
+    # passes force=true.
+    invitation_resend_cooldown_hours: float = 24.0
+    # Hard cap on one bulk send.
+    invitation_send_batch_max: int = 25
 
     enable_bamboo_sync_writes: bool = False
     # Off by default everywhere (local dev, test, and a freshly-provisioned
@@ -206,6 +258,16 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def mail_allowlist_list(self) -> list[str]:
+        return [e.strip().lower() for e in self.mail_allowlist.split(",") if e.strip()]
+
+    @property
+    def portal_public_url(self) -> str:
+        """The portal origin an invitation email links to - the first allowed origin."""
+        origins = self.allowed_origins_list
+        return origins[0] if origins else "http://localhost:3000"
 
     @property
     def entra_allowed_issuers_list(self) -> list[str]:

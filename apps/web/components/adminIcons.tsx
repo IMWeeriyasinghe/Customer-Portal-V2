@@ -110,3 +110,13 @@ export function DataExplorerIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Portal Invitations - an envelope with a send arrow. */
+export function InvitationsIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 7l9 6 9-6" />
+    </svg>
+  );
+}

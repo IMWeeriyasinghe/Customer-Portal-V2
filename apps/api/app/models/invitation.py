@@ -1,0 +1,110 @@
+"""
+Portal Invitations (2.3.0). One live record per normalised email - a
+resend updates the row in place. Nothing here proves email *delivery*: a
+Graph 202 is recorded as ``submitted``, never ``delivered``.
+
+See docs (architecture plan §8) for the full status lifecycle. The
+transport that actually sends is ``app/services/mail/transport.py`` -
+``null`` (dev default, writes a dev_outbox file, sends nothing) or
+``graph`` (behind configuration + an allowlist).
+"""
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.models.base import TimestampMixin, UUIDPKMixin
+
+# --- status lifecycle (req 9's eight states + admin cancel) ---
+STATUS_NOT_SENT = "not_sent"
+STATUS_READY_TO_SEND = "ready_to_send"
+STATUS_ENTRA_UNMATCHED = "entra_unmatched"
+STATUS_SUBMITTED = "submitted"
+STATUS_SEND_FAILED = "send_failed"
+STATUS_RETRIED = "retried"
+STATUS_WELCOME_SUBMITTED = "welcome_submitted"
+STATUS_FIRST_LOGIN_COMPLETED = "first_login_completed"
+STATUS_ACCESS_DISABLED = "access_disabled"
+STATUS_REVOKED = "revoked"
+
+INVITATION_STATUSES = (
+    STATUS_NOT_SENT,
+    STATUS_READY_TO_SEND,
+    STATUS_ENTRA_UNMATCHED,
+    STATUS_SUBMITTED,
+    STATUS_SEND_FAILED,
+    STATUS_RETRIED,
+    STATUS_WELCOME_SUBMITTED,
+    STATUS_FIRST_LOGIN_COMPLETED,
+    STATUS_ACCESS_DISABLED,
+    STATUS_REVOKED,
+)
+
+# Terminal-ish states a resend must refuse without an explicit force.
+RESEND_GUARDED_STATUSES = (STATUS_SUBMITTED, STATUS_FIRST_LOGIN_COMPLETED)
+
+MATCH_CONFIDENCE = ("oid", "email", "none")
+
+WELCOME_NOT_SUBMITTED = "not_submitted"
+WELCOME_SUBMITTED = "submitted"
+
+
+class PortalInvitation(UUIDPKMixin, TimestampMixin, Base):
+    __tablename__ = "portal_invitations"
+
+    email: Mapped[str] = mapped_column(String(320))
+    # One live record per email - a resend updates this row in place.
+    email_normalized: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+
+    target_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    entra_object_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    entra_tenant_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    match_confidence: Mapped[str] = mapped_column(String(8), default="none", nullable=False)
+
+    # Role / relationships / scope snapshot captured at send time (JSON text).
+    intended_context: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    status: Mapped[str] = mapped_column(String(32), default=STATUS_NOT_SENT, nullable=False, index=True)
+    welcome_state: Mapped[str] = mapped_column(String(16), default=WELCOME_NOT_SUBMITTED, nullable=False)
+    first_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    correlation_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    cohort: Mapped[str] = mapped_column(String(64), default="", nullable=False, index=True)
+
+    sent_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    send_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # A Graph message id - NOT proof of delivery.
+    graph_message_id: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    last_error: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+
+    b2b_invitation_id: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    b2b_redeem_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+
+
+class EntraDirectoryEntry(UUIDPKMixin, TimestampMixin, Base):
+    """
+    A synced slice of the Entra directory, refreshed by a scheduled Graph
+    job / an on-demand "Refresh directory" button. The invitation-candidate
+    endpoint joins against this by immutable Object ID + tenant where the
+    portal user's ``entra_object_id`` is known; a validated-email match is
+    an onboarding fallback only.
+    """
+
+    __tablename__ = "entra_directory"
+
+    entra_object_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    upn: Mapped[str] = mapped_column(String(320), default="", nullable=False, index=True)
+    mail: Mapped[str] = mapped_column(String(320), default="", nullable=False, index=True)
+    # Comma-separated proxy addresses / otherMails (NVARCHAR(MAX)).
+    other_mails: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    user_type: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # Member | Guest
+    # "PendingAcceptance" | "Accepted"
+    external_state: Mapped[str] = mapped_column(String(24), default="", nullable=False)
+    creation_type: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
