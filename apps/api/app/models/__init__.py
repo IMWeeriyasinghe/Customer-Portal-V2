@@ -11,6 +11,7 @@ from app.models.client_manager import ClientManager, EmployeeClientAssignmentMan
 from app.models.derived_access import DerivedAccessGrant, DerivedAccessSuppression
 from app.models.derived_access_config import DerivedAccessConfig
 from app.models.employee import Employee, EmployeeClientAssignment
+from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.preassignment import PortalPreassignment
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
@@ -31,12 +32,14 @@ __all__ = [
     "Employee",
     "EmployeeClientAssignment",
     "EmployeeClientAssignmentManager",
+    "EntraDirectoryEntry",
     "LeaveBalanceSnapshot",
     "LeaveRequest",
     "LeaveType",
     "ManagerEmployeeAssignment",
     "Permission",
     "PortalAnnouncement",
+    "PortalInvitation",
     "PortalPreassignment",
     "Role",
     "RolePermission",
