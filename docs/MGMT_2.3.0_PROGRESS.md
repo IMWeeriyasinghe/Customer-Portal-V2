@@ -22,7 +22,7 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | 1 | Backend latency | ✅ | ✅ 6F/1032P/8E (baseline) | `79650c8` |
 | 2 | Inline-mutation architecture | ✅ core | ✅ FE 287; BE relationship/role green | `34ab70b` |
 | 3 | Decomposition | ✅ (`e6ff310`, `5d2ff40`, Phase 3c) — 16 `components/admin/*` modules; AdminView 4488→1148. Users + Sync sections extracted (`UsersSection.tsx`, `SyncSection.tsx`); `users`/`setUsers` stay in the orchestrator (shared by Relationships/Team/pickers/last-admin guard) and pass down as a prop bundle. | FE 287 / AdminView 91 | committed |
-| 4 | Table standard + URL state | ⏳ | — | — |
+| 4 | Table standard + URL state | ⏳ backend ✅ / FE wiring pending | `useServerTable` (`5dad6d0`) + 6 tests. Backend: `list_users` sort/filter + `access_basis` chips & `access_basis[]` filter (`ff7ca3b`); relationships/preassignments/announcements sort+filter + `AnnouncementAdminOut.updated_at` (`50674cf`); NEW `GET /admin/manager-employee-assignments` roster (`83994f6`); data-explorer allowlisted column sort (`f2d4cc4`); audit-timeline column sort + keyset cursor (`5bf734c`); index migration `h2b3c4d5e6f7` (`58f348c`). **Pending:** wire each section's table to `useServerTable`. | +30 BE tests, authz 453 pass | committed |
 | 5 | Overview uplift | ✅ core (KPI fix, personas, Dashboard-Content widget, deep-link URL) | ✅ FE 287+, BE overview/persona green | ⏳ committing |
 | 5b | Effective Access redesign | — | — | — |
 | 6 | Session/sign-in audit correction | ✅ | ✅ BE 1035 pass, FE 287 | `53f35b9` |
