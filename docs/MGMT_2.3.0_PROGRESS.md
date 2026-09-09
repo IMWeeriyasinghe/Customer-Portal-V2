@@ -21,7 +21,7 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | 0 | Baseline & traceability | ✅ (plan §3, this file) | n/a | — |
 | 1 | Backend latency | ✅ | ✅ 6F/1032P/8E (baseline) | `79650c8` |
 | 2 | Inline-mutation architecture | ✅ core | ✅ FE 287; BE relationship/role green | `34ab70b` |
-| 3 | Full decomposition | — (deferred to last — pure refactor, no user value) | — | — |
+| 3 | Decomposition | ✅ (`e6ff310`, `5d2ff40`, Phase 3c) — 16 `components/admin/*` modules; AdminView 4488→1148. Users + Sync sections extracted (`UsersSection.tsx`, `SyncSection.tsx`); `users`/`setUsers` stay in the orchestrator (shared by Relationships/Team/pickers/last-admin guard) and pass down as a prop bundle. | FE 287 / AdminView 91 | committed |
 | 4 | Table standard + URL state | ⏳ | — | — |
 | 5 | Overview uplift | ✅ core (KPI fix, personas, Dashboard-Content widget, deep-link URL) | ✅ FE 287+, BE overview/persona green | ⏳ committing |
 | 5b | Effective Access redesign | — | — | — |
@@ -181,8 +181,7 @@ mssql-safe downgrade. + `tests/test_migration_user_session_auth_event.py`. **New
 
 | Ph | Status | Notes |
 |----|--------|-------|
-| 3 (full decomposition) | not started | pure refactor, zero user-visible value — sequenced last |
-| 4 (table standard) | **partial** — see Phase 4 log | `useServerTable` + Dashboard Content / Preassignments / Relationships done; **NOT done**: Users server-side pagination + `access_basis` column (needs the Phase 3 shared users context), Audit Log keyset rewrite + column sort, the `h5…` index migration, Data Explorer sort |
+| 4 (table standard) | not started | `useServerTable` hook + server-side pagination/search/filter/column-sort for Users (+ `access_basis` column), Relationships, Team Assignments (new list endpoint), Preassignments, Dashboard Content, Audit Log (keyset + column sort), Data Explorer (allowlist sort); `h5…` index migration. Sync History already keyset. |
 | 5b (Effective Access redesign) | not started | the "too basic" panel; backend `EffectiveAccessOut` already has everything needed |
 | 7 (Portal Invitations) | not started | new tab + permission + `portal_invitations` / `entra_directory` models + migrations + MailTransport (Null default) + candidate endpoint + status model + Overview widgets. Live `graph` send needs the IT prerequisites (shared mailbox + Graph Mail.Send app permission + admin consent). |
 
