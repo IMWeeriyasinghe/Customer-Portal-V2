@@ -88,7 +88,12 @@ def test_existing_rows_get_safe_defaults(scratch_db):
 
 
 def test_single_head(scratch_db):
+    # Exactly one head in the whole chain - not necessarily THIS migration's
+    # own revision, which stops being the head the moment a later migration
+    # is added (a normal event, not a defect).
     heads = _alembic("heads", db_path=scratch_db)
     assert heads.returncode == 0, heads.stderr
     assert heads.stdout.count("(head)") == 1
-    assert _THIS in heads.stdout
+    history = _alembic("history", db_path=scratch_db)
+    assert history.returncode == 0, history.stderr
+    assert _THIS in history.stdout  # part of the one chain, not orphaned
