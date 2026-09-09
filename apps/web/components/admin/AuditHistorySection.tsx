@@ -131,6 +131,9 @@ export function AuditHistorySection({
   });
   const [until, setUntil] = useState("");
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  // Server column sort (plan §10). "timestamp" is the default keyset order;
+  // action / actor / category fall back to server-side offset sort.
+  const [sortCol, setSortCol] = useState<"timestamp" | "action" | "actor" | "category">("timestamp");
   const [eventType, setEventType] = useState(""); // USERS_ACCESS_EVENT_TYPES label, "" = all
   // Sync & Operations-only, client-side (no server column to filter these
   // cheaply against for both real and synthesized rows in one query).
@@ -152,6 +155,8 @@ export function AuditHistorySection({
     setStatusFilter("");
     setSourceFilter("");
     setModeFilter("");
+    setSortCol("timestamp");
+    setSortOrder("desc");
     setPage(1);
   }
 
@@ -169,16 +174,16 @@ export function AuditHistorySection({
         since: since ? new Date(since).toISOString() : undefined,
         until: until ? new Date(until + "T23:59:59").toISOString() : undefined,
         q: search.trim() || undefined,
+        sort: sortCol,
+        dir: sortOrder,
         page,
         page_size: AUDIT_PAGE_SIZE,
       })
       .then((res) => {
         if (cancelled) return;
-        const entries = [...res.entries].sort((a, b) => {
-          const diff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
-          return sortOrder === "desc" ? -diff : diff;
-        });
-        setData({ ...res, entries });
+        // The server now returns the page already ordered by
+        // (sortCol, dir); no client-side re-sort.
+        setData(res);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the audit history.");
@@ -189,7 +194,7 @@ export function AuditHistorySection({
     return () => {
       cancelled = true;
     };
-  }, [active, headers, tab, search, actorId, since, until, eventType, page, sortOrder, retryTick]);
+  }, [active, headers, tab, search, actorId, since, until, eventType, page, sortCol, sortOrder, retryTick]);
 
   const visibleEntries = (data?.entries ?? []).filter((e) => {
     if (tab !== "sync_operations") return true;
@@ -410,16 +415,36 @@ export function AuditHistorySection({
             </Field>
           </>
         )}
+        <Field label="Sort by">
+          <select
+            value={sortCol}
+            onChange={(e) => {
+              setPage(1);
+              setSortCol(e.target.value as "timestamp" | "action" | "actor" | "category");
+            }}
+            aria-label="Sort column"
+            className={selectCls}
+            style={{ borderColor: "var(--dt-border-medium)" }}
+          >
+            <option value="timestamp">Time</option>
+            <option value="action">Action</option>
+            <option value="actor">Actor</option>
+            <option value="category">Category</option>
+          </select>
+        </Field>
         <Field label="Order">
           <select
             value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value as "desc" | "asc")}
+            onChange={(e) => {
+              setPage(1);
+              setSortOrder(e.target.value as "desc" | "asc");
+            }}
             aria-label="Sort order"
             className={selectCls}
             style={{ borderColor: "var(--dt-border-medium)" }}
           >
-            <option value="desc">Newest first</option>
-            <option value="asc">Oldest first</option>
+            <option value="desc">{sortCol === "timestamp" ? "Newest first" : "Descending"}</option>
+            <option value="asc">{sortCol === "timestamp" ? "Oldest first" : "Ascending"}</option>
           </select>
         </Field>
         {hasActiveFilters && (

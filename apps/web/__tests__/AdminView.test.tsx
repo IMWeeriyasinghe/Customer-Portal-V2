@@ -1818,9 +1818,9 @@ describe("AdminView", () => {
     it("the All Activity tab shows a Category column, never Duration/Mode (sync-only columns)", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
       const { panel } = await openAuditTab();
-      await waitFor(() => expect(panel.getByText("Category")).toBeInTheDocument());
-      expect(panel.queryByText("Duration")).not.toBeInTheDocument();
-      expect(panel.queryByText("Mode")).not.toBeInTheDocument();
+      await waitFor(() => expect(panel.getByRole("columnheader", { name: "Category" })).toBeInTheDocument());
+      expect(panel.queryByRole("columnheader", { name: "Duration" })).not.toBeInTheDocument();
+      expect(panel.queryByRole("columnheader", { name: "Mode" })).not.toBeInTheDocument();
     });
 
     it("search and actor filters are sent to the server and reset the page", async () => {
