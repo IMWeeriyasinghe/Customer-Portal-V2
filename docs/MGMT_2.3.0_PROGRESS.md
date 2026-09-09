@@ -28,7 +28,18 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | 6 | Session/sign-in audit correction | ✅ | ✅ BE 1035 pass, FE 287 | `53f35b9` |
 | — | VERSION 2.2.0 → 2.3.0 + RELEASE_MANIFEST | ✅ | check_version OK | `c61b7be` |
 | 7 | Portal Invitations | ⏳ (needs IT for live send) | — | — |
-| 8 | Retention admin UI + Audit searchable window + doc fix | ✅ | ✅ FE 287 | ⏳ committing |
+| 8 | Retention admin UI + Audit searchable window + doc fix | ✅ | ✅ FE 287 | `b9c501d` |
+
+## Consolidated gate at HEAD `b9c501d` (branch `feat/mgmt-2.3.0`, 6 commits ahead of `origin/develop`)
+
+- **Backend `pytest`**: 6 failed / **1042 passed** / 8 errored. The 6+8 are the
+  exact pre-existing Windows-box environmental baseline (`test_live_bamboo_sync_cli_safety`,
+  `test_migration_employee_number`×3, `test_scheduler`×2). **No new failures**; +30 passing vs pristine develop.
+- **Frontend**: **287 passed / 24 files**; `tsc` clean; `eslint` clean.
+- **Alembic**: single head `h1a2b3c4d5e6` (off `g1a2b3c4d5e6`, additive).
+- **Ruff**: clean on every changed `apps/api/app` file.
+- **NOT deployed** — Phases 3, 4-remainder, 5b, 7 are not done, so the user's
+  "deploy only when every DoD item is satisfied" condition is not met.
 | 6 | Session/sign-in audit correction | — | — | — |
 | 7 | Portal Invitations | — | — | — |
 | 8 | Consolidation + retention UI + version bump | — | — | — |
