@@ -314,6 +314,8 @@ def get_data_explorer_rows(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     q: str | None = Query(default=None, description="Case-insensitive contains search, applied where supported"),
+    sort: str | None = Query(default=None, description="Column key to sort by (allowlisted per table)"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     export: bool = Query(default=False, description="Set when the caller is exporting this view to a file"),
     admin: User = Depends(require_permission("data_explorer.view")),
     db: Session = Depends(get_db),
@@ -341,12 +343,18 @@ def get_data_explorer_rows(
         query = query.filter(or_(*conditions))
 
     total = query.count()
-    rows = (
-        query.order_by(spec.model.id)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
-    )
+
+    # Sort is validated against this table's own column allowlist - never
+    # an arbitrary attribute, never raw SQL. Unknown/absent -> id order.
+    allowed_sort = {col.key for col in spec.columns}
+    if sort and sort in allowed_sort:
+        sort_attr = getattr(spec.model, sort)
+        order_col = sort_attr.desc() if dir == "desc" else sort_attr.asc()
+        query = query.order_by(order_col, spec.model.id)
+    else:
+        query = query.order_by(spec.model.id)
+
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
 
     record_audit_event(
         db,
@@ -355,7 +363,12 @@ def get_data_explorer_rows(
         correlation_id=str(uuid.uuid4()),
         target_type="data_explorer_table",
         target_id=table_key,
-        details={"page": page, "page_size": page_size, "has_search": bool(normalized_q)},
+        details={
+            "page": page,
+            "page_size": page_size,
+            "has_search": bool(normalized_q),
+            "sort": sort if (sort and sort in {c.key for c in spec.columns}) else None,
+        },
     )
 
     return DataExplorerRowsOut(

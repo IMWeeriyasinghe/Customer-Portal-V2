@@ -829,6 +829,8 @@ export interface DataExplorerColumn {
   // Internal UUID primary/foreign key - shown for diagnostic purposes
   // only, never a business identifier.
   diagnostic: boolean;
+  /** The server will ORDER BY this column (allowlisted). Absent = true. */
+  sortable?: boolean;
 }
 
 export interface DataExplorerRows {
@@ -1334,12 +1336,16 @@ export const api = {
   getDataExplorerRows: (
     auth: AuthHeaders,
     tableKey: string,
-    params: { page?: number; page_size?: number; q?: string } = {}
+    params: { page?: number; page_size?: number; q?: string; sort?: string | null; dir?: "asc" | "desc" } = {}
   ) => {
     const search = new URLSearchParams();
     if (params.page) search.set("page", String(params.page));
     if (params.page_size) search.set("page_size", String(params.page_size));
     if (params.q) search.set("q", params.q);
+    if (params.sort) {
+      search.set("sort", params.sort);
+      search.set("dir", params.dir ?? "asc");
+    }
     const qs = search.toString();
     return apiFetch<DataExplorerRows>(
       `/api/v1/admin/data-explorer/${encodeURIComponent(tableKey)}${qs ? `?${qs}` : ""}`,
