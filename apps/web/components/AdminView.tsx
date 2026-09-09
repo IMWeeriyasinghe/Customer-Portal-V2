@@ -26,29 +26,22 @@ import {
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
-import { config } from "@/lib/config";
 import { useMutation } from "@/lib/useMutation";
-import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import {
-  AnnouncementsTable,
-  announcementStatus,
-  announcementStatusBadgeCls,
   ByRoleView,
   destructiveOutlineBtnCls,
-  Field,
-  filterOutlineBtnCls,
-  ineligibleReasonLabel,
   neutralOutlineBtnCls,
   primaryBtnCls,
   RoleBadges,
   rowPrimaryBtnCls,
-  selectCls,
-  Table,
   USERS_PAGE_SIZE,
   UserRoleEditor,
-  userPickerOptions,
-  viewAsCandidateOptions,
 } from "./admin/adminShared";
+import { AnnouncementsSection } from "./admin/AnnouncementsSection";
+import { ImpersonationSection } from "./admin/ImpersonationSection";
+import { PreassignmentsSection } from "./admin/PreassignmentsSection";
+import { RelationshipsSection } from "./admin/RelationshipsSection";
+import { TeamAssignmentsSection } from "./admin/TeamAssignmentsSection";
 import { AuditHistorySection } from "./admin/AuditHistorySection";
 import { DataExplorerSection } from "./admin/DataExplorerSection";
 import { DerivedAccessSection } from "./admin/DerivedAccessSection";
@@ -68,11 +61,9 @@ import { OverviewSection } from "./admin/OverviewSection";
 import { RetentionPanel } from "./admin/RetentionPanel";
 import { SyncHistoryPanel } from "./admin/SyncHistoryPanel";
 import { AuthErrorState } from "./AuthErrorState";
-import { AuthenticatedImage } from "./ui/AuthenticatedImage";
-import { Combobox, CONTROL_HEIGHT_CLS } from "./ui/Combobox";
+// (Combobox now used only by the extracted section components)
 import { Pagination } from "./ui/Pagination";
 import { Avatar } from "./ui/Avatar";
-import { RichTextEditor } from "./ui/RichTextEditor";
 import { SourceBadge } from "./ui/Badge";
 
 /**
@@ -388,14 +379,6 @@ const ADMIN_UI_STYLES = `
   }
 `;
 
-const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
-const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
-// DIJI_BP intentionally excluded - a preassignment can only carry a
-// client_id_hint, but a Business Partner relationship targets an employee, so it
-// could never actually activate on first login (see admin.py's
-// _VALID_PREASSIGNMENT_ROLES for the full explanation).
-const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
-
 // Loaders (refresh() keys) a given mutation could have changed. Passing
 // these to runAction refetches only what's affected instead of the whole
 // ~10-endpoint fan-out, and the refetch is always `silent` so the page
@@ -468,51 +451,8 @@ export function AdminView() {
   // key -> human message. Cleared per key on a successful (re)load.
   const [partialErrors, setPartialErrors] = useState<Record<string, string>>({});
 
-  // Relationship grant form
-  const [grantUserId, setGrantUserId] = useState("");
-  const [grantClientId, setGrantClientId] = useState("");
-  const [grantType, setGrantType] = useState(ASSIGNMENT_TYPES[0]);
-  const [grantManagerScope, setGrantManagerScope] = useState(MANAGER_SCOPES[0]);
-
-  // Team member form
-  const [teamAssignmentId, setTeamAssignmentId] = useState("");
-  const [teamEmployeeId, setTeamEmployeeId] = useState("");
-
-  // Preassignment form
-  const [preEmail, setPreEmail] = useState("");
-  const [preRole, setPreRole] = useState(PREASSIGNMENT_ROLES[0]);
-  const [preClientId, setPreClientId] = useState("");
-
   // Announcement form
-  const [annEditingId, setAnnEditingId] = useState<string | null>(null);
-  const [annTitle, setAnnTitle] = useState("");
-  const [annSubtitle, setAnnSubtitle] = useState("");
-  const [annCtaLabel, setAnnCtaLabel] = useState("");
-  const [annCtaUrl, setAnnCtaUrl] = useState("");
-  const [annImageUrl, setAnnImageUrl] = useState("");
-  const [annAltText, setAnnAltText] = useState("");
-  const [annArea, setAnnArea] = useState("News");
-  const [annSortOrder, setAnnSortOrder] = useState(0);
-  const [annStartDate, setAnnStartDate] = useState("");
-  const [annEndDate, setAnnEndDate] = useState("");
-  const [annUploading, setAnnUploading] = useState(false);
-  const [annAttachmentName, setAnnAttachmentName] = useState("");
-  const [annAttachmentMime, setAnnAttachmentMime] = useState("");
-  const [annAttachmentUrl, setAnnAttachmentUrl] = useState("");
-  const [annAttachmentUploading, setAnnAttachmentUploading] = useState(false);
-  const [annDownloading, setAnnDownloading] = useState(false);
-  // Tracks an image/attachment url uploaded THIS session that hasn't
-  // been saved yet - only these get eagerly cleaned up on remove/
-  // replace/reset. An already-persisted value (loaded via Edit) is left
-  // alone here; the save endpoint's own diff-based lifecycle cleanup
-  // handles that case when the form is actually submitted.
-  const [annStagedImageUrl, setAnnStagedImageUrl] = useState<string | null>(null);
-  const [annStagedAttachmentUrl, setAnnStagedAttachmentUrl] = useState<string | null>(null);
 
-  // View-as form. viewAsTarget is a ViewAsCandidate's email_normalized
-  // (its unique picker key - a prospective candidate has no user id yet).
-  const [viewAsTarget, setViewAsTarget] = useState("");
-  const [viewAsReason, setViewAsReason] = useState("");
   const [activeViewAsSession, setActiveViewAsSession] = useState<ViewAsSession | null>(null);
 
   // Recovers the active session's display metadata after a refresh (the
@@ -875,78 +815,6 @@ export function AdminView() {
     runAction(action, keys);
   }
 
-  /** Best-effort cleanup of a THIS-SESSION staged (not-yet-saved) upload
-   *  - never called for a value that was already persisted (loaded via
-   *  Edit) or after a failed save, only on an explicit remove/replace/
-   *  reset/cancel. A no-op server-side for anything it didn't itself
-   *  issue, so this can never affect an external https:// URL. */
-  function cleanupStagedUpload(url: string | null) {
-    if (!url) return;
-    api.deleteStagedAnnouncementMedia(headers, url).catch(() => {
-      // Best-effort only - a hard browser crash mid-session can still
-      // leave an orphan; see docs/DELIVERY_STATUS.md for the documented
-      // age-based follow-up. Never surfaced as a user-facing error.
-    });
-  }
-
-  /** Clears every form field, without touching any staged upload - used
-   *  after a successful save (the staged file is now persisted, cleaning
-   *  it up here would delete what the announcement now references). */
-  function clearAnnouncementFormFields() {
-    setAnnEditingId(null);
-    setAnnTitle("");
-    setAnnSubtitle("");
-    setAnnCtaLabel("");
-    setAnnCtaUrl("");
-    setAnnImageUrl("");
-    setAnnAltText("");
-    setAnnArea("News");
-    setAnnSortOrder(0);
-    setAnnStartDate("");
-    setAnnEndDate("");
-    setAnnAttachmentUrl("");
-    setAnnAttachmentName("");
-    setAnnAttachmentMime("");
-    setAnnStagedImageUrl(null);
-    setAnnStagedAttachmentUrl(null);
-  }
-
-  /** Full reset/cancel - also cleans up any this-session staged upload
-   *  that was never saved. */
-  function resetAnnouncementForm() {
-    cleanupStagedUpload(annStagedImageUrl);
-    cleanupStagedUpload(annStagedAttachmentUrl);
-    clearAnnouncementFormFields();
-  }
-
-  function beginEditAnnouncement(a: PortalAnnouncementAdmin) {
-    // Every ann* input is a controlled component seeded from useState("")
-    // - it must never receive undefined here, even though the TS type
-    // promises these fields are always strings. That promise is only a
-    // compile-time contract, not a runtime guarantee about what the API
-    // actually returns (e.g. an older row from before a field existed),
-    // so every field is defensively coalesced, matching the pattern
-    // start_date/end_date already used.
-    cleanupStagedUpload(annStagedImageUrl);
-    cleanupStagedUpload(annStagedAttachmentUrl);
-    setAnnEditingId(a.id);
-    setAnnTitle(a.title ?? "");
-    setAnnSubtitle(a.subtitle ?? "");
-    setAnnCtaLabel(a.cta_label ?? "");
-    setAnnCtaUrl(a.cta_url ?? "");
-    setAnnImageUrl(a.image_url ?? "");
-    setAnnAltText(a.alt_text ?? "");
-    setAnnArea(a.display_area ?? "News");
-    setAnnSortOrder(a.sort_order ?? 0);
-    setAnnStartDate(a.start_date ?? "");
-    setAnnEndDate(a.end_date ?? "");
-    setAnnAttachmentUrl(a.attachment_url ?? "");
-    setAnnAttachmentName(a.attachment_name ?? "");
-    setAnnAttachmentMime(a.attachment_mime ?? "");
-    // Loaded from a persisted row - not staged this session.
-    setAnnStagedImageUrl(null);
-    setAnnStagedAttachmentUrl(null);
-  }
 
   function toggleUserExpand(userId: string) {
     if (expandedUserId === userId) {
@@ -1027,10 +895,6 @@ export function AdminView() {
   // frame followed by a state-update re-render.
   const usersPage = Math.min(userPage, totalUserPages);
   const pagedUsers = filteredUsers.slice((usersPage - 1) * USERS_PAGE_SIZE, usersPage * USERS_PAGE_SIZE);
-
-  const teamScopedRelationships = relationships.filter(
-    (r) => r.assignment_type === "CLIENT_MANAGER" && r.manager_scope === "TEAM_SCOPED" && r.status === "ACTIVE"
-  );
 
   // MeContext's own /me fetch failed - surface the sign-in error screen for
   // a 401 (session expired), or a plain error for anything else, exactly as
@@ -1663,129 +1527,15 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Relationships ---------------- */}
-      <section
-        id="admin-relationships"
+      <RelationshipsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-access"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Relationships (Client User / Client Manager / Diji CS)
-        </h2>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!grantUserId || !grantClientId) return;
-            runAction(
-              () =>
-                api.grantRelationship(headers, {
-                  user_id: grantUserId,
-                  client_id: grantClientId,
-                  assignment_type: grantType,
-                  manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
-                }),
-              undefined,
-              {
-                apply: (row) => {
-                  const rel = row as Relationship;
-                  setRelationships((prev) => {
-                    const without = prev.filter((r) => r.id !== rel.id);
-                    return [rel, ...without];
-                  });
-                  setGrantUserId("");
-                  setGrantClientId("");
-                },
-                bumpOverview: true,
-              },
-            );
-          }}
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
-        >
-          <Field label="User">
-            <Combobox
-              label="Grant relationship: user"
-              value={grantUserId}
-              onChange={setGrantUserId}
-              options={[{ value: "", label: "Select…" }, ...userPickerOptions(users)]}
-              placeholder="Select…"
-              menuWidth={320}
-            />
-          </Field>
-          <Field label="Client">
-            <Combobox
-              label="Grant relationship: client"
-              value={grantClientId}
-              onChange={setGrantClientId}
-              options={[{ value: "", label: "Select…" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]}
-              placeholder="Select…"
-            />
-          </Field>
-          <Field label="Type">
-            <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className={selectCls}>
-              {ASSIGNMENT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {grantType === "CLIENT_MANAGER" && (
-            <Field label="Manager scope">
-              <select value={grantManagerScope} onChange={(e) => setGrantManagerScope(e.target.value)} className={selectCls}>
-                {MANAGER_SCOPES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-          <button type="submit" disabled={!grantUserId || !grantClientId} className={primaryBtnCls}>
-            Grant
-          </button>
-        </form>
-
-        <Table
-          headers={["User", "Client", "Type", "Scope", "Source", "Status", ""]}
-          rows={relationships.map((r) => [
-            r.user_email,
-            r.client_name,
-            r.assignment_type,
-            r.manager_scope ?? "—",
-            <SourceBadge key="source" source={r.source} />,
-            r.status === "REVOKED" && r.revoked_at
-              ? `REVOKED ${new Date(r.revoked_at).toLocaleDateString()}`
-              : r.status,
-            r.status === "ACTIVE" ? (
-              <button
-                key="revoke"
-                type="button"
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      `Revoke ${r.user_email}'s ${r.assignment_type} relationship with ${r.client_name}?`,
-                    )
-                  )
-                    return;
-                  runAction(() => api.revokeRelationship(headers, r.id), undefined, {
-                    apply: (row) => {
-                      const rel = row as Relationship;
-                      setRelationships((prev) => prev.map((x) => (x.id === rel.id ? rel : x)));
-                    },
-                    bumpOverview: true,
-                  });
-                }}
-                className="text-red-700 underline"
-              >
-                Revoke
-              </button>
-            ) : null,
-          ])}
-          emptyMessage="No relationships yet."
-        />
-      </section>
+        headers={headers}
+        users={users}
+        clients={clients}
+        relationships={relationships}
+        setRelationships={setRelationships}
+        runAction={runAction}
+      />
 
       {/* ---------------- Derived Access Control Centre ---------------- */}
       <section
@@ -1802,669 +1552,50 @@ export function AdminView() {
       </section>
 
       {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
-      <section
-        id="admin-team"
+      <TeamAssignmentsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-team"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-team"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Team-member assignment (team-scoped managers)
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Adding a member outside the manager&apos;s own client is rejected server-side (same-client validation).
-        </p>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!teamAssignmentId || !teamEmployeeId) return;
-            runAction(
-              () => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId),
-              MUTATION_KEYS.team,
-            );
-          }}
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
-        >
-          <Field label="Team-scoped manager relationship">
-            <Combobox
-              label="Team assignment: team-scoped manager relationship"
-              value={teamAssignmentId}
-              onChange={setTeamAssignmentId}
-              options={[
-                { value: "", label: "Select…" },
-                ...teamScopedRelationships.map((r) => {
-                  const managerName = users.find((u) => u.id === r.user_id)?.display_name;
-                  const hasName = Boolean(managerName && managerName.trim() && managerName !== r.user_email);
-                  return {
-                    value: r.id,
-                    label: hasName ? `${managerName} — ${r.client_name}` : `${r.user_email} — ${r.client_name}`,
-                    sublabel: hasName ? r.user_email : undefined,
-                    searchText: `${managerName ?? ""} ${r.user_email} ${r.client_name}`,
-                  };
-                }),
-              ]}
-              placeholder="Select…"
-              menuWidth={320}
-            />
-          </Field>
-          <Field label="Employee">
-            <Combobox
-              label="Team assignment: employee"
-              value={teamEmployeeId}
-              onChange={setTeamEmployeeId}
-              options={[
-                { value: "", label: "Select…" },
-                ...employees.map((emp) => ({
-                  value: emp.id,
-                  label: emp.display_name,
-                  sublabel: emp.client_name ?? "No client",
-                  // raw legal + preferred names too, so a person shown by
-                  // their Preferred Name is still findable by legal name.
-                  searchText: `${emp.display_name} ${emp.first_name} ${emp.last_name} ${emp.preferred_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
-                })),
-              ]}
-              placeholder="Select…"
-              menuWidth={320}
-            />
-          </Field>
-          <button type="submit" disabled={!teamAssignmentId || !teamEmployeeId} className={primaryBtnCls}>
-            Add to team
-          </button>
-        </form>
-      </section>
+        headers={headers}
+        users={users}
+        employees={employees}
+        relationships={relationships}
+        runAction={runAction}
+        teamKeys={MUTATION_KEYS.team}
+      />
 
       {/* ---------------- Portal preassignments ---------------- */}
-      <section
-        id="admin-preassignments"
+      <PreassignmentsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-team"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Portal preassignments
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Approved access intent for a person who hasn&apos;t signed in yet — activated automatically on their first Entra login.
-        </p>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!preEmail) return;
-            runAction(
-              () =>
-                api.createPreassignment(headers, {
-                  email: preEmail,
-                  intended_role: preRole,
-                  client_id_hint: preClientId || null,
-                }),
-              MUTATION_KEYS.preassignments,
-              { bumpOverview: true },
-            ).then(() => setPreEmail(""));
-          }}
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
-        >
-          <Field label="Email">
-            <input
-              type="email"
-              value={preEmail}
-              onChange={(e) => setPreEmail(e.target.value)}
-              // Wide enough to show a real work address without truncating
-              // mid-domain; matches the Combobox's own sm:w-56 sibling.
-              className="w-full dt-control sm:w-72"
-              placeholder="new.hire@example.com"
-            />
-          </Field>
-          <Field label="Intended role">
-            <select value={preRole} onChange={(e) => setPreRole(e.target.value)} className={selectCls}>
-              {PREASSIGNMENT_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Client hint (optional)">
-            <Combobox
-              label="Preassignment: client hint"
-              value={preClientId}
-              onChange={setPreClientId}
-              options={[{ value: "", label: "None" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]}
-              placeholder="None"
-            />
-          </Field>
-          <button type="submit" disabled={!preEmail} className={primaryBtnCls}>
-            Create
-          </button>
-        </form>
-
-        <Table
-          headers={["Email", "Intended role", "Status", ""]}
-          rows={preassignments.map((p) => [
-            p.email,
-            p.intended_role,
-            p.status,
-            p.status === "PENDING" ? (
-              <div key="actions" className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    runAction(
-                      () => api.patchPreassignment(headers, p.id, "APPROVED"),
-                      MUTATION_KEYS.preassignments,
-                    )
-                  }
-                  className="text-emerald-700 underline"
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    confirmedAction(
-                      `Reject the preassignment for ${p.email}?`,
-                      () => api.patchPreassignment(headers, p.id, "REJECTED"),
-                      MUTATION_KEYS.preassignments,
-                    )
-                  }
-                  className="text-red-700 underline"
-                >
-                  Reject
-                </button>
-              </div>
-            ) : null,
-          ])}
-          emptyMessage="No preassignments yet."
-        />
-      </section>
+        headers={headers}
+        clients={clients}
+        preassignments={preassignments}
+        runAction={runAction}
+        confirmedAction={confirmedAction}
+        preassignmentKeys={MUTATION_KEYS.preassignments}
+      />
 
       {/* ---------------- Announcements ---------------- */}
-      <section
-        id="admin-announcements"
+      <AnnouncementsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-announcements"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-content"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Dashboard content management
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Manage the hero carousel and news feed shown on the Dashboard. Scheduling uses start/end date; a live
-          preview of how each card renders is shown below the table.
-        </p>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (isRichTextEmpty(annTitle)) return;
-            const body = {
-              title: annTitle,
-              subtitle: annSubtitle,
-              cta_label: annCtaLabel,
-              cta_url: annCtaUrl,
-              image_url: annImageUrl,
-              alt_text: annAltText,
-              attachment_url: annAttachmentUrl,
-              attachment_name: annAttachmentName,
-              attachment_mime: annAttachmentMime,
-              display_area: annArea,
-              sort_order: annSortOrder,
-              start_date: annStartDate || null,
-              end_date: annEndDate || null,
-            };
-            const action = annEditingId
-              ? () => api.updateAnnouncement(headers, annEditingId, body)
-              : () => api.createAnnouncement(headers, { ...body, is_active: true });
-            // A successful save means any staged upload is now persisted -
-            // clear the form WITHOUT cleaning up staged files (that would
-            // delete the file the announcement now references). A failed
-            // save leaves the staged file and the form exactly as-is so
-            // the admin can fix the error and retry.
-            runAction(action, MUTATION_KEYS.announcements, { bumpOverview: true }).then(() =>
-              clearAnnouncementFormFields(),
-            );
-          }}
-          data-testid="announcement-form"
-          /*
-           * Grouped into labelled rows rather than one long `flex-wrap`
-           * line. Previously every field - two rich-text editors, six
-           * inputs, a select, two uploads and the submit - shared a single
-           * wrapping row, so the layout re-flowed arbitrarily with the
-           * viewport and related fields (CTA label/URL, image/alt text,
-           * the four scheduling controls) could land in different rows.
-           * Each group below is its own grid; all still collapse to a
-           * single column on mobile.
-           */
-          className="mt-3 space-y-4 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
-        >
-          {/* (a) Headline pair - equal height, Title given the slightly
-              wider track. Both keep their full rich-text toolbars. */}
-          <div className="grid gap-3 sm:grid-cols-[1.1fr_1fr]">
-            <div className="min-w-0">
-              <label className="dt-control-label">Title</label>
-              <RichTextEditor
-                value={annTitle}
-                onChange={setAnnTitle}
-                ariaLabel="Announcement title"
-                minHeight="4rem"
-                placeholder="Announcement title — emoji welcome 🎉"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="dt-control-label">Subtitle</label>
-              <RichTextEditor
-                value={annSubtitle}
-                onChange={setAnnSubtitle}
-                ariaLabel="Announcement subtitle"
-                minHeight="4rem"
-                placeholder="Optional supporting text"
-              />
-            </div>
-          </div>
-
-          {/* (b) Call to action - the URL needs far more room than its label. */}
-          <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">
-            <Field label="CTA label" className="min-w-0">
-              <input
-                value={annCtaLabel}
-                onChange={(e) => setAnnCtaLabel(e.target.value)}
-                className="w-full dt-control"
-              />
-            </Field>
-            <Field label="CTA URL" className="min-w-0">
-              <input
-                value={annCtaUrl}
-                onChange={(e) => setAnnCtaUrl(e.target.value)}
-                placeholder="https://…"
-                className="w-full dt-control"
-              />
-            </Field>
-          </div>
-
-          {/* (c) Imagery - source/upload/preview beside a genuinely usable
-              alt-text field (it was previously the same narrow width as a
-              date picker). */}
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-          <Field label="Image" className="min-w-0">
-            <div className="flex items-start gap-2">
-              {annImageUrl && (
-                <div className="flex flex-col items-center gap-1">
-                  <AuthenticatedImage
-                    src={annImageUrl}
-                    alt="Preview"
-                    className="h-12 w-12 rounded object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      // Only eagerly delete if this was uploaded THIS
-                      // session and never saved - an already-persisted
-                      // image is left alone here; the save endpoint's
-                      // own diff cleanup handles it once actually saved.
-                      if (annStagedImageUrl === annImageUrl) {
-                        cleanupStagedUpload(annStagedImageUrl);
-                        setAnnStagedImageUrl(null);
-                      }
-                      setAnnImageUrl("");
-                    }}
-                    className="text-xs text-red-700 underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <input
-                  value={annImageUrl}
-                  onChange={(e) => setAnnImageUrl(e.target.value)}
-                  placeholder="https://… or upload"
-                  className="w-full dt-control"
-                />
-                <label className="cursor-pointer rounded-md border px-2 py-1 text-center text-xs font-medium" style={{ borderColor: "var(--dt-border-medium)" }}>
-                  {annUploading ? "Uploading…" : "Upload image"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/gif,image/webp"
-                    className="hidden"
-                    disabled={annUploading}
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      setAnnUploading(true);
-                      setActionError(null);
-                      try {
-                        const { url } = await api.uploadAnnouncementMedia(headers, file);
-                        // Replacing an already-staged (not-yet-saved)
-                        // upload cleans up the one it's replacing.
-                        if (annStagedImageUrl) cleanupStagedUpload(annStagedImageUrl);
-                        setAnnStagedImageUrl(url);
-                        setAnnImageUrl(url);
-                      } catch (err) {
-                        setActionError(err instanceof ApiError ? err.message : "Image upload failed");
-                      } finally {
-                        setAnnUploading(false);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          </Field>
-          <Field label="Image alt text" className="min-w-0">
-            <input
-              value={annAltText}
-              onChange={(e) => setAnnAltText(e.target.value)}
-              placeholder="Describes the image for screen readers"
-              className="w-full dt-control"
-            />
-          </Field>
-          </div>
-
-          {/* (d) Placement and scheduling - the four fields that decide
-              where and when the card appears, kept together on one row. */}
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Field label="Area" className="min-w-0">
-              <select value={annArea} onChange={(e) => setAnnArea(e.target.value)} className={`w-full ${selectCls}`}>
-                <option value="Hero">Hero</option>
-                <option value="News">News</option>
-              </select>
-            </Field>
-            <Field label="Sort order" className="min-w-0">
-              <input
-                type="number"
-                value={annSortOrder}
-                onChange={(e) => setAnnSortOrder(Number(e.target.value))}
-                className="w-full dt-control"
-              />
-            </Field>
-            <Field label="Start date" className="min-w-0">
-              <input
-                type="date"
-                value={annStartDate}
-                onChange={(e) => setAnnStartDate(e.target.value)}
-                className="w-full dt-control"
-              />
-            </Field>
-            <Field label="End date" className="min-w-0">
-              <input
-                type="date"
-                value={annEndDate}
-                onChange={(e) => setAnnEndDate(e.target.value)}
-                className="w-full dt-control"
-              />
-            </Field>
-          </div>
-
-          {/* (e) Attachment + the form's primary action, separated by a
-              rule so Create/Save reads as the end of the form rather than
-              as one more field in a wrapping row. */}
-          <div
-            className="flex flex-wrap items-end justify-between gap-3 border-t pt-4"
-            style={{ borderColor: "var(--dt-border-base)" }}
-          >
-          <Field label="Attachment (PDF)">
-            <div className="flex flex-col gap-1">
-              {annAttachmentUrl && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="truncate" style={{ maxWidth: "8rem" }}>
-                    {annAttachmentName || "attachment.pdf"}
-                  </span>
-                  {annEditingId && (
-                    <button
-                      type="button"
-                      disabled={annDownloading}
-                      onClick={async () => {
-                        setAnnDownloading(true);
-                        setActionError(null);
-                        try {
-                          const res = await fetch(
-                            `${config.apiBaseUrl}/api/v1/dashboard/announcements/${annEditingId}/attachment`,
-                            { headers: headers ?? undefined }
-                          );
-                          if (!res.ok) throw new Error(`Download failed (${res.status})`);
-                          const blob = await res.blob();
-                          const objectUrl = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = objectUrl;
-                          a.download = annAttachmentName || "attachment.pdf";
-                          document.body.appendChild(a);
-                          a.click();
-                          a.remove();
-                          URL.revokeObjectURL(objectUrl);
-                        } catch (err) {
-                          setActionError(err instanceof Error ? err.message : "Attachment download failed");
-                        } finally {
-                          setAnnDownloading(false);
-                        }
-                      }}
-                      className="text-blue-700 underline"
-                    >
-                      {annDownloading ? "Downloading…" : "Download"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (annStagedAttachmentUrl === annAttachmentUrl) {
-                        cleanupStagedUpload(annStagedAttachmentUrl);
-                        setAnnStagedAttachmentUrl(null);
-                      }
-                      setAnnAttachmentUrl("");
-                      setAnnAttachmentName("");
-                      setAnnAttachmentMime("");
-                    }}
-                    className="text-red-700 underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-              <label className="cursor-pointer rounded-md border px-2 py-1 text-center text-xs font-medium" style={{ borderColor: "var(--dt-border-medium)" }}>
-                {annAttachmentUploading ? "Uploading…" : "Upload PDF"}
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  className="hidden"
-                  disabled={annAttachmentUploading}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (!file) return;
-                    setAnnAttachmentUploading(true);
-                    setActionError(null);
-                    try {
-                      const result = await api.uploadAnnouncementAttachment(headers, file);
-                      if (annStagedAttachmentUrl) cleanupStagedUpload(annStagedAttachmentUrl);
-                      setAnnStagedAttachmentUrl(result.url);
-                      setAnnAttachmentUrl(result.url);
-                      setAnnAttachmentName(result.name);
-                      setAnnAttachmentMime(result.mime);
-                    } catch (err) {
-                      setActionError(err instanceof ApiError ? err.message : "Attachment upload failed");
-                    } finally {
-                      setAnnAttachmentUploading(false);
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          </Field>
-            <div className="flex items-center gap-3">
-              {annEditingId && (
-                <button type="button" onClick={resetAnnouncementForm} className={filterOutlineBtnCls}>
-                  Cancel edit
-                </button>
-              )}
-              <button type="submit" disabled={isRichTextEmpty(annTitle)} className={primaryBtnCls}>
-                {annEditingId ? "Save changes" : "Create"}
-              </button>
-            </div>
-          </div>
-        </form>
-
-        <AnnouncementsTable
-          announcements={announcements}
-          statusOf={announcementStatus}
-          statusBadgeCls={announcementStatusBadgeCls}
-          onEdit={beginEditAnnouncement}
-          onToggleActive={(a) =>
-            runAction(
-              () => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }),
-              undefined,
-              {
-                apply: (row) => {
-                  const ann = row as PortalAnnouncementAdmin;
-                  setAnnouncements((prev) => prev.map((x) => (x.id === ann.id ? ann : x)));
-                },
-                bumpOverview: true,
-              },
-            )
-          }
-          onDelete={(a) =>
-            confirmedAction(
-              `Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`,
-              () => api.deleteAnnouncement(headers, a.id),
-              MUTATION_KEYS.announcements,
-            )
-          }
-        />
-      </section>
+        headers={headers}
+        announcements={announcements}
+        setAnnouncements={setAnnouncements}
+        runAction={runAction}
+        confirmedAction={confirmedAction}
+        announcementKeys={MUTATION_KEYS.announcements}
+        onError={setActionError}
+      />
 
       {/* ---------------- Impersonation (audited view-as) ---------------- */}
-      <section
-        id="admin-viewas"
+      <ImpersonationSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-viewas"]}
-        role="tabpanel"
-        aria-labelledby="admin-tab-impersonation"
-      >
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Impersonate a user
-        </h2>
-        <p className="mt-1 max-w-2xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
-          Pick any portal user below to see the portal exactly as they would - Client User, Client
-          Manager, Diji CS, Business Partner, or any other role, computed by the same authorization rules
-          that apply to them. This is entirely read-only (write actions are blocked while active),
-          time-limited, and every session is recorded in the Audit Log. Each option shows that
-          user&apos;s current client relationship(s), if any.
-        </p>
-
-        {activeViewAsSession ? (
-          <div
-            className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm"
-            style={
-              activeViewAsSession.is_prospective
-                ? { borderColor: "#c7d2fe", background: "#e0e7ff" }
-                : { borderColor: "#fde68a", background: "#fffbeb" }
-            }
-          >
-            <span>
-              <strong>{activeViewAsSession.is_prospective ? "Previewing (not yet signed in)" : "Viewing as"}</strong>{" "}
-              <strong>{activeViewAsSession.target_display_name || activeViewAsSession.target_email}</strong> (
-              {activeViewAsSession.target_email}) — expires{" "}
-              {new Date(activeViewAsSession.expires_at).toLocaleTimeString(undefined, {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                runAction(() => api.endViewAs(headers, activeViewAsSession.id)).then(() => {
-                  setViewAsKey(null);
-                  setActiveViewAsSession(null);
-                })
-              }
-              className="text-red-700 underline"
-            >
-              {activeViewAsSession.is_prospective ? "End preview" : "End view-as"}
-            </button>
-          </div>
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const candidate = viewAsCandidates.find((c) => c.email_normalized === viewAsTarget);
-              if (!candidate || !candidate.eligible || !viewAsReason.trim()) return;
-              runAction(async () => {
-                const session = await api.startViewAs(
-                  headers,
-                  candidate.target_user_id
-                    ? { userId: candidate.target_user_id }
-                    : { email: candidate.email_normalized },
-                  viewAsReason.trim()
-                );
-                // Order matters: the session key is stored/activated first
-                // (it also persists to sessionStorage - lib/useAuth.ts), so
-                // the Dashboard we navigate to below immediately sends
-                // X-View-As-Session and renders under the target's scope
-                // with the banner visible. Only reached on success - a
-                // failed startViewAs throws out of here, runAction shows
-                // the error, and no navigation / partial state occurs.
-                if (session.session_key) setViewAsKey(session.session_key);
-                setActiveViewAsSession(session);
-                setViewAsReason("");
-                setViewAsTarget("");
-                // Skip the intermediate Admin "Access denied" a non-admin
-                // target would hit - go straight to the Dashboard under the
-                // impersonated identity. Client-side nav preserves the
-                // View-As session; Exit View-As restores the admin as
-                // normal.
-                router.push("/");
-              });
-            }}
-            className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-            style={{ borderColor: "var(--dt-border-base)" }}
-          >
-            <Field label="Target person">
-              <Combobox
-                label="View-As: target person"
-                value={viewAsTarget}
-                onChange={setViewAsTarget}
-                options={[{ value: "", label: "Select…" }, ...viewAsCandidateOptions(viewAsCandidates)]}
-                placeholder="Search by name, email, or role…"
-                menuWidth={420}
-              />
-            </Field>
-            <Field label="Reason (mandatory)">
-              <input
-                value={viewAsReason}
-                onChange={(e) => setViewAsReason(e.target.value)}
-                className={`${CONTROL_HEIGHT_CLS} w-64 rounded-md border px-3 text-sm`}
-                style={{ borderColor: "var(--dt-border-medium)" }}
-                placeholder="e.g. support ticket #123"
-              />
-            </Field>
-            <button
-              type="submit"
-              disabled={
-                !viewAsTarget ||
-                !viewAsReason.trim() ||
-                !viewAsCandidates.find((c) => c.email_normalized === viewAsTarget)?.eligible
-              }
-              className={primaryBtnCls}
-            >
-              {viewAsCandidates.find((c) => c.email_normalized === viewAsTarget)?.target_user_id
-                ? "Start view-as"
-                : "Start preview"}
-            </button>
-          </form>
-        )}
-        {viewAsTarget &&
-          (() => {
-            const candidate = viewAsCandidates.find((c) => c.email_normalized === viewAsTarget);
-            if (!candidate || candidate.eligible) return null;
-            return (
-              <p className="mt-2 text-sm text-red-700">
-                Not eligible: {ineligibleReasonLabel(candidate.ineligible_reason)}
-              </p>
-            );
-          })()}
-      </section>
+        headers={headers}
+        viewAsCandidates={viewAsCandidates}
+        activeViewAsSession={activeViewAsSession}
+        setActiveViewAsSession={setActiveViewAsSession}
+        setViewAsKey={setViewAsKey}
+        runAction={runAction}
+        onNavigateHome={() => router.push("/")}
+      />
 
       {/* ---------------- Sync runs ---------------- */}
       <section

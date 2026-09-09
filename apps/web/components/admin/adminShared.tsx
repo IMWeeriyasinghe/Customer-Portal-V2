@@ -18,6 +18,12 @@ import { AuthenticatedImage } from "../ui/AuthenticatedImage";
 import { type ComboboxOption } from "../ui/Combobox";
 import { RichText } from "../ui/RichText";
 
+export const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
+export const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
+// DIJI_BP intentionally excluded - a preassignment can only carry a client_id_hint,
+// but a Business Partner relationship targets an employee.
+export const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
+
 export const selectCls = "dt-control";
 export const primaryBtnCls =
   "admin-primary-btn dt-btn text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
