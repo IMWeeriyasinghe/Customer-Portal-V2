@@ -70,6 +70,7 @@ PERM_TEAM_ASSIGNMENTS_MANAGE = "team_assignments.manage"
 PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
 PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
+PERM_PORTAL_INVITATIONS_MANAGE = "portal_invitations.manage"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -105,6 +106,10 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     PERM_DERIVED_ACCESS_VIEW: "View derived-access grants, status, orphans and dry-run results.",
     PERM_DERIVED_ACCESS_MANAGE: "Manage derived-access suppressions, per-user reconcile and phase transitions.",
     PERM_DATA_EXPLORER_VIEW: "Browse the platform's underlying tables in the read-only Data Explorer.",
+    PERM_PORTAL_INVITATIONS_MANAGE: (
+        "Invite people to the portal and track rollout: select recipients, send single or controlled "
+        "bulk invitations, preview the branded message, and see sent / failed / logged-in status."
+    ),
 }
 
 ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())

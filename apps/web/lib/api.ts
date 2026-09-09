@@ -268,6 +268,7 @@ export const PERMISSIONS = {
   derivedAccessView: "derived_access.view",
   derivedAccessManage: "derived_access.manage",
   dataExplorerView: "data_explorer.view",
+  portalInvitationsManage: "portal_invitations.manage",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -286,6 +287,7 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.derivedAccessView,
   PERMISSIONS.derivedAccessManage,
   PERMISSIONS.dataExplorerView,
+  PERMISSIONS.portalInvitationsManage,
 ];
 
 export function hasPermission(me: Me | null | undefined, key: string): boolean {
