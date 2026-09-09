@@ -40,10 +40,12 @@ import {
   ContentIcon,
   DataExplorerIcon,
   ImpersonationIcon,
+  InvitationsIcon,
   OverviewIcon,
   SyncIcon,
   TeamAssignmentsIcon,
 } from "./adminIcons";
+import { InvitationsSection } from "./admin/InvitationsSection";
 import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
 import { OverviewSection } from "./admin/OverviewSection";
 import { RetentionPanel } from "./admin/RetentionPanel";
@@ -100,6 +102,12 @@ const ADMIN_CATEGORIES = [
     description: "Trigger and review BambooHR synchronization runs.",
   },
   {
+    id: "invitations",
+    label: "Portal Invitations",
+    shortLabel: "Invitations",
+    description: "Invite people to the portal and track rollout: send, preview, and see sent / failed / logged-in status.",
+  },
+  {
     id: "impersonation",
     label: "Impersonation",
     description:
@@ -125,6 +133,7 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   team: TeamAssignmentsIcon,
   content: ContentIcon,
   sync: SyncIcon,
+  invitations: InvitationsIcon,
   impersonation: ImpersonationIcon,
   audit: AuditIcon,
   explorer: DataExplorerIcon,
@@ -137,6 +146,7 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-team": "team",
   "admin-preassignments": "team",
   "admin-announcements": "content",
+  "admin-invitations": "invitations",
   "admin-viewas": "impersonation",
   "admin-sync": "sync",
   "admin-audit": "audit",
@@ -154,6 +164,7 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   team: [PERMISSIONS.teamAssignmentsManage],
   content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
   sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
+  invitations: [PERMISSIONS.portalInvitationsManage],
   impersonation: [PERMISSIONS.impersonationUse],
   audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
   explorer: [PERMISSIONS.dataExplorerView],
@@ -1069,6 +1080,14 @@ export function AdminView() {
         runAction={runAction}
         announcementKeys={MUTATION_KEYS.announcements}
         onError={setActionError}
+      />
+
+      {/* ---------------- Portal Invitations ---------------- */}
+      <InvitationsSection
+        hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"]}
+        headers={headers}
+        onError={setActionError}
+        bumpOverview={bumpOverview}
       />
 
       {/* ---------------- Impersonation (audited view-as) ---------------- */}

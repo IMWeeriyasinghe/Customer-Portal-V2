@@ -2220,9 +2220,10 @@ describe("AdminView", () => {
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
       const tabs = within(tablist).getAllByRole("tab");
       // Overview, Access & Relationships, Team Assignments, Dashboard
-      // Content, Data Synchronization, Impersonation, Audit Log, Data
-      // Explorer - all 8 categories for a full Portal Administrator.
-      expect(tabs).toHaveLength(8);
+      // Content, Data Synchronization, Portal Invitations, Impersonation,
+      // Audit Log, Data Explorer - all 9 categories for a full Portal
+      // Administrator.
+      expect(tabs).toHaveLength(9);
       for (const tab of tabs) {
         expect(tab.tagName).toBe("BUTTON");
         expect(tab).toHaveAttribute("aria-selected");

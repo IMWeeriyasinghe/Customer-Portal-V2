@@ -746,6 +746,60 @@ export interface ManagerEmployeeAssignmentRow {
   created_at: string | null;
 }
 
+// --- Portal Invitations (2.3.0) ---
+export interface InvitationCandidate {
+  email: string;
+  display_name: string | null;
+  has_logged_in: boolean;
+  roles: string[];
+  target_user_id: string | null;
+  entra_object_id: string | null;
+  entra_tenant_id: string | null;
+  entra_match: "oid" | "email" | "none";
+  entra_external_state: string | null;
+  invitation_state: string;
+  welcome_state: string;
+  first_login_state: "completed" | "pending";
+  client_labels: string[];
+}
+export interface Invitation {
+  id: string;
+  email: string;
+  email_normalized: string;
+  status: string;
+  welcome_state: string;
+  match_confidence: string;
+  entra_object_id: string;
+  cohort: string;
+  correlation_id: string;
+  send_attempts: number;
+  sent_at: string | null;
+  last_attempt_at: string | null;
+  first_login_at: string | null;
+  last_error: string;
+  graph_message_id: string;
+  b2b_redeem_url: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface InvitationPreview {
+  subject: string;
+  html_body: string;
+  text_body: string;
+  recipient_email: string;
+  recipient_roles: string[];
+}
+export interface MailHealth {
+  transport: string;
+  sends_email: boolean;
+  allowlist_enforced?: boolean;
+  allowlist?: string[];
+  shared_mailbox?: string | null;
+  dev_outbox?: string;
+  configured?: boolean;
+  note?: string;
+}
+
 export interface AuditEvent {
   id: string;
   actor_user_id: string;
@@ -1548,6 +1602,66 @@ export const api = {
     if (opts.status) p.set("status", opts.status);
     return apiFetchPaged<PortalAnnouncementAdmin>(`/api/v1/admin/announcements?${p.toString()}`, auth);
   },
+  // --- Portal Invitations ---
+  listInvitationCandidates: (
+    auth: AuthHeaders,
+    opts: { q?: string; identityType?: string; invitationState?: string; firstLoginState?: string } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.q) p.set("q", opts.q);
+    if (opts.identityType) p.set("identity_type", opts.identityType);
+    if (opts.invitationState) p.set("invitation_state", opts.invitationState);
+    if (opts.firstLoginState) p.set("first_login_state", opts.firstLoginState);
+    const qs = p.toString();
+    return apiFetch<InvitationCandidate[]>(
+      `/api/v1/admin/invitation-candidates${qs ? `?${qs}` : ""}`,
+      auth,
+    );
+  },
+  listInvitationsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      cohort?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "desc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.cohort) p.set("cohort", opts.cohort);
+    return apiFetchPaged<Invitation>(`/api/v1/admin/invitations?${p.toString()}`, auth);
+  },
+  createInvitation: (auth: AuthHeaders, body: { email: string; cohort?: string }) =>
+    apiFetch<Invitation>("/api/v1/admin/invitations", auth, { method: "POST", body }),
+  sendInvitation: (auth: AuthHeaders, id: string, force = false) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/send`, auth, { method: "POST", body: { force } }),
+  resendInvitation: (auth: AuthHeaders, id: string, force = false) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/resend`, auth, { method: "POST", body: { force } }),
+  sendInvitationBatch: (auth: AuthHeaders, body: { ids?: string[]; cohort?: string; force?: boolean }) =>
+    apiFetch<Invitation[]>("/api/v1/admin/invitations/send-batch", auth, { method: "POST", body }),
+  revokeInvitation: (auth: AuthHeaders, id: string) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/revoke`, auth, { method: "POST" }),
+  previewInvitation: (auth: AuthHeaders, id: string) =>
+    apiFetch<InvitationPreview>(`/api/v1/admin/invitations/${id}/preview`, auth),
+  entraB2bInvite: (auth: AuthHeaders, id: string) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/entra-b2b-invite`, auth, { method: "POST" }),
+  getMailHealth: (auth: AuthHeaders) => apiFetch<MailHealth>("/api/v1/admin/mail/health", auth),
+  refreshEntraDirectory: (auth: AuthHeaders) =>
+    apiFetch<{ rows: number; synced: boolean; note: string }>(
+      "/api/v1/admin/entra-directory/refresh",
+      auth,
+      { method: "POST" },
+    ),
+
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
     const p = new URLSearchParams();
     if (opts.cursor) p.set("cursor", opts.cursor);
