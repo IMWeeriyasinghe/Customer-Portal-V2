@@ -905,6 +905,8 @@ export interface PortalAnnouncementAdmin {
   is_active: boolean;
   start_date: string | null;
   end_date: string | null;
+  /** Last modification time - drives the Dashboard Content "updated" sort. */
+  updated_at?: string | null;
 }
 
 export interface AnnouncementFormFields {
@@ -1416,6 +1418,74 @@ export const api = {
     if (opts.hasDirectGrant !== undefined) p.set("has_direct_grant", String(opts.hasDirectGrant));
     for (const b of opts.accessBasis ?? []) p.append("access_basis", b);
     return apiFetchPaged<AdminUser>(`/api/v1/admin/users?${p.toString()}`, auth);
+  },
+  listRelationshipsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      assignmentType?: string;
+      source?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.assignmentType) p.set("assignment_type", opts.assignmentType);
+    if (opts.source) p.set("source", opts.source);
+    return apiFetchPaged<Relationship>(`/api/v1/admin/relationships?${p.toString()}`, auth);
+  },
+  listPreassignmentsPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      status?: string;
+      intendedRole?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.status) p.set("status", opts.status);
+    if (opts.intendedRole) p.set("intended_role", opts.intendedRole);
+    return apiFetchPaged<Preassignment>(`/api/v1/admin/preassignments?${p.toString()}`, auth);
+  },
+  listAnnouncementsAdminPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      displayArea?: string;
+      status?: string;
+    },
+  ) => {
+    const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
+    if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.displayArea) p.set("display_area", opts.displayArea);
+    if (opts.status) p.set("status", opts.status);
+    return apiFetchPaged<PortalAnnouncementAdmin>(`/api/v1/admin/announcements?${p.toString()}`, auth);
   },
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
     const p = new URLSearchParams();

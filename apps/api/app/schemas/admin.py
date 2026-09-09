@@ -402,6 +402,9 @@ class AnnouncementAdminOut(BaseModel):
     is_active: bool
     start_date: date | None
     end_date: date | None
+    # Last modification time (TimestampMixin.updated_at) - surfaced so the
+    # Dashboard Content table can offer an "updated" sort column (plan §10).
+    updated_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------

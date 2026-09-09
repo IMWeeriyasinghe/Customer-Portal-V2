@@ -1,10 +1,10 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from time import monotonic as _time_monotonic
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import false, func, or_, text, true
+from sqlalchemy import and_, false, func, or_, text, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -1158,7 +1158,7 @@ def list_users(
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
 
     if active is not None:
-        query = query.filter(User.is_active.is_(bool(active)))
+        query = query.filter(User.is_active == (true() if active else false()))
 
     if role:
         role_exists = (
@@ -1168,7 +1168,7 @@ def list_users(
             .exists()
         )
         if role == ROLE_PORTAL_ADMINISTRATOR:
-            query = query.filter(or_(role_exists, User.is_portal_admin.is_(True)))
+            query = query.filter(or_(role_exists, User.is_portal_admin == true()))
         else:
             query = query.filter(role_exists)
 
@@ -1224,7 +1224,7 @@ def _user_access_basis_predicate(db: Session, token: str):
     if token == "baseline":
         return true()
     if token == "portal_admin_flag":
-        return User.is_portal_admin.is_(True)
+        return User.is_portal_admin == true()
     if token == "quarantined":
         return User.derived_access_quarantined_at.isnot(None)
     if token == "direct_grant":
@@ -1280,7 +1280,7 @@ def _user_access_basis_predicate(db: Session, token: str):
             db.query(DerivedAccessSuppression.id)
             .filter(
                 DerivedAccessSuppression.user_id == User.id,
-                DerivedAccessSuppression.is_active.is_(True),
+                DerivedAccessSuppression.is_active == true(),
             )
             .exists()
         )
@@ -1349,7 +1349,7 @@ def _access_basis_batch(
 
     for (user_id,) in (
         db.query(DerivedAccessSuppression.user_id)
-        .filter(DerivedAccessSuppression.user_id.in_(ids), DerivedAccessSuppression.is_active.is_(True))
+        .filter(DerivedAccessSuppression.user_id.in_(ids), DerivedAccessSuppression.is_active == true())
         .all()
     ):
         if user_id in out:
@@ -2448,12 +2448,25 @@ def list_employees(
     return out
 
 
+_RELATIONSHIP_SORT_COLUMNS: dict[str, object] = {
+    "user_email": User.email,
+    "client_name": Client.name,
+    "assignment_type": UserClientAssignment.assignment_type,
+    "status": UserClientAssignment.status,
+}
+
+
 @router.get("/relationships", response_model=list[RelationshipOut])
 def list_relationships(
     response: Response,
     q: str | None = Query(default=None, description="Case-insensitive substring of user email / client name"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_RELATIONSHIP_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    assignment_type: str | None = Query(default=None),
+    source: str | None = Query(default=None),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
@@ -2467,7 +2480,19 @@ def list_relationships(
         query = query.filter(
             or_(func.lower(User.email).like(like), func.lower(Client.name).like(like))
         )
-    query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
+    if status_filter:
+        query = query.filter(UserClientAssignment.status == status_filter)
+    if assignment_type:
+        query = query.filter(UserClientAssignment.assignment_type == assignment_type)
+    if source:
+        query = query.filter(UserClientAssignment.source == source)
+    sort_col = _RELATIONSHIP_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), UserClientAssignment.id
+        )
+    else:
+        query = query.order_by(UserClientAssignment.status, User.email, UserClientAssignment.id)
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is not None:
         set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
@@ -3113,18 +3138,29 @@ def _preassignment_out(row) -> PreassignmentOut:
     )
 
 
+_PREASSIGNMENT_SORT_COLUMNS: dict[str, object] = {
+    "email": PortalPreassignment.email,
+    "intended_role": PortalPreassignment.intended_role,
+    "status": PortalPreassignment.status,
+    "created_at": PortalPreassignment.created_at,
+}
+
+
 @router.get("/preassignments", response_model=list[PreassignmentOut])
 def list_preassignments_endpoint(
     response: Response,
     q: str | None = Query(default=None, description="Case-insensitive substring of the pre-assigned email"),
     status_filter: str | None = Query(default=None, alias="status", description="Exact status filter"),
+    intended_role: str | None = Query(default=None, description="Exact intended_role filter"),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_PREASSIGNMENT_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
     offset_page = resolve_offset_page(page, page_size)
-    if offset_page is None and not q and not status_filter:
+    if offset_page is None and not q and not status_filter and not intended_role and not sort:
         # Unchanged historical behaviour (repo ordering preserved).
         return [_preassignment_out(r) for r in list_preassignments(db)]
     query = db.query(PortalPreassignment)
@@ -3132,7 +3168,15 @@ def list_preassignments_endpoint(
         query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
     if status_filter:
         query = query.filter(PortalPreassignment.status == status_filter)
-    query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
+    if intended_role:
+        query = query.filter(PortalPreassignment.intended_role == intended_role)
+    sort_col = _PREASSIGNMENT_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), PortalPreassignment.id.desc()
+        )
+    else:
+        query = query.order_by(PortalPreassignment.created_at.desc(), PortalPreassignment.id.desc())
     if offset_page is not None:
         set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
         rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
@@ -3708,6 +3752,7 @@ def _announcement_out(row) -> AnnouncementAdminOut:
         attachment_mime=row.attachment_mime,
         display_area=row.display_area, sort_order=row.sort_order,
         is_active=row.is_active, start_date=row.start_date, end_date=row.end_date,
+        updated_at=getattr(row, "updated_at", None),
     )
 
 
@@ -3785,12 +3830,83 @@ async def upload_announcement_attachment(
     return {"url": url, "name": file.filename or "attachment.pdf", "mime": PDF_CONTENT_TYPE}
 
 
+_ANNOUNCEMENT_SORT_COLUMNS: dict[str, object] = {
+    "sort_order": PortalAnnouncement.sort_order,
+    "title": PortalAnnouncement.title,
+    "display_area": PortalAnnouncement.display_area,
+    "start_date": PortalAnnouncement.start_date,
+    "end_date": PortalAnnouncement.end_date,
+    "updated_at": PortalAnnouncement.updated_at,
+}
+
+
+def _announcement_status_condition(status_key: str, today: date):
+    """
+    A SQL predicate for the derived Dashboard-Content status (plan §10) -
+    there is deliberately no status column; the state is is_active plus the
+    optional start/end window vs. today.
+    """
+    live_window = and_(
+        or_(PortalAnnouncement.start_date.is_(None), PortalAnnouncement.start_date <= today),
+        or_(PortalAnnouncement.end_date.is_(None), PortalAnnouncement.end_date >= today),
+    )
+    if status_key == "inactive":
+        return PortalAnnouncement.is_active == false()
+    if status_key == "scheduled":
+        return and_(PortalAnnouncement.is_active == true(), PortalAnnouncement.start_date.isnot(None),
+                    PortalAnnouncement.start_date > today)
+    if status_key == "expired":
+        return and_(PortalAnnouncement.is_active == true(), PortalAnnouncement.end_date.isnot(None),
+                    PortalAnnouncement.end_date < today)
+    if status_key == "active":
+        return and_(PortalAnnouncement.is_active == true(), live_window)
+    return None
+
+
 @router.get("/announcements", response_model=list[AnnouncementAdminOut])
 def list_announcements_endpoint(
+    response: Response,
+    q: str | None = Query(default=None, description="Substring of title / subtitle"),
+    display_area: str | None = Query(default=None, description="Hero | News"),
+    status_filter: str | None = Query(default=None, alias="status", description="derived status"),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_ANNOUNCEMENT_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     admin: User = Depends(require_permission("dashboard_content.view")),
     db: Session = Depends(get_db),
 ) -> list[AnnouncementAdminOut]:
-    return [_announcement_out(r) for r in list_all_announcements(db)]
+    offset_page = resolve_offset_page(page, page_size)
+    if offset_page is None and not q and not display_area and not status_filter and not sort:
+        # Unchanged historical behaviour (repo ordering preserved).
+        return [_announcement_out(r) for r in list_all_announcements(db)]
+    query = db.query(PortalAnnouncement)
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(PortalAnnouncement.title).like(like),
+                func.lower(PortalAnnouncement.subtitle).like(like))
+        )
+    if display_area:
+        query = query.filter(PortalAnnouncement.display_area == display_area)
+    if status_filter:
+        cond = _announcement_status_condition(status_filter, datetime.now(UTC).date())
+        if cond is not None:
+            query = query.filter(cond)
+    sort_col = _ANNOUNCEMENT_SORT_COLUMNS.get(sort or "")
+    if sort_col is not None:
+        query = query.order_by(
+            sort_col.desc() if dir == "desc" else sort_col.asc(), PortalAnnouncement.id
+        )
+    else:
+        query = query.order_by(PortalAnnouncement.display_area, PortalAnnouncement.sort_order,
+                               PortalAnnouncement.id)
+    if offset_page is not None:
+        set_offset_headers(response, total=query.order_by(None).count(), page=offset_page)
+        rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
+    else:
+        rows = query.all()
+    return [_announcement_out(r) for r in rows]
 
 
 @router.post("/announcements", response_model=AnnouncementAdminOut, status_code=status.HTTP_201_CREATED)
