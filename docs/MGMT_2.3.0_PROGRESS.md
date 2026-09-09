@@ -25,7 +25,10 @@ Delivery: all phases built continuously; phased commits + full test suite are th
 | 4 | Table standard + URL state | ⏳ | — | — |
 | 5 | Overview uplift | ✅ core (KPI fix, personas, Dashboard-Content widget, deep-link URL) | ✅ FE 287+, BE overview/persona green | ⏳ committing |
 | 5b | Effective Access redesign | — | — | — |
-| 6 | Session/sign-in audit correction | ✅ backend + SPA hints | ⏳ suites running; +8 new tests green | ⏳ committing |
+| 6 | Session/sign-in audit correction | ✅ | ✅ BE 1035 pass, FE 287 | `53f35b9` |
+| — | VERSION 2.2.0 → 2.3.0 + RELEASE_MANIFEST | ✅ | check_version OK | `c61b7be` |
+| 7 | Portal Invitations | ⏳ (needs IT for live send) | — | — |
+| 8 | Retention admin UI + Audit searchable window + doc fix | ✅ | ✅ FE 287 | ⏳ committing |
 | 6 | Session/sign-in audit correction | — | — | — |
 | 7 | Portal Invitations | — | — | — |
 | 8 | Consolidation + retention UI + version bump | — | — | — |
@@ -146,6 +149,31 @@ mssql-safe downgrade. + `tests/test_migration_user_session_auth_event.py`. **New
   auth_time, touch on same, renew-count bump, portal_session vs interactive,
   idle-sweep audit, end_session newest-only. `useAuth.test.tsx` updated for the
   hint header. **Remaining (this phase): the Audit Log UI "Sessions & sign-in" tab.**
+
+## Phase 8 — Retention admin UI + Audit searchable window — change log
+
+- **`components/admin/RetentionPanel.tsx`** (new) — collapsible panel in the
+  Audit Log section (`security_audit.view` to view, Portal Administrator to
+  edit): hot-days per class (auth / admin / operational, editable 30–3650), the
+  read-only archive-eligibility **projection** (`plan_retention_sweep`), and
+  legal-hold **place / release** (`audit_holds`). **No purge control.**
+- **`lib/api.ts`** — `runAuditRetentionDryRun`, `listAuditHolds`,
+  `createAuditHold`, `releaseAuditHold` + `AuditRetentionProjection` / `AuditHold`
+  types (the three config stubs were already present, now consumed).
+- **`AdminView.tsx` `AuditHistorySection`** — the `since` filter defaults to
+  **12 months ago** (soft searchable-window) with a one-line banner explaining
+  it and how to widen it; clearing "From" searches the full retained history.
+- **`docs/AUDIT_RETENTION.md` §7** rewritten from "DESIGN (not built)" to
+  "BUILT, DISABLED" to match the shipped code; adds the 2.3.0 UI status.
+
+## Remaining phases (NOT started / partial)
+
+| Ph | Status | Notes |
+|----|--------|-------|
+| 3 (full decomposition) | not started | pure refactor, zero user-visible value — sequenced last |
+| 4 (table standard) | **partial** — see Phase 4 log | `useServerTable` + Dashboard Content / Preassignments / Relationships done; **NOT done**: Users server-side pagination + `access_basis` column (needs the Phase 3 shared users context), Audit Log keyset rewrite + column sort, the `h5…` index migration, Data Explorer sort |
+| 5b (Effective Access redesign) | not started | the "too basic" panel; backend `EffectiveAccessOut` already has everything needed |
+| 7 (Portal Invitations) | not started | new tab + permission + `portal_invitations` / `entra_directory` models + migrations + MailTransport (Null default) + candidate endpoint + status model + Overview widgets. Live `graph` send needs the IT prerequisites (shared mailbox + Graph Mail.Send app permission + admin consent). |
 
 ### Deferred within Phase 1 (deliberate, not scope reduction)
 - Audit `commit=True`→`commit=False` on the relationship/team/preassignment paths: the repo helpers (`grant_client_assignment`, `add_team_member`, `create_preassignment`, …) all commit internally, so converting needs 6 repo fns + their callers + tests changed for a ~1-transaction/mutation saving that is dominated by the Phase 2 fan-out removal. Revisit only if perf numbers require it.

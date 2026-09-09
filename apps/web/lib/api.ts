@@ -1071,6 +1071,26 @@ export interface AuditRetentionConfig {
   updated_at: string | null;
   last_reviewed_at: string | null;
 }
+export interface AuditRetentionProjection {
+  now: string;
+  total_rows: number;
+  by_class: Record<
+    string,
+    { hot_days: number; cutoff: string; rows_past_hot_window: number }
+  >;
+  note: string;
+}
+export interface AuditHold {
+  id: string;
+  scope_kind: "all" | "action" | "actor" | "target";
+  scope_value: string;
+  reason: string;
+  placed_by_label: string | null;
+  placed_at: string;
+  released_by_label: string | null;
+  released_at: string | null;
+  active: boolean;
+}
 
 export const api = {
   getPublicConfig: () => apiFetch<PublicConfig>("/api/v1/config", {}),
@@ -1344,10 +1364,25 @@ export const api = {
     }>,
   ) => apiFetch<AuditRetentionConfig>("/api/v1/admin/audit-retention-config", auth, { method: "PUT", body }),
   getAuditRetentionProjection: (auth: AuthHeaders) =>
-    apiFetch<{ now: string; total_rows: number; by_class: Record<string, { hot_days: number; cutoff: string; rows_past_hot_window: number }>; note: string }>(
-      "/api/v1/admin/audit-retention-projection",
+    apiFetch<AuditRetentionProjection>("/api/v1/admin/audit-retention-projection", auth),
+  // Manual archive-eligibility check. dry_run: true (the only mode this UI
+  // sends) reports what WOULD be archived/purged and touches nothing.
+  runAuditRetentionDryRun: (auth: AuthHeaders) =>
+    apiFetch<Record<string, unknown>>("/api/v1/admin/audit-retention/run", auth, {
+      method: "POST",
+      body: { dry_run: true },
+    }),
+  listAuditHolds: (auth: AuthHeaders, includeReleased = true) =>
+    apiFetch<AuditHold[]>(
+      `/api/v1/admin/audit-holds?include_released=${includeReleased ? "true" : "false"}`,
       auth,
     ),
+  createAuditHold: (
+    auth: AuthHeaders,
+    body: { scope_kind: "all" | "action" | "actor" | "target"; scope_value: string; reason: string },
+  ) => apiFetch<AuditHold>("/api/v1/admin/audit-holds", auth, { method: "POST", body }),
+  releaseAuditHold: (auth: AuthHeaders, id: string) =>
+    apiFetch<AuditHold>(`/api/v1/admin/audit-holds/${id}`, auth, { method: "DELETE" }),
 
   // --- Paginated Management lists (server-side; page metadata in headers) ---
   listAdminUsersPaged: (auth: AuthHeaders, opts: { q?: string; page: number; pageSize: number }) => {

@@ -54,6 +54,7 @@ import {
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
 import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
 import { OverviewSection } from "./admin/OverviewSection";
+import { RetentionPanel } from "./admin/RetentionPanel";
 import { SyncHistoryPanel } from "./admin/SyncHistoryPanel";
 import { AuthErrorState } from "./AuthErrorState";
 import { AuthenticatedImage } from "./ui/AuthenticatedImage";
@@ -2538,6 +2539,12 @@ export function AdminView() {
           users={users}
           active={activeCategory === SECTION_CATEGORY["admin-audit"]}
         />
+        {hasPermission(me, PERMISSIONS.securityAuditView) && (
+          <RetentionPanel
+            headers={headers}
+            canEdit={me?.roles?.includes("portal_administrator") ?? false}
+          />
+        )}
       </section>
 
       {/* ---------------- Data Explorer ---------------- */}
@@ -3970,7 +3977,14 @@ function AuditHistorySection({
   const [tab, setTab] = useState<AuditCategory | "all">("all");
   const [search, setSearch] = useState("");
   const [actorId, setActorId] = useState("");
-  const [since, setSince] = useState("");
+  // Soft 12-month default searchable window (retention policy). An authorised
+  // administrator can widen it by clearing the "From" date - older records are
+  // retained and remain accessible, nothing is deleted.
+  const [since, setSince] = useState<string>(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 12);
+    return d.toISOString().slice(0, 10);
+  });
   const [until, setUntil] = useState("");
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [eventType, setEventType] = useState(""); // USERS_ACCESS_EVENT_TYPES label, "" = all
@@ -4126,6 +4140,12 @@ function AuditHistorySection({
           );
         })}
       </div>
+
+      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+        {since
+          ? "Showing the last 12 months by default. Older events are retained per policy — clear the “From” date to search further back."
+          : "Searching the full retained history."}
+      </p>
 
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <Field label="Search">
