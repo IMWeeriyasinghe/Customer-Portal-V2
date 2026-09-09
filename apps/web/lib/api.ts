@@ -805,6 +805,8 @@ export interface AuditTimelinePage {
   page: number;
   page_size: number;
   category_counts: Record<AuditCategory, number>;
+  /** Present on the default timestamp/desc sort when more pages remain. */
+  next_cursor?: string | null;
 }
 
 export interface AuditTimelineFilters {
@@ -814,6 +816,11 @@ export interface AuditTimelineFilters {
   since?: string;
   until?: string;
   q?: string;
+  /** timestamp (default) | action | actor | category */
+  sort?: "timestamp" | "action" | "actor" | "category";
+  dir?: "asc" | "desc";
+  /** Keyset cursor - only honoured for the default timestamp/desc sort. */
+  cursor?: string | null;
   page?: number;
   page_size?: number;
 }
@@ -1322,6 +1329,13 @@ export const api = {
     if (filters.since) search.set("since", filters.since);
     if (filters.until) search.set("until", filters.until);
     if (filters.q) search.set("q", filters.q);
+    if (filters.sort && filters.sort !== "timestamp") {
+      search.set("sort", filters.sort);
+      search.set("dir", filters.dir ?? "desc");
+    } else if (filters.dir === "asc") {
+      search.set("dir", "asc");
+    }
+    if (filters.cursor) search.set("cursor", filters.cursor);
     if (filters.page) search.set("page", String(filters.page));
     if (filters.page_size) search.set("page_size", String(filters.page_size));
     const qs = search.toString();

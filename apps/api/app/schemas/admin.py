@@ -316,6 +316,9 @@ class AuditTimelineOut(BaseModel):
     # other active filters (actor/date/search), but ignoring the `category`
     # filter itself - drives the category tab badges without an N+1.
     category_counts: dict[str, int]
+    # Keyset cursor for the next page - only set for the default
+    # (timestamp, desc) sort when more rows remain; None otherwise.
+    next_cursor: str | None = None
 
 
 class CreatePreassignmentRequest(BaseModel):

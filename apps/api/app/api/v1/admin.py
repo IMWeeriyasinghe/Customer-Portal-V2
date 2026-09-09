@@ -1,3 +1,5 @@
+import base64
+import binascii
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic as _time_monotonic
@@ -3065,8 +3067,27 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
 _AUDIT_TIMELINE_QUERY_SAFETY_CAP = 5000
 
 
+_AUDIT_TIMELINE_SORTS = ("timestamp", "action", "actor", "category")
+
+
+def _audit_timeline_cursor_encode(entry: "AuditTimelineEntryOut") -> str:
+    ts = entry.timestamp
+    ts = ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
+    return base64.urlsafe_b64encode(f"{ts.isoformat()}|{entry.id}".encode()).decode("ascii")
+
+
+def _audit_timeline_cursor_decode(raw: str) -> tuple[datetime, str]:
+    try:
+        decoded = base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8")
+        ts_str, entry_id = decoded.split("|", 1)
+        return datetime.fromisoformat(ts_str), entry_id
+    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed cursor") from exc
+
+
 @router.get("/audit-timeline", response_model=AuditTimelineOut)
 def list_audit_timeline(
+    response: Response,
     admin: User = Depends(require_any_permission("operational_audit.view", "security_audit.view")),
     db: Session = Depends(get_db),
     category: str | None = Query(default=None, description="Filter to one UI category"),
@@ -3075,6 +3096,9 @@ def list_audit_timeline(
     since: datetime | None = Query(default=None),
     until: datetime | None = Query(default=None),
     q: str | None = Query(default=None, description="Matches action or actor name/email only"),
+    sort: str = Query(default="timestamp", description=f"One of {_AUDIT_TIMELINE_SORTS}"),
+    dir: str = Query(default="desc", pattern="^(asc|desc)$"),
+    cursor: str | None = Query(default=None, description="Keyset cursor (default timestamp/desc sort only)"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> AuditTimelineOut:
@@ -3176,11 +3200,24 @@ def list_audit_timeline(
     # datetime while one fetched straight from the DB is naive. Both
     # represent the same UTC clock value either way, so normalize to
     # naive for the sort comparison only - never mutates what's returned.
-    def _sort_key(entry: AuditTimelineEntryOut) -> datetime:
+    def _ts_naive(entry: AuditTimelineEntryOut) -> datetime:
         ts = entry.timestamp
         return ts.replace(tzinfo=None) if ts.tzinfo is not None else ts
 
-    entries.sort(key=_sort_key, reverse=True)
+    # Deterministic total order. Column sorts always break ties on
+    # (timestamp desc, id desc) so a page boundary is stable.
+    sort = sort if sort in _AUDIT_TIMELINE_SORTS else "timestamp"
+    if sort == "action":
+        entries.sort(
+            key=lambda e: ((e.action or e.action_label or "").lower(), _ts_naive(e), e.id),
+            reverse=(dir == "desc"),
+        )
+    elif sort == "actor":
+        entries.sort(key=lambda e: (e.actor_label.lower(), _ts_naive(e), e.id), reverse=(dir == "desc"))
+    elif sort == "category":
+        entries.sort(key=lambda e: (e.category, _ts_naive(e), e.id), reverse=(dir == "desc"))
+    else:  # timestamp
+        entries.sort(key=lambda e: (_ts_naive(e), e.id), reverse=(dir == "desc"))
 
     category_counts: dict[str, int] = {c: 0 for c in ALL_AUDIT_CATEGORIES}
     for e in entries:
@@ -3190,8 +3227,26 @@ def list_audit_timeline(
         entries = [e for e in entries if e.category == category]
 
     total = len(entries)
-    start = (page - 1) * page_size
-    page_entries = entries[start : start + page_size]
+
+    # Keyset paging is only meaningful for the default (timestamp, desc)
+    # order - every other sort falls back to offset over the same exact,
+    # fully-materialised set (bounded by the query safety cap).
+    next_cursor: str | None = None
+    keyset = sort == "timestamp" and dir == "desc" and cursor is not None
+    if keyset:
+        c_ts, c_id = _audit_timeline_cursor_decode(cursor)
+        entries = [e for e in entries if (_ts_naive(e), e.id) < (c_ts, c_id)]
+        page_entries = entries[:page_size]
+        if len(entries) > page_size:
+            next_cursor = _audit_timeline_cursor_encode(page_entries[-1])
+    else:
+        start = (page - 1) * page_size
+        page_entries = entries[start : start + page_size]
+        if sort == "timestamp" and dir == "desc" and page_entries and start + page_size < total:
+            next_cursor = _audit_timeline_cursor_encode(page_entries[-1])
+
+    if next_cursor:
+        response.headers["X-Next-Cursor"] = next_cursor
 
     return AuditTimelineOut(
         entries=page_entries,
@@ -3199,6 +3254,7 @@ def list_audit_timeline(
         page=page,
         page_size=page_size,
         category_counts=category_counts,
+        next_cursor=next_cursor,
     )
 
 
