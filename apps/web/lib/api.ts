@@ -1104,6 +1104,16 @@ export interface OverviewImpersonation {
   active_target_email: string | null;
   active_expires_at: string | null;
 }
+export interface OverviewInvitations {
+  total: number;
+  ready_to_send: number;
+  submitted: number;
+  send_failed: number;
+  entra_unmatched: number;
+  logged_in: number;
+  revoked: number;
+  needs_attention: number;
+}
 export interface OverviewSummary {
   status: OverviewStatus;
   alerts: OverviewAlert[];
@@ -1113,6 +1123,7 @@ export interface OverviewSummary {
   audit_recent: OverviewAuditEntry[] | null;
   content: OverviewContent | null;
   impersonation: OverviewImpersonation | null;
+  invitations: OverviewInvitations | null;
   direct_grant_user_count: number | null;
 }
 

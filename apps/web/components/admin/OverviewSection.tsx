@@ -524,6 +524,55 @@ const WIDGETS: Widget[] = [
     },
   },
   {
+    id: "invitationsSummary",
+    requires: [PERMISSIONS.portalInvitationsManage],
+    priority: 40,
+    span: "half",
+    render: ({ summary, go, permittedCategories }) => {
+      const inv = summary.invitations;
+      if (!inv) return null;
+      const parts = [
+        { label: "Ready", value: inv.ready_to_send, color: "var(--dt-text-secondary)" },
+        { label: "Submitted", value: inv.submitted, color: "var(--dt-brand-orange, #f1592a)" },
+        { label: "Logged in", value: inv.logged_in, color: "var(--dt-brand-green, #056839)" },
+        { label: "Failed", value: inv.send_failed, color: "var(--dt-brand-red, #bf1e2e)" },
+        { label: "Unmatched", value: inv.entra_unmatched, color: "var(--dt-brand-orange-happy, #fcb040)" },
+      ];
+      return (
+        <div className={card} style={cardStyle}>
+          <div className="flex items-center justify-between">
+            <H3>Portal Invitations</H3>
+            {permittedCategories.includes("invitations") && (
+              <button type="button" onClick={() => go("invitations")} className="text-xs underline" style={muted}>
+                Invitations →
+              </button>
+            )}
+          </div>
+          <p className="mt-2 text-sm" style={primary}>
+            <span className="font-semibold">{inv.total}</span> total
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {parts.map((p) => (
+              <span key={p.label} style={{ color: p.value ? p.color : "var(--dt-text-muted)" }}>
+                {p.label}: <strong>{p.value}</strong>
+              </span>
+            ))}
+          </div>
+          {inv.needs_attention > 0 && permittedCategories.includes("invitations") && (
+            <button
+              type="button"
+              onClick={() => go("invitations", { status: inv.send_failed > 0 ? "send_failed" : "entra_unmatched" })}
+              className="mt-2 text-xs underline"
+              style={{ color: "var(--dt-brand-red, #bf1e2e)" }}
+            >
+              {inv.needs_attention} need attention →
+            </button>
+          )}
+        </div>
+      );
+    },
+  },
+  {
     id: "shortcuts",
     requires: [],
     priority: 90,

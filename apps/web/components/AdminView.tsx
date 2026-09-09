@@ -910,12 +910,26 @@ export function AdminView() {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
             const shortLabel = "shortLabel" in c ? c.shortLabel : c.label;
+            // Tab badges are pure functions of the latest overviewSummary
+            // (plus the local preassignment/view-as state) - refetched
+            // whenever the Overview is, so none can go stale.
+            const ov = overviewSummary;
             const badgeCount: number | string | null =
               c.id === "team"
-                ? pendingPreassignmentCount
+                ? pendingPreassignmentCount || null
                 : c.id === "impersonation" && activeViewAsSession
                   ? "LIVE"
-                  : null;
+                  : c.id === "invitations"
+                    ? ov?.invitations?.needs_attention || null
+                    : c.id === "sync"
+                      ? (ov?.sync && (ov.sync.consecutive_failures >= 2 || ov.sync.last_status === "FAILED")
+                          ? "!"
+                          : null)
+                      : c.id === "content"
+                        ? ov?.content?.needs_attention || null
+                        : c.id === "access"
+                          ? ov?.derived_access?.quarantined_users || null
+                          : null;
             return (
               <button
                 key={c.id}

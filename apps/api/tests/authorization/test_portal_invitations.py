@@ -160,3 +160,21 @@ def test_provisioning_hook_completes_first_login(client_factory, seeded):
     assert row.status == "first_login_completed"
     assert row.first_login_at is not None
     assert row.target_user_id is not None
+
+
+def test_overview_summary_has_an_invitations_block_for_the_holder(client_factory, seeded):
+    c = client_factory("admin")
+    # one failed + one unmatched
+    c.post("/api/v1/admin/invitations", json={"email": "u1@example.com"})  # entra_unmatched
+    inv2 = c.post("/api/v1/admin/invitations", json={"email": "u2@example.com"}).json()
+    c.post(f"/api/v1/admin/invitations/{inv2['id']}/send")  # -> submitted (logged)
+
+    s = c.get("/api/v1/admin/overview-summary?fresh=1").json()
+    assert s["invitations"] is not None
+    inv = s["invitations"]
+    assert inv["total"] == 2
+    assert inv["entra_unmatched"] == 1
+    assert inv["submitted"] == 1
+    assert inv["needs_attention"] == inv["send_failed"] + inv["entra_unmatched"]
+    # the unmatched alert is surfaced
+    assert any(a["code"] == "invitations_unmatched" for a in s["alerts"])

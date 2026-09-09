@@ -143,6 +143,7 @@ from app.schemas.admin import (
     OverviewContentOut,
     OverviewDerivedAccessOut,
     OverviewImpersonationOut,
+    OverviewInvitationsOut,
     OverviewRelationshipsByRole,
     OverviewStatusOut,
     OverviewSummaryOut,
@@ -896,12 +897,35 @@ def _overview_content(db: Session) -> OverviewContentOut:
     )
 
 
+def _overview_invitations(db: Session) -> OverviewInvitationsOut:
+    from app.models.invitation import PortalInvitation
+
+    counts: dict[str, int] = dict(
+        db.query(PortalInvitation.status, func.count(PortalInvitation.id))
+        .group_by(PortalInvitation.status)
+        .all()
+    )
+    send_failed = counts.get("send_failed", 0)
+    entra_unmatched = counts.get("entra_unmatched", 0)
+    return OverviewInvitationsOut(
+        total=sum(counts.values()),
+        ready_to_send=counts.get("ready_to_send", 0),
+        submitted=counts.get("submitted", 0) + counts.get("retried", 0),
+        send_failed=send_failed,
+        entra_unmatched=entra_unmatched,
+        logged_in=counts.get("first_login_completed", 0) + counts.get("welcome_submitted", 0),
+        revoked=counts.get("revoked", 0),
+        needs_attention=send_failed + entra_unmatched,
+    )
+
+
 def _overview_alerts(
     *,
     sync: OverviewSyncOut | None,
     access: OverviewAccessOut | None,
     derived: OverviewDerivedAccessOut | None,
     content: OverviewContentOut | None,
+    invitations: "OverviewInvitationsOut | None",
     impersonation_active: bool,
     settings: Settings,
 ) -> list[OverviewAlertOut]:
@@ -963,6 +987,25 @@ def _overview_alerts(
                 cta_category="content",
             )
         )
+    if invitations is not None:
+        if invitations.send_failed > 0:
+            alerts.append(
+                OverviewAlertOut(
+                    level="danger",
+                    code="invitations_failed",
+                    message=f"{invitations.send_failed} portal invitation(s) failed to send.",
+                    cta_category="invitations",
+                )
+            )
+        if invitations.entra_unmatched > 0:
+            alerts.append(
+                OverviewAlertOut(
+                    level="warn",
+                    code="invitations_unmatched",
+                    message=f"{invitations.entra_unmatched} invitation(s) have no matched Entra identity.",
+                    cta_category="invitations",
+                )
+            )
     if impersonation_active:
         alerts.append(
             OverviewAlertOut(
@@ -1074,11 +1117,16 @@ def get_overview_summary(
             active_expires_at=active_view_as.expires_at if active_view_as is not None else None,
         )
 
+    invitations = (
+        _overview_invitations(db) if permission_set.has("portal_invitations.manage") else None
+    )
+
     alerts = _overview_alerts(
         sync=sync,
         access=access,
         derived=derived,
         content=content,
+        invitations=invitations,
         impersonation_active=active_view_as is not None
         and permission_set.has("impersonation.use"),
         settings=settings,
@@ -1093,6 +1141,7 @@ def get_overview_summary(
         audit_recent=audit_recent,
         content=content,
         impersonation=impersonation,
+        invitations=invitations,
         direct_grant_user_count=direct_grant_user_count,
     )
     if ttl:

@@ -569,6 +569,20 @@ class OverviewImpersonationOut(BaseModel):
     active_expires_at: datetime | None = None
 
 
+class OverviewInvitationsOut(BaseModel):
+    """Present only for a caller with portal_invitations.manage."""
+
+    total: int = 0
+    ready_to_send: int = 0
+    submitted: int = 0
+    send_failed: int = 0
+    entra_unmatched: int = 0
+    logged_in: int = 0
+    revoked: int = 0
+    # send_failed + entra_unmatched - drives the tab badge, clears at 0.
+    needs_attention: int = 0
+
+
 class OverviewSummaryOut(BaseModel):
     status: OverviewStatusOut
     alerts: list[OverviewAlertOut] = []
@@ -578,6 +592,7 @@ class OverviewSummaryOut(BaseModel):
     audit_recent: list[OverviewAuditEntryOut] | None = None
     content: OverviewContentOut | None = None
     impersonation: OverviewImpersonationOut | None = None
+    invitations: OverviewInvitationsOut | None = None
     # Present only for a caller with access.manage: how many portal users
     # currently hold at least one direct (per-user) permission grant.
     direct_grant_user_count: int | None = None
