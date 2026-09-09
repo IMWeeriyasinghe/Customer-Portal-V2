@@ -48,6 +48,7 @@ from app.models.client_manager import ClientManager
 from app.models.derived_access import (
     GRANT_ACTIVE,
     KIND_BUSINESS_PARTNER,
+    KIND_CLIENT_MANAGER,
     DerivedAccessGrant,
     DerivedAccessSuppression,
 )
@@ -65,9 +66,12 @@ from app.models.rbac import (
     MANAGEMENT_PERMISSIONS,
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
+    ROLE_ORG_WIDE_VIEWER,
     ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    Role,
     UserPermissionGrant,
+    UserRole,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
 from app.models.user import User
@@ -1117,6 +1121,17 @@ def _effective_role_keys(user: User, active_role_keys: set[str]) -> list[str]:
     return sorted(keys)
 
 
+# Sortable columns for GET /admin/users (plan §10) - an allowlist, never a
+# free-form ORDER BY. Every sort ends with a deterministic ", User.id"
+# secondary key so a page boundary is stable.
+_USER_SORT_COLUMNS = {
+    "email": User.email,
+    "display_name": User.display_name,
+    "created_at": User.created_at,
+    "is_active": User.is_active,
+}
+
+
 @router.get("/users", response_model=list[AdminUserOut])
 def list_users(
     response: Response,
@@ -1124,6 +1139,12 @@ def list_users(
     limit: int = Query(default=500, ge=1, le=2000, description="Safe upper bound - never an unrestricted dump"),
     page: int | None = Query(default=None, ge=1, description="1-based page; offset-paginate + X-* headers"),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    sort: str | None = Query(default=None, description=f"One of {sorted(_USER_SORT_COLUMNS)}"),
+    dir: str = Query(default="asc", pattern="^(asc|desc)$"),
+    role: str | None = Query(default=None, description="Only users actively holding this function-role key"),
+    active: bool | None = Query(default=None, description="Filter by is_active"),
+    has_direct_grant: bool | None = Query(default=None, description="Has an active direct permission grant"),
+    access_basis: list[str] | None = Query(default=None, description="Match ANY access-basis token"),
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
@@ -1135,7 +1156,39 @@ def list_users(
         normalized = " ".join(q.strip().lower().split())
         like = f"%{normalized}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.display_name).like(like)))
-    query = query.order_by(User.email, User.id)
+
+    if active is not None:
+        query = query.filter(User.is_active.is_(bool(active)))
+
+    if role:
+        role_exists = (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(UserRole.user_id == User.id, UserRole.revoked_at.is_(None), Role.key == role)
+            .exists()
+        )
+        if role == ROLE_PORTAL_ADMINISTRATOR:
+            query = query.filter(or_(role_exists, User.is_portal_admin.is_(True)))
+        else:
+            query = query.filter(role_exists)
+
+    if has_direct_grant is not None:
+        grant_exists = (
+            db.query(UserPermissionGrant.id)
+            .filter(UserPermissionGrant.user_id == User.id, UserPermissionGrant.revoked_at.is_(None))
+            .exists()
+        )
+        query = query.filter(grant_exists if has_direct_grant else ~grant_exists)
+
+    if access_basis:
+        conds = [c for c in (_user_access_basis_predicate(db, t) for t in access_basis) if c is not None]
+        if conds:
+            query = query.filter(or_(*conds))
+
+    sort_col = _USER_SORT_COLUMNS.get(sort or "", User.email)
+    order = sort_col.desc() if dir == "desc" else sort_col.asc()
+    query = query.order_by(order, User.id)
+
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is not None:
         total = query.order_by(None).count()
@@ -1148,6 +1201,7 @@ def list_users(
     user_ids = [u.id for u in users]
     roles_by_user = active_role_keys_for_users(db, user_ids)
     direct_by_user = active_permission_keys_for_users(db, user_ids)
+    basis_by_user = _access_basis_batch(db, users, roles_by_user, direct_by_user)
     return [
         AdminUserOut(
             id=u.id, email=u.email, display_name=u.display_name,
@@ -1155,9 +1209,153 @@ def list_users(
             is_protected=is_protected_identity(u),
             roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
             direct_permission_keys=sorted(direct_by_user.get(u.id, set())),
+            access_basis=basis_by_user.get(u.id, []),
         )
         for u in users
     ]
+
+
+def _user_access_basis_predicate(db: Session, token: str):
+    """
+    A correlated predicate for one ``access_basis`` filter token (plan
+    §10.1). Column checks where possible, else a correlated EXISTS against
+    the relationship / grant / derived tables. Unknown token -> None.
+    """
+    if token == "baseline":
+        return true()
+    if token == "portal_admin_flag":
+        return User.is_portal_admin.is_(True)
+    if token == "quarantined":
+        return User.derived_access_quarantined_at.isnot(None)
+    if token == "direct_grant":
+        return (
+            db.query(UserPermissionGrant.id)
+            .filter(UserPermissionGrant.user_id == User.id, UserPermissionGrant.revoked_at.is_(None))
+            .exists()
+        )
+    if token == "org_wide":
+        return (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                UserRole.user_id == User.id,
+                UserRole.revoked_at.is_(None),
+                Role.key == ROLE_ORG_WIDE_VIEWER,
+            )
+            .exists()
+        )
+    if token == "portal_relationship":
+        return (
+            db.query(UserClientAssignment.id)
+            .filter(
+                UserClientAssignment.user_id == User.id,
+                UserClientAssignment.source == "PORTAL",
+                UserClientAssignment.status == STATUS_ACTIVE,
+            )
+            .exists()
+        )
+    if token == "client_manager":
+        return (
+            db.query(UserClientAssignment.id)
+            .filter(
+                UserClientAssignment.user_id == User.id,
+                UserClientAssignment.assignment_type == CLIENT_MANAGER,
+                UserClientAssignment.status == STATUS_ACTIVE,
+            )
+            .exists()
+        )
+    if token in ("derived_cm", "derived_bp"):
+        kind = KIND_CLIENT_MANAGER if token == "derived_cm" else KIND_BUSINESS_PARTNER
+        return (
+            db.query(DerivedAccessGrant.id)
+            .filter(
+                DerivedAccessGrant.user_id == User.id,
+                DerivedAccessGrant.kind == kind,
+                DerivedAccessGrant.status == GRANT_ACTIVE,
+            )
+            .exists()
+        )
+    if token == "derived_suppressed":
+        return (
+            db.query(DerivedAccessSuppression.id)
+            .filter(
+                DerivedAccessSuppression.user_id == User.id,
+                DerivedAccessSuppression.is_active.is_(True),
+            )
+            .exists()
+        )
+    if token.startswith("role:"):
+        return (
+            db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                UserRole.user_id == User.id,
+                UserRole.revoked_at.is_(None),
+                Role.key == token.split(":", 1)[1],
+            )
+            .exists()
+        )
+    return None
+
+
+def _access_basis_batch(
+    db: Session,
+    users: list[User],
+    roles_by_user: dict[uuid.UUID, set[str]],
+    direct_by_user: dict[uuid.UUID, set[str]],
+) -> dict[uuid.UUID, list[str]]:
+    """
+    The "Access basis" chip set for every listed user, in batched queries
+    (never N+1) - plan §10.1. Explains *why* a user has portal access:
+    baseline, function roles, the legacy portal-admin flag, a direct grant,
+    a portal-granted client relationship, an explicit Client Manager
+    relationship, derived Client-Manager / Business-Partner access, org-wide
+    breadth, an active derived-access suppression, and quarantine.
+    """
+    ids = [u.id for u in users]
+    if not ids:
+        return {}
+    out: dict[uuid.UUID, set[str]] = {u.id: {"baseline"} for u in users}
+
+    for u in users:
+        for rk in roles_by_user.get(u.id, set()):
+            out[u.id].add(f"role:{rk}")
+            if rk == ROLE_ORG_WIDE_VIEWER:
+                out[u.id].add("org_wide")
+        stored = roles_by_user.get(u.id, set())
+        if u.is_portal_admin and ROLE_PORTAL_ADMINISTRATOR not in stored:
+            out[u.id].add("portal_admin_flag")
+        if direct_by_user.get(u.id):
+            out[u.id].add("direct_grant")
+        if u.derived_access_quarantined_at is not None:
+            out[u.id].add("quarantined")
+
+    for user_id, atype, source in (
+        db.query(UserClientAssignment.user_id, UserClientAssignment.assignment_type, UserClientAssignment.source)
+        .filter(UserClientAssignment.user_id.in_(ids), UserClientAssignment.status == STATUS_ACTIVE)
+        .all()
+    ):
+        if source == "PORTAL":
+            out[user_id].add("portal_relationship")
+        if atype == CLIENT_MANAGER:
+            out[user_id].add("client_manager")
+
+    for user_id, kind in (
+        db.query(DerivedAccessGrant.user_id, DerivedAccessGrant.kind)
+        .filter(DerivedAccessGrant.user_id.in_(ids), DerivedAccessGrant.status == GRANT_ACTIVE)
+        .all()
+    ):
+        out[user_id].add("derived_cm" if kind == KIND_CLIENT_MANAGER else "derived_bp")
+
+    for (user_id,) in (
+        db.query(DerivedAccessSuppression.user_id)
+        .filter(DerivedAccessSuppression.user_id.in_(ids), DerivedAccessSuppression.is_active.is_(True))
+        .all()
+    ):
+        if user_id in out:
+            out[user_id].add("derived_suppressed")
+
+    return {uid: sorted(tokens) for uid, tokens in out.items()}
 
 
 def _derived_grants_out(

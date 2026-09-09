@@ -48,6 +48,12 @@ class AdminUserOut(BaseModel):
     # only - lets the admin UI filter "users with a direct grant" and by an
     # effective permission without an N+1. Empty for most users.
     direct_permission_keys: list[str] = []
+    # "Access basis" chips (plan §10.1) - WHY this user has portal access:
+    # always "baseline", plus "role:<key>", "portal_admin_flag",
+    # "direct_grant", "portal_relationship", "client_manager", "derived_cm",
+    # "derived_bp", "org_wide", "derived_suppressed", "quarantined". Batched,
+    # never N+1. Sorted for stable diffs.
+    access_basis: list[str] = []
 
 
 class AdminUserRelationshipOut(BaseModel):

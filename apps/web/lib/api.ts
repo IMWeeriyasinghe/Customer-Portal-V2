@@ -551,6 +551,12 @@ export interface AdminUser {
   roles?: string[];
   /** Active direct per-user permission grants (keys). [] for most users. */
   direct_permission_keys?: string[];
+  /** "Access basis" chips explaining WHY this user has portal access
+   *  (plan 10.1): always "baseline", plus "role:<key>",
+   *  "portal_admin_flag", "direct_grant", "portal_relationship",
+   *  "client_manager", "derived_cm", "derived_bp", "org_wide",
+   *  "derived_suppressed", "quarantined". Sorted; [] when absent. */
+  access_basis?: string[];
   /**
    * Optional profile-photo URL for this user. The API does not populate
    * this today - the Users table renders a deterministic initials avatar
@@ -1385,9 +1391,30 @@ export const api = {
     apiFetch<AuditHold>(`/api/v1/admin/audit-holds/${id}`, auth, { method: "DELETE" }),
 
   // --- Paginated Management lists (server-side; page metadata in headers) ---
-  listAdminUsersPaged: (auth: AuthHeaders, opts: { q?: string; page: number; pageSize: number }) => {
+  listAdminUsersPaged: (
+    auth: AuthHeaders,
+    opts: {
+      q?: string;
+      page: number;
+      pageSize: number;
+      sort?: string | null;
+      dir?: "asc" | "desc";
+      role?: string;
+      active?: boolean;
+      hasDirectGrant?: boolean;
+      accessBasis?: string[];
+    },
+  ) => {
     const p = new URLSearchParams({ page: String(opts.page), page_size: String(opts.pageSize) });
     if (opts.q) p.set("q", opts.q);
+    if (opts.sort) {
+      p.set("sort", opts.sort);
+      p.set("dir", opts.dir ?? "asc");
+    }
+    if (opts.role) p.set("role", opts.role);
+    if (opts.active !== undefined) p.set("active", String(opts.active));
+    if (opts.hasDirectGrant !== undefined) p.set("has_direct_grant", String(opts.hasDirectGrant));
+    for (const b of opts.accessBasis ?? []) p.append("access_basis", b);
     return apiFetchPaged<AdminUser>(`/api/v1/admin/users?${p.toString()}`, auth);
   },
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
