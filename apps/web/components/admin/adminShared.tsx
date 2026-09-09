@@ -594,6 +594,120 @@ export function RoleBadges({ roles }: { roles: string[] }) {
   );
 }
 
+// "Access basis" chip labels + short explanations (plan §10.1). The
+// server sends the raw tokens on AdminUser.access_basis; the Users table
+// renders these compact, de-duplicated chips (max 3 + "+N") so an admin
+// can see *why* a person has portal access at a glance.
+export const ACCESS_BASIS_LABELS: Record<string, { label: string; hint: string }> = {
+  baseline: { label: "Portal User", hint: "Baseline access every active portal user has." },
+  portal_admin_flag: {
+    label: "Portal Admin (legacy flag)",
+    hint: "Holds the legacy is_portal_admin flag with no stored portal_administrator role row.",
+  },
+  direct_grant: { label: "Direct grant", hint: "Has one or more per-user permission grants." },
+  portal_relationship: {
+    label: "Client relationship",
+    hint: "An admin-granted (PORTAL) client relationship is active.",
+  },
+  client_manager: { label: "Client Manager", hint: "Holds an active Client Manager relationship." },
+  derived_cm: { label: "Client Manager (derived)", hint: "Client Manager access derived from BambooHR." },
+  derived_bp: { label: "Business Partner (derived)", hint: "Business Partner access derived from BambooHR Reports-To." },
+  org_wide: { label: "Organisation-wide", hint: "Holds org_wide_viewer - visibility across all external clients." },
+  derived_suppressed: {
+    label: "Derived access suppressed",
+    hint: "An admin exception is currently blocking one or more derived grants.",
+  },
+  quarantined: { label: "Quarantined", hint: "Derived-access reconciliation is quarantined for this user." },
+};
+
+export function accessBasisLabel(token: string): { label: string; hint: string } {
+  if (token.startsWith("role:")) {
+    const key = token.slice(5);
+    return { label: roleLabel(key), hint: `Holds the ${roleLabel(key)} function role.` };
+  }
+  return ACCESS_BASIS_LABELS[token] ?? { label: token, hint: "" };
+}
+
+/** Compact "Access basis" chips - a batched, sorted list from the server. */
+export function AccessBasisChips({ basis, max = 3 }: { basis: string[] | undefined; max?: number }) {
+  const tokens = basis ?? [];
+  if (tokens.length === 0) return <span className="text-xs text-slate-400">—</span>;
+  // "baseline" is on every active user; only lead with it when it's the
+  // only thing distinguishing this user (keeps the column signal-dense).
+  const ordered = tokens.length > 1 ? tokens.filter((t) => t !== "baseline") : tokens;
+  const shown = ordered.slice(0, max);
+  const extra = ordered.length - shown.length;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {shown.map((t) => {
+        const { label, hint } = accessBasisLabel(t);
+        return (
+          <span
+            key={t}
+            title={hint}
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+            style={{
+              background: "var(--dt-surface-100)",
+              color: "var(--dt-text-secondary)",
+              border: "1px solid var(--dt-border-base)",
+            }}
+          >
+            {label}
+          </span>
+        );
+      })}
+      {extra > 0 && (
+        <span
+          title={ordered.slice(max).map((t) => accessBasisLabel(t).label).join(", ")}
+          className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+          style={{ background: "var(--dt-surface-50)", color: "var(--dt-text-muted)" }}
+        >
+          +{extra}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A sortable column header cell. Click to sort by `col`; clicking the
+ * active column flips direction. Keeps the arrow glyph and aria-sort in
+ * sync so the control is screen-reader legible.
+ */
+export function SortableTh({
+  col,
+  label,
+  sort,
+  dir,
+  onSort,
+  className,
+  firstDir = "asc",
+}: {
+  col: string;
+  label: string;
+  sort: string | null;
+  dir: "asc" | "desc";
+  onSort: (col: string, opts?: { firstDir?: "asc" | "desc" }) => void;
+  className?: string;
+  firstDir?: "asc" | "desc";
+}) {
+  const active = sort === col;
+  return (
+    <th className={className ?? "px-4 py-2 whitespace-nowrap"} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        onClick={() => onSort(col, { firstDir })}
+        className="inline-flex items-center gap-1 font-medium hover:underline"
+      >
+        {label}
+        <span aria-hidden="true" className="text-xs" style={{ opacity: active ? 1 : 0.3 }}>
+          {active ? (dir === "asc" ? "▲" : "▼") : "▲▼"}
+        </span>
+      </button>
+    </th>
+  );
+}
+
 /**
  * Role-first reverse lookup ("who currently holds this role") - the
  * complement to the user-first table above. Reads only the already-fetched

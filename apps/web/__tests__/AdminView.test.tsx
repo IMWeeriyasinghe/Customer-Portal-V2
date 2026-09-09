@@ -222,6 +222,10 @@ async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: st
 describe("AdminView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // useServerTable reflects page/sort/filter/search into the URL query
+    // string; jsdom keeps one window across tests, so reset it or a search
+    // term typed in one test leaks into the next table's initial state.
+    window.history.replaceState(null, "", "/");
     mockMeState.current = {
       me: {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
@@ -233,6 +237,31 @@ describe("AdminView", () => {
       error: null,
     };
     vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
+    // The By-User table is server-driven (Phase 4). This faithful mini-server
+    // delegates to whatever api.listAdminUsers is configured to resolve
+    // (so every existing `.mockResolvedValue([...])` override still flows
+    // through), then applies the q / active filters + offset pagination the
+    // real endpoint does, so the existing search/pagination tests keep
+    // exercising real behaviour.
+    vi.mocked(api.listAdminUsersPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listAdminUsers(auth);
+      if (opts.q) {
+        const needle = opts.q.toLowerCase();
+        items = items.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(needle));
+      }
+      if (opts.active !== undefined) items = items.filter((u) => u.is_active === opts.active);
+      if (opts.role) items = items.filter((u) => (u.roles ?? []).includes(opts.role as string));
+      const total = items.length;
+      const size = opts.pageSize ?? 25;
+      const start = ((opts.page ?? 1) - 1) * size;
+      return {
+        items: items.slice(start, start + size),
+        totalCount: total,
+        totalPages: Math.max(1, Math.ceil(total / size)),
+        page: opts.page ?? 1,
+        nextCursor: null,
+      };
+    });
     vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "", roles: [] });
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);

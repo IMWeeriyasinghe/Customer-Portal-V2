@@ -76,6 +76,9 @@ function writeParams(next: URLSearchParams): void {
   if (typeof window === "undefined") return;
   const qs = next.toString();
   const url = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  // Skip a redundant replaceState - it does not re-render React but a
+  // per-render history write churns the test environment's act() loop.
+  if (url === window.location.pathname + window.location.search) return;
   window.history.replaceState(null, "", url);
 }
 
@@ -102,12 +105,23 @@ export function useServerTable<T>(opts: {
   } = opts;
 
   const pfx = `${urlKey}.`;
+  // Callers pass fetcher / filterKeys / defaultSort as fresh literals every
+  // render - keep the latest in refs (synced in an effect, never during
+  // render) so the URL-write / fetch effects can key on stable identities.
   const fetcherRef = useRef(fetcher);
+  const filterKeysRef = useRef(filterKeys);
+  const defaultSortRef = useRef(defaultSort);
+  const defaultPageSizeRef = useRef(defaultPageSize);
   useEffect(() => {
     fetcherRef.current = fetcher;
+    filterKeysRef.current = filterKeys;
+    defaultSortRef.current = defaultSort;
+    defaultPageSizeRef.current = defaultPageSize;
   });
 
   // ---- initial state from the URL -------------------------------------
+  // Reads the first-render props directly (that is exactly what "initial"
+  // means); later renders go through the synced refs above.
   const initial = useMemo(() => {
     const p = readParams();
     const f: Record<string, string> = {};
@@ -145,43 +159,61 @@ export function useServerTable<T>(opts: {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
+  // Reset to the first page (and drop any keyset cursor stack) in the SAME
+  // state update that changes what we're querying - never as a follow-up
+  // effect, or a fetch fires once with the stale page and its (racy) result
+  // can land after the corrected one.
+  const resetToFirstPage = useCallback(() => {
+    setPageRaw(1);
+    setCursorStack((s) => (s.length === 1 && s[0] === null ? s : [null]));
+  }, []);
+
   // ---- debounce the free-text search --------------------------------
+  // The effect re-arms whenever qInput changes. The first arming is the
+  // mount pass (qInput === the URL-restored term) - that one must NOT reset
+  // the URL-restored page; every later firing is a genuine edit.
+  const debounceArmed = useRef(false);
   useEffect(() => {
-    const t = setTimeout(() => setQDebounced(qInput), debounceMs);
+    const first = !debounceArmed.current;
+    debounceArmed.current = true;
+    if (first) return;
+    const t = setTimeout(() => {
+      setQDebounced(qInput);
+      resetToFirstPage();
+    }, debounceMs);
     return () => clearTimeout(t);
-  }, [qInput, debounceMs]);
+  }, [qInput, debounceMs, resetToFirstPage]);
 
   // ---- reflect state into the URL ----------------------------------
+  const filtersKey = JSON.stringify(filters);
   useEffect(() => {
+    const ds = defaultSortRef.current;
     const p = readParams();
     const set = (k: string, v: string | number | null) => {
       if (v === null || v === "" || v === undefined) p.delete(pfx + k);
       else p.set(pfx + k, String(v));
     };
     set("page", page > 1 ? page : null);
-    set("size", pageSize !== defaultPageSize ? pageSize : null);
+    set("size", pageSize !== defaultPageSizeRef.current ? pageSize : null);
     set("q", q || null);
-    set("sort", sort && (!defaultSort || sort !== defaultSort.col || dir !== defaultSort.dir) ? sort : null);
-    set("dir", sort && (!defaultSort || sort !== defaultSort.col || dir !== defaultSort.dir) ? dir : null);
-    for (const k of filterKeys) set(k, filters[k] || null);
+    const sortChanged = sort && (!ds || sort !== ds.col || dir !== ds.dir);
+    set("sort", sortChanged ? sort : null);
+    set("dir", sortChanged ? dir : null);
+    for (const k of filterKeysRef.current) set(k, filters[k] || null);
     writeParams(p);
-  }, [page, pageSize, q, sort, dir, filters, pfx, defaultPageSize, defaultSort, filterKeys]);
+  }, [page, pageSize, q, sort, dir, filtersKey, filters, pfx]);
 
-  // ---- a filter / sort / search change resets to the first page ----
-  const firstRun = useRef(true);
-  useEffect(() => {
-    if (firstRun.current) {
-      firstRun.current = false;
-      return;
-    }
-    setPageRaw(1);
-    setCursorStack([null]);
-  }, [q, sort, dir, filters, pageSize]);
 
   // ---- fetch ------------------------------------------------------
+  // A monotonic request id, not a per-effect boolean: only the most
+  // recently *started* request is allowed to write state. This is immune
+  // to the effect-cleanup-vs-microtask timing races that a stale page
+  // fetch (started before a search reset the page) would otherwise win.
+  const reqIdRef = useRef(0);
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
+    const myId = ++reqIdRef.current;
+    const isCurrent = () => myId === reqIdRef.current;
     setLoading(true);
     setError(null);
     const cursor = mode === "keyset" ? cursorStack[page - 1] ?? null : null;
@@ -189,7 +221,7 @@ export function useServerTable<T>(opts: {
     fetcherRef
       .current(queryObj)
       .then((res: PagedResult<T>) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setRows(res.items);
         setTotalCount(res.totalCount);
         setNextCursor(res.nextCursor);
@@ -198,14 +230,11 @@ export function useServerTable<T>(opts: {
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e);
+        if (isCurrent()) setError(e);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [enabled, mode, page, pageSize, q, sort, dir, filters, cursorStack, reloadTick]);
 
   // ---- controls -------------------------------------------------
@@ -237,6 +266,7 @@ export function useServerTable<T>(opts: {
 
   const toggleSort = useCallback(
     (col: string, o?: { firstDir?: SortDir }) => {
+      resetToFirstPage();
       setSort((curCol) => {
         if (curCol === col) {
           setDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -246,22 +276,36 @@ export function useServerTable<T>(opts: {
         return col;
       });
     },
-    [],
+    [resetToFirstPage],
   );
 
-  const setFilter = useCallback((key: string, value: string) => {
-    setFilters((f) => {
-      const next = { ...f };
-      if (value) next[key] = value;
-      else delete next[key];
-      return next;
-    });
-  }, []);
+  const setFilter = useCallback(
+    (key: string, value: string) => {
+      resetToFirstPage();
+      setFilters((f) => {
+        const next = { ...f };
+        if (value) next[key] = value;
+        else delete next[key];
+        return next;
+      });
+    },
+    [resetToFirstPage],
+  );
 
   const clearFilters = useCallback(() => {
+    resetToFirstPage();
     setFilters({});
     setQInput("");
-  }, []);
+    setQDebounced("");
+  }, [resetToFirstPage]);
+
+  const setPageSize = useCallback(
+    (size: number) => {
+      resetToFirstPage();
+      setPageSizeRaw(Math.max(1, size));
+    },
+    [resetToFirstPage],
+  );
 
   const reload = useCallback(() => setReloadTick((t) => t + 1), []);
 
@@ -302,7 +346,7 @@ export function useServerTable<T>(opts: {
     setPage,
     nextPage,
     prevPage,
-    setPageSize: setPageSizeRaw,
+    setPageSize,
     setQ: setQInput,
     toggleSort,
     setFilter,

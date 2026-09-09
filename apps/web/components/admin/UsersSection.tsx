@@ -1,39 +1,54 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 
 import {
   api,
   ApiError,
+  roleLabel,
   type AdminUser,
   type AdminUserDetail,
   type AuthHeaders,
   type Me,
 } from "@/lib/api";
 import { useMutation } from "@/lib/useMutation";
+import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Avatar } from "../ui/Avatar";
 import { SourceBadge } from "../ui/Badge";
 import { Pagination } from "../ui/Pagination";
 import { EffectiveAccessPanel } from "./EffectiveAccessPanel";
 import {
+  AccessBasisChips,
+  ACCESS_BASIS_LABELS,
   ByRoleView,
   destructiveOutlineBtnCls,
   neutralOutlineBtnCls,
   RoleBadges,
   rowPrimaryBtnCls,
+  selectCls,
+  SortableTh,
   USERS_PAGE_SIZE,
   UserRoleEditor,
 } from "./adminShared";
 
+const ROLE_FILTER_OPTIONS = [
+  "portal_administrator",
+  "portal_operations_manager",
+  "portal_content_editor",
+  "org_wide_viewer",
+];
+
+const ACCESS_BASIS_FILTER_OPTIONS = Object.keys(ACCESS_BASIS_LABELS).filter((k) => k !== "baseline");
+
 /**
- * The Access & Relationships > Users sub-section, extracted from
- * AdminView (Phase 3c decomposition). The `users` array itself is owned
- * by AdminView because several sibling sections (Relationships, Team
- * Assignments, the pickers, the last-admin guard) read the same list;
- * everything that is Users-only - the search box, pagination, the
- * expand/detail panel, the inline role editor, and their per-row
- * mutation state - lives here.
+ * The Access & Relationships > Users sub-section (Phase 3c decomposition,
+ * Phase 4 server-driven table). The By-User table is a full server-driven
+ * table (search / column sort / role + active + direct-grant + access-basis
+ * filters / offset pagination, all reflected to the URL). The `users` array
+ * from AdminView is still the source for By-Role, Effective Access and the
+ * inline role editor's peer list, so a row mutation updates BOTH the server
+ * table's local row and that shared list.
  */
 export function UsersSection({
   hidden,
@@ -55,20 +70,40 @@ export function UsersSection({
   onError: (message: string | null) => void;
 }) {
   const userMut = useMutation();
-  const [userSearch, setUserSearch] = useState("");
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
-  // Which user's inline function-role editor is open (one at a time).
   const [editingRolesUserId, setEditingRolesUserId] = useState<string | null>(null);
-  // By User (default, user-first) vs By Role (role-first, "who has this role")
-  // - both views read the same already-fetched `users` array, no extra request.
   const [usersSubView, setUsersSubView] = useState<"byUser" | "byRole">("byUser");
-  const [userPage, setUserPage] = useState(1);
 
-  // Only a Portal Administrator may grant/revoke function roles - the
-  // backend enforces this independently (403 otherwise).
   const canManageFunctionRoles = me?.roles?.includes("portal_administrator") ?? false;
+
+  const fetcher = useCallback(
+    (q: ServerTableQuery) =>
+      api.listAdminUsersPaged(headers, {
+        q: q.q || undefined,
+        page: q.page,
+        pageSize: q.pageSize,
+        sort: q.sort,
+        dir: q.dir,
+        role: q.filters.role || undefined,
+        active: q.filters.active ? q.filters.active === "true" : undefined,
+        hasDirectGrant: q.filters.has_direct_grant
+          ? q.filters.has_direct_grant === "true"
+          : undefined,
+        accessBasis: q.filters.access_basis ? [q.filters.access_basis] : undefined,
+      }),
+    [headers],
+  );
+
+  const table = useServerTable<AdminUser>({
+    urlKey: "users",
+    fetcher,
+    enabled: !hidden,
+    defaultPageSize: USERS_PAGE_SIZE,
+    defaultSort: { col: "email", dir: "asc" },
+    filterKeys: ["role", "active", "has_direct_grant", "access_basis"],
+  });
 
   /** Jumps from the By Role view to a specific user's editor in By User. */
   function manageRolesFor(userId: string) {
@@ -97,7 +132,6 @@ export function UsersSection({
       .finally(() => setUserDetailLoading(false));
   }
 
-  /** Runs a derived-access admin action, then refreshes the open user detail. */
   async function runDerivedAction(userId: string, action: () => Promise<unknown>) {
     onError(null);
     try {
@@ -108,32 +142,35 @@ export function UsersSection({
     }
   }
 
-  /*
-   * Any change to what the Users list is filtered by returns to page 1 -
-   * otherwise a search typed while on page 3 would show page 3 of the new
-   * (usually much shorter) result set, which reads as "no results".
-   */
-  useEffect(() => {
-    setUserPage(1);
-  }, [userSearch, usersSubView]);
+  /** Applies an updated user to BOTH the server-table row and the shared list. */
+  const applyUser = useCallback(
+    (updated: AdminUser) => {
+      table.mutateRow((r) => r.id === updated.id, () => updated);
+      setUsers((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      bumpOverview();
+    },
+    [table, setUsers, bumpOverview],
+  );
 
-  const filteredUsers = userSearch.trim()
-    ? users.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(userSearch.trim().toLowerCase()))
-    : users;
+  const toggleActive = (u: AdminUser) => {
+    if (
+      !window.confirm(
+        u.is_active
+          ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
+          : `Reactivate ${u.email}?`,
+      )
+    )
+      return;
+    userMut.run(u.id, () => api.patchUserActive(headers, u.id, !u.is_active), {
+      onSuccess: applyUser,
+    });
+  };
 
-  /*
-   * Client-side pagination over the already-fetched GET /admin/users
-   * response, matching the Data Explorer's own 25-row page size.
-   *
-   * Deliberately NOT server-side: /admin/users returns the portal's full
-   * user list in one payload that this page already needs in memory for
-   * several other things on the same screen (the Relationships and
-   * Impersonation pickers, the By Role view, and activeAdminCount's
-   * last-admin guard all read `users`, not a page of it).
-   */
-  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PAGE_SIZE));
-  const usersPage = Math.min(userPage, totalUserPages);
-  const pagedUsers = filteredUsers.slice((usersPage - 1) * USERS_PAGE_SIZE, usersPage * USERS_PAGE_SIZE);
+  const anyFilterActive =
+    Boolean(table.q) ||
+    Object.values(table.filters).some(Boolean) ||
+    table.sort !== "email" ||
+    table.dir !== "asc";
 
   return (
     <section id="admin-users" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
@@ -177,41 +214,110 @@ export function UsersSection({
       </div>
 
       <div hidden={usersSubView !== "byUser"}>
-        <input
-          type="search"
-          value={userSearch}
-          onChange={(e) => setUserSearch(e.target.value)}
-          placeholder="Search by email or name…"
-          aria-label="Search users"
-          className="mt-3 w-72 dt-control"
-        />
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <input
+            type="search"
+            value={table.q}
+            onChange={(e) => table.setQ(e.target.value)}
+            placeholder="Search by email or name…"
+            aria-label="Search users"
+            className="w-72 dt-control"
+          />
+          <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Role
+            <select
+              value={table.filters.role ?? ""}
+              onChange={(e) => table.setFilter("role", e.target.value)}
+              className={`${selectCls} mt-0.5 block`}
+            >
+              <option value="">Any</option>
+              {ROLE_FILTER_OPTIONS.map((r) => (
+                <option key={r} value={r}>
+                  {roleLabel(r)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Status
+            <select
+              value={table.filters.active ?? ""}
+              onChange={(e) => table.setFilter("active", e.target.value)}
+              className={`${selectCls} mt-0.5 block`}
+            >
+              <option value="">Any</option>
+              <option value="true">Active</option>
+              <option value="false">Deactivated</option>
+            </select>
+          </label>
+          <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Access basis
+            <select
+              value={table.filters.access_basis ?? ""}
+              onChange={(e) => table.setFilter("access_basis", e.target.value)}
+              className={`${selectCls} mt-0.5 block`}
+            >
+              <option value="">Any</option>
+              {ACCESS_BASIS_FILTER_OPTIONS.map((t) => (
+                <option key={t} value={t}>
+                  {ACCESS_BASIS_LABELS[t].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            <input
+              type="checkbox"
+              checked={table.filters.has_direct_grant === "true"}
+              onChange={(e) => table.setFilter("has_direct_grant", e.target.checked ? "true" : "")}
+            />
+            Direct grant only
+          </label>
+          {anyFilterActive && (
+            <button type="button" onClick={table.clearFilters} className={neutralOutlineBtnCls}>
+              Clear
+            </button>
+          )}
+        </div>
 
         <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          {filteredUsers.length} user{filteredUsers.length === 1 ? "" : "s"}
-          {userSearch.trim() ? ` matching “${userSearch.trim()}”` : ""}
-          {totalUserPages > 1 ? ` · page ${usersPage} of ${totalUserPages}` : ""}
+          {table.totalCount ?? "…"} user{table.totalCount === 1 ? "" : "s"}
+          {table.q ? ` matching “${table.q}”` : ""}
+          {table.totalPages > 1 ? ` · page ${table.page} of ${table.totalPages}` : ""}
+          {table.loading ? " · loading…" : ""}
         </p>
+
+        {table.error != null && (
+          <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800">
+            {table.error instanceof ApiError ? table.error.message : "Could not load users"}{" "}
+            <button type="button" className="underline" onClick={table.reload}>
+              Retry
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
           <table className="w-full text-left text-sm">
             <thead style={{ background: "var(--dt-surface-50)" }}>
               <tr>
-                {["", "Email", "Name", "Assigned roles", "Active", ""].map((h, i) => (
-                  <th key={h || `blank-${i}`} className="px-4 py-2 whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
+                <th className="px-4 py-2 whitespace-nowrap" />
+                <SortableTh col="email" label="Email" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                <SortableTh col="display_name" label="Name" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                <th className="px-4 py-2 whitespace-nowrap">Assigned roles</th>
+                <th className="px-4 py-2 whitespace-nowrap">Access basis</th>
+                <SortableTh col="is_active" label="Active" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                <th className="px-4 py-2 whitespace-nowrap" />
               </tr>
             </thead>
             <tbody>
-              {filteredUsers.length === 0 ? (
+              {table.rows.length === 0 && !table.loading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
                     No users match.
                   </td>
                 </tr>
               ) : (
-                pagedUsers.map((u) => (
+                table.rows.map((u) => (
                   <Fragment key={u.id}>
                     <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
                       <td className="py-2 pl-4 pr-0">
@@ -240,6 +346,9 @@ export function UsersSection({
                           </span>
                         )}
                       </td>
+                      <td className="px-4 py-2">
+                        <AccessBasisChips basis={u.access_basis} />
+                      </td>
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -262,28 +371,7 @@ export function UsersSection({
                               <button
                                 type="button"
                                 disabled={userMut.isPendingId(u.id)}
-                                onClick={() => {
-                                  if (
-                                    !window.confirm(
-                                      u.is_active
-                                        ? `Deactivate ${u.email}? They will immediately lose the ability to sign in.`
-                                        : `Reactivate ${u.email}?`,
-                                    )
-                                  )
-                                    return;
-                                  userMut.run(
-                                    u.id,
-                                    () => api.patchUserActive(headers, u.id, !u.is_active),
-                                    {
-                                      onSuccess: (updated) => {
-                                        setUsers((prev) =>
-                                          prev.map((x) => (x.id === updated.id ? updated : x)),
-                                        );
-                                        bumpOverview();
-                                      },
-                                    },
-                                  );
-                                }}
+                                onClick={() => toggleActive(u)}
                                 className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
                               >
                                 {userMut.isPendingId(u.id)
@@ -304,20 +392,7 @@ export function UsersSection({
                                   <button
                                     type="button"
                                     className="underline"
-                                    onClick={() =>
-                                      userMut.run(
-                                        u.id,
-                                        () => api.patchUserActive(headers, u.id, !u.is_active),
-                                        {
-                                          onSuccess: (updated) => {
-                                            setUsers((prev) =>
-                                              prev.map((x) => (x.id === updated.id ? updated : x)),
-                                            );
-                                            bumpOverview();
-                                          },
-                                        },
-                                      )
-                                    }
+                                    onClick={() => toggleActive(u)}
                                   >
                                     Retry
                                   </button>
@@ -330,7 +405,7 @@ export function UsersSection({
                     </tr>
                     {editingRolesUserId === u.id && canManageFunctionRoles && !u.is_protected && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={7} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           <UserRoleEditor
                             user={u}
                             allUsers={users}
@@ -339,18 +414,12 @@ export function UsersSection({
                             onClose={() => setEditingRolesUserId(null)}
                             onChanged={(roles) => {
                               const rolesList = [...roles];
-                              setUsers((prev) =>
-                                prev.map((x) =>
-                                  x.id === u.id
-                                    ? {
-                                        ...x,
-                                        roles: rolesList,
-                                        is_portal_admin: roles.has("portal_administrator"),
-                                      }
-                                    : x,
-                                ),
-                              );
-                              bumpOverview();
+                              const updated: AdminUser = {
+                                ...u,
+                                roles: rolesList,
+                                is_portal_admin: roles.has("portal_administrator"),
+                              };
+                              applyUser(updated);
                               // If the admin edited their own roles, refresh
                               // /me so the nav + Overview reflect the change
                               // without a full-page reload.
@@ -362,7 +431,7 @@ export function UsersSection({
                     )}
                     {expandedUserId === u.id && (
                       <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                        <td colSpan={6} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
+                        <td colSpan={7} className="px-4 py-3" style={{ background: "var(--dt-surface-50)" }}>
                           {userDetailLoading && <div className="text-sm text-slate-500">Loading…</div>}
                           {userDetail && userDetail.id === u.id && (
                             <div className="space-y-2 text-sm">
@@ -488,10 +557,8 @@ export function UsersSection({
           </table>
         </div>
 
-        {/* Shared pager (same component as Assigned Team, Leave, the Data
-            Explorer and Audit history); it renders nothing at one page. */}
         <div className="mt-3">
-          <Pagination page={usersPage} totalPages={totalUserPages} onChange={setUserPage} />
+          <Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} />
         </div>
       </div>
 

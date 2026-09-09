@@ -12,6 +12,8 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
   const [selectedTable, setSelectedTable] = useState<string>("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<string | null>(null);
+  const [dir, setDir] = useState<"asc" | "desc">("asc");
   const [data, setData] = useState<DataExplorerRows | null>(null);
   const [rowsLoading, setRowsLoading] = useState(false);
   const [rowsError, setRowsError] = useState<string | null>(null);
@@ -37,7 +39,13 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
     setRowsLoading(true);
     setRowsError(null);
     api
-      .getDataExplorerRows(headers, selectedTable, { page, page_size: DATA_EXPLORER_PAGE_SIZE, q: search || undefined })
+      .getDataExplorerRows(headers, selectedTable, {
+        page,
+        page_size: DATA_EXPLORER_PAGE_SIZE,
+        q: search || undefined,
+        sort,
+        dir,
+      })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -50,7 +58,23 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
     return () => {
       cancelled = true;
     };
-  }, [active, headers, selectedTable, search, page]);
+  }, [active, headers, selectedTable, search, page, sort, dir]);
+
+  // A new table clears any column sort that doesn't exist there.
+  useEffect(() => {
+    setSort(null);
+    setDir("asc");
+  }, [selectedTable]);
+
+  function toggleSort(col: string) {
+    setPage(1);
+    if (sort === col) {
+      setDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSort(col);
+      setDir("asc");
+    }
+  }
 
   function formatCell(value: unknown): string {
     if (value === null || value === undefined) return "—";
@@ -125,12 +149,33 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
             <table className="w-full text-left text-sm">
               <thead style={{ background: "var(--dt-surface-50)" }}>
                 <tr>
-                  {data.columns.map((col) => (
-                    <th key={col.key} className="px-4 py-2 whitespace-nowrap">
-                      {col.label}
-                      {col.diagnostic && <span className="ml-1 text-[10px] font-normal text-slate-400">(diagnostic)</span>}
-                    </th>
-                  ))}
+                  {data.columns.map((col) => {
+                    const sortable = col.sortable !== false;
+                    const activeSort = sort === col.key;
+                    return (
+                      <th
+                        key={col.key}
+                        className="px-4 py-2 whitespace-nowrap"
+                        aria-sort={activeSort ? (dir === "asc" ? "ascending" : "descending") : "none"}
+                      >
+                        {sortable ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleSort(col.key)}
+                            className="inline-flex items-center gap-1 font-medium hover:underline"
+                          >
+                            {col.label}
+                            <span aria-hidden="true" className="text-xs" style={{ opacity: activeSort ? 1 : 0.3 }}>
+                              {activeSort ? (dir === "asc" ? "▲" : "▼") : "▲▼"}
+                            </span>
+                          </button>
+                        ) : (
+                          col.label
+                        )}
+                        {col.diagnostic && <span className="ml-1 text-[10px] font-normal text-slate-400">(diagnostic)</span>}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
