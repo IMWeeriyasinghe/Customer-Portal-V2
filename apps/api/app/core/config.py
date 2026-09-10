@@ -148,8 +148,21 @@ class Settings(BaseSettings):
     # The shared mailbox the graph transport draft-then-sends from
     # (proposed customerportal@dijitalteam.com, pending IT).
     mail_shared_mailbox: str = ""
-    # "From" display name on the branded invitation email.
+    # "From" display name supplied on the branded invitation email. Set per
+    # environment (MAIL_FROM_NAME): "Dijital Team Customer Portal Dev" /
+    # "... UAT" / "Dijital Team Customer Portal". Microsoft 365 / Exchange
+    # Online may still replace this with the shared mailbox's own directory
+    # display name at delivery - see docs and the sender-name test.
     mail_from_name: str = "Dijital Team Customer Portal"
+    # Server-side invitation delivery policy (never taken from a request):
+    #   "internal_allowlist" - Dev/UAT: only send to recipients explicitly
+    #       enabled on the effective allowlist. UAT additionally requires the
+    #       recipient's parsed domain to equal dijitalteam.com.
+    #   "production"        - Prod: send to any eligible portal recipient
+    #       (internal or external); allowlist/domain are not a gate, but
+    #       authz + confirmation + eligibility + audit + idempotency still are.
+    # Fail closed: an empty or unrecognised value BLOCKS every send.
+    mail_invitation_policy: str = ""
     # Directory the null transport writes its dev_outbox_*.json files to.
     mail_dev_outbox_dir: str = ""
     # The ONE public portal origin an invitation email links to - used

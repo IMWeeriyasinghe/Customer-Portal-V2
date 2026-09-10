@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_no_active_view_as, require_permission
+from app.api.deps import require_no_active_view_as, require_permission, require_portal_admin
 from app.api.pagination import MAX_PAGE_SIZE, resolve_offset_page, set_offset_headers
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
@@ -33,8 +33,18 @@ from app.models.invitation import (
     EntraDirectoryEntry,
     PortalInvitation,
 )
+from app.models.mail_allowlist import MailRecipientAllowlist
 from app.models.user import User
 from app.services.audit import record_audit_event
+from app.services.invitation_policy import INTERNAL_DOMAIN as _INTERNAL_DOMAIN
+from app.services.invitation_policy import (
+    corporate_domain_required,
+    effective_allowlist,
+    evaluate_recipient,
+    is_valid_email,
+    normalize_recipient,
+    parsed_domain,
+)
 from app.services.invitations import context_snapshot, list_candidates, resend_is_in_cooldown
 from app.services.mail import (
     MailMessage,
@@ -42,7 +52,12 @@ from app.services.mail import (
     get_transport,
     render_invitation_email,
 )
+from app.services.mail.transport import invitation_logo_image
 from app.services.provisioning import normalize_email
+
+# A non-forced /send for an invitation delivered within this many seconds is
+# treated as a duplicate submission and returns the existing outcome.
+_SEND_INFLIGHT_LOCK_SECONDS = 10
 
 router = APIRouter(prefix="/admin", tags=["admin", "invitations"])
 
@@ -118,6 +133,8 @@ class InvitationPreviewOut(BaseModel):
     text_body: str
     recipient_email: str
     recipient_roles: list[str]
+    environment: str = ""
+    is_non_production: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -193,8 +210,23 @@ def _do_send(
     settings: Settings,
     *,
     resend: bool,
+    force: bool = False,
 ) -> InvitationOut:
-    """Shared single-send path: render, transport, status transition, audit."""
+    """Shared single-send path: double-submit guard, policy check, render,
+    transport, status transition, audit."""
+    # --- Idempotency / double-submit guard (Task: concurrency) ------------- #
+    # A non-forced send whose invitation was already delivered moments ago is
+    # a duplicate submission (rapid double-click, or two concurrent requests
+    # that both passed the route guard): return the existing outcome instead
+    # of sending a second email. A forced send / resend / reopen is a
+    # deliberate re-send and always proceeds.
+    if not force:
+        db.refresh(inv)
+        if inv.sent_at is not None and inv.status in (STATUS_SUBMITTED, STATUS_RETRIED):
+            sent_at = inv.sent_at if inv.sent_at.tzinfo else inv.sent_at.replace(tzinfo=UTC)
+            if (datetime.now(UTC) - sent_at) < timedelta(seconds=_SEND_INFLIGHT_LOCK_SECONDS):
+                return _out(inv)
+
     portal_url = (settings.portal_public_url or "").strip()
     if not _is_valid_public_url(portal_url):
         # Fail closed: never send an invitation with a missing / malformed
@@ -218,9 +250,38 @@ def _do_send(
             detail="The portal public URL is not configured; the invitation was not sent.",
         )
 
+    # --- Central invitation-delivery policy (the one gate) ----------------- #
+    # The Graph mail service is never reached unless this returns allowed.
+    decision = evaluate_recipient(
+        db, recipient_email=inv.email, settings=settings, invitation_is_eligible=True
+    )
+    if not decision.allowed:
+        inv.send_attempts += 1
+        inv.last_attempt_at = datetime.now(UTC)
+        inv.status = STATUS_SEND_FAILED
+        inv.last_error = decision.user_message
+        record_audit_event(
+            db, actor_user_id=admin.id, action="invitation.blocked_by_policy",
+            correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
+            details={
+                "rejection_code": decision.rejection_code,
+                "environment": decision.environment,
+                "policy": decision.policy,
+                "recipient_scope": decision.recipient_scope,
+                "resend": resend,
+            },
+            commit=False,
+        )
+        db.commit()
+        db.refresh(inv)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=decision.user_message
+        )
+
     subject, html_body, text_body = render_invitation_email(
         recipient_name=inv.email.split("@")[0],
         portal_url=portal_url,
+        environment=settings.environment,
     )
     transport = get_transport(settings)
     inv.send_attempts += 1
@@ -233,6 +294,9 @@ def _do_send(
                 html_body=html_body,
                 text_body=text_body,
                 correlation_id=str(inv.id),
+                from_name=settings.mail_from_name,
+                policy_approved=True,
+                inline_images=(invitation_logo_image(),),
             )
         )
     except NotAllowlistedError as exc:
@@ -264,6 +328,11 @@ def _do_send(
             detail="The mail transport raised an error; the invitation is marked send_failed.",
         ) from exc
 
+    _audit_ctx = {
+        "environment": settings.environment,
+        "policy": decision.policy,
+        "recipient_scope": decision.recipient_scope,
+    }
     if result.status in ("submitted", "logged"):
         inv.status = STATUS_RETRIED if resend else STATUS_SUBMITTED
         inv.sent_at = datetime.now(UTC)
@@ -274,7 +343,8 @@ def _do_send(
             db, actor_user_id=admin.id,
             action="invitation.resent" if resend else "invitation.sent",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
-            details={"transport": transport.name, "result": result.status}, commit=False,
+            details={"transport": transport.name, "result": result.status, **_audit_ctx},
+            commit=False,
         )
     else:
         inv.status = STATUS_SEND_FAILED
@@ -282,7 +352,8 @@ def _do_send(
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.send_failed",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
-            details={"transport": transport.name, "detail": result.detail}, commit=False,
+            details={"transport": transport.name, "detail": result.detail, **_audit_ctx},
+            commit=False,
         )
     db.commit()
     db.refresh(inv)
@@ -434,7 +505,7 @@ def send_invitation(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Already {inv.status}; pass force=true to send again.",
         )
-    return _do_send(db, inv, admin, settings, resend=False)
+    return _do_send(db, inv, admin, settings, resend=False, force=payload.force)
 
 
 @router.post("/invitations/{invitation_id}/resend", response_model=InvitationOut)
@@ -454,7 +525,7 @@ def resend_invitation(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Within the resend cooldown; a Portal Administrator can pass force=true.",
         )
-    return _do_send(db, inv, admin, settings, resend=True)
+    return _do_send(db, inv, admin, settings, resend=True, force=payload.force)
 
 
 @router.post("/invitations/{invitation_id}/reopen", response_model=InvitationOut)
@@ -518,7 +589,8 @@ def reopen_invitation(
     db.refresh(inv)
 
     if payload.send and inv.status == STATUS_READY_TO_SEND:
-        return _do_send(db, inv, admin, settings, resend=True)
+        # Reopen-and-resend is an explicit, deliberate re-send.
+        return _do_send(db, inv, admin, settings, resend=True, force=True)
 
     # entra_unmatched (or send=False): the honest state, never reported as "resent".
     return _out(inv)
@@ -553,7 +625,12 @@ def send_batch(
             out.append(_out(inv))
             continue
         try:
-            out.append(_do_send(db, inv, admin, settings, resend=inv.status in RESEND_GUARDED_STATUSES))
+            out.append(
+                _do_send(
+                    db, inv, admin, settings,
+                    resend=inv.status in RESEND_GUARDED_STATUSES, force=payload.force,
+                )
+            )
         except HTTPException:
             db.rollback()
             db.refresh(inv)
@@ -600,17 +677,26 @@ def preview_invitation(
     subject, html_body, text_body = render_invitation_email(
         recipient_name=inv.email.split("@")[0],
         portal_url=portal_url,
+        environment=settings.environment,
     )
     try:
         ctx = json.loads(inv.intended_context or "{}")
     except ValueError:
         ctx = {}
+    record_audit_event(
+        db, actor_user_id=admin.id, action="invitation.previewed",
+        correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
+        details={"environment": settings.environment},
+    )
+    non_prod = settings.environment.strip().lower() in ("dev", "azure-dev", "uat")
     return InvitationPreviewOut(
         subject=subject,
         html_body=html_body,
         text_body=text_body,
         recipient_email=inv.email,
         recipient_roles=list(ctx.get("roles", [])),
+        environment=settings.environment,
+        is_non_production=non_prod,
     )
 
 
@@ -652,6 +738,203 @@ def mail_health(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return get_transport(settings).health()
+
+
+# --------------------------------------------------------------------------- #
+# Invitation Delivery Controls - environment indicator + portal-managed       #
+# recipient allowlist. Management is restricted to full Portal Administrators  #
+# and blocked during a View-As session. Nothing here ever sends an email.     #
+# --------------------------------------------------------------------------- #
+_ENV_LABEL = {
+    "dev": "Development — Internal test delivery only",
+    "azure-dev": "Development — Internal test delivery only",
+    "uat": "UAT — Internal test delivery only",
+    "prod": "Production — Live client delivery enabled",
+    "test": "Test — Internal test delivery only",
+}
+
+
+class MailAllowlistEntryOut(BaseModel):
+    id: str | None
+    normalized_email: str
+    enabled: bool
+    note: str
+    source: str  # "environment" | "portal_managed"
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class DeliveryControlsOut(BaseModel):
+    environment: str
+    environment_label: str
+    policy: str
+    is_production: bool
+    is_non_production: bool
+    corporate_domain_required: bool
+    internal_domain: str
+    entries: list[MailAllowlistEntryOut]
+
+
+class MailAllowlistCreate(BaseModel):
+    email: str
+    note: str = ""
+
+
+class MailAllowlistUpdate(BaseModel):
+    enabled: bool | None = None
+    note: str | None = None
+
+
+def _delivery_controls(db: Session, settings: Settings) -> DeliveryControlsOut:
+    env = settings.environment
+    return DeliveryControlsOut(
+        environment=env,
+        environment_label=_ENV_LABEL.get(env.strip().lower(), env),
+        policy=(settings.mail_invitation_policy or "").strip().lower() or "(unset)",
+        is_production=env.strip().lower() == "prod",
+        is_non_production=env.strip().lower() in ("dev", "azure-dev", "uat", "test"),
+        corporate_domain_required=corporate_domain_required(settings),
+        internal_domain=_INTERNAL_DOMAIN,
+        entries=[MailAllowlistEntryOut(**e) for e in effective_allowlist(db, settings)],
+    )
+
+
+@router.get("/invitation-delivery-controls", response_model=DeliveryControlsOut)
+def get_delivery_controls(
+    admin: User = Depends(_PERM),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DeliveryControlsOut:
+    return _delivery_controls(db, settings)
+
+
+def _validate_new_allowlist_email(raw: str, settings: Settings) -> str:
+    normalized = normalize_recipient(raw)
+    if not is_valid_email(normalized):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid email address.",
+        )
+    if "+" in normalized.rsplit("@", 1)[0]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Plus-addressed (name+tag@) addresses are not accepted.",
+        )
+    # UAT (and any corporate-only environment) only accepts Dijital Team
+    # addresses; Dev keeps the explicitly-approved test-recipient exception.
+    if corporate_domain_required(settings) and parsed_domain(normalized) != _INTERNAL_DOMAIN:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"This environment only accepts @{_INTERNAL_DOMAIN} addresses.",
+        )
+    return normalized
+
+
+@router.post(
+    "/mail-allowlist",
+    response_model=MailAllowlistEntryOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_mail_allowlist_entry(
+    payload: MailAllowlistCreate,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _v: None = Depends(require_no_active_view_as),
+) -> MailAllowlistEntryOut:
+    normalized = _validate_new_allowlist_email(payload.email, settings)
+    if (
+        db.query(MailRecipientAllowlist)
+        .filter(MailRecipientAllowlist.normalized_email == normalized)
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That email address is already on the Mail Allowlist.",
+        )
+    row = MailRecipientAllowlist(
+        normalized_email=normalized,
+        enabled=True,
+        note=(payload.note or "").strip()[:500],
+        created_by=admin.id,
+        updated_by=admin.id,
+    )
+    db.add(row)
+    db.flush()
+    record_audit_event(
+        db, actor_user_id=admin.id, action="mail_allowlist.added",
+        correlation_id=str(row.id), target_type="mail_recipient_allowlist", target_id=str(row.id),
+        details={"note": row.note}, commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    return MailAllowlistEntryOut(
+        id=str(row.id), normalized_email=row.normalized_email, enabled=row.enabled,
+        note=row.note, source="portal_managed", updated_at=row.updated_at,
+        updated_by=str(row.updated_by) if row.updated_by else None,
+    )
+
+
+def _get_allowlist_row(db: Session, entry_id: uuid.UUID) -> MailRecipientAllowlist:
+    row = (
+        db.query(MailRecipientAllowlist)
+        .filter(MailRecipientAllowlist.id == entry_id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Allowlist entry not found")
+    return row
+
+
+@router.patch("/mail-allowlist/{entry_id}", response_model=MailAllowlistEntryOut)
+def update_mail_allowlist_entry(
+    entry_id: uuid.UUID,
+    payload: MailAllowlistUpdate,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _v: None = Depends(require_no_active_view_as),
+) -> MailAllowlistEntryOut:
+    row = _get_allowlist_row(db, entry_id)
+    changed_enabled = payload.enabled is not None and payload.enabled != row.enabled
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.note is not None:
+        row.note = payload.note.strip()[:500]
+    row.updated_by = admin.id
+    if changed_enabled:
+        record_audit_event(
+            db, actor_user_id=admin.id,
+            action="mail_allowlist.enabled" if row.enabled else "mail_allowlist.disabled",
+            correlation_id=str(row.id), target_type="mail_recipient_allowlist", target_id=str(row.id),
+            details={}, commit=False,
+        )
+    db.commit()
+    db.refresh(row)
+    return MailAllowlistEntryOut(
+        id=str(row.id), normalized_email=row.normalized_email, enabled=row.enabled,
+        note=row.note, source="portal_managed", updated_at=row.updated_at,
+        updated_by=str(row.updated_by) if row.updated_by else None,
+    )
+
+
+@router.delete("/mail-allowlist/{entry_id}", status_code=status.HTTP_200_OK)
+def delete_mail_allowlist_entry(
+    entry_id: uuid.UUID,
+    admin: User = Depends(require_portal_admin),
+    db: Session = Depends(get_db),
+    _v: None = Depends(require_no_active_view_as),
+) -> dict:
+    row = _get_allowlist_row(db, entry_id)
+    email = row.normalized_email
+    record_audit_event(
+        db, actor_user_id=admin.id, action="mail_allowlist.removed",
+        correlation_id=str(row.id), target_type="mail_recipient_allowlist", target_id=str(row.id),
+        details={"normalized_email": email}, commit=False,
+    )
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "normalized_email": email}
 
 
 @router.post("/entra-directory/refresh")

@@ -28,6 +28,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
       revokeInvitation: vi.fn(),
       previewInvitation: vi.fn(),
       entraB2bInvite: vi.fn(),
+      getInvitationDeliveryControls: vi.fn(),
+      addMailAllowlistEntry: vi.fn(),
+      updateMailAllowlistEntry: vi.fn(),
+      deleteMailAllowlistEntry: vi.fn(),
     },
   };
 });
@@ -80,6 +84,20 @@ const INV: Invitation = {
   updated_at: "2026-09-08T10:00:00Z",
 };
 
+const CONTROLS = {
+  environment: "azure-dev",
+  environment_label: "Development — Internal test delivery only",
+  policy: "internal_allowlist",
+  is_production: false,
+  is_non_production: true,
+  corporate_domain_required: false,
+  internal_domain: "dijitalteam.com",
+  entries: [
+    { id: null, normalized_email: "corp@dijitalteam.com", enabled: true, note: "", source: "environment" as const },
+    { id: "e1", normalized_email: "madusankaweeriyasinghe20@gmail.com", enabled: true, note: "gmail test", source: "portal_managed" as const },
+  ],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/");
@@ -88,9 +106,10 @@ beforeEach(() => {
   vi.mocked(api.listInvitationsPaged).mockResolvedValue({
     items: [INV], totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
   });
+  vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue(CONTROLS);
 });
 
-function renderSection(activeSubsection: "eligible" | "history" = "eligible") {
+function renderSection(activeSubsection: "eligible" | "history" | "controls" = "eligible") {
   return render(
     <InvitationsSection
       hidden={false}
@@ -287,6 +306,76 @@ describe("InvitationsSection", () => {
         expect(call[1].q).toBeFalsy();
         expect(call[1].status).toBeFalsy();
       }
+    });
+  });
+
+  describe("Delivery Controls sub-tab", () => {
+    it("shows the environment indicator and the effective allowlist with source badges", async () => {
+      renderSection("controls");
+      await waitFor(() =>
+        expect(screen.getByText(/Development — Internal test delivery only/)).toBeInTheDocument(),
+      );
+      expect(screen.getByText("corp@dijitalteam.com")).toBeInTheDocument();
+      expect(screen.getByText("madusankaweeriyasinghe20@gmail.com")).toBeInTheDocument();
+      expect(screen.getByText("Environment")).toBeInTheDocument();
+      expect(screen.getByText("Portal managed")).toBeInTheDocument();
+      // the environment row is read-only
+      const envRow = screen.getByText("corp@dijitalteam.com").closest("tr")!;
+      expect(within(envRow).getByText("read-only")).toBeInTheDocument();
+      expect(within(envRow).queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+    });
+
+    it("adding an approved recipient calls the CRUD API and never sends an invitation", async () => {
+      vi.mocked(api.addMailAllowlistEntry).mockResolvedValue({
+        id: "e2", normalized_email: "tester@dijitalteam.com", enabled: true, note: "", source: "portal_managed",
+      });
+      renderSection("controls");
+      await waitFor(() => expect(screen.getByText("corp@dijitalteam.com")).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText("Recipient email to approve"), {
+        target: { value: "tester@dijitalteam.com" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Add recipient/ }));
+      await waitFor(() =>
+        expect(api.addMailAllowlistEntry).toHaveBeenCalledWith(HEADERS, {
+          email: "tester@dijitalteam.com",
+          note: undefined,
+        }),
+      );
+      expect(api.sendInvitation).not.toHaveBeenCalled();
+      expect(api.resendInvitation).not.toHaveBeenCalled();
+      expect(api.createInvitation).not.toHaveBeenCalled();
+    });
+
+    it("blocks an invalid or plus-addressed email before calling the API", async () => {
+      renderSection("controls");
+      await waitFor(() => expect(screen.getByText("corp@dijitalteam.com")).toBeInTheDocument());
+      const input = screen.getByLabelText("Recipient email to approve");
+      fireEvent.change(input, { target: { value: "not-an-email" } });
+      expect(screen.getByText(/valid email address/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Add recipient/ })).toBeDisabled();
+      fireEvent.change(input, { target: { value: "corp+tag@dijitalteam.com" } });
+      expect(screen.getByText(/Plus-addressed/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Add recipient/ }));
+      expect(api.addMailAllowlistEntry).not.toHaveBeenCalled();
+    });
+
+    it("removing a portal-managed entry asks for confirmation", async () => {
+      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+      vi.mocked(api.deleteMailAllowlistEntry).mockResolvedValue({
+        deleted: true, normalized_email: "madusankaweeriyasinghe20@gmail.com",
+      });
+      renderSection("controls");
+      await waitFor(() =>
+        expect(screen.getByText("madusankaweeriyasinghe20@gmail.com")).toBeInTheDocument(),
+      );
+      const row = screen.getByText("madusankaweeriyasinghe20@gmail.com").closest("tr")!;
+      fireEvent.click(within(row).getByRole("button", { name: /Remove/ }));
+      expect(confirmSpy).toHaveBeenCalled();
+      expect(api.deleteMailAllowlistEntry).not.toHaveBeenCalled();
+      confirmSpy.mockReturnValue(true);
+      fireEvent.click(within(row).getByRole("button", { name: /Remove/ }));
+      await waitFor(() => expect(api.deleteMailAllowlistEntry).toHaveBeenCalledWith(HEADERS, "e1"));
+      confirmSpy.mockRestore();
     });
   });
 });

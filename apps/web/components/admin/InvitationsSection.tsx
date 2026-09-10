@@ -15,6 +15,7 @@ import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Pagination } from "../ui/Pagination";
 import { neutralOutlineBtnCls, selectCls, SortableTh } from "./adminShared";
+import { DeliveryControlsPanel } from "./DeliveryControlsPanel";
 import { InlineLoader } from "./InlineLoader";
 
 const INV_STATUSES = [
@@ -58,7 +59,7 @@ export function InvitationsSection({
   bumpOverview,
 }: {
   hidden: boolean;
-  activeSubsection?: "eligible" | "history";
+  activeSubsection?: "eligible" | "history" | "controls";
   headers: AuthHeaders;
   onError: (message: string | null) => void;
   bumpOverview: () => void;
@@ -213,6 +214,16 @@ export function InvitationsSection({
         Invite people to the portal and track rollout. Sending uses the configured mail transport - in Dev the
         null / no-send transport writes to a dev outbox and emails nobody.
       </p>
+
+      {health?.environment && health.environment.toLowerCase() !== "prod" && (
+        <div
+          className="mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold"
+          style={{ background: "#fff7ed", borderColor: "#f4d3bb", color: "#8c4e21" }}
+          role="status"
+        >
+          {(health.environment.toLowerCase().includes("dev") ? "Development" : health.environment.toUpperCase())} — internal email testing only
+        </div>
+      )}
 
       {health && (
         <div
@@ -549,6 +560,14 @@ export function InvitationsSection({
       </div>
       </div>
 
+      <div hidden={activeSubsection !== "controls"}>
+        <DeliveryControlsPanel
+          hidden={activeSubsection !== "controls"}
+          headers={headers}
+          active={activeSubsection === "controls"}
+        />
+      </div>
+
       {preview && (
         <div
           role="dialog"
@@ -566,6 +585,14 @@ export function InvitationsSection({
                 Close
               </button>
             </div>
+            {preview.is_non_production && (
+              <p
+                className="mb-1 rounded border px-2 py-1 text-[11px] font-medium"
+                style={{ background: "#fff7ed", borderColor: "#f4d3bb", color: "#8c4e21" }}
+              >
+                {(preview.environment || "non-production").toUpperCase()} — internal test invitation only
+              </p>
+            )}
             <p className="text-xs text-slate-500">Subject: {preview.subject}</p>
             {preview.recipient_roles.length > 0 && (
               <p className="text-xs text-slate-500">Roles at send time: {preview.recipient_roles.join(", ")}</p>

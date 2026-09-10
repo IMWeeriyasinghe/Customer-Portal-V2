@@ -20,12 +20,14 @@ the guest population, and the one permitted live recipient is explicit.
 """
 from __future__ import annotations
 
+import base64
 import html
 import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -39,6 +41,14 @@ class NotAllowlistedError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class InlineImage:
+    content_id: str
+    filename: str
+    mime: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class MailMessage:
     to: str
     subject: str
@@ -46,6 +56,36 @@ class MailMessage:
     text_body: str
     # Opaque correlation id echoed back on the result (invitation id).
     correlation_id: str = ""
+    # Sender display name to request (Graph "from"). Exchange Online may still
+    # override it with the shared mailbox's directory display name.
+    from_name: str = ""
+    # Set by the caller when the central invitation-policy service has already
+    # authoritatively approved this recipient (env + DB allowlist, or the
+    # production policy). The transport's own allowlist guard is then a no-op
+    # backstop - the allowlist is still enforced, just one layer up.
+    policy_approved: bool = False
+    # Inline (cid:) images referenced by the HTML body.
+    inline_images: tuple[InlineImage, ...] = ()
+
+
+# The invitation email's brand logo, embedded as an inline cid: attachment so
+# no external asset is fetched by the recipient's mail client.
+LOGO_CID = "dijital-team-logo"
+_LOGO_PATH = Path(__file__).with_name("assets") / "dijital-team-logo.png"
+
+
+@lru_cache(maxsize=1)
+def load_logo_bytes() -> bytes:
+    return _LOGO_PATH.read_bytes()
+
+
+def invitation_logo_image() -> InlineImage:
+    return InlineImage(
+        content_id=LOGO_CID,
+        filename="dijital-team-logo.png",
+        mime="image/png",
+        data=load_logo_bytes(),
+    )
 
 
 @dataclass(frozen=True)
@@ -80,6 +120,12 @@ def _allowlisted(recipient: str, settings: Settings) -> bool:
 
 
 def _guard_allowlist(message: MailMessage, settings: Settings) -> None:
+    # The central invitation-policy service is the authority; when it has
+    # approved the recipient this backstop must not second-guess it (e.g. a
+    # portal-managed DB allowlist entry, or an external recipient under the
+    # production policy - neither is in the env MAIL_ALLOWLIST).
+    if message.policy_approved:
+        return
     if not _allowlisted(message.to, settings):
         # User-facing: no internal configuration names / env-var instructions.
         raise NotAllowlistedError(
@@ -128,6 +174,8 @@ class NullMailTransport:
             "allowlist": self._settings.mail_allowlist_list,
             "shared_mailbox": self._settings.mail_shared_mailbox or None,
             "portal_url": self._settings.portal_public_url or None,
+            "environment": self._settings.environment,
+            "invitation_policy": (self._settings.mail_invitation_policy or "").strip().lower() or "(unset)",
             "dev_outbox": str(self._outbox_path()),
         }
 
@@ -199,14 +247,29 @@ class GraphMailTransport:
                 detail=f"managed-identity token acquisition failed: {type(exc).__name__}",
             )
 
-        payload = {
-            "message": {
-                "subject": message.subject,
-                "body": {"contentType": "HTML", "content": message.html_body},
-                "toRecipients": [{"emailAddress": {"address": message.to}}],
-            },
-            "saveToSentItems": True,
+        graph_message: dict = {
+            "subject": message.subject,
+            "body": {"contentType": "HTML", "content": message.html_body},
+            "toRecipients": [{"emailAddress": {"address": message.to}}],
         }
+        from_name = (message.from_name or self._settings.mail_from_name or "").strip()
+        if from_name:
+            # Exchange Online may still substitute the mailbox's directory
+            # display name at delivery - see the sender-name test + docs.
+            graph_message["from"] = {"emailAddress": {"address": mailbox, "name": from_name}}
+        if message.inline_images:
+            graph_message["attachments"] = [
+                {
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": img.filename,
+                    "contentType": img.mime,
+                    "isInline": True,
+                    "contentId": img.content_id,
+                    "contentBytes": base64.b64encode(img.data).decode("ascii"),
+                }
+                for img in message.inline_images
+            ]
+        payload = {"message": graph_message, "saveToSentItems": True}
         url = f"{self._GRAPH_BASE}/users/{mailbox}/sendMail"
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         try:
@@ -253,6 +316,8 @@ class GraphMailTransport:
             "allowlist": self._settings.mail_allowlist_list,
             "shared_mailbox": self._settings.mail_shared_mailbox or None,
             "portal_url": self._settings.portal_public_url or None,
+            "environment": self._settings.environment,
+            "invitation_policy": (self._settings.mail_invitation_policy or "").strip().lower() or "(unset)",
             "auth": "app-only via managed identity (DefaultAzureCredential); no secret stored",
         }
 
@@ -281,57 +346,136 @@ def get_transport(settings: Settings | None = None) -> MailTransport:
 BRAND_NAME = "Dijital Team Customer Portal"
 
 
+def _env_marker(environment: str) -> tuple[str, str]:
+    """Returns (subject_prefix, non_production_banner_text) for the environment.
+    Production (and the unit-test env) get no marker; Dev / UAT get an
+    unmistakable non-production marker so a test invitation can never be
+    mistaken for the real thing."""
+    env = (environment or "").strip().lower()
+    if env in ("dev", "azure-dev"):
+        return (
+            "[DEV TEST] ",
+            "This is a non-production test invitation. Do not forward this email outside Dijital Team.",
+        )
+    if env == "uat":
+        return (
+            "[UAT TEST] ",
+            "This is a non-production test invitation. Do not forward this email outside Dijital Team.",
+        )
+    return ("", "")
+
+
 # --------------------------------------------------------------------------- #
-# Branded invitation email - inline CSS only, no external asset, plain-text   #
-# alternative part, one recipient per message (never CC/BCC).                 #
+# Branded invitation email - email-safe HTML, inline styles, one inline cid:  #
+# logo (no externally hosted image / tracking pixel), plain-text alternative, #
+# one recipient per message (never CC/BCC).                                   #
 # --------------------------------------------------------------------------- #
 def render_invitation_email(
     *,
     recipient_name: str,
     portal_url: str,
+    environment: str = "",
 ) -> tuple[str, str, str]:
     """Returns (subject, html_body, text_body).
 
     ``portal_url`` is the one configured public portal URL for this
-    environment (``Settings.portal_public_url``); it is used verbatim for
-    both the CTA button ``href`` and the visible fallback hyperlink. The
-    caller validates it before sending; it is HTML-escaped here regardless.
+    environment (``Settings.portal_public_url``) - used verbatim for both the
+    CTA button ``href`` and the visible fallback hyperlink, and never any
+    other environment's URL. ``environment`` drives the Dev / UAT
+    non-production subject prefix + body banner. All recipient-derived values
+    are HTML-escaped.
     """
     safe_name = html.escape(recipient_name or "there")
     safe_url = html.escape(portal_url, quote=True)
-    subject = f"You're invited to the {BRAND_NAME}"
+    prefix, banner = _env_marker(environment)
+    subject = f"{prefix}You're invited to the {BRAND_NAME}"
+
+    banner_html = (
+        f"""
+      <tr><td style="padding:0 34px 18px;">
+        <div style="border:1px solid #f3c9c6;background:#fdeceb;border-radius:10px;padding:11px 14px;
+          font-size:12px;line-height:18px;color:#a5271f;">{html.escape(banner)}</div>
+      </td></tr>"""
+        if banner
+        else ""
+    )
+    banner_text = f"{banner}\n\n" if banner else ""
+
     html_body = f"""\
-<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#f7f7f5;padding:24px">
-  <div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden">
-    <div style="background:linear-gradient(135deg,#bf1e2e,#f1592a,#fcb040);height:6px"></div>
-    <div style="padding:28px 28px 8px">
-      <h1 style="margin:0 0 8px;font-size:20px;color:#1f2937">Hi {safe_name},</h1>
-      <p style="margin:0 0 12px;font-size:14px;color:#374151;line-height:1.55">
-        You've been invited to the {BRAND_NAME}.
-      </p>
-      <p style="margin:0 0 20px;font-size:14px;color:#374151;line-height:1.55">
-        Sign in with your Microsoft account&mdash;or your Google account as a guest&mdash;to access
-        the portal. There is no separate password to create.
-      </p>
-      <p style="margin:0 0 20px">
-        <a href="{safe_url}" style="display:inline-block;background:#f1592a;color:#fff;text-decoration:none;
-          padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Access the Customer Portal</a>
-      </p>
-      <p style="margin:0 0 4px;font-size:12px;color:#6b7280">If the button doesn't work, use this link:</p>
-      <p style="margin:0 0 18px;font-size:12px;color:#6b7280;word-break:break-all">
-        <a href="{safe_url}" style="color:#f1592a;text-decoration:underline">{safe_url}</a>
-      </p>
-    </div>
-    <div style="padding:14px 28px;border-top:1px solid #f0f0f0;font-size:11px;color:#9ca3af">
-      This invitation was sent by a portal administrator. If you weren't expecting it, you can ignore this email.
-    </div>
-  </div>
-</div>"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Welcome to the {BRAND_NAME}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#eef1f5;color:#0f0b0a;
+  font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your secure customer workspace is ready.</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+  style="width:100%;background:#eef1f5;">
+<tr><td align="center" style="padding:34px 14px;">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;
+  max-width:600px;background:#ffffff;border:1px solid #e1e5eb;border-radius:16px;overflow:hidden;">
+<tr><td style="height:6px;font-size:0;line-height:0;
+  background:#f1592a;background-image:linear-gradient(90deg,#bf1e2e 0%,#f1592a 58%,#fcb040 100%);">&nbsp;</td></tr>
+<tr><td style="padding:26px 34px 6px;">
+  <img src="cid:{LOGO_CID}" width="170" alt="Dijital Team"
+    style="display:block;width:170px;max-width:60%;height:auto;border:0;">
+</td></tr>
+<tr><td style="padding:22px 34px 4px;">
+  <div style="font-size:11px;line-height:16px;color:#bf1e2e;font-weight:700;
+    text-transform:uppercase;letter-spacing:1px;">Welcome to the {BRAND_NAME}</div>
+  <h1 style="margin:8px 0 12px;font-size:24px;line-height:30px;color:#0f0b0a;font-weight:600;">
+    Welcome to the {BRAND_NAME}</h1>
+  <p style="margin:0 0 8px;font-size:15px;line-height:23px;color:#344054;">Hi {safe_name},</p>
+  <p style="margin:0;font-size:15px;line-height:23px;color:#4d586b;">
+    You've been invited to the <strong style="color:#0f0b0a;">{BRAND_NAME}</strong>, your secure
+    space to access the information and services shared with you by Dijital Team.</p>
+</td></tr>{banner_html}
+<tr><td style="padding:14px 34px 22px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+    style="background:#fcfcfb;border:1px solid #e6e8ec;border-radius:10px;">
+  <tr><td style="width:5px;background:#fcb040;font-size:0;line-height:0;">&nbsp;</td>
+  <td style="padding:14px 16px;font-size:13px;line-height:20px;color:#566176;">
+    <strong style="display:block;color:#8c4e21;font-size:11px;text-transform:uppercase;letter-spacing:.6px;">
+      Simple, secure sign-in</strong>
+    Sign in with your Microsoft account, or your Google account as a guest.
+    There is no separate portal password to create.</td></tr></table>
+</td></tr>
+<tr><td style="padding:0 34px 28px;">
+  <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+    <td bgcolor="#e55230" style="border-radius:8px;
+      background-image:linear-gradient(105deg,#bf1e2e,#f1592a 66%,#ef8730);">
+      <a href="{safe_url}" style="display:inline-block;padding:13px 22px;color:#ffffff;text-decoration:none;
+        font-size:14px;line-height:18px;font-weight:700;border-radius:8px;">Access the Customer Portal &rarr;</a>
+    </td></tr></table>
+  <p style="margin:18px 0 4px;font-size:12px;line-height:18px;color:#667085;">
+    If the button does not work, use this secure link:</p>
+  <p style="margin:0;font-size:12px;line-height:18px;word-break:break-all;">
+    <a href="{safe_url}" style="color:#bf1e2e;text-decoration:underline;">{safe_url}</a></p>
+</td></tr>
+<tr><td style="padding:18px 34px 22px;background:#fafafa;border-top:1px solid #e8ebf0;">
+  <p style="margin:0 0 6px;font-size:12px;line-height:18px;color:#667085;">
+    This invitation was sent by an authorised portal administrator. If you were not expecting it,
+    you can safely ignore this email.</p>
+  <p style="margin:0;font-size:11px;line-height:16px;color:#98a2b3;">&copy; Dijital Team Pty Ltd</p>
+</td></tr>
+</table></td></tr></table>
+</body></html>"""
+
     text_body = (
+        f"{banner_text}"
+        f"Welcome to the {BRAND_NAME}\n\n"
         f"Hi {recipient_name or 'there'},\n\n"
-        f"You've been invited to the {BRAND_NAME}.\n\n"
-        "Sign in with your Microsoft account - or your Google account as a guest - "
-        "to access the portal. There is no separate password to create.\n\n"
-        f"{portal_url}\n"
+        f"You've been invited to the {BRAND_NAME}, your secure space to access the information "
+        "and services shared with you by Dijital Team.\n\n"
+        "Sign in with your Microsoft account - or your Google account as a guest - to access the "
+        "portal. There is no separate portal password to create.\n\n"
+        f"Access the Customer Portal: {portal_url}\n\n"
+        "This invitation was sent by an authorised portal administrator. If you were not expecting "
+        "it, you can safely ignore this email.\n"
     )
     return subject, html_body, text_body

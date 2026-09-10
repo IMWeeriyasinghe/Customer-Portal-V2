@@ -46,6 +46,8 @@ def _null_transport(tmp_path, monkeypatch):
     monkeypatch.setenv("MAIL_TRANSPORT", "null")
     monkeypatch.setenv("MAIL_DEV_OUTBOX_DIR", str(tmp_path))
     monkeypatch.setenv("MAIL_ALLOWLIST", "@example.com,allow@gmail.com")
+    # Dev/test invitation-delivery policy: only send to allowlisted recipients.
+    monkeypatch.setenv("MAIL_INVITATION_POLICY", "internal_allowlist")
     # The one configured public portal URL (Dev value) - exercises the real
     # PORTAL_PUBLIC_URL setting rather than the local fallback.
     monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://customerportal-dev.dijitalteam.com")
@@ -204,8 +206,9 @@ def test_reopen_entra_unmatched_recipient_is_not_reported_as_resent(client_facto
 
 
 def test_reopen_send_failure_not_allowlisted_keeps_reopen_durable(client_factory, seeded):
-    """Case (a): NotAllowlistedError path. The invitation ends send_failed and
-    BOTH invitation.reopened and invitation.send_failed are persisted."""
+    """Case (a): the recipient is blocked by the invitation-delivery policy.
+    The invitation ends send_failed and BOTH invitation.reopened and
+    invitation.blocked_by_policy are persisted (the reopen is not rolled back)."""
     db = seeded["db"]
     c = client_factory("admin")
     _make_entra_match(db, "blocked@notallowed.test")  # not on the allowlist
@@ -219,7 +222,7 @@ def test_reopen_send_failure_not_allowlisted_keeps_reopen_durable(client_factory
     db.refresh(row)
     assert row.status == "send_failed"
     assert _audit_count(db, "invitation.reopened", inv_id) == 1
-    assert _audit_count(db, "invitation.send_failed", inv_id) == 1
+    assert _audit_count(db, "invitation.blocked_by_policy", inv_id) == 1
 
 
 def test_reopen_send_failure_transport_result_keeps_reopen_durable(client_factory, seeded, monkeypatch):
@@ -354,10 +357,14 @@ def test_preview_returns_branded_html_and_no_email_is_sent(client_factory, tmp_p
     assert r.status_code == 200
     body = r.json()
     html_body = body["html_body"]
-    # new subject + brand name; old wording absent
-    assert body["subject"] == "You're invited to the Dijital Team Customer Portal"
+    # new subject + brand name + Dev non-production marker; old wording absent
+    assert body["subject"] == "[DEV TEST] You're invited to the Dijital Team Customer Portal"
+    assert body["environment"] == "dev" and body["is_non_production"] is True
     assert "Dijital Team Customer Portal" in html_body
     assert "Dijital Team Portal" not in html_body
+    assert "Welcome to the Dijital Team Customer Portal" in html_body
+    # Dev non-production banner in the body
+    assert "non-production test invitation" in html_body
     # new CTA; old CTA absent
     assert "Access the Customer Portal" in html_body
     assert "Open the portal" not in html_body
@@ -371,7 +378,10 @@ def test_preview_returns_branded_html_and_no_email_is_sent(client_factory, tmp_p
     assert "customerportal.dijitalteam.com" not in html_body.replace(
         "customerportal-dev.dijitalteam.com", ""
     )
-    assert "<img" not in html_body
+    # the logo is an inline cid: attachment, never an externally hosted image
+    assert 'src="cid:dijital-team-logo"' in html_body
+    assert "http://" not in html_body and "https://customerportal" in html_body
+    assert "src=\"http" not in html_body
     assert body["recipient_email"] == "prev@example.com"
     # nothing was sent
     outbox = tmp_path / "dev_outbox.jsonl"

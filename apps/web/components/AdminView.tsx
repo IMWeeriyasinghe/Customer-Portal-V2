@@ -485,7 +485,9 @@ export function AdminView() {
   });
   const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
-  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history">("eligible");
+  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls">(
+    "eligible",
+  );
   const [auditSubsection, setAuditSubsection] = useState<"events" | "retention">("events");
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
@@ -1053,8 +1055,8 @@ export function AdminView() {
         </nav>
       )}
       {activeCategory === "invitations" && (
-        <nav aria-label="Portal Invitation sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur" style={{ borderColor: "#f4c7ad" }}>
-          {[["eligible", "Eligible Recipients", "Choose people for the portal rollout"], ["history", "Invitations & History", "Track delivery, sign-in and revoked access"]].map(([id, label, description]) => <button key={id} type="button" role="tab" aria-label={label} aria-selected={invitationSubsection === id} onClick={() => setInvitationSubsection(id as typeof invitationSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition ${invitationSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={invitationSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}><span className="block text-xs font-semibold">{label}</span><span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span></button>)}
+        <nav aria-label="Portal Invitation sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur sm:grid-cols-3" style={{ borderColor: "#f4c7ad" }}>
+          {[["eligible", "Eligible Recipients", "Choose people for the portal rollout"], ["history", "Invitations & History", "Track delivery, sign-in and revoked access"], ["controls", "Delivery Controls", "Environment and approved recipient allowlist"]].map(([id, label, description]) => <button key={id} type="button" role="tab" aria-label={label} aria-selected={invitationSubsection === id} onClick={() => setInvitationSubsection(id as typeof invitationSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition ${invitationSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={invitationSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}><span className="block text-xs font-semibold">{label}</span><span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span></button>)}
         </nav>
       )}
       {activeCategory === "audit" && (

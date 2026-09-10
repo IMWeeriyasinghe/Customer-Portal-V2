@@ -155,12 +155,14 @@ def test_render_invitation_email_is_self_contained():
         recipient_name="Ada Lovelace",
         portal_url="https://portal.example.com",
     )
+    # no environment -> production wording (no [DEV TEST] / [UAT TEST] prefix)
     assert subject == "You're invited to the Dijital Team Customer Portal"
     assert "https://portal.example.com" in html_body and "https://portal.example.com" in text_body
     assert "Ada Lovelace" in text_body
-    # no external asset / remote image
-    assert "http://" not in html_body.replace("http://www.w3.org", "")
-    assert "<img" not in html_body
+    # the only image is the inline cid: logo - no externally hosted image / pixel
+    assert 'src="cid:dijital-team-logo"' in html_body
+    assert 'src="http' not in html_body
+    assert "http://" not in html_body
 
 
 def test_render_invitation_email_brand_wording_and_cta():
@@ -175,12 +177,34 @@ def test_render_invitation_email_brand_wording_and_cta():
     assert "Dijital Team Portal" not in subject
     assert "Dijital Team Portal" not in html_body
     assert "Dijital Team Portal" not in text_body
-    # new CTA label; the old one is gone
+    # heading + CTA label; the old CTA is gone
+    assert "Welcome to the Dijital Team Customer Portal" in html_body
     assert "Access the Customer Portal" in html_body
     assert "Open the portal" not in html_body
-    # required body intro sentence
-    assert "There is no separate password to create." in html_body
-    assert "There is no separate password to create." in text_body
+    # sign-in explanation
+    assert "no separate portal password to create" in html_body
+    assert "no separate portal password to create" in text_body
+
+
+def test_render_invitation_email_environment_markers():
+    dev_subject, dev_html, dev_text = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+    )
+    assert dev_subject == "[DEV TEST] You're invited to the Dijital Team Customer Portal"
+    assert "non-production test invitation" in dev_html
+    assert "Do not forward this email outside Dijital Team" in dev_text
+
+    uat_subject, uat_html, _ = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-uat.dijitalteam.com", environment="uat"
+    )
+    assert uat_subject == "[UAT TEST] You're invited to the Dijital Team Customer Portal"
+    assert "non-production test invitation" in uat_html
+
+    prod_subject, prod_html, _ = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal.dijitalteam.com", environment="prod"
+    )
+    assert prod_subject == "You're invited to the Dijital Team Customer Portal"
+    assert "non-production test invitation" not in prod_html
 
 
 def test_render_invitation_email_cta_and_fallback_share_one_url():

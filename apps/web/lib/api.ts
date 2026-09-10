@@ -792,6 +792,27 @@ export interface InvitationPreview {
   text_body: string;
   recipient_email: string;
   recipient_roles: string[];
+  environment?: string;
+  is_non_production?: boolean;
+}
+export interface MailAllowlistEntry {
+  id: string | null;
+  normalized_email: string;
+  enabled: boolean;
+  note: string;
+  source: "environment" | "portal_managed";
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+export interface DeliveryControls {
+  environment: string;
+  environment_label: string;
+  policy: string;
+  is_production: boolean;
+  is_non_production: boolean;
+  corporate_domain_required: boolean;
+  internal_domain: string;
+  entries: MailAllowlistEntry[];
 }
 export interface MailHealth {
   transport: string;
@@ -802,6 +823,9 @@ export interface MailHealth {
   dev_outbox?: string;
   configured?: boolean;
   note?: string;
+  environment?: string;
+  invitation_policy?: string;
+  portal_url?: string | null;
 }
 
 export interface AuditEvent {
@@ -1684,6 +1708,21 @@ export const api = {
   entraB2bInvite: (auth: AuthHeaders, id: string) =>
     apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/entra-b2b-invite`, auth, { method: "POST" }),
   getMailHealth: (auth: AuthHeaders) => apiFetch<MailHealth>("/api/v1/admin/mail/health", auth),
+  getInvitationDeliveryControls: (auth: AuthHeaders) =>
+    apiFetch<DeliveryControls>("/api/v1/admin/invitation-delivery-controls", auth),
+  addMailAllowlistEntry: (auth: AuthHeaders, body: { email: string; note?: string }) =>
+    apiFetch<MailAllowlistEntry>("/api/v1/admin/mail-allowlist", auth, { method: "POST", body }),
+  updateMailAllowlistEntry: (
+    auth: AuthHeaders,
+    id: string,
+    body: { enabled?: boolean; note?: string },
+  ) => apiFetch<MailAllowlistEntry>(`/api/v1/admin/mail-allowlist/${id}`, auth, { method: "PATCH", body }),
+  deleteMailAllowlistEntry: (auth: AuthHeaders, id: string) =>
+    apiFetch<{ deleted: boolean; normalized_email: string }>(
+      `/api/v1/admin/mail-allowlist/${id}`,
+      auth,
+      { method: "DELETE" },
+    ),
   refreshEntraDirectory: (auth: AuthHeaders) =>
     apiFetch<{ rows: number; synced: boolean; note: string }>(
       "/api/v1/admin/entra-directory/refresh",
