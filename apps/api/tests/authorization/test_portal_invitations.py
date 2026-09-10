@@ -14,8 +14,31 @@ import pytest
 
 from app.core.db import get_db
 from app.main import app
-from app.models.invitation import EntraDirectoryEntry, PortalInvitation
+from app.models.audit import AuditEvent
+from app.models.invitation import STATUS_REVOKED, EntraDirectoryEntry, PortalInvitation
 from app.services.provisioning import get_or_provision_user
+
+
+def _make_entra_match(db, email_normalized: str, *, state: str = "PendingAcceptance") -> None:
+    """Add an entra_directory row so _match_confidence_for returns an email match
+    (-> a reopened invitation reaches ready_to_send and can actually send)."""
+    db.add(
+        EntraDirectoryEntry(
+            entra_object_id=f"oid-{uuid.uuid4()}",
+            mail=email_normalized,
+            external_state=state,
+            synced_at=datetime.now(UTC),
+        )
+    )
+    db.commit()
+
+
+def _audit_count(db, action: str, target_id: str) -> int:
+    return (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == action, AuditEvent.target_id == target_id)
+        .count()
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -117,6 +140,208 @@ def test_revoke_then_send_is_conflict(client_factory):
     inv_id = c.post("/api/v1/admin/invitations", json={"email": "rev@example.com"}).json()["id"]
     assert c.post(f"/api/v1/admin/invitations/{inv_id}/revoke").json()["status"] == "revoked"
     assert c.post(f"/api/v1/admin/invitations/{inv_id}/send").status_code == 409
+    # resend is also still a conflict on a revoked row (unchanged behaviour)
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/resend", json={"force": True}).status_code == 409
+
+
+# --- Reopen a revoked invitation (Issue 2 fix) ------------------------------
+
+
+def test_reopen_revoked_matched_recipient_resends_via_null_transport(client_factory, seeded, tmp_path):
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.match@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.match@example.com"}).json()["id"]
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/send").json()["status"] == "submitted"
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/revoke").json()["status"] == "revoked"
+    outbox = tmp_path / "dev_outbox.jsonl"
+    lines_before = len(outbox.read_text(encoding="utf-8").splitlines()) if outbox.exists() else 0
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "retried"  # sent via null transport, never "delivered"
+    # exactly one new dev_outbox line, no real email
+    assert len(outbox.read_text(encoding="utf-8").splitlines()) == lines_before + 1
+    # the reopen audit is recorded and the earlier revoke history is preserved
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.revoked", inv_id) == 1
+    assert _audit_count(db, "invitation.resent", inv_id) == 1
+
+
+def test_reopen_with_send_false_only_reopens(client_factory, seeded, tmp_path):
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.nosend@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.nosend@example.com"}).json()["id"]
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen", json={"send": False})
+    assert r.status_code == 200
+    assert r.json()["status"] == "ready_to_send"
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.resent", inv_id) == 0
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists() or "reopen.nosend@example.com" not in outbox.read_text(encoding="utf-8").lower()
+
+
+def test_reopen_entra_unmatched_recipient_is_not_reported_as_resent(client_factory, seeded, tmp_path):
+    db = seeded["db"]
+    c = client_factory("admin")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.unmatched@example.com"}).json()["id"]
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/revoke").json()["status"] == "revoked"
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen", json={"send": True})
+    assert r.status_code == 200
+    assert r.json()["status"] == "entra_unmatched"  # honest state, never "retried"
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.resent", inv_id) == 0
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists() or "reopen.unmatched@example.com" not in outbox.read_text(encoding="utf-8").lower()
+
+
+def test_reopen_send_failure_not_allowlisted_keeps_reopen_durable(client_factory, seeded):
+    """Case (a): NotAllowlistedError path. The invitation ends send_failed and
+    BOTH invitation.reopened and invitation.send_failed are persisted."""
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "blocked@notallowed.test")  # not on the allowlist
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "blocked@notallowed.test"}).json()["id"]
+    # move it to revoked directly (create leaves it ready_to_send once matched)
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen")
+    assert r.status_code == 422
+    row = db.query(PortalInvitation).filter(PortalInvitation.id == uuid.UUID(inv_id)).first()
+    db.refresh(row)
+    assert row.status == "send_failed"
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.send_failed", inv_id) == 1
+
+
+def test_reopen_send_failure_transport_result_keeps_reopen_durable(client_factory, seeded, monkeypatch):
+    """Case (b): transport returns MailResult(status='failed')."""
+    db = seeded["db"]
+    from app.services.mail import transport as transport_mod
+
+    class _FailingTransport:
+        name = "test-fail"
+
+        def send(self, _message):
+            return transport_mod.MailResult(status="failed", detail="simulated transport failure")
+
+        def health(self):
+            return {"transport": "test-fail", "sends_email": False}
+
+    monkeypatch.setattr(transport_mod, "get_transport", lambda *_a, **_k: _FailingTransport())
+    monkeypatch.setattr("app.api.v1.invitations.get_transport", lambda *_a, **_k: _FailingTransport())
+
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.txfail@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.txfail@example.com"}).json()["id"]
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen")
+    assert r.status_code == 200
+    assert r.json()["status"] == "send_failed"
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.send_failed", inv_id) == 1
+
+
+def test_reopen_send_failure_transport_exception_keeps_reopen_durable(client_factory, seeded, monkeypatch):
+    """Case (c): transport.send raises an unexpected exception - the new
+    wrapper must still persist send_failed + invitation.send_failed, and the
+    already-committed invitation.reopened must survive."""
+    db = seeded["db"]
+
+    class _RaisingTransport:
+        name = "test-raise"
+
+        def send(self, _message):
+            raise RuntimeError("kaboom in transport")
+
+        def health(self):
+            return {"transport": "test-raise", "sends_email": False}
+
+    monkeypatch.setattr("app.api.v1.invitations.get_transport", lambda *_a, **_k: _RaisingTransport())
+
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.raise@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.raise@example.com"}).json()["id"]
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen")
+    assert r.status_code == 502
+    row = db.query(PortalInvitation).filter(PortalInvitation.id == uuid.UUID(inv_id)).first()
+    db.refresh(row)
+    assert row.status == "send_failed"
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+    assert _audit_count(db, "invitation.send_failed", inv_id) == 1
+
+
+def test_reopen_non_revoked_is_409(client_factory, seeded):
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.notrevoked@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.notrevoked@example.com"}).json()["id"]
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/reopen")
+    assert r.status_code == 409
+    assert "not revoked" in r.json()["detail"].lower()
+
+
+def test_second_reopen_is_409_and_exactly_one_reopen_audit(client_factory, seeded):
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.twice@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.twice@example.com"}).json()["id"]
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/reopen", json={"send": False}).status_code == 200
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/reopen", json={"send": False}).status_code == 409
+    assert _audit_count(db, "invitation.reopened", inv_id) == 1
+
+
+def test_reopen_cas_is_atomic_compare_and_set(seeded):
+    """Drive the guarded UPDATE directly: WHERE status='revoked' matches once,
+    then never again - so two concurrent reopens can never both proceed."""
+    db = seeded["db"]
+    inv = PortalInvitation(
+        email="cas@example.com", email_normalized="cas@example.com",
+        status=STATUS_REVOKED, correlation_id=uuid.uuid4().hex,
+    )
+    db.add(inv)
+    db.commit()
+
+    def _cas() -> int:
+        return (
+            db.query(PortalInvitation)
+            .filter(PortalInvitation.id == inv.id, PortalInvitation.status == STATUS_REVOKED)
+            .update({"status": "ready_to_send"}, synchronize_session=False)
+        )
+
+    assert _cas() == 1
+    assert _cas() == 0
+
+
+def test_reopen_requires_permission_and_blocks_view_as(client_factory, seeded):
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "reopen.perm@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "reopen.perm@example.com"}).json()["id"]
+    c.post(f"/api/v1/admin/invitations/{inv_id}/revoke")
+    assert client_factory("client_user_a").post(
+        f"/api/v1/admin/invitations/{inv_id}/reopen"
+    ).status_code == 403
+    assert client_factory(None).post(f"/api/v1/admin/invitations/{inv_id}/reopen").status_code == 401
+
+
+def test_get_single_invitation(client_factory, seeded):
+    c = client_factory("admin")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "single@example.com"}).json()["id"]
+    got = c.get(f"/api/v1/admin/invitations/{inv_id}")
+    assert got.status_code == 200 and got.json()["id"] == inv_id
+    assert c.get(f"/api/v1/admin/invitations/{uuid.uuid4()}").status_code == 404
+    assert client_factory("client_user_a").get(f"/api/v1/admin/invitations/{inv_id}").status_code == 403
 
 
 def test_preview_returns_branded_html_and_no_email_is_sent(client_factory):

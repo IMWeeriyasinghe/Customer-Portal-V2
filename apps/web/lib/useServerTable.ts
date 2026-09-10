@@ -65,6 +65,17 @@ export interface ServerTableHandle<T> {
   /** Splice a mutation's returned entity into the current page with no refetch. */
   mutateRow: (match: (row: T) => boolean, updater: (row: T) => T) => void;
   removeRow: (match: (row: T) => boolean) => void;
+  /**
+   * Pending authoritative-row overlay (needs the `getRowKey` option). Splices
+   * `row` into the current page AND records it so that any list fetch already
+   * in flight - or a later one - cannot repaint that key with stale data. The
+   * entry is dropped only by `clearAuthoritativeRow(key)` (call it on confirmed
+   * server agreement), by `removeRow` matching the key, by a superseding
+   * `setAuthoritativeRow(key, …)` (which re-arms its TTL), or by the safety TTL
+   * expiring. A no-op when `getRowKey` is not configured.
+   */
+  setAuthoritativeRow: (key: string, row: T) => void;
+  clearAuthoritativeRow: (key: string) => void;
 }
 
 function readParams(): URLSearchParams {
@@ -92,6 +103,10 @@ export function useServerTable<T>(opts: {
   /** Filter param names this table understands - only these are read from / written to the URL. */
   filterKeys?: readonly string[];
   debounceMs?: number;
+  /** Stable string key per row - required to use the authoritative-row overlay. */
+  getRowKey?: (row: T) => string;
+  /** How long an unconfirmed authoritative-row overlay entry survives (ms). */
+  authoritativeRowTtlMs?: number;
 }): ServerTableHandle<T> {
   const {
     urlKey,
@@ -102,6 +117,8 @@ export function useServerTable<T>(opts: {
     defaultPageSize = 25,
     filterKeys = [],
     debounceMs = 300,
+    getRowKey,
+    authoritativeRowTtlMs = 15_000,
   } = opts;
 
   const pfx = `${urlKey}.`;
@@ -158,6 +175,48 @@ export function useServerTable<T>(opts: {
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+
+  // Pending authoritative-row overlay: key -> { row, expiresAt }. A row placed
+  // here wins over anything an in-flight (or later) list fetch returns for the
+  // same key, until it is explicitly cleared, superseded, removed, or its TTL
+  // lapses. A ref (no re-render on its own) + a version bump when it changes.
+  const overlayRef = useRef<Map<string, { row: T; expiresAt: number }>>(new Map());
+  const [, bumpOverlay] = useState(0);
+  const getRowKeyRef = useRef(getRowKey);
+  const ttlRef = useRef(authoritativeRowTtlMs);
+  useEffect(() => {
+    getRowKeyRef.current = getRowKey;
+    ttlRef.current = authoritativeRowTtlMs;
+  });
+
+  /** Replace any live-but-overlaid row with its authoritative version; also
+   *  garbage-collects entries whose TTL has passed. Identity-stable when there
+   *  is nothing to apply. */
+  const applyOverlay = useCallback((items: T[]): T[] => {
+    const gk = getRowKeyRef.current;
+    const map = overlayRef.current;
+    if (!gk || map.size === 0) return items;
+    const now = Date.now();
+    let removedExpired = false;
+    for (const [k, entry] of map) {
+      if (entry.expiresAt <= now) {
+        map.delete(k);
+        removedExpired = true;
+      }
+    }
+    if (removedExpired) queueMicrotask(() => bumpOverlay((v) => v + 1));
+    if (map.size === 0) return items;
+    let changed = false;
+    const next = items.map((it) => {
+      const entry = map.get(gk(it));
+      if (entry) {
+        changed = true;
+        return entry.row;
+      }
+      return it;
+    });
+    return changed ? next : items;
+  }, []);
 
   // Reset to the first page (and drop any keyset cursor stack) in the SAME
   // state update that changes what we're querying - never as a follow-up
@@ -222,7 +281,10 @@ export function useServerTable<T>(opts: {
       .current(queryObj)
       .then((res: PagedResult<T>) => {
         if (!isCurrent()) return;
-        setRows(res.items);
+        // A pending authoritative row wins over whatever this fetch returned
+        // for the same key - so an in-flight request started before a
+        // mutation can't repaint it stale.
+        setRows(applyOverlay(res.items));
         setTotalCount(res.totalCount);
         setNextCursor(res.nextCursor);
         if (mode === "offset") {
@@ -235,7 +297,7 @@ export function useServerTable<T>(opts: {
       .finally(() => {
         if (isCurrent()) setLoading(false);
       });
-  }, [enabled, mode, page, pageSize, q, sort, dir, filters, cursorStack, reloadTick]);
+  }, [enabled, mode, page, pageSize, q, sort, dir, filters, cursorStack, reloadTick, applyOverlay]);
 
   // ---- controls -------------------------------------------------
   const setPage = useCallback(
@@ -315,9 +377,28 @@ export function useServerTable<T>(opts: {
     [],
   );
   const removeRow = useCallback(
-    (match: (row: T) => boolean) => setRows((rs) => rs.filter((r) => !match(r))),
+    (match: (row: T) => boolean) =>
+      setRows((rs) => {
+        const gk = getRowKeyRef.current;
+        if (gk) {
+          for (const r of rs) if (match(r)) overlayRef.current.delete(gk(r));
+        }
+        return rs.filter((r) => !match(r));
+      }),
     [],
   );
+
+  const setAuthoritativeRow = useCallback((key: string, row: T) => {
+    const gk = getRowKeyRef.current;
+    if (!gk) return; // the overlay needs a getRowKey option - safe no-op otherwise
+    overlayRef.current.set(key, { row, expiresAt: Date.now() + ttlRef.current });
+    bumpOverlay((v) => v + 1);
+    setRows((rs) => rs.map((r) => (gk(r) === key ? row : r)));
+  }, []);
+
+  const clearAuthoritativeRow = useCallback((key: string) => {
+    if (overlayRef.current.delete(key)) bumpOverlay((v) => v + 1);
+  }, []);
 
   const query: ServerTableQuery = {
     page,
@@ -354,5 +435,7 @@ export function useServerTable<T>(opts: {
     reload,
     mutateRow,
     removeRow,
+    setAuthoritativeRow,
+    clearAuthoritativeRow,
   };
 }

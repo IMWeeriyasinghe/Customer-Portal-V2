@@ -97,6 +97,14 @@ class SendRequest(BaseModel):
     force: bool = False
 
 
+class ReopenRequest(BaseModel):
+    # Reopen a revoked invitation into a valid sendable state and (by default)
+    # send it. ``force`` is accepted for symmetry with send/resend; the reopen
+    # transition itself is unconditional once the row is confirmed revoked.
+    send: bool = True
+    force: bool = True
+
+
 class BatchSendRequest(BaseModel):
     ids: list[uuid.UUID] = Field(default_factory=list)
     cohort: str = ""
@@ -203,6 +211,24 @@ def _do_send(
         )
         db.commit()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Any other transport error must still persist send_failed + its audit
+        # before this call returns/raises, so the outcome is durable.
+        inv.status = STATUS_SEND_FAILED
+        inv.last_error = f"{type(exc).__name__}: {exc}"[:1024]
+        record_audit_event(
+            db, actor_user_id=admin.id, action="invitation.send_failed",
+            correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
+            details={"reason": "transport_exception", "transport": getattr(transport, "name", "?")},
+            commit=False,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The mail transport raised an error; the invitation is marked send_failed.",
+        ) from exc
 
     if result.status in ("submitted", "logged"):
         inv.status = STATUS_RETRIED if resend else STATUS_SUBMITTED
@@ -292,6 +318,17 @@ def list_invitations(
     else:
         rows = query.limit(1000).all()
     return [_out(r) for r in rows]
+
+
+@router.get("/invitations/{invitation_id}", response_model=InvitationOut)
+def get_invitation(
+    invitation_id: uuid.UUID,
+    admin: User = Depends(_PERM),
+    db: Session = Depends(get_db),
+) -> InvitationOut:
+    """Single-row read - used by the console to re-sync one invitation after a
+    409 (another administrator may already have changed it)."""
+    return _out(_get(db, invitation_id))
 
 
 @router.post("/invitations", response_model=InvitationOut, status_code=status.HTTP_201_CREATED)
@@ -384,6 +421,73 @@ def resend_invitation(
             detail="Within the resend cooldown; a Portal Administrator can pass force=true.",
         )
     return _do_send(db, inv, admin, settings, resend=True)
+
+
+@router.post("/invitations/{invitation_id}/reopen", response_model=InvitationOut)
+def reopen_invitation(
+    invitation_id: uuid.UUID,
+    payload: ReopenRequest = Body(default=ReopenRequest()),
+    admin: User = Depends(_PERM),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _v: None = Depends(require_no_active_view_as),
+) -> InvitationOut:
+    """
+    Reopen a **revoked** invitation into a valid sendable state and, by default,
+    send it. Distinct from ``send`` / ``resend`` (which correctly 409 on a
+    revoked row): this is the only path that transitions ``revoked`` back.
+
+    Transaction A (the reopen) is an atomic compare-and-set - one guarded UPDATE
+    (``WHERE id = :id AND status = 'revoked'``). Only the request whose UPDATE
+    matches proceeds, so under two simultaneous reopens exactly one wins and
+    exactly one ``invitation.reopened`` audit event is written. It is committed
+    on its own, so a later send failure can neither roll it back nor omit its
+    audit row. The prior ``invitation.revoked`` history is untouched.
+    """
+    inv = _get(db, invitation_id)  # 404 if unknown
+
+    # Read-only prep for the CAS.
+    match, oid, _ext = _match_confidence_for(db, inv.email_normalized)
+    snapshot = json.dumps(context_snapshot(db, inv.email_normalized))
+    new_status = STATUS_READY_TO_SEND if match != "none" else STATUS_ENTRA_UNMATCHED
+
+    # Transaction A - atomic compare-and-set.
+    changed = (
+        db.query(PortalInvitation)
+        .filter(PortalInvitation.id == invitation_id, PortalInvitation.status == STATUS_REVOKED)
+        .update(
+            {
+                "status": new_status,
+                "match_confidence": match,
+                "entra_object_id": oid,
+                "intended_context": snapshot,
+            },
+            synchronize_session=False,
+        )
+    )
+    if changed != 1:
+        db.rollback()
+        current = _get(db, invitation_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Invitation is not revoked (currently {current.status})",
+        )
+
+    db.expire(inv)
+    inv = _get(db, invitation_id)
+    record_audit_event(
+        db, actor_user_id=admin.id, action="invitation.reopened",
+        correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
+        details={"previous_status": STATUS_REVOKED, "new_status": new_status}, commit=False,
+    )
+    db.commit()  # the reopen + its single invitation.reopened audit are now durable
+    db.refresh(inv)
+
+    if payload.send and inv.status == STATUS_READY_TO_SEND:
+        return _do_send(db, inv, admin, settings, resend=True)
+
+    # entra_unmatched (or send=False): the honest state, never reported as "resent".
+    return _out(inv)
 
 
 @router.post("/invitations/send-batch", response_model=list[InvitationOut])

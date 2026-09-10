@@ -120,4 +120,86 @@ describe("useServerTable", () => {
     expect(result.current.rows).toHaveLength(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  describe("authoritative-row overlay", () => {
+    type Row = { key: string; v: string };
+    const gk = (r: Row) => r.key;
+
+    it("a late fetch cannot repaint a row set via setAuthoritativeRow", async () => {
+      // fetch #1 (slow, stale) resolves AFTER the overlay is applied.
+      let resolve1!: (r: PagedResult<Row>) => void;
+      const fetcher = vi.fn(() => new Promise<PagedResult<Row>>((r) => (resolve1 = r)));
+      const { result } = renderHook(() =>
+        useServerTable<Row>({ urlKey: "t", fetcher, getRowKey: gk }),
+      );
+
+      // overlay the row while the first fetch is still pending
+      act(() => result.current.setAuthoritativeRow("a", { key: "a", v: "fresh" }));
+      // now the stale fetch lands with the old value
+      act(() => resolve1(paged([{ key: "a", v: "stale" }, { key: "b", v: "b0" }])));
+      await waitFor(() => expect(result.current.rows).toHaveLength(2));
+
+      expect(result.current.rows.find((r) => r.key === "a")).toEqual({ key: "a", v: "fresh" });
+      expect(result.current.rows.find((r) => r.key === "b")).toEqual({ key: "b", v: "b0" });
+    });
+
+    const vOf = (result: { current: { rows: Row[] } }) =>
+      result.current.rows.map((r) => `${r.key}:${r.v}`);
+
+    it("clearAuthoritativeRow releases the overlay so later fetches are honoured", async () => {
+      const fetcher = vi.fn(async () => paged<Row>([{ key: "a", v: "server" }]));
+      const { result } = renderHook(() =>
+        useServerTable<Row>({ urlKey: "t", fetcher, getRowKey: gk }),
+      );
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"]));
+
+      act(() => result.current.setAuthoritativeRow("a", { key: "a", v: "fresh" }));
+      act(() => result.current.reload());
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(vOf(result)).toEqual(["a:fresh"])); // overlay still wins
+
+      act(() => result.current.clearAuthoritativeRow("a"));
+      act(() => result.current.reload());
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"])); // honoured after release
+    });
+
+    it("the overlay expires on its TTL", async () => {
+      const fetcher = vi.fn(async () => paged<Row>([{ key: "a", v: "server" }]));
+      const { result } = renderHook(() =>
+        useServerTable<Row>({ urlKey: "t", fetcher, getRowKey: gk, authoritativeRowTtlMs: 20 }),
+      );
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"]));
+
+      act(() => result.current.setAuthoritativeRow("a", { key: "a", v: "fresh" }));
+      await new Promise((r) => setTimeout(r, 60)); // past the 20ms TTL
+      act(() => result.current.reload());
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"]));
+    });
+
+    it("removeRow drops any overlay entry for the removed key", async () => {
+      const fetcher = vi.fn(async () => paged<Row>([{ key: "a", v: "server" }]));
+      const { result } = renderHook(() =>
+        useServerTable<Row>({ urlKey: "t", fetcher, getRowKey: gk }),
+      );
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"]));
+
+      act(() => result.current.setAuthoritativeRow("a", { key: "a", v: "fresh" }));
+      act(() => result.current.removeRow((r) => r.key === "a"));
+      expect(result.current.rows).toHaveLength(0);
+
+      act(() => result.current.reload());
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"])); // overlay was cleared with the row
+    });
+
+    it("is a safe no-op when getRowKey is not configured", async () => {
+      const fetcher = vi.fn(async () => paged<Row>([{ key: "a", v: "server" }]));
+      const { result } = renderHook(() => useServerTable<Row>({ urlKey: "t", fetcher }));
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"]));
+
+      act(() => result.current.setAuthoritativeRow("a", { key: "a", v: "fresh" }));
+      act(() => result.current.reload());
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(vOf(result)).toEqual(["a:server"])); // no overlay applied
+    });
+  });
 });

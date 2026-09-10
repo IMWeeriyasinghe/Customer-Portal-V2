@@ -51,7 +51,7 @@ export type AuthHeaders = Record<string, string> | null;
 async function apiFetch<T>(
   path: string,
   auth: AuthHeaders,
-  init?: { method?: string; body?: unknown }
+  init?: { method?: string; body?: unknown; signal?: AbortSignal }
 ): Promise<T> {
   if (!auth) {
     throw new ApiError(401, "Not signed in", "not_signed_in");
@@ -66,8 +66,12 @@ async function apiFetch<T>(
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
       },
       body: init?.body ? JSON.stringify(init.body) : undefined,
+      signal: init?.signal,
     });
-  } catch {
+  } catch (e) {
+    // Surface a caller-initiated abort as-is so it can be distinguished from a
+    // real network failure.
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, "Could not reach the API", "network_unavailable");
   }
 
@@ -1233,8 +1237,8 @@ export const api = {
 
   listAdminUsers: (auth: AuthHeaders, q?: string) =>
     apiFetch<AdminUser[]>(`/api/v1/admin/users${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),
-  getAdminUserDetail: (auth: AuthHeaders, userId: string) =>
-    apiFetch<AdminUserDetail>(`/api/v1/admin/users/${userId}`, auth),
+  getAdminUserDetail: (auth: AuthHeaders, userId: string, opts?: { signal?: AbortSignal }) =>
+    apiFetch<AdminUserDetail>(`/api/v1/admin/users/${userId}`, auth, { signal: opts?.signal }),
   patchUserActive: (auth: AuthHeaders, userId: string, isActive: boolean) =>
     apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/active`, auth, {
       method: "PATCH",
@@ -1260,9 +1264,11 @@ export const api = {
     ),
   // Bulk "set this user's assignable roles to exactly this set" - one txn,
   // one audit event per delta. The role editor calls this instead of N
-  // sequential grant/revoke round-trips. Returns the full active role-key list.
+  // sequential grant/revoke round-trips. Returns the full authoritative
+  // AdminUser (same shape the list/detail endpoints emit - effective roles,
+  // access_basis, flags) so the client can apply it without a follow-up read.
   setUserRoles: (auth: AuthHeaders, userId: string, roleKeys: string[]) =>
-    apiFetch<{ user_id: string; roles: string[] }>(`/api/v1/admin/users/${userId}/roles`, auth, {
+    apiFetch<AdminUser>(`/api/v1/admin/users/${userId}/roles`, auth, {
       method: "PUT",
       body: { role_keys: roleKeys },
     }),
@@ -1657,6 +1663,18 @@ export const api = {
     apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/send`, auth, { method: "POST", body: { force } }),
   resendInvitation: (auth: AuthHeaders, id: string, force = false) =>
     apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/resend`, auth, { method: "POST", body: { force } }),
+  // Reopen a REVOKED invitation into a valid sendable state and (by default)
+  // send it. `send`/`resend` correctly 409 on a revoked row; this is the only
+  // path that transitions `revoked` back. Returns the authoritative invitation
+  // (may be `entra_unmatched` when there is no Entra match - not "resent").
+  reopenInvitation: (auth: AuthHeaders, id: string, body?: { send?: boolean; force?: boolean }) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/reopen`, auth, {
+      method: "POST",
+      body: { send: true, force: true, ...(body ?? {}) },
+    }),
+  // Single-row read - used to re-sync one invitation after a 409.
+  getInvitation: (auth: AuthHeaders, id: string) =>
+    apiFetch<Invitation>(`/api/v1/admin/invitations/${id}`, auth),
   sendInvitationBatch: (auth: AuthHeaders, body: { ids?: string[]; cohort?: string; force?: boolean }) =>
     apiFetch<Invitation[]>("/api/v1/admin/invitations/send-batch", auth, { method: "POST", body }),
   revokeInvitation: (auth: AuthHeaders, id: string) =>

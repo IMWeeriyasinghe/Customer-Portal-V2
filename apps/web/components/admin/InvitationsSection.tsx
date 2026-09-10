@@ -75,6 +75,8 @@ export function InvitationsSection({
   const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // A per-row non-error note (e.g. "reopened but still Entra-unmatched").
+  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -158,6 +160,43 @@ export function InvitationsSection({
       bumpOverview();
     } catch (e) {
       onError(e instanceof ApiError ? e.message : "Action failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /**
+   * Reopen a revoked invitation into a valid sendable state (and, by default,
+   * send it). On a 409 - another admin may have already reopened/changed it -
+   * re-sync just that row from the server so the button reflects reality.
+   */
+  async function reopenAndResend(inv: Invitation) {
+    if (busyId) return;
+    setBusyId(inv.id);
+    setNote(null);
+    onError(null);
+    try {
+      const v = await api.reopenInvitation(headers, inv.id);
+      table.mutateRow((x) => x.id === v.id, () => v);
+      loadCandidates();
+      bumpOverview();
+      if (v.status === "entra_unmatched") {
+        setNote({
+          id: v.id,
+          text:
+            "Reopened - an Entra match is required before this invitation can be sent. Use “Entra B2B invite”.",
+        });
+      }
+    } catch (e) {
+      onError(e instanceof ApiError ? e.message : "Action failed");
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const fresh = await api.getInvitation(headers, inv.id);
+          table.mutateRow((x) => x.id === fresh.id, () => fresh);
+        } catch {
+          loadCandidates();
+        }
+      }
     } finally {
       setBusyId(null);
     }
@@ -478,19 +517,22 @@ export function InvitationsSection({
                             disabled={busy}
                             className={neutralOutlineBtnCls}
                             onClick={() => {
-                              if (!window.confirm(`Reopen and resend the previously revoked invitation to ${inv.email}? The revocation remains in the audit history.`)) return;
-                              run(
-                                inv.id,
-                                () => api.resendInvitation(headers, inv.id, true),
-                                (v) => {
-                                  table.mutateRow((x) => x.id === v.id, () => v);
-                                  loadCandidates();
-                                },
-                              );
+                              if (
+                                !window.confirm(
+                                  `Reopen and resend the previously revoked invitation to ${inv.email}? The revocation remains in the audit history.`,
+                                )
+                              )
+                                return;
+                              reopenAndResend(inv);
                             }}
                           >
-                            Reopen and resend
+                            {busy ? "Reopening…" : "Reopen and resend"}
                           </button>
+                        )}
+                        {note?.id === inv.id && (
+                          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }} role="status">
+                            {note.text}
+                          </span>
                         )}
                       </div>
                     </td>

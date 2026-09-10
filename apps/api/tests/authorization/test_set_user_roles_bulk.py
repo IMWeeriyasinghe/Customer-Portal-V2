@@ -144,3 +144,81 @@ def test_requires_portal_administrator_actor(client_factory, seeded):
     db.commit()
     resp = _put_roles(client_factory("client_user_a"), target.id, [ROLE_ORG_WIDE_VIEWER])
     assert resp.status_code == 403
+
+
+# --- authoritative response shape (Issue 1 fix) ------------------------------
+
+
+def test_put_roles_returns_the_full_authoritative_admin_user(client_factory, seeded):
+    """The PUT now returns the same AdminUserOut the list/detail endpoints
+    emit - so the client can apply it directly. It carries the effective role
+    set, a fresh access_basis, and the identity flags (not just {user_id, roles})."""
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="bulk.shape@acme.example")
+    admin = client_factory("admin")
+
+    body = _put_roles(admin, target.id, [ROLE_PORTAL_CONTENT_EDITOR]).json()
+    assert body["id"] == str(target.id)
+    assert set(body["roles"]) == {ROLE_PORTAL_CONTENT_EDITOR}
+    assert body["is_portal_admin"] is False
+    assert body["is_active"] is True
+    assert body["is_protected"] is False
+    # access_basis reflects the just-granted role and is never empty.
+    assert "baseline" in body["access_basis"]
+    assert f"role:{ROLE_PORTAL_CONTENT_EDITOR}" in body["access_basis"]
+    assert "direct_permission_keys" in body
+
+
+def test_put_roles_response_matches_list_and_detail_for_the_same_user(client_factory, seeded):
+    """One shared serializer: the PUT response's AdminUserOut fields are
+    identical to what GET /admin/users and GET /admin/users/{id} return."""
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="bulk.consistent@acme.example")
+    admin = client_factory("admin")
+
+    put_body = _put_roles(
+        admin, target.id, [ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_OPERATIONS_MANAGER]
+    ).json()
+
+    detail = admin.get(f"/api/v1/admin/users/{target.id}").json()
+    listed = next(
+        u for u in admin.get("/api/v1/admin/users?q=bulk.consistent").json()
+        if u["id"] == str(target.id)
+    )
+
+    fields = ["id", "email", "display_name", "is_portal_admin", "is_active",
+              "is_protected", "roles", "direct_permission_keys", "access_basis"]
+    assert {k: put_body[k] for k in fields} == {k: detail[k] for k in fields}
+    assert {k: put_body[k] for k in fields} == {k: listed[k] for k in fields}
+
+
+def test_get_user_detail_populates_roles_access_basis_direct_grants(client_factory, seeded):
+    """get_user_detail previously left access_basis / direct_permission_keys at
+    [] - the shared serializer now fills them (needed for the reconcile re-read)."""
+    db = _seeded_db(seeded)
+    target = _add_user(db, email="detail.populated@acme.example")
+    admin = client_factory("admin")
+    _put_roles(admin, target.id, [ROLE_PORTAL_CONTENT_EDITOR])
+
+    detail = admin.get(f"/api/v1/admin/users/{target.id}").json()
+    assert detail["roles"] == [ROLE_PORTAL_CONTENT_EDITOR]
+    assert "baseline" in detail["access_basis"]
+    assert f"role:{ROLE_PORTAL_CONTENT_EDITOR}" in detail["access_basis"]
+    assert detail["direct_permission_keys"] == []
+    # detail-only fields still present
+    assert "relationships" in detail and "derived_grants" in detail
+
+
+def test_put_roles_response_keeps_the_effective_portal_admin_union(client_factory, seeded):
+    """A legacy is_portal_admin-flag user (no user_roles row) still shows
+    portal_administrator in `roles` via _effective_role_keys - the PUT response
+    must agree with the list, not diverge on active_role_keys_for_user only."""
+    db = _seeded_db(seeded)
+    flag_admin = _add_user(db, email="flag.only.admin@dijitalteam.example", is_admin=True)
+    admin = client_factory("admin")
+
+    # change an unrelated assignable role; portal_administrator comes only from
+    # the boolean, so the response must still list it.
+    body = _put_roles(admin, flag_admin.id, [ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR]).json()
+    assert ROLE_PORTAL_ADMINISTRATOR in body["roles"]
+    assert body["is_portal_admin"] is True

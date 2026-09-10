@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, useCallback, useRef, useState } from "react";
 
 import {
   api,
@@ -11,6 +11,7 @@ import {
   type AuthHeaders,
   type Me,
 } from "@/lib/api";
+import { useAccessReconcile } from "@/lib/useAccessReconcile";
 import { useMutation } from "@/lib/useMutation";
 import { InlineLoader } from "./InlineLoader";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
@@ -21,6 +22,7 @@ import { Pagination } from "../ui/Pagination";
 import {
   AccessBasisChips,
   ACCESS_BASIS_LABELS,
+  ASSIGNABLE_ROLE_KEYS,
   ByRoleView,
   destructiveOutlineBtnCls,
   neutralOutlineBtnCls,
@@ -103,6 +105,7 @@ export function UsersSection({
     defaultPageSize: USERS_PAGE_SIZE,
     defaultSort: { col: "email", dir: "asc" },
     filterKeys: ["role", "active", "has_direct_grant", "access_basis"],
+    getRowKey: (u) => u.id,
   });
 
   /** Jumps from the By Role view to a specific user's editor in By User. */
@@ -142,14 +145,43 @@ export function UsersSection({
     }
   }
 
-  /** Applies an updated user to BOTH the server-table row and the shared list. */
+  /**
+   * Applies an updated user to BOTH the server-table row and the shared list.
+   * Uses `setAuthoritativeRow` so a list fetch that is already in flight (or a
+   * later one) cannot repaint this row with a stale snapshot until the overlay
+   * is cleared / expires.
+   */
   const applyUser = useCallback(
     (updated: AdminUser) => {
-      table.mutateRow((r) => r.id === updated.id, () => updated);
+      table.setAuthoritativeRow(updated.id, updated);
       setUsers((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       bumpOverview();
     },
     [table, setUsers, bumpOverview],
+  );
+
+  // Bounded, row-scoped reconciliation after a role save (Issue 1). On a
+  // confirmed match it re-asserts the row and releases the overlay; on timeout
+  // it keeps the best-known state and surfaces a "Retry refresh" affordance.
+  const reconcile = useAccessReconcile({
+    headers,
+    assignableRoleKeys: ASSIGNABLE_ROLE_KEYS,
+    onConfirmed: (fresh) => {
+      applyUser(fresh);
+      table.clearAuthoritativeRow(fresh.id);
+    },
+  });
+  // Remember what each in-flight reconcile is expecting, so "Retry refresh" can
+  // re-run it and re-arm the overlay with the current best-known row.
+  const expectedRef = useRef<Map<string, string[]>>(new Map());
+  const retryReconcile = useCallback(
+    (userId: string) => {
+      const expected = expectedRef.current.get(userId) ?? [];
+      const best = table.rows.find((r) => r.id === userId);
+      if (best) table.setAuthoritativeRow(userId, best);
+      reconcile.start(userId, expected);
+    },
+    [table, reconcile],
   );
 
   const toggleActive = (u: AdminUser) => {
@@ -360,6 +392,21 @@ export function UsersSection({
                       <td className="px-4 py-2">
                         <div className="flex flex-wrap items-center gap-2">
                           {(roleSavingUserId === u.id || userMut.isPendingId(u.id)) && <InlineLoader label="Updating access…" size="xs" />}
+                          {reconcile.isReconciling(u.id) && (
+                            <InlineLoader label="Refreshing access…" size="xs" tone="quiet" />
+                          )}
+                          {reconcile.timedOutId === u.id && (
+                            <span className="text-xs" style={{ color: "var(--dt-text-muted)" }} role="status">
+                              Couldn&rsquo;t confirm the update.{" "}
+                              <button
+                                type="button"
+                                className="underline"
+                                onClick={() => retryReconcile(u.id)}
+                              >
+                                Retry refresh
+                              </button>
+                            </span>
+                          )}
                           {u.is_protected ? (
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
@@ -420,14 +467,13 @@ export function UsersSection({
                             currentUserId={me?.user_id}
                             headers={headers}
                             onClose={() => setEditingRolesUserId(null)}
-                            onChanged={(roles) => {
-                              const rolesList = [...roles];
-                              const updated: AdminUser = {
-                                ...u,
-                                roles: rolesList,
-                                is_portal_admin: roles.has("portal_administrator"),
-                              };
-                              applyUser(updated);
+                            onChanged={(authUser, expectedAssignableRoles) => {
+                              // Apply the authoritative row (roles + fresh
+                              // access_basis + flags), then run a bounded
+                              // reconcile against the submitted assignable set.
+                              applyUser(authUser);
+                              expectedRef.current.set(u.id, expectedAssignableRoles);
+                              reconcile.start(u.id, expectedAssignableRoles);
                               // If the admin edited their own roles, refresh
                               // /me so the nav + Overview reflect the change
                               // without a full-page reload.

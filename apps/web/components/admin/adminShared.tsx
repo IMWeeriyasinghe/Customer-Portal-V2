@@ -961,7 +961,13 @@ export function UserRoleEditor({
   currentUserId: string | null | undefined;
   headers: AuthHeaders;
   onClose: () => void;
-  onChanged: (roles: Set<string>) => void;
+  /**
+   * Called with the authoritative updated user (from the mutation response -
+   * effective roles, fresh access_basis, flags) and the assignable-role set
+   * that was submitted, so the caller can apply the row immediately AND drive a
+   * bounded reconciliation against the expected set.
+   */
+  onChanged: (user: AdminUser, expectedAssignableRoles: string[]) => void;
   onSavingChange?: (saving: boolean) => void;
 }) {
   // Mount-time snapshot of the persisted roles; maintained thereafter only
@@ -1013,21 +1019,30 @@ export function UserRoleEditor({
       // protected-owner / self-demote / last-admin guards to a
       // portal_administrator removal.
       const desired = ASSIGNABLE_ROLE_KEYS.filter((k) => draft.has(k));
-      const res = await api.setUserRoles(headers, user.id, desired);
+      // The PUT returns the full authoritative AdminUser (effective roles,
+      // fresh access_basis, flags) - the client applies THIS, not a re-derived
+      // guess.
+      let authUser = await api.setUserRoles(headers, user.id, desired);
       // Keep the legacy is_portal_admin boolean in step with the role during
       // the compatibility window - only after the role change actually landed.
+      // Its response is also a full authoritative AdminUser; when it runs it is
+      // the last word.
       const wantsAdmin = draft.has("portal_administrator");
       if (wantsAdmin && !user.is_portal_admin) {
-        await api.setUserPortalAdmin(headers, user.id, true);
+        authUser = await api.setUserPortalAdmin(headers, user.id, true);
       } else if (!wantsAdmin && user.is_portal_admin) {
-        await api.setUserPortalAdmin(headers, user.id, false);
+        authUser = await api.setUserPortalAdmin(headers, user.id, false);
       }
-      const persisted = new Set(res.roles);
+      const persisted = new Set(authUser.roles ?? []);
+      const expectedAssignableRoles = [...desired].sort();
       setBaseline(persisted);
       setDraft(new Set(persisted));
       setSaving(false);
       onSavingChange?.(false);
-      onChanged(persisted); // splice the table + Overview, no refetch
+      // Apply the authoritative row BEFORE closing the editor. The editor may
+      // then unmount; the row-level reconciliation + "Refreshing access…"
+      // status live in UsersSection and are unaffected by that.
+      onChanged(authUser, expectedAssignableRoles);
       onClose();
     } catch (e) {
       setSaving(false);

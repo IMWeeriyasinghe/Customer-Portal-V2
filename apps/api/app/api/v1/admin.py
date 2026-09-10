@@ -1247,23 +1247,10 @@ def list_users(
         users = query.offset(offset_page.offset).limit(offset_page.page_size).all()
     else:
         users = query.limit(limit).all()
-    # One batched query each for every listed user's active role grants and
-    # active direct permission grants - never an N+1 across the list.
-    user_ids = [u.id for u in users]
-    roles_by_user = active_role_keys_for_users(db, user_ids)
-    direct_by_user = active_permission_keys_for_users(db, user_ids)
-    basis_by_user = _access_basis_batch(db, users, roles_by_user, direct_by_user)
-    return [
-        AdminUserOut(
-            id=u.id, email=u.email, display_name=u.display_name,
-            is_portal_admin=u.is_portal_admin, is_active=u.is_active,
-            is_protected=is_protected_identity(u),
-            roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
-            direct_permission_keys=sorted(direct_by_user.get(u.id, set())),
-            access_basis=basis_by_user.get(u.id, []),
-        )
-        for u in users
-    ]
+    # One shared batched serializer (never an N+1 across the list); order
+    # preserved from the query.
+    out = serialize_admin_users(db, users)
+    return [out[u.id] for u in users]
 
 
 def _user_access_basis_predicate(db: Session, token: str):
@@ -1409,6 +1396,42 @@ def _access_basis_batch(
     return {uid: sorted(tokens) for uid, tokens in out.items()}
 
 
+def serialize_admin_users(db: Session, users: list[User]) -> dict[uuid.UUID, AdminUserOut]:
+    """
+    The single place an ``AdminUserOut`` is built. Every handler that returns
+    a user (list, detail, patch-active, patch-portal-admin, set-roles) goes
+    through this so the shape never drifts: ``roles`` is always the
+    ``_effective_role_keys`` union (stored grants + the legacy is_portal_admin
+    shim), and ``access_basis`` / ``direct_permission_keys`` are always
+    populated - all in batched queries, never N+1.
+    """
+    if not users:
+        return {}
+    user_ids = [u.id for u in users]
+    roles_by_user = active_role_keys_for_users(db, user_ids)
+    direct_by_user = active_permission_keys_for_users(db, user_ids)
+    basis_by_user = _access_basis_batch(db, users, roles_by_user, direct_by_user)
+    return {
+        u.id: AdminUserOut(
+            id=u.id,
+            email=u.email,
+            display_name=u.display_name,
+            is_portal_admin=u.is_portal_admin,
+            is_active=u.is_active,
+            is_protected=is_protected_identity(u),
+            roles=_effective_role_keys(u, roles_by_user.get(u.id, set())),
+            direct_permission_keys=sorted(direct_by_user.get(u.id, set())),
+            access_basis=basis_by_user.get(u.id, []),
+        )
+        for u in users
+    }
+
+
+def serialize_admin_user(db: Session, user: User) -> AdminUserOut:
+    """Single-user wrapper over :func:`serialize_admin_users`."""
+    return serialize_admin_users(db, [user])[user.id]
+
+
 def _derived_grants_out(
     db: Session, grants: list[DerivedAccessGrant], *, settings: Settings | None = None
 ) -> list[DerivedAccessGrantOut]:
@@ -1539,14 +1562,11 @@ def get_user_detail(
         .order_by(DerivedAccessSuppression.suppressed_at.desc())
         .all()
     )
+    # Shared base (roles / access_basis / direct_permission_keys / flags) +
+    # the detail-only fields on top - no divergence from the list shape.
+    base = serialize_admin_user(db, user)
     return AdminUserDetailOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_portal_admin=user.is_portal_admin,
-        is_active=user.is_active,
-        is_protected=is_protected_identity(user),
-        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
+        **base.model_dump(),
         entra_object_id=user.entra_object_id,
         relationships=[
             AdminUserRelationshipOut(
@@ -1607,12 +1627,7 @@ def patch_user_active(
         db.commit()
         db.refresh(user)
 
-    return AdminUserOut(
-        id=user.id, email=user.email, display_name=user.display_name,
-        is_portal_admin=user.is_portal_admin, is_active=user.is_active,
-        is_protected=is_protected_identity(user),
-        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
-    )
+    return serialize_admin_user(db, user)
 
 
 @router.patch("/users/{user_id}/portal-admin", response_model=AdminUserOut)
@@ -1701,12 +1716,7 @@ def patch_user_portal_admin(
         db.commit()
         db.refresh(user)
 
-    return AdminUserOut(
-        id=user.id, email=user.email, display_name=user.display_name,
-        is_portal_admin=user.is_portal_admin, is_active=user.is_active,
-        is_protected=is_protected_identity(user),
-        roles=_effective_role_keys(user, active_role_keys_for_user(db, user.id)),
-    )
+    return serialize_admin_user(db, user)
 
 
 # ---------------------------------------------------------------------------
@@ -1860,14 +1870,14 @@ class SetUserRolesRequest(BaseModel):
     role_keys: list[str]
 
 
-@router.put("/users/{user_id}/roles", response_model=UserRolesOut)
+@router.put("/users/{user_id}/roles", response_model=AdminUserOut)
 def set_user_roles(
     user_id: uuid.UUID,
     payload: SetUserRolesRequest,
     admin: User = Depends(require_permission("access.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
-) -> UserRolesOut:
+) -> AdminUserOut:
     """
     Set a user's assignable function roles to exactly ``role_keys`` in one
     transaction - the bulk form the Management role editor calls instead of N
@@ -1877,6 +1887,11 @@ def set_user_roles(
     guards from ``revoke_user_role`` (protected owner, no self-demote,
     last-admin) apply to a removal of that role here too. Idempotent: an
     unchanged set is a no-op with no audit events.
+
+    Returns the full authoritative ``AdminUserOut`` (built by the shared
+    ``serialize_admin_user`` - same shape the list/detail endpoints emit, incl.
+    ``roles`` as the ``_effective_role_keys`` union and a fresh ``access_basis``)
+    so the client can apply it directly without a follow-up read.
     """
     _require_actor_is_portal_administrator(db, admin)
     desired = set(payload.role_keys)
@@ -1921,7 +1936,7 @@ def set_user_roles(
             )
 
     if not to_add and not to_remove:
-        return UserRolesOut(user_id=target.id, roles=before_roles)
+        return serialize_admin_user(db, target)
 
     for role_key in to_add:
         grant_role(db, user_id=target.id, role_key=role_key, granted_by_user_id=admin.id)
@@ -1952,7 +1967,8 @@ def set_user_roles(
             commit=False,
         )
     db.commit()
-    return UserRolesOut(user_id=target.id, roles=after_roles)
+    db.refresh(target)
+    return serialize_admin_user(db, target)
 
 
 # ---------------------------------------------------------------------------

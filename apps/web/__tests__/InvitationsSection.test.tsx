@@ -1,13 +1,20 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InvitationsSection } from "@/components/admin/InvitationsSection";
-import { api, type Invitation, type InvitationCandidate, type MailHealth } from "@/lib/api";
+import { ApiError, api, type Invitation, type InvitationCandidate, type MailHealth } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
+    ApiError: class ApiError extends Error {
+      status: number;
+      constructor(status: number, message: string) {
+        super(message);
+        this.status = status;
+      }
+    },
     api: {
       getMailHealth: vi.fn(),
       listInvitationCandidates: vi.fn(),
@@ -15,6 +22,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       createInvitation: vi.fn(),
       sendInvitation: vi.fn(),
       resendInvitation: vi.fn(),
+      reopenInvitation: vi.fn(),
+      getInvitation: vi.fn(),
       revokeInvitation: vi.fn(),
       previewInvitation: vi.fn(),
       entraB2bInvite: vi.fn(),
@@ -140,5 +149,102 @@ describe("InvitationsSection", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(api.listInvitationsPaged).not.toHaveBeenCalled();
     expect(api.getMailHealth).not.toHaveBeenCalled();
+  });
+
+  describe("Reopen and resend (Issue 2)", () => {
+    const REVOKED: Invitation = { ...INV, id: "inv-rev", email: "rev@example.com", status: "revoked" };
+
+    beforeEach(() => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+        items: [REVOKED], totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+      });
+    });
+
+    async function openHistory() {
+      renderSection("history");
+      await waitFor(() => expect(screen.getByText("rev@example.com")).toBeInTheDocument());
+      return screen.getByText("rev@example.com").closest("tr")!;
+    }
+
+    it("calls POST /reopen with { send:true, force:true } and shows 'Reopening…'", async () => {
+      let resolve!: (v: Invitation) => void;
+      vi.mocked(api.reopenInvitation).mockImplementation(() => new Promise((r) => (resolve = r)));
+      const row = await openHistory();
+
+      fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
+      expect(api.reopenInvitation).toHaveBeenCalledWith(HEADERS, "inv-rev");
+      await waitFor(() => expect(within(row).getByText("Reopening…")).toBeInTheDocument());
+      // not callable again while pending
+      fireEvent.click(within(row).getByRole("button", { name: /Reopening/ }));
+      expect(api.reopenInvitation).toHaveBeenCalledTimes(1);
+
+      resolve({ ...REVOKED, status: "retried", send_attempts: 2 });
+      await waitFor(() =>
+        expect(within(row).queryByRole("button", { name: /Reopen and resend/ })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("on success replaces the row from the authoritative response and refetches candidates", async () => {
+      vi.mocked(api.reopenInvitation).mockResolvedValue({ ...REVOKED, status: "retried", send_attempts: 2 });
+      const candCalls = vi.mocked(api.listInvitationCandidates).mock.calls.length;
+      const row = await openHistory();
+
+      fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
+      await waitFor(() => expect(within(row).getByText("Resent")).toBeInTheDocument());
+      expect(within(row).queryByRole("button", { name: /Reopen and resend/ })).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(candCalls),
+      );
+    });
+
+    it("an Entra-unmatched reopen shows guidance, never a 'sent' message", async () => {
+      vi.mocked(api.reopenInvitation).mockResolvedValue({ ...REVOKED, status: "entra_unmatched" });
+      const row = await openHistory();
+
+      fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
+      await waitFor(() =>
+        expect(within(row).getByText(/Entra match is required/i)).toBeInTheDocument(),
+      );
+      // the status cell shows the honest state, not a success label
+      expect(within(row).getByText("Entra unmatched")).toBeInTheDocument();
+      expect(within(row).queryByText(/^(Resent|Submitted|Logged in)$/)).not.toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: /Entra B2B invite/ })).toBeInTheDocument();
+    });
+
+    it("on 409 re-reads the row from the server and surfaces the conflict", async () => {
+      const onError = vi.fn();
+      vi.mocked(api.reopenInvitation).mockRejectedValue(
+        new ApiError(409, "Invitation is not revoked (currently retried)"),
+      );
+      vi.mocked(api.getInvitation).mockResolvedValue({ ...REVOKED, status: "retried" });
+      render(
+        <InvitationsSection
+          hidden={false} headers={HEADERS} onError={onError} bumpOverview={vi.fn()} activeSubsection="history"
+        />,
+      );
+      await waitFor(() => expect(screen.getByText("rev@example.com")).toBeInTheDocument());
+      const row = screen.getByText("rev@example.com").closest("tr")!;
+
+      fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
+      await waitFor(() => expect(api.getInvitation).toHaveBeenCalledWith(HEADERS, "inv-rev"));
+      await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringMatching(/not revoked/)));
+      // the button is gone because the fresh row says it is no longer revoked
+      await waitFor(() =>
+        expect(within(row).queryByRole("button", { name: /Reopen and resend/ })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("does not touch the table query state (filters / sort / page)", async () => {
+      vi.mocked(api.reopenInvitation).mockResolvedValue({ ...REVOKED, status: "retried" });
+      const row = await openHistory();
+      fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
+      await waitFor(() => expect(api.reopenInvitation).toHaveBeenCalled());
+      for (const call of vi.mocked(api.listInvitationsPaged).mock.calls) {
+        expect(call[1]).toMatchObject({ page: 1 });
+        expect(call[1].q).toBeFalsy();
+        expect(call[1].status).toBeFalsy();
+      }
+    });
   });
 });

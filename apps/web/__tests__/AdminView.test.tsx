@@ -64,6 +64,32 @@ const mockUsers = [
   },
 ];
 
+// The PUT /admin/users/{id}/roles and the reconcile detail read now return a
+// full AdminUser / AdminUserDetail (shared serializer). Small builders so the
+// role-editor tests can mock the authoritative shape.
+function adminUser(over: Partial<import("@/lib/api").AdminUser> = {}): import("@/lib/api").AdminUser {
+  const roles = over.roles ?? [];
+  return {
+    id: "u0", email: "u0@example.com", display_name: "U0",
+    is_active: true, is_protected: false,
+    direct_permission_keys: [], access_basis: ["baseline"],
+    ...over,
+    roles,
+    is_portal_admin: over.is_portal_admin ?? roles.includes("portal_administrator"),
+  };
+}
+function adminUserDetail(
+  over: Partial<import("@/lib/api").AdminUserDetail> = {},
+): import("@/lib/api").AdminUserDetail {
+  return {
+    ...adminUser(over),
+    entra_object_id: "", relationships: [], derived_grants: [], suppressions: [],
+    ...over,
+    roles: over.roles ?? [],
+    is_portal_admin: over.is_portal_admin ?? (over.roles ?? []).includes("portal_administrator"),
+  };
+}
+
 vi.mock("@/lib/api", async (importOriginal) => {
   // Keep the real PERMISSIONS constant + hasPermission/hasAnyPermission/
   // hasAnyManagementPermission helpers (pure, no need to mock) - only the
@@ -267,7 +293,10 @@ describe("AdminView", () => {
         nextCursor: null,
       };
     });
-    vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "", roles: [] });
+    vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ id: "" }));
+    // Default reconcile detail read: well-formed, roles [] (tests that change
+    // roles override this to the matching set so the reconcile confirms).
+    vi.mocked(api.getAdminUserDetail).mockResolvedValue(adminUserDetail());
     // Server-driven tables (Phase 4) - faithful mini-servers delegating to
     // the plain list mocks so existing `.mockResolvedValue([...])` overrides
     // still drive them; each applies its own q + pagination.
@@ -1342,7 +1371,10 @@ describe("AdminView", () => {
 
     it("one Save sets the roles to exactly the drafted set in a single call", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["portal_content_editor"] });
+      vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ ...viewerUser, roles: ["portal_content_editor"] }));
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["portal_content_editor"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
@@ -1385,7 +1417,12 @@ describe("AdminView", () => {
 
     it("a successful save splices the row (no list refetch) and closes the editor", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_content_editor"] });
+      vi.mocked(api.setUserRoles).mockResolvedValue(
+        adminUser({ ...viewerUser, roles: ["org_wide_viewer", "portal_content_editor"] }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["org_wide_viewer", "portal_content_editor"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       const callsBefore = vi.mocked(api.listAdminUsers).mock.calls.length;
@@ -1449,11 +1486,11 @@ describe("AdminView", () => {
         roles: ["portal_administrator"],
       };
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, admin2]);
-      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u8", roles: [] });
-      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
-        id: "u8", email: "admin2@example.com", display_name: "Second Admin",
-        is_portal_admin: false, is_active: true, is_protected: false, roles: [],
-      });
+      vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ ...admin2, roles: [] }));
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue(
+        adminUser({ id: "u8", email: "admin2@example.com", display_name: "Second Admin", roles: [] }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(adminUserDetail({ ...admin2, roles: [] }));
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin2@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("admin2@example.com")).getByRole("button", { name: "Manage roles" }));
@@ -1468,11 +1505,18 @@ describe("AdminView", () => {
 
     it("checking Portal Administrator sets BOTH admin signals (role grant + legacy boolean)", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.setUserRoles).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_administrator"] });
-      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
-        id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
-        is_portal_admin: true, is_active: true, is_protected: false, roles: ["org_wide_viewer", "portal_administrator"],
-      });
+      vi.mocked(api.setUserRoles).mockResolvedValue(
+        adminUser({ ...viewerUser, roles: ["org_wide_viewer", "portal_administrator"] }),
+      );
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue(
+        adminUser({
+          id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
+          roles: ["org_wide_viewer", "portal_administrator"],
+        }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["org_wide_viewer", "portal_administrator"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
