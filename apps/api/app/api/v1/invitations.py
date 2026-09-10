@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
@@ -145,6 +146,17 @@ def _out(inv: PortalInvitation) -> InvitationOut:
     )
 
 
+def _is_valid_public_url(url: str) -> bool:
+    """A configured PORTAL_PUBLIC_URL must be an absolute http(s) URL with a
+    host. Anything else (empty, a bare hostname, a path) is a misconfiguration
+    and the send path must refuse rather than email a wrong link."""
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
 def _get(db: Session, invitation_id: uuid.UUID) -> PortalInvitation:
     inv = db.query(PortalInvitation).filter(PortalInvitation.id == invitation_id).first()
     if inv is None:
@@ -183,10 +195,32 @@ def _do_send(
     resend: bool,
 ) -> InvitationOut:
     """Shared single-send path: render, transport, status transition, audit."""
+    portal_url = (settings.portal_public_url or "").strip()
+    if not _is_valid_public_url(portal_url):
+        # Fail closed: never send an invitation with a missing / malformed
+        # portal link. Persist the outcome + its audit row before raising.
+        inv.send_attempts += 1
+        inv.last_attempt_at = datetime.now(UTC)
+        inv.status = STATUS_SEND_FAILED
+        inv.last_error = (
+            "PORTAL_PUBLIC_URL is not configured with a valid absolute http(s) URL; "
+            "refusing to send an invitation with a wrong link."
+        )
+        record_audit_event(
+            db, actor_user_id=admin.id, action="invitation.send_failed",
+            correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
+            details={"reason": "portal_url_unconfigured"}, commit=False,
+        )
+        db.commit()
+        db.refresh(inv)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The portal public URL is not configured; the invitation was not sent.",
+        )
+
     subject, html_body, text_body = render_invitation_email(
         recipient_name=inv.email.split("@")[0],
-        portal_url=settings.portal_public_url,
-        from_name=settings.mail_from_name,
+        portal_url=portal_url,
     )
     transport = get_transport(settings)
     inv.send_attempts += 1
@@ -554,10 +588,18 @@ def preview_invitation(
     settings: Settings = Depends(get_settings),
 ) -> InvitationPreviewOut:
     inv = _get(db, invitation_id)
+    portal_url = (settings.portal_public_url or "").strip()
+    if not _is_valid_public_url(portal_url):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=(
+                "The portal public URL (PORTAL_PUBLIC_URL) is not configured; "
+                "the invitation preview cannot be rendered."
+            ),
+        )
     subject, html_body, text_body = render_invitation_email(
         recipient_name=inv.email.split("@")[0],
-        portal_url=settings.portal_public_url,
-        from_name=settings.mail_from_name,
+        portal_url=portal_url,
     )
     try:
         ctx = json.loads(inv.intended_context or "{}")

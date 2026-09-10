@@ -15,6 +15,9 @@ def _valid_entra_kwargs() -> dict:
         "entra_tenant_id": "11111111-1111-1111-1111-111111111111",
         "entra_api_audience": "api://22222222-2222-2222-2222-222222222222",
         "entra_allowed_issuers": "https://login.microsoftonline.com/tenant/v2.0",
+        # Every Azure-hosted environment must set the one public portal URL
+        # invitation emails link to (never derived from headers / CORS).
+        "portal_public_url": "https://customerportal-dev.dijitalteam.com",
     }
 
 
@@ -38,6 +41,36 @@ def test_azure_dev_accepts_a_mssql_database_url():
         **_valid_entra_kwargs(),
     )
     assert settings.environment == "azure-dev"
+
+
+def test_deployed_env_without_portal_public_url_stays_blank_no_localhost_fallback():
+    """A deployed environment that forgets PORTAL_PUBLIC_URL does NOT silently
+    fall back to localhost (or ALLOWED_ORIGINS) - it stays "" so the send /
+    preview paths fail closed instead of emailing a wrong link."""
+    kwargs = _valid_entra_kwargs()
+    kwargs.pop("portal_public_url")
+    settings = Settings(
+        environment="azure-dev",
+        database_url="mssql+pyodbc://@s.database.windows.net/db?driver=ODBC+Driver+18+for+SQL+Server",
+        **kwargs,
+    )
+    assert settings.portal_public_url == ""
+
+
+def test_azure_dev_normalises_a_trailing_slash_on_the_portal_url():
+    kwargs = _valid_entra_kwargs()
+    kwargs["portal_public_url"] = "https://customerportal-dev.dijitalteam.com/"
+    settings = Settings(
+        environment="azure-dev",
+        database_url="mssql+pyodbc://@s.database.windows.net/db?driver=ODBC+Driver+18+for+SQL+Server",
+        **kwargs,
+    )
+    assert settings.portal_public_url == "https://customerportal-dev.dijitalteam.com"
+
+
+def test_plain_dev_falls_back_to_localhost_portal_url():
+    settings = Settings(environment="dev", database_url="sqlite:///./dev.db")
+    assert settings.portal_public_url == "http://localhost:3000"
 
 
 def test_plain_dev_still_permits_sqlite():

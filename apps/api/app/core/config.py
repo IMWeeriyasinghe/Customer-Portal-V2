@@ -149,9 +149,23 @@ class Settings(BaseSettings):
     # (proposed customerportal@dijitalteam.com, pending IT).
     mail_shared_mailbox: str = ""
     # "From" display name on the branded invitation email.
-    mail_from_name: str = "Dijital Team Portal"
+    mail_from_name: str = "Dijital Team Customer Portal"
     # Directory the null transport writes its dev_outbox_*.json files to.
     mail_dev_outbox_dir: str = ""
+    # The ONE public portal origin an invitation email links to - used
+    # verbatim for both the CTA button href and the visible fallback
+    # hyperlink. Set explicitly per deployed environment:
+    #   azure-dev : https://customerportal-dev.dijitalteam.com
+    #   uat       : https://customerportal-uat.dijitalteam.com
+    #   prod      : https://customerportal.dijitalteam.com
+    # It is NEVER derived from the request Host / Origin / X-Forwarded-Host
+    # headers, and NEVER from ALLOWED_ORIGINS (deriving it from the first
+    # allowed origin is how a raw *.azurewebsites.net link used to leak into
+    # the email). Local dev / test fall back to http://localhost:3000; a
+    # deployed environment must set it explicitly. An unset or invalid value
+    # makes the invitation send path (and the preview) fail closed
+    # (app/api/v1/invitations.py) - an email with a wrong link is never sent.
+    portal_public_url: str = ""
     # Refuse a resend while status is submitted/first_login_completed and
     # sent_at is within this many hours, unless a Portal Administrator
     # passes force=true.
@@ -264,12 +278,6 @@ class Settings(BaseSettings):
         return [e.strip().lower() for e in self.mail_allowlist.split(",") if e.strip()]
 
     @property
-    def portal_public_url(self) -> str:
-        """The portal origin an invitation email links to - the first allowed origin."""
-        origins = self.allowed_origins_list
-        return origins[0] if origins else "http://localhost:3000"
-
-    @property
     def entra_allowed_issuers_list(self) -> list[str]:
         return [i.strip() for i in self.entra_allowed_issuers.split(",") if i.strip()]
 
@@ -289,7 +297,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_for_environment(self) -> "Settings":
-        if self.environment in ("uat", "prod", *AZURE_HOSTED_ENVIRONMENTS):
+        deployed = self.environment in ("uat", "prod", *AZURE_HOSTED_ENVIRONMENTS)
+
+        # The one public portal URL for invitation-email links. Normalise it
+        # here; never derive it from request headers or ALLOWED_ORIGINS. Local
+        # dev / test fall back to the local web origin; a deployed environment
+        # that leaves it unset gets "" and the send/preview paths fail closed
+        # (app/api/v1/invitations.py) rather than emailing a wrong link.
+        self.portal_public_url = self.portal_public_url.strip().rstrip("/")
+        if not self.portal_public_url and not deployed:
+            self.portal_public_url = "http://localhost:3000"
+
+        if deployed:
             missing = []
             if not self.entra_tenant_id:
                 missing.append("ENTRA_TENANT_ID")

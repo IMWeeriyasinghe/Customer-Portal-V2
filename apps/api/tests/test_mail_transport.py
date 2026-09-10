@@ -8,6 +8,7 @@ with an app-only managed-identity token (no secret); its network + token
 seams are injected here so no real Graph call is made.
 """
 import json
+import pathlib
 
 import pytest
 
@@ -153,11 +154,75 @@ def test_render_invitation_email_is_self_contained():
     subject, html_body, text_body = render_invitation_email(
         recipient_name="Ada Lovelace",
         portal_url="https://portal.example.com",
-        from_name="Dijital Team Portal",
     )
-    assert "Dijital Team Portal" in subject
+    assert subject == "You're invited to the Dijital Team Customer Portal"
     assert "https://portal.example.com" in html_body and "https://portal.example.com" in text_body
     assert "Ada Lovelace" in text_body
     # no external asset / remote image
     assert "http://" not in html_body.replace("http://www.w3.org", "")
     assert "<img" not in html_body
+
+
+def test_render_invitation_email_brand_wording_and_cta():
+    subject, html_body, text_body = render_invitation_email(
+        recipient_name="Ada",
+        portal_url="https://customerportal-dev.dijitalteam.com",
+    )
+    # new brand name everywhere; the old "Dijital Team Portal" wording is gone
+    assert "Dijital Team Customer Portal" in subject
+    assert "Dijital Team Customer Portal" in html_body
+    assert "Dijital Team Customer Portal" in text_body
+    assert "Dijital Team Portal" not in subject
+    assert "Dijital Team Portal" not in html_body
+    assert "Dijital Team Portal" not in text_body
+    # new CTA label; the old one is gone
+    assert "Access the Customer Portal" in html_body
+    assert "Open the portal" not in html_body
+    # required body intro sentence
+    assert "There is no separate password to create." in html_body
+    assert "There is no separate password to create." in text_body
+
+
+def test_render_invitation_email_cta_and_fallback_share_one_url():
+    url = "https://customerportal-dev.dijitalteam.com"
+    _subject, html_body, _text = render_invitation_email(recipient_name="Ada", portal_url=url)
+    # exactly one environment URL, used for BOTH the button and the fallback,
+    # and the fallback is a real clickable <a>, not plain text
+    assert html_body.count(f'href="{url}"') == 2
+    assert f'>{url}</a>' in html_body
+    assert "azurewebsites.net" not in html_body
+
+
+def test_render_invitation_email_escapes_the_url():
+    _s, html_body, _t = render_invitation_email(
+        recipient_name="Ada", portal_url="https://x.example.com/?a=1&b=2"
+    )
+    # the & in the query string is HTML-escaped in the href
+    assert "https://x.example.com/?a=1&amp;b=2" in html_body
+    assert "?a=1&b=2" not in html_body
+
+
+def test_only_the_invitations_api_reaches_the_mail_transport():
+    """CRITICAL no-auto-email guard: the sending code (app.services.mail) must
+    be importable from exactly one place - the invitations admin API. No
+    scheduler, background worker, startup hook, provisioning path, migration
+    or sync module may import it, so none of them can send an invitation."""
+    import app
+
+    root = pathlib.Path(app.__file__).parent
+    allowed = {
+        root / "api" / "v1" / "invitations.py",
+        root / "services" / "mail" / "__init__.py",
+        root / "services" / "mail" / "transport.py",
+    }
+    offenders = []
+    for path in root.rglob("*.py"):
+        if path in allowed:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "app.services.mail" in text or "services.mail import" in text:
+            offenders.append(str(path.relative_to(root)))
+    assert offenders == [], (
+        f"unexpected importer(s) of the mail transport: {offenders} - "
+        "an invitation email could now be sent from outside the admin API"
+    )

@@ -450,13 +450,14 @@ export function InvitationsSection({
                             type="button"
                             disabled={busy}
                             className="text-emerald-700 underline"
-                            onClick={() =>
+                            onClick={() => {
+                              if (!window.confirm(`Send the invitation email to ${inv.email} now?`)) return;
                               run(
                                 inv.id,
                                 () => api.sendInvitation(headers, inv.id),
                                 (v) => table.mutateRow((x) => x.id === v.id, () => v),
-                              )
-                            }
+                              );
+                            }}
                           >
                             {busy ? "Sending…" : "Send"}
                           </button>

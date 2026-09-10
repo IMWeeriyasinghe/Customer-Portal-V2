@@ -22,6 +22,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       createInvitation: vi.fn(),
       sendInvitation: vi.fn(),
       resendInvitation: vi.fn(),
+      sendInvitationBatch: vi.fn(),
       reopenInvitation: vi.fn(),
       getInvitation: vi.fn(),
       revokeInvitation: vi.fn(),
@@ -108,7 +109,7 @@ describe("InvitationsSection", () => {
     expect(screen.getByText(/null \(no-send\)/)).toBeInTheDocument();
   });
 
-  it("lists eligible recipients and 'Add invitation' creates one", async () => {
+  it("lists eligible recipients and 'Add invitation' creates one without sending", async () => {
     vi.mocked(api.createInvitation).mockResolvedValue({ ...INV, id: "inv-2", email: CAND.email });
     renderSection();
     await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
@@ -116,6 +117,41 @@ describe("InvitationsSection", () => {
     await waitFor(() =>
       expect(api.createInvitation).toHaveBeenCalledWith(HEADERS, { email: "new.hire@example.com" }),
     );
+    // creating a record must never trigger a send / resend / batch / reopen
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+    expect(api.resendInvitation).not.toHaveBeenCalled();
+    expect(api.sendInvitationBatch).not.toHaveBeenCalled();
+    expect(api.reopenInvitation).not.toHaveBeenCalled();
+  });
+
+  it("mount and data loading never auto-invoke a send path", async () => {
+    renderSection("history");
+    await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
+    // candidates + invitations + mail-health all loaded; no send/resend/batch/reopen
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+    expect(api.resendInvitation).not.toHaveBeenCalled();
+    expect(api.sendInvitationBatch).not.toHaveBeenCalled();
+    expect(api.reopenInvitation).not.toHaveBeenCalled();
+  });
+
+  it("the Send action requires an explicit confirm", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [{ ...INV, status: "ready_to_send", sent_at: null }],
+      totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+    });
+    vi.mocked(api.sendInvitation).mockResolvedValue({ ...INV, status: "submitted" });
+    renderSection("history");
+    await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+    expect(confirmSpy).toHaveBeenCalled();
+    // declined -> no API call
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+    await waitFor(() => expect(api.sendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1"));
+    confirmSpy.mockRestore();
   });
 
   it("lists invitations and resend prompts before calling the API", async () => {
@@ -129,10 +165,11 @@ describe("InvitationsSection", () => {
     confirmSpy.mockRestore();
   });
 
-  it("opens the branded email preview in a dialog", async () => {
+  it("opens the branded email preview in a dialog with the new subject", async () => {
     vi.mocked(api.previewInvitation).mockResolvedValue({
-      subject: "You're invited to the Dijital Team Portal",
-      html_body: "<div>Hi</div>",
+      subject: "You're invited to the Dijital Team Customer Portal",
+      html_body:
+        '<div>Access the Customer Portal <a href="https://customerportal-dev.dijitalteam.com">link</a></div>',
       text_body: "Hi",
       recipient_email: "sent@example.com",
       recipient_roles: ["CLIENT_MANAGER"],
@@ -141,7 +178,12 @@ describe("InvitationsSection", () => {
     await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: /preview/i })).toBeInTheDocument());
-    expect(screen.getByText(/Subject: You're invited/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Subject: You're invited to the Dijital Team Customer Portal"),
+    ).toBeInTheDocument();
+    // preview only reads - it never sends
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+    expect(api.resendInvitation).not.toHaveBeenCalled();
   });
 
   it("does not fetch while hidden", async () => {

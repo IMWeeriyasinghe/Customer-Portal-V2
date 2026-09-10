@@ -46,6 +46,9 @@ def _null_transport(tmp_path, monkeypatch):
     monkeypatch.setenv("MAIL_TRANSPORT", "null")
     monkeypatch.setenv("MAIL_DEV_OUTBOX_DIR", str(tmp_path))
     monkeypatch.setenv("MAIL_ALLOWLIST", "@example.com,allow@gmail.com")
+    # The one configured public portal URL (Dev value) - exercises the real
+    # PORTAL_PUBLIC_URL setting rather than the local fallback.
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://customerportal-dev.dijitalteam.com")
     # bust any cached Settings
     from app.core import config as config_mod
 
@@ -344,15 +347,92 @@ def test_get_single_invitation(client_factory, seeded):
     assert client_factory("client_user_a").get(f"/api/v1/admin/invitations/{inv_id}").status_code == 403
 
 
-def test_preview_returns_branded_html_and_no_email_is_sent(client_factory):
+def test_preview_returns_branded_html_and_no_email_is_sent(client_factory, tmp_path):
     c = client_factory("admin")
     inv_id = c.post("/api/v1/admin/invitations", json={"email": "prev@example.com"}).json()["id"]
     r = c.get(f"/api/v1/admin/invitations/{inv_id}/preview")
     assert r.status_code == 200
     body = r.json()
-    assert "You're invited" in body["subject"]
-    assert "<img" not in body["html_body"]
+    html_body = body["html_body"]
+    # new subject + brand name; old wording absent
+    assert body["subject"] == "You're invited to the Dijital Team Customer Portal"
+    assert "Dijital Team Customer Portal" in html_body
+    assert "Dijital Team Portal" not in html_body
+    # new CTA; old CTA absent
+    assert "Access the Customer Portal" in html_body
+    assert "Open the portal" not in html_body
+    # the friendly Dev URL is present; the raw App Service URL is not
+    assert "customerportal-dev.dijitalteam.com" in html_body
+    assert "azurewebsites.net" not in html_body
+    # exactly one environment URL, shared by the CTA button and the clickable
+    # fallback link (2 hrefs, no other portal URLs)
+    assert html_body.count('href="https://customerportal-dev.dijitalteam.com"') == 2
+    assert "customerportal-uat.dijitalteam.com" not in html_body
+    assert "customerportal.dijitalteam.com" not in html_body.replace(
+        "customerportal-dev.dijitalteam.com", ""
+    )
+    assert "<img" not in html_body
     assert body["recipient_email"] == "prev@example.com"
+    # nothing was sent
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists()
+
+
+def test_preview_fails_closed_when_portal_url_missing(client_factory, monkeypatch):
+    from app.core import config as config_mod
+
+    c = client_factory("admin")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "prev2@example.com"}).json()["id"]
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "portal.dijitalteam.com")  # no scheme -> invalid
+    config_mod.get_settings.cache_clear()
+    r = c.get(f"/api/v1/admin/invitations/{inv_id}/preview")
+    assert r.status_code == 500
+    assert "portal public url" in r.json()["detail"].lower()
+
+
+# --- No automatic email is ever sent (CRITICAL no-auto-email requirement) ----
+
+
+def test_creating_an_invitation_sends_no_email(client_factory, tmp_path):
+    c = client_factory("admin")
+    r = c.post("/api/v1/admin/invitations", json={"email": "create.nosend@example.com"})
+    assert r.status_code == 201
+    assert r.json()["status"] in ("entra_unmatched", "ready_to_send")
+    assert r.json()["send_attempts"] == 0
+    assert r.json()["sent_at"] is None
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists()
+
+
+def test_listing_eligible_recipients_sends_no_email(client_factory, seeded, tmp_path):
+    c = client_factory("admin")
+    assert c.get("/api/v1/admin/invitation-candidates").status_code == 200
+    assert c.get("/api/v1/admin/invitations").status_code == 200
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists()
+
+
+def test_send_fails_closed_when_portal_url_is_invalid(client_factory, seeded, tmp_path, monkeypatch):
+    from app.core import config as config_mod
+
+    db = seeded["db"]
+    c = client_factory("admin")
+    _make_entra_match(db, "closed@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "closed@example.com"}).json()["id"]
+
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "not-a-valid-url")
+    config_mod.get_settings.cache_clear()
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/send")
+    assert r.status_code == 500
+
+    row = db.query(PortalInvitation).filter(PortalInvitation.id == uuid.UUID(inv_id)).first()
+    db.refresh(row)
+    assert row.status == "send_failed"
+    assert _audit_count(db, "invitation.send_failed", inv_id) == 1
+    assert _audit_count(db, "invitation.sent", inv_id) == 0
+    # the transport was never reached - no outbox line
+    outbox = tmp_path / "dev_outbox.jsonl"
+    assert not outbox.exists()
 
 
 def test_mail_health_reports_null_transport_and_no_secrets(client_factory):

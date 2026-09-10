@@ -126,6 +126,7 @@ class NullMailTransport:
             "allowlist_enforced": not self._settings.mail_allowlist_disabled,
             "allowlist": self._settings.mail_allowlist_list,
             "shared_mailbox": self._settings.mail_shared_mailbox or None,
+            "portal_url": self._settings.portal_public_url or None,
             "dev_outbox": str(self._outbox_path()),
         }
 
@@ -250,6 +251,7 @@ class GraphMailTransport:
             "allowlist_enforced": not self._settings.mail_allowlist_disabled,
             "allowlist": self._settings.mail_allowlist_list,
             "shared_mailbox": self._settings.mail_shared_mailbox or None,
+            "portal_url": self._settings.portal_public_url or None,
             "auth": "app-only via managed identity (DefaultAzureCredential); no secret stored",
         }
 
@@ -272,6 +274,12 @@ def get_transport(settings: Settings | None = None) -> MailTransport:
     return _CACHED[key]
 
 
+# The product name shown in the invitation email (subject line + body copy).
+# A fixed constant, deliberately NOT MAIL_FROM_NAME, so the wording cannot
+# drift with an operator setting.
+BRAND_NAME = "Dijital Team Customer Portal"
+
+
 # --------------------------------------------------------------------------- #
 # Branded invitation email - inline CSS only, no external asset, plain-text   #
 # alternative part, one recipient per message (never CC/BCC).                 #
@@ -280,28 +288,38 @@ def render_invitation_email(
     *,
     recipient_name: str,
     portal_url: str,
-    from_name: str,
 ) -> tuple[str, str, str]:
-    """Returns (subject, html_body, text_body)."""
+    """Returns (subject, html_body, text_body).
+
+    ``portal_url`` is the one configured public portal URL for this
+    environment (``Settings.portal_public_url``); it is used verbatim for
+    both the CTA button ``href`` and the visible fallback hyperlink. The
+    caller validates it before sending; it is HTML-escaped here regardless.
+    """
     safe_name = html.escape(recipient_name or "there")
-    safe_url = html.escape(portal_url)
-    subject = f"You're invited to the {from_name}"
+    safe_url = html.escape(portal_url, quote=True)
+    subject = f"You're invited to the {BRAND_NAME}"
     html_body = f"""\
 <div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#f7f7f5;padding:24px">
   <div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden">
     <div style="background:linear-gradient(135deg,#bf1e2e,#f1592a,#fcb040);height:6px"></div>
     <div style="padding:28px 28px 8px">
       <h1 style="margin:0 0 8px;font-size:20px;color:#1f2937">Hi {safe_name},</h1>
-      <p style="margin:0 0 14px;font-size:14px;color:#374151;line-height:1.55">
-        You've been invited to the {html.escape(from_name)}. Sign in with your Microsoft account
-        (or your Google account as a guest) to get started - there's no separate password to set up.
+      <p style="margin:0 0 12px;font-size:14px;color:#374151;line-height:1.55">
+        You've been invited to the {BRAND_NAME}.
+      </p>
+      <p style="margin:0 0 20px;font-size:14px;color:#374151;line-height:1.55">
+        Sign in with your Microsoft account&mdash;or your Google account as a guest&mdash;to access
+        the portal. There is no separate password to create.
       </p>
       <p style="margin:0 0 20px">
         <a href="{safe_url}" style="display:inline-block;background:#f1592a;color:#fff;text-decoration:none;
-          padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Open the portal</a>
+          padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Access the Customer Portal</a>
       </p>
-      <p style="margin:0 0 4px;font-size:12px;color:#6b7280">If the button doesn't work, paste this link:</p>
-      <p style="margin:0 0 18px;font-size:12px;color:#6b7280;word-break:break-all">{safe_url}</p>
+      <p style="margin:0 0 4px;font-size:12px;color:#6b7280">If the button doesn't work, use this link:</p>
+      <p style="margin:0 0 18px;font-size:12px;color:#6b7280;word-break:break-all">
+        <a href="{safe_url}" style="color:#f1592a;text-decoration:underline">{safe_url}</a>
+      </p>
     </div>
     <div style="padding:14px 28px;border-top:1px solid #f0f0f0;font-size:11px;color:#9ca3af">
       This invitation was sent by a portal administrator. If you weren't expecting it, you can ignore this email.
@@ -310,8 +328,9 @@ def render_invitation_email(
 </div>"""
     text_body = (
         f"Hi {recipient_name or 'there'},\n\n"
-        f"You've been invited to the {from_name}. Sign in with your Microsoft account "
-        f"(or your Google account as a guest) here:\n\n{portal_url}\n\n"
-        "There's no separate password to set up. If you weren't expecting this, you can ignore it.\n"
+        f"You've been invited to the {BRAND_NAME}.\n\n"
+        "Sign in with your Microsoft account - or your Google account as a guest - "
+        "to access the portal. There is no separate password to create.\n\n"
+        f"{portal_url}\n"
     )
     return subject, html_body, text_body
