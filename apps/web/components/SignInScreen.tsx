@@ -45,7 +45,7 @@ export function SignInScreen({
 
           {showIntro && (
             <p className="signin-sub">
-              Sign in with your Dijital Team Microsoft account to continue.
+              Sign in with your Microsoft account to continue.
             </p>
           )}
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -131,20 +132,54 @@ class NullMailTransport:
 
 class GraphMailTransport:
     """
-    Microsoft Graph draft-then-send. Constructed only when
-    ``MAIL_TRANSPORT=graph``; ``send`` raises a clear error until the Graph
-    client + credentials are wired (an explicit IT prerequisite). The
-    allowlist still applies.
+    Microsoft Graph ``sendMail`` from a shared mailbox.
+
+    Auth is an **app-only** token from ``DefaultAzureCredential`` - on Azure
+    App Service that resolves to the API's *system-assigned managed identity*
+    (no mailbox password, client secret or stored bearer token anywhere).
+    The identity needs the Graph ``Mail.Send`` application permission, and an
+    Exchange Online **Application Access Policy** must restrict that identity
+    to the one shared mailbox (``MAIL_SHARED_MAILBOX``) so it cannot send as
+    any other user.
+
+    A Graph ``202 Accepted`` is recorded as ``submitted`` - never
+    ``delivered`` (delivery is not observable from ``sendMail``). The
+    allowlist still applies, so even here only ``MAIL_ALLOWLIST`` recipients
+    are ever contacted.
+
+    ``token_provider`` / ``http_post`` are injection seams for tests only;
+    in production both are ``None`` and the real credential + ``httpx`` are
+    used.
     """
 
     name = "graph"
+    _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+    _GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+    _TIMEOUT_SECONDS = 20.0
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        token_provider: Callable[[], str] | None = None,
+        http_post: Callable[..., object] | None = None,
+    ) -> None:
         self._settings = settings
+        self._token_provider = token_provider
+        self._http_post = http_post
+
+    def _acquire_token(self) -> str:
+        if self._token_provider is not None:
+            return self._token_provider()
+        from azure.identity import DefaultAzureCredential
+
+        credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
+        return credential.get_token(self._GRAPH_SCOPE).token
 
     def send(self, message: MailMessage) -> MailResult:
         _guard_allowlist(message, self._settings)
-        if not self._settings.mail_shared_mailbox:
+        mailbox = self._settings.mail_shared_mailbox
+        if not mailbox:
             return MailResult(
                 status="failed",
                 detail=(
@@ -152,14 +187,57 @@ class GraphMailTransport:
                     "(shared mailbox + Graph Mail.Send app permission + admin consent) not yet met."
                 ),
             )
-        # The live Graph call (DefaultAzureCredential -> POST /users/{mbx}/
-        # messages -> POST /messages/{id}/send) is deliberately not wired in
-        # this change: enabling it is gated on the IT prerequisites and one
-        # supervised send to the allowlisted address. Until then this path
-        # reports a not-configured failure rather than pretending to send.
+
+        try:
+            token = self._acquire_token()
+        except Exception as exc:  # credential / MI failure - never raise out of the transport
+            logger.warning("graph token acquisition failed", exc_info=True)
+            return MailResult(
+                status="failed",
+                detail=f"managed-identity token acquisition failed: {type(exc).__name__}",
+            )
+
+        payload = {
+            "message": {
+                "subject": message.subject,
+                "body": {"contentType": "HTML", "content": message.html_body},
+                "toRecipients": [{"emailAddress": {"address": message.to}}],
+            },
+            "saveToSentItems": True,
+        }
+        url = f"{self._GRAPH_BASE}/users/{mailbox}/sendMail"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        try:
+            if self._http_post is not None:
+                resp = self._http_post(url, json=payload, headers=headers)
+            else:
+                import httpx
+
+                resp = httpx.post(url, json=payload, headers=headers, timeout=self._TIMEOUT_SECONDS)
+        except Exception as exc:  # network / httpx error
+            logger.warning("graph sendMail request failed", exc_info=True)
+            return MailResult(
+                status="failed",
+                detail=f"graph sendMail transport error: {type(exc).__name__}",
+            )
+
+        status_code = getattr(resp, "status_code", 0)
+        if status_code == 202:
+            logger.info(
+                "GraphMailTransport submitted invitation to %s from %s (HTTP 202)", message.to, mailbox
+            )
+            return MailResult(
+                status="submitted",
+                provider_message_id="",
+                detail="graph sendMail accepted (HTTP 202) - submitted, not proof of delivery",
+                extra={"http_status": 202},
+            )
+        body = (getattr(resp, "text", "") or "")[:512]
+        logger.warning("graph sendMail non-2xx %s: %s", status_code, body)
         return MailResult(
             status="failed",
-            detail="graph transport is not enabled in this build (IT prerequisites pending)",
+            detail=f"graph sendMail returned HTTP {status_code}: {body}",
+            extra={"http_status": status_code},
         )
 
     def health(self) -> dict:
@@ -167,10 +245,12 @@ class GraphMailTransport:
             "transport": "graph",
             "sends_email": True,
             "configured": bool(self._settings.mail_shared_mailbox),
+            "sender": self._settings.mail_shared_mailbox or None,
+            "from_name": self._settings.mail_from_name,
             "allowlist_enforced": not self._settings.mail_allowlist_disabled,
             "allowlist": self._settings.mail_allowlist_list,
             "shared_mailbox": self._settings.mail_shared_mailbox or None,
-            "note": "Graph send stays inert until the IT prerequisites are confirmed.",
+            "auth": "app-only via managed identity (DefaultAzureCredential); no secret stored",
         }
 
 
