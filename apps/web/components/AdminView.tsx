@@ -46,6 +46,7 @@ import {
   SyncIcon,
   TeamAssignmentsIcon,
 } from "./adminIcons";
+import { DismissibleNotice } from "./admin/adminShared";
 import { InvitationsSection } from "./admin/InvitationsSection";
 import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
 import { OverviewSection } from "./admin/OverviewSection";
@@ -1064,7 +1065,7 @@ export function AdminView() {
 
       <div className="mt-4 space-y-10">
         {actionError && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
+          <DismissibleNotice onDismiss={() => setActionError(null)}>{actionError}</DismissibleNotice>
         )}
 
         {Object.keys(partialErrors).length > 0 && (

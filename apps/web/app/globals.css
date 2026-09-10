@@ -41,6 +41,18 @@
   --dt-brand-orange-happy: #fcb040; /* Happy Orange - secondary/uplift */
   --dt-brand-red: #bf1e2e; /* Vibrant Red */
   --dt-brand-green: #056839; /* Fun Green */
+  /* Quiet status-badge palette (Sync results, Audit "Sync & Operations").
+     Pale, low-saturation grounds with a subtle same-hue border and a dark,
+     readable text colour - never a bright saturated fill. */
+  --dt-status-success-bg: #edf8f2;
+  --dt-status-success-border: #cce7d9;
+  --dt-status-success-text: #056839;
+  --dt-status-danger-bg: #fdeceb;
+  --dt-status-danger-border: #f3c9c6;
+  --dt-status-danger-text: #a5271f;
+  --dt-status-neutral-bg: #f1f3f6;
+  --dt-status-neutral-border: #e0e4ea;
+  --dt-status-neutral-text: #4a5568;
   --dt-brand-stout: #0f0b0a; /* Stout - grounded near-black */
   --dt-brand-white: #fcfcf7; /* Fluffy White */
   /* The identity-leading warm gradient (deck cover, section dividers,
@@ -395,13 +407,14 @@ body {
   --management-soft-border: #eadfd8;
 }
 
-#admin-sync > h2,
-#admin-invitations > h2,
-#admin-viewas > h2,
-#admin-audit h2 {
-  border-left: 3px solid var(--dt-brand-orange-happy, #f15a29);
-  padding-left: .65rem;
-}
+/*
+ * Admin section <h2> headings render with the same plain treatment in every
+ * section (Overview, Access & Relationships, Team Assignments, Dashboard
+ * Content, Data Explorer, ...). Sync / Portal Invitations / Impersonation /
+ * Audit Log previously carried an extra `border-left` accent here, which read
+ * as a second stray gradient bar beside the standard heading. Removed so all
+ * administration sections share one consistent heading accent.
+ */
 
 #admin-sync table,
 #admin-invitations table,

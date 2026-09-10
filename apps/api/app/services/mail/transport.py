@@ -81,9 +81,10 @@ def _allowlisted(recipient: str, settings: Settings) -> bool:
 
 def _guard_allowlist(message: MailMessage, settings: Settings) -> None:
     if not _allowlisted(message.to, settings):
+        # User-facing: no internal configuration names / env-var instructions.
         raise NotAllowlistedError(
-            f"{message.to!r} is not on MAIL_ALLOWLIST - refusing to send. "
-            "Add it to MAIL_ALLOWLIST or set MAIL_ALLOWLIST_DISABLED=true."
+            "Invitation not sent. This email address is not currently approved for "
+            "portal invitations. Add it to the Mail Allowlist and try again."
         )
 
 

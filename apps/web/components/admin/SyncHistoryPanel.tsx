@@ -6,12 +6,12 @@ import { api, ApiError, type AuthHeaders, type SyncRun } from "@/lib/api";
 import { formatTimestamp } from "@/lib/datetime";
 
 import { SkeletonTableRows } from "../ui/Skeleton";
+import { SyncStatusBadge } from "./adminShared";
 
 const PAGE_SIZE = 25;
 
 const SOURCE_LABEL: Record<string, string> = { scheduled: "Scheduled", manual: "Manual" };
 const MODE_LABEL: Record<string, string> = { LIVE: "Live", DRY_RUN: "Dry Run" };
-const STATUS_LABEL: Record<string, string> = { SUCCESS: "Success", FAILED: "Failed", RUNNING: "Running" };
 const label = (m: Record<string, string>, v: string | null | undefined) => (v ? m[v] ?? v : "—");
 
 function duration(started: string, completed: string | null): string {
@@ -161,7 +161,7 @@ export function SyncHistoryPanel({
                   <td className="p-2">{duration(run.started_at, run.completed_at)}</td>
                   <td className="p-2">{label(SOURCE_LABEL, run.source)}</td>
                   <td className="p-2">{label(MODE_LABEL, run.mode)}</td>
-                  <td className="p-2">{label(STATUS_LABEL, run.status)}</td>
+                  <td className="p-2"><SyncStatusBadge status={run.status} /></td>
                   <td className="p-2 font-mono text-xs" title={run.id}>{run.id.slice(0, 8)}</td>
                 </tr>
               ))

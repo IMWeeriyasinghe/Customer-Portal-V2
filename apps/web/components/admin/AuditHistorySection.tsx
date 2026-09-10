@@ -22,9 +22,8 @@ import {
   formatDurationSeconds,
   friendlyMode,
   friendlySource,
-  friendlyStatus,
   selectCls,
-  statusBadgeCls,
+  SyncStatusBadge,
   Table,
   WidgetError,
 } from "./adminShared";
@@ -241,13 +240,7 @@ export function AuditHistorySection({
         actor,
         friendlySource(entry.source),
         entry.mode ? friendlyMode(entry.mode) : "—",
-        entry.status ? (
-          <span key="status" className={statusBadgeCls(entry.status)}>
-            {friendlyStatus(entry.status)}
-          </span>
-        ) : (
-          "—"
-        ),
+        entry.status ? <SyncStatusBadge key="status" status={entry.status} /> : "—",
         formatDurationSeconds(entry.duration_seconds),
         target,
       ];

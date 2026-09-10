@@ -526,6 +526,114 @@ export function statusBadgeCls(status: string | null | undefined): string {
   return `${base} bg-slate-100 text-slate-500`;
 }
 
+/**
+ * A dismissible notification banner (used for the Management action-error
+ * banner, e.g. a blocked invitation recipient). The X only clears the
+ * displayed message via `onDismiss` - it never retries the action or mutates
+ * any other state, and a later error can set the message again and render
+ * normally. The close control is a small, keyboard-focusable button with a
+ * visible focus ring; the message text has right padding so it never sits
+ * under the button.
+ */
+export function DismissibleNotice({
+  children,
+  onDismiss,
+  tone = "danger",
+}: {
+  children: React.ReactNode;
+  onDismiss: () => void;
+  tone?: "danger" | "info";
+}) {
+  const toneCls =
+    tone === "danger"
+      ? "border-red-200 bg-red-50 text-red-800"
+      : "border-amber-200 bg-amber-50 text-amber-900";
+  return (
+    <div role="alert" className={`relative rounded-lg border p-3 pr-10 text-sm ${toneCls}`}>
+      {children}
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss notification"
+        className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-current/70 outline-none transition hover:bg-black/5 hover:text-current focus-visible:ring-2 focus-visible:ring-current focus-visible:ring-offset-1"
+      >
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <path d="m4 4 8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The one visual component for a synchronization / operation result. Used by
+ * the Data Synchronization history table AND the Audit Log "Sync & Operations"
+ * view so the two always look identical. Quiet, professional, token-driven -
+ * a pale ground, a subtle same-hue border, dark readable text, and a small
+ * shape icon so the state is legible without relying on colour alone. It is
+ * not interactive and never looks clickable. Unknown / pending / empty
+ * statuses fall back to a neutral "—"-style badge.
+ */
+type StatusTone = "success" | "danger" | "neutral";
+
+function statusTone(status: string | null | undefined): { tone: StatusTone; label: string } {
+  const s = (status ?? "").toString().trim().toUpperCase();
+  if (s === "SUCCESS" || s === "SUCCEEDED" || s === "OK") return { tone: "success", label: "Success" };
+  if (s === "FAILED" || s === "FAILURE" || s === "ERROR") return { tone: "danger", label: "Failed" };
+  if (s === "RUNNING" || s === "IN_PROGRESS") return { tone: "neutral", label: "Running" };
+  if (s === "PENDING" || s === "QUEUED") return { tone: "neutral", label: "Pending" };
+  if (!s) return { tone: "neutral", label: "—" };
+  // Unknown but non-empty: show it verbatim (title-cased) rather than hide it.
+  return { tone: "neutral", label: s.charAt(0) + s.slice(1).toLowerCase() };
+}
+
+export function SyncStatusBadge({
+  status,
+  className = "",
+}: {
+  status: string | null | undefined;
+  className?: string;
+}) {
+  const { tone, label } = statusTone(status);
+  const palette: Record<StatusTone, { bg: string; border: string; text: string }> = {
+    success: {
+      bg: "var(--dt-status-success-bg)",
+      border: "var(--dt-status-success-border)",
+      text: "var(--dt-status-success-text)",
+    },
+    danger: {
+      bg: "var(--dt-status-danger-bg)",
+      border: "var(--dt-status-danger-border)",
+      text: "var(--dt-status-danger-text)",
+    },
+    neutral: {
+      bg: "var(--dt-status-neutral-bg)",
+      border: "var(--dt-status-neutral-border)",
+      text: "var(--dt-status-neutral-text)",
+    },
+  };
+  const p = palette[tone];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${className}`}
+      style={{ background: p.bg, borderColor: p.border, color: p.text }}
+    >
+      {tone === "success" && (
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M13 4.5 6.5 11 3 7.5" />
+        </svg>
+      )}
+      {tone === "danger" && (
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 4.5v4.2M8 11.4h.01" />
+          <path d="M8 1.6 1 14h14L8 1.6Z" />
+        </svg>
+      )}
+      {label}
+    </span>
+  );
+}
+
 export function formatDurationSeconds(totalSeconds: number | null | undefined): string {
   if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(totalSeconds)) return "—";
   const seconds = Math.round(totalSeconds);
