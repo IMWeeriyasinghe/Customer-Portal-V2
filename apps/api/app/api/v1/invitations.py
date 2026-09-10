@@ -52,7 +52,7 @@ from app.services.mail import (
     get_transport,
     render_invitation_email,
 )
-from app.services.mail.transport import invitation_logo_image
+from app.services.mail.transport import invitation_logo_image, logo_data_uri
 from app.services.provisioning import normalize_email
 
 # A non-forced /send for an invitation delivered within this many seconds is
@@ -678,6 +678,7 @@ def preview_invitation(
         recipient_name=inv.email.split("@")[0],
         portal_url=portal_url,
         environment=settings.environment,
+        logo_src=logo_data_uri(),  # inline data: URI so the logo shows in the browser preview
     )
     try:
         ctx = json.loads(inv.intended_context or "{}")

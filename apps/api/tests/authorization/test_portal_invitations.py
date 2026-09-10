@@ -378,10 +378,12 @@ def test_preview_returns_branded_html_and_no_email_is_sent(client_factory, tmp_p
     assert "customerportal.dijitalteam.com" not in html_body.replace(
         "customerportal-dev.dijitalteam.com", ""
     )
-    # the logo is an inline cid: attachment, never an externally hosted image
-    assert 'src="cid:dijital-team-logo"' in html_body
+    # the preview renders the logo inline as a data: URI (a cid: reference
+    # only resolves in a real mail client); never an externally hosted image
+    assert 'src="data:image/png;base64,' in html_body
+    assert "cid:dijital-team-logo" not in html_body
     assert "http://" not in html_body and "https://customerportal" in html_body
-    assert "src=\"http" not in html_body
+    assert 'src="http' not in html_body
     assert body["recipient_email"] == "prev@example.com"
     # nothing was sent
     outbox = tmp_path / "dev_outbox.jsonl"

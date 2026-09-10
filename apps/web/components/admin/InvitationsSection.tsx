@@ -18,6 +18,8 @@ import { neutralOutlineBtnCls, selectCls, SortableTh } from "./adminShared";
 import { DeliveryControlsPanel } from "./DeliveryControlsPanel";
 import { InlineLoader } from "./InlineLoader";
 
+const CAND_PAGE_SIZE = 25;
+
 const INV_STATUSES = [
   "not_sent",
   "ready_to_send",
@@ -74,6 +76,7 @@ export function InvitationsSection({
   const [candState, setCandState] = useState("");
   const [candSort, setCandSort] = useState<"name" | "email" | "signin" | "entra" | "state">("name");
   const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
+  const [candPage, setCandPage] = useState(1);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A per-row non-error note (e.g. "reopened but still Entra-unmatched").
@@ -145,6 +148,17 @@ export function InvitationsSection({
       return candDir === "asc" ? result : -result;
     });
   }, [candidates, candRole, candSignin, candEntra, candState, candSort, candDir]);
+
+  const candTotalPages = Math.max(1, Math.ceil(visibleCandidates.length / CAND_PAGE_SIZE));
+  const candPageClamped = Math.min(candPage, candTotalPages);
+  const pagedCandidates = useMemo(
+    () => visibleCandidates.slice((candPageClamped - 1) * CAND_PAGE_SIZE, candPageClamped * CAND_PAGE_SIZE),
+    [visibleCandidates, candPageClamped],
+  );
+  // Any change to the query / filters / sort resets to the first page.
+  useEffect(() => {
+    setCandPage(1);
+  }, [candQuery, candRole, candSignin, candEntra, candState, candSort, candDir]);
 
   const candidateHeader = (label: string, key?: typeof candSort) => (
     <th className="px-4 py-2 whitespace-nowrap">
@@ -293,7 +307,12 @@ export function InvitationsSection({
         {(candRole || candSignin || candEntra || candState) && <button type="button" onClick={() => { setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); }} className={neutralOutlineBtnCls}>Clear filters</button>}
         {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
       </div>
-      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>{visibleCandidates.length} eligible recipient{visibleCandidates.length === 1 ? "" : "s"} shown</p>
+      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+        {visibleCandidates.length} eligible recipient{visibleCandidates.length === 1 ? "" : "s"}
+        {visibleCandidates.length > CAND_PAGE_SIZE
+          ? ` · showing ${(candPageClamped - 1) * CAND_PAGE_SIZE + 1}–${Math.min(candPageClamped * CAND_PAGE_SIZE, visibleCandidates.length)}`
+          : ""}
+      </p>
       <div className="mt-3 overflow-x-auto rounded-xl border bg-white shadow-sm" style={{ borderColor: "#eadfd8" }}>
         <table className="w-full text-left text-sm">
           <thead style={{ background: "var(--dt-surface-50)" }}>
@@ -308,14 +327,14 @@ export function InvitationsSection({
             </tr>
           </thead>
           <tbody>
-            {candidates.length === 0 && !candLoading ? (
+            {visibleCandidates.length === 0 && !candLoading ? (
               <tr>
                 <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
                   No eligible recipients match.
                 </td>
               </tr>
             ) : (
-              visibleCandidates.slice(0, 100).map((c) => {
+              pagedCandidates.map((c) => {
                 const already = invitedEmails.has(c.email) || Boolean(c.invitation_state);
                 return (
                   <tr key={c.email} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
@@ -357,6 +376,11 @@ export function InvitationsSection({
           </tbody>
         </table>
       </div>
+      {visibleCandidates.length > CAND_PAGE_SIZE && (
+        <div className="mt-3">
+          <Pagination page={candPageClamped} totalPages={candTotalPages} onChange={setCandPage} />
+        </div>
+      )}
 
       </div>
 

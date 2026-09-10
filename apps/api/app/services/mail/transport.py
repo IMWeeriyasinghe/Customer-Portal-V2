@@ -370,11 +370,18 @@ def _env_marker(environment: str) -> tuple[str, str]:
 # logo (no externally hosted image / tracking pixel), plain-text alternative, #
 # one recipient per message (never CC/BCC).                                   #
 # --------------------------------------------------------------------------- #
+def logo_data_uri() -> str:
+    """The brand logo as a base64 ``data:`` URI - for the in-browser preview
+    (``cid:`` references only resolve inside a real mail client)."""
+    return "data:image/png;base64," + base64.b64encode(load_logo_bytes()).decode("ascii")
+
+
 def render_invitation_email(
     *,
     recipient_name: str,
     portal_url: str,
     environment: str = "",
+    logo_src: str | None = None,
 ) -> tuple[str, str, str]:
     """Returns (subject, html_body, text_body).
 
@@ -382,11 +389,14 @@ def render_invitation_email(
     environment (``Settings.portal_public_url``) - used verbatim for both the
     CTA button ``href`` and the visible fallback hyperlink, and never any
     other environment's URL. ``environment`` drives the Dev / UAT
-    non-production subject prefix + body banner. All recipient-derived values
-    are HTML-escaped.
+    non-production subject prefix + body banner. ``logo_src`` defaults to the
+    inline ``cid:`` attachment used in the delivered email; the preview
+    endpoint passes a ``data:`` URI so the logo renders in the browser. All
+    recipient-derived values are HTML-escaped.
     """
     safe_name = html.escape(recipient_name or "there")
     safe_url = html.escape(portal_url, quote=True)
+    safe_logo_src = html.escape(logo_src or f"cid:{LOGO_CID}", quote=True)
     prefix, banner = _env_marker(environment)
     subject = f"{prefix}You're invited to the {BRAND_NAME}"
 
@@ -422,7 +432,7 @@ def render_invitation_email(
 <tr><td style="height:6px;font-size:0;line-height:0;
   background:#f1592a;background-image:linear-gradient(90deg,#bf1e2e 0%,#f1592a 58%,#fcb040 100%);">&nbsp;</td></tr>
 <tr><td style="padding:26px 34px 6px;">
-  <img src="cid:{LOGO_CID}" width="170" alt="Dijital Team"
+  <img src="{safe_logo_src}" width="170" alt="Dijital Team"
     style="display:block;width:170px;max-width:60%;height:auto;border:0;">
 </td></tr>
 <tr><td style="padding:22px 34px 4px;">

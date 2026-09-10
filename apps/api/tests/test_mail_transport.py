@@ -159,10 +159,19 @@ def test_render_invitation_email_is_self_contained():
     assert subject == "You're invited to the Dijital Team Customer Portal"
     assert "https://portal.example.com" in html_body and "https://portal.example.com" in text_body
     assert "Ada Lovelace" in text_body
-    # the only image is the inline cid: logo - no externally hosted image / pixel
+    # the delivered email references the logo as an inline cid: attachment -
+    # no externally hosted image / tracking pixel
     assert 'src="cid:dijital-team-logo"' in html_body
     assert 'src="http' not in html_body
     assert "http://" not in html_body
+    # the preview path can swap in a data: URI instead
+    _s, preview_html, _t = render_invitation_email(
+        recipient_name="Ada Lovelace",
+        portal_url="https://portal.example.com",
+        logo_src="data:image/png;base64,AAAA",
+    )
+    assert 'src="data:image/png;base64,AAAA"' in preview_html
+    assert "cid:dijital-team-logo" not in preview_html
 
 
 def test_render_invitation_email_brand_wording_and_cta():

@@ -128,6 +128,25 @@ describe("InvitationsSection", () => {
     expect(screen.getByText(/null \(no-send\)/)).toBeInTheDocument();
   });
 
+  it("paginates the eligible recipients list (25 per page)", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      ...CAND,
+      email: `cand${String(i).padStart(2, "0")}@example.com`,
+      display_name: `Cand ${String(i).padStart(2, "0")}`,
+    }));
+    vi.mocked(api.listInvitationCandidates).mockResolvedValue(many);
+    renderSection();
+    await waitFor(() => expect(screen.getByText("cand00@example.com")).toBeInTheDocument());
+    // page 1: first 25 only (sorted by name, zero-padded == numeric order)
+    expect(screen.getByText("cand24@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("cand25@example.com")).not.toBeInTheDocument();
+    expect(screen.getByText(/60 eligible recipients · showing 1–25/)).toBeInTheDocument();
+    // go to page 2
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    await waitFor(() => expect(screen.getByText("cand25@example.com")).toBeInTheDocument());
+    expect(screen.queryByText("cand24@example.com")).not.toBeInTheDocument();
+  });
+
   it("lists eligible recipients and 'Add invitation' creates one without sending", async () => {
     vi.mocked(api.createInvitation).mockResolvedValue({ ...INV, id: "inv-2", email: CAND.email });
     renderSection();
