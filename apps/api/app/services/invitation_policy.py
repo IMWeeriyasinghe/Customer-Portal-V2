@@ -21,14 +21,24 @@ mail service is only ever reached after ``evaluate_recipient`` returns
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from email.utils import parseaddr
 
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.mail_allowlist import MailRecipientAllowlist
+
+logger = logging.getLogger(__name__)
+
+# Raised when mail_recipient_allowlist does not exist yet - i.e. the code is
+# deployed but migration i5e6f7a8b9c0 has not been applied. The policy then
+# falls back to the environment MAIL_ALLOWLIST only (fail-safe: it can only
+# ever narrow who is reachable, never widen it).
+_MISSING_TABLE_ERRORS = (OperationalError, ProgrammingError)
 
 POLICY_INTERNAL_ALLOWLIST = "internal_allowlist"
 POLICY_PRODUCTION = "production"
@@ -135,11 +145,16 @@ def _env_allowlisted(normalized_email: str, settings: Settings) -> bool:
 
 
 def db_allowlist_entry(db: Session, normalized_email: str) -> MailRecipientAllowlist | None:
-    return (
-        db.query(MailRecipientAllowlist)
-        .filter(MailRecipientAllowlist.normalized_email == normalized_email)
-        .first()
-    )
+    try:
+        return (
+            db.query(MailRecipientAllowlist)
+            .filter(MailRecipientAllowlist.normalized_email == normalized_email)
+            .first()
+        )
+    except _MISSING_TABLE_ERRORS:  # migration i5e6f7a8b9c0 not applied yet
+        db.rollback()
+        logger.warning("mail_recipient_allowlist unavailable; using env allowlist only", exc_info=True)
+        return None
 
 
 def effective_allowlist(db: Session, settings: Settings) -> list[dict]:
@@ -158,11 +173,17 @@ def effective_allowlist(db: Session, settings: Settings) -> list[dict]:
                 "id": None,
             }
         )
-    for row in (
-        db.query(MailRecipientAllowlist)
-        .order_by(MailRecipientAllowlist.normalized_email.asc())
-        .all()
-    ):
+    try:
+        db_rows = (
+            db.query(MailRecipientAllowlist)
+            .order_by(MailRecipientAllowlist.normalized_email.asc())
+            .all()
+        )
+    except _MISSING_TABLE_ERRORS:  # migration i5e6f7a8b9c0 not applied yet
+        db.rollback()
+        logger.warning("mail_recipient_allowlist unavailable; showing env entries only", exc_info=True)
+        db_rows = []
+    for row in db_rows:
         out.append(
             {
                 "id": str(row.id),
