@@ -98,8 +98,8 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
   const totalPages = data ? Math.max(1, Math.ceil(data.total / DATA_EXPLORER_PAGE_SIZE)) : 1;
 
   return (
-    <div className="mt-4">
-      <div className="flex min-w-0 flex-wrap items-end gap-3">
+    <div id="admin-explorer" className="mt-4">
+      <div className="flex min-w-0 flex-wrap items-end gap-3 rounded-xl border bg-white p-4 shadow-sm" style={{ borderColor: "#eadfd8" }}>
         <Field label="Table" className="min-w-0 max-w-full">
           <select
             value={selectedTable}
@@ -145,7 +145,7 @@ export function DataExplorerSection({ headers, active }: { headers: AuthHeaders;
         <p className="mt-4 text-sm text-slate-500">Loading rows…</p>
       ) : data ? (
         <>
-          <div className="mt-3 max-w-full overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <div className="mt-3 max-w-full overflow-x-auto rounded-xl border bg-white shadow-sm" style={{ borderColor: "#eadfd8" }}>
             <table className="w-full text-left text-sm">
               <thead style={{ background: "var(--dt-surface-50)" }}>
                 <tr>

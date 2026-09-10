@@ -12,12 +12,12 @@ import {
   type Me,
 } from "@/lib/api";
 import { useMutation } from "@/lib/useMutation";
+import { InlineLoader } from "./InlineLoader";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Avatar } from "../ui/Avatar";
 import { SourceBadge } from "../ui/Badge";
 import { Pagination } from "../ui/Pagination";
-import { EffectiveAccessPanel } from "./EffectiveAccessPanel";
 import {
   AccessBasisChips,
   ACCESS_BASIS_LABELS,
@@ -25,7 +25,6 @@ import {
   destructiveOutlineBtnCls,
   neutralOutlineBtnCls,
   RoleBadges,
-  rowPrimaryBtnCls,
   selectCls,
   SortableTh,
   USERS_PAGE_SIZE,
@@ -70,6 +69,7 @@ export function UsersSection({
   onError: (message: string | null) => void;
 }) {
   const userMut = useMutation();
+  const [roleSavingUserId, setRoleSavingUserId] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [userDetailLoading, setUserDetailLoading] = useState(false);
@@ -173,10 +173,16 @@ export function UsersSection({
     table.dir !== "asc";
 
   return (
-    <section id="admin-users" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Users
-      </h2>
+    <section id="admin-users" className="scroll-mt-36" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Identity and roles</p>
+          <h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Users</h2>
+        </div>
+        <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>
+          {table.totalCount ?? "—"} portal account{table.totalCount === 1 ? "" : "s"}
+        </span>
+      </div>
       {canManageFunctionRoles && (
         <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
           Each user&rsquo;s function roles are shown in the Assigned roles column. Use{" "}
@@ -184,7 +190,7 @@ export function UsersSection({
         </p>
       )}
 
-      <div role="tablist" aria-label="Users view" className="mt-3 inline-flex gap-1 rounded-md border p-0.5" style={{ borderColor: "var(--dt-border-base)" }}>
+      <div role="tablist" aria-label="Users view" className="mt-4 inline-flex gap-1 rounded-xl border bg-orange-50/60 p-1 shadow-sm" style={{ borderColor: "#f4c7ad" }}>
         {(
           [
             ["byUser", "By User"],
@@ -197,15 +203,16 @@ export function UsersSection({
             role="tab"
             aria-selected={usersSubView === key}
             onClick={() => setUsersSubView(key)}
-            className="rounded px-3 py-1 text-sm font-medium"
+            className="cursor-pointer rounded-lg border px-4 py-2 text-sm font-semibold transition-colors"
             style={
               usersSubView === key
                 ? {
-                    background: "var(--dt-pill-active-bg)",
-                    borderColor: "var(--dt-pill-active-border)",
+                    background: "white",
+                    borderColor: "#f05a28",
                     color: "var(--dt-pill-active-text)",
+                    boxShadow: "0 1px 3px rgb(15 23 42 / 0.08)",
                   }
-                : { color: "var(--dt-text-secondary)" }
+                : { color: "var(--dt-text-secondary)", borderColor: "transparent" }
             }
           >
             {label}
@@ -319,7 +326,7 @@ export function UsersSection({
               ) : (
                 table.rows.map((u) => (
                   <Fragment key={u.id}>
-                    <tr className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                    <tr aria-busy={roleSavingUserId === u.id || userMut.isPendingId(u.id)} className="border-t" style={{ borderColor: roleSavingUserId === u.id || userMut.isPendingId(u.id) ? "var(--dt-brand-orange-happy, #fcb040)" : "var(--dt-border-base)", background: roleSavingUserId === u.id || userMut.isPendingId(u.id) ? "rgba(252,176,64,.06)" : undefined }}>
                       <td className="py-2 pl-4 pr-0">
                         <Avatar
                           name={u.display_name || u.email}
@@ -352,6 +359,7 @@ export function UsersSection({
                       <td className="px-4 py-2">{u.is_active ? "Active" : "Deactivated"}</td>
                       <td className="px-4 py-2">
                         <div className="flex flex-wrap items-center gap-2">
+                          {(roleSavingUserId === u.id || userMut.isPendingId(u.id)) && <InlineLoader label="Updating access…" size="xs" />}
                           {u.is_protected ? (
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
@@ -363,7 +371,7 @@ export function UsersSection({
                                   onClick={() =>
                                     setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
                                   }
-                                  className={rowPrimaryBtnCls}
+                                  className="dt-btn-branded inline-flex items-center justify-center rounded-md px-3 py-1 text-xs font-medium"
                                 >
                                   {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
                                 </button>
@@ -425,6 +433,7 @@ export function UsersSection({
                               // without a full-page reload.
                               if (me?.user_id === u.id) refetchMe();
                             }}
+                            onSavingChange={(saving) => setRoleSavingUserId(saving ? u.id : null)}
                           />
                         </td>
                       </tr>
@@ -566,7 +575,6 @@ export function UsersSection({
         <ByRoleView users={users} canManage={canManageFunctionRoles} onManageAccess={manageRolesFor} />
       )}
 
-      <EffectiveAccessPanel headers={headers} users={users} canManage={canManageFunctionRoles} />
     </section>
   );
 }

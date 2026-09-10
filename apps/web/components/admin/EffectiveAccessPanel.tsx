@@ -61,11 +61,15 @@ export function EffectiveAccessPanel({
   headers,
   users,
   canManage,
+  active = false,
 }: {
   headers: AuthHeaders;
   users: UserOption[];
   canManage: boolean;
+  active?: boolean;
 }) {
+  // Keep this lazy: the prominent section navigator above links here, while
+  // the catalogue is fetched only when an administrator chooses to open it.
   const [open, setOpen] = useState(false);
   const [catalogue, setCatalogue] = useState<PermissionCatalogue | null>(null);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
@@ -85,6 +89,10 @@ export function EffectiveAccessPanel({
   const [pendingGrantKey, setPendingGrantKey] = useState<string | null>(null);
   const [pendingRevokeKey, setPendingRevokeKey] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState("");
+
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
 
   useEffect(() => {
     if (!open || catalogue || !headers) return;
@@ -214,21 +222,20 @@ export function EffectiveAccessPanel({
   if (!canManage) return null;
 
   return (
-    <div className="dt-card mt-6 p-4">
+    <div id="admin-effective-access" className="scroll-mt-36 overflow-hidden rounded-xl border bg-white shadow-sm" style={{ borderColor: "#f4c7ad" }}>
       <button
         type="button"
-        className="flex w-full items-center justify-between text-left"
+        className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-orange-50/70"
+        style={{ background: open ? "linear-gradient(110deg, #fff7ed, white)" : undefined }}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="text-sm font-semibold">Effective access (per-user permissions)</span>
-        <span aria-hidden className="text-xs text-[var(--dt-text-secondary)]">
-          {open ? "Hide" : "Show"}
-        </span>
+        <span><span className="block text-xs font-semibold uppercase tracking-[0.16em] text-red-700">Individual capability grants</span><span className="mt-1 block text-base font-semibold">Effective access (per-user permissions)</span><span className="mt-0.5 block text-xs font-normal text-[var(--dt-text-secondary)]">Preview inherited and directly granted Management permissions.</span></span>
+        <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full border text-lg font-medium text-orange-700" style={{ borderColor: "#f4c7ad", background: "white" }}>{open ? "−" : "+"}</span>
       </button>
 
       {open && (
-        <div className="mt-4">
+        <div className="border-t p-4 sm:p-5" style={{ borderColor: "var(--dt-border-base)", background: "#fcfcfd" }}>
           <p className="mb-3 text-xs text-[var(--dt-text-secondary)]">
             Roles set the default capabilities. Here you can grant one additional Management capability to an
             individual user (additive only - never removes a role-inherited capability). Self-escalation and the
@@ -237,7 +244,9 @@ export function EffectiveAccessPanel({
 
           {catalogueError && <ErrorState message={catalogueError} />}
 
-          <label className="mb-1 block text-xs font-medium" htmlFor="eap-user-filter">
+          <div className="grid gap-4 lg:grid-cols-[minmax(270px,0.72fr)_minmax(0,1.55fr)] lg:items-start">
+          <aside className="rounded-xl border bg-white p-3 shadow-sm" style={{ borderColor: "#eadfd8" }}>
+          <label className="mb-1 block text-xs font-semibold" htmlFor="eap-user-filter">
             Find a user
           </label>
           <input
@@ -246,15 +255,15 @@ export function EffectiveAccessPanel({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Search by name or email"
-            className="mb-2 h-9 w-full max-w-md rounded-md border px-3 text-sm"
+            className="mb-3 h-10 w-full rounded-lg border px-3 text-sm"
           />
-          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
-            <label className="flex items-center gap-1">
+          <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
+            <label className="grid gap-1">
               Role
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="h-8 rounded-md border px-2"
+                className="h-9 min-w-0 rounded-lg border px-2"
                 aria-label="Filter users by role"
               >
                 <option value="">Any</option>
@@ -265,12 +274,12 @@ export function EffectiveAccessPanel({
                 ))}
               </select>
             </label>
-            <label className="flex items-center gap-1">
+            <label className="grid gap-1">
               Effective permission
               <select
                 value={permFilter}
                 onChange={(e) => setPermFilter(e.target.value)}
-                className="h-8 rounded-md border px-2"
+                className="h-9 min-w-0 rounded-lg border px-2"
                 aria-label="Filter users by effective permission"
               >
                 <option value="">Any</option>
@@ -283,7 +292,7 @@ export function EffectiveAccessPanel({
                   ))}
               </select>
             </label>
-            <label className="flex items-center gap-1">
+            <label className="col-span-2 flex items-center gap-2 rounded-lg bg-orange-50/70 px-2.5 py-2">
               <input
                 type="checkbox"
                 checked={directOnly}
@@ -297,7 +306,7 @@ export function EffectiveAccessPanel({
             Showing {shownUsers.length} of {filteredUsers.length}
             {filteredUsers.length > shownUsers.length ? " (refine the search to narrow this list)" : ""}
           </p>
-          <div className="mb-4 max-h-40 overflow-y-auto rounded-md border">
+          <div className="max-h-[32rem] space-y-1 overflow-y-auto rounded-lg border bg-slate-50/60 p-1.5">
             {shownUsers.length === 0 ? (
               <p className="p-2 text-xs text-[var(--dt-text-secondary)]">No matching active users.</p>
             ) : (
@@ -306,23 +315,26 @@ export function EffectiveAccessPanel({
                   type="button"
                   key={u.id}
                   onClick={() => setSelectedUserId(u.id)}
-                  className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--dt-surface-2)] ${
-                    u.id === selectedUserId ? "bg-[var(--dt-surface-2)] font-medium" : ""
+                  className={`block w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left text-sm transition ${
+                    u.id === selectedUserId ? "border-orange-300 bg-orange-50 shadow-sm" : "border-transparent bg-white hover:border-orange-200 hover:bg-orange-50/50"
                   }`}
                 >
-                  {u.display_name}{" "}
-                  <span className="text-xs text-[var(--dt-text-secondary)]">{u.email}</span>
+                  <span className="block truncate font-medium">{u.display_name}</span>
+                  <span className="block truncate text-xs text-[var(--dt-text-secondary)]">{u.email}</span>
                 </button>
               ))
             )}
           </div>
+          </aside>
+
+          <main className="min-w-0 rounded-xl border bg-white p-3 shadow-sm sm:p-4" style={{ borderColor: "#eadfd8" }}>
 
           {accessLoading && <SkeletonBlock className="h-40" />}
           {accessError && <ErrorState message={accessError} onRetry={() => setSelectedUserId(selectedUserId)} />}
 
           {access && !accessLoading && (
             <div>
-              <div className="mb-3 text-sm">
+              <div className="mb-4 rounded-xl border border-orange-100 bg-gradient-to-r from-orange-50 to-amber-50/60 p-3 text-sm">
                 <span className="font-semibold">{access.display_name}</span>{" "}
                 <span className="text-xs text-[var(--dt-text-secondary)]">{access.email}</span>
                 <div className="mt-1 text-xs text-[var(--dt-text-secondary)]">
@@ -331,16 +343,16 @@ export function EffectiveAccessPanel({
                 </div>
               </div>
 
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {groups.map((group) => (
-                  <div key={group.label}>
-                    <div className="mb-1.5">
+                  <section key={group.label} className="overflow-hidden rounded-2xl bg-slate-50/65 shadow-[inset_0_0_0_1px_rgba(226,232,240,.75)]">
+                    <div className="px-4 py-3">
                       <div className="text-xs font-semibold uppercase tracking-wide text-[var(--dt-text-secondary)]">
                         {group.label}
                       </div>
                       <div className="text-[11px] text-[var(--dt-text-secondary)]">Unlocks: {group.unlocks}</div>
                     </div>
-                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-2 px-3 pb-3 xl:grid-cols-2">
                       {group.entries.map((entry) => {
                         const inheritedVia = entry.granted_by_roles.filter((r) => access.roles.includes(r));
                         const isProtected = access.is_portal_admin;
@@ -353,13 +365,13 @@ export function EffectiveAccessPanel({
                         const showGrantForm = pendingGrantKey === entry.key;
                         const showRevokeConfirm = pendingRevokeKey === entry.key;
                         return (
-                          <div key={entry.key} className="rounded-md border p-3">
+                          <div key={entry.key} className="rounded-xl bg-white p-3.5 shadow-[0_1px_4px_rgba(15,23,42,.06)] ring-1 ring-slate-100 transition hover:ring-orange-200">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-medium">{entry.description || entry.key}</div>
                                 <div className="font-mono text-[11px] text-[var(--dt-text-secondary)]">{entry.key}</div>
                               </div>
-                              <label className="flex shrink-0 items-center gap-1 text-xs">
+                              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-2 py-1 text-xs">
                                 <input
                                   type="checkbox"
                                   checked={effective}
@@ -491,7 +503,7 @@ export function EffectiveAccessPanel({
                         );
                       })}
                     </div>
-                  </div>
+                  </section>
                 ))}
               </div>
 
@@ -514,6 +526,13 @@ export function EffectiveAccessPanel({
               )}
             </div>
           )}
+          {!access && !accessLoading && !accessError && (
+            <div className="grid min-h-64 place-items-center rounded-xl border border-dashed bg-slate-50/50 p-8 text-center">
+              <div><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-orange-100 text-lg text-orange-700" aria-hidden="true">✓</div><p className="text-sm font-semibold">Select a user to review access</p><p className="mt-1 max-w-sm text-xs text-[var(--dt-text-secondary)]">See assigned roles, inherited permissions, direct grants, and the final effective capability set in one workspace.</p></div>
+            </div>
+          )}
+          </main>
+          </div>
         </div>
       )}
     </div>

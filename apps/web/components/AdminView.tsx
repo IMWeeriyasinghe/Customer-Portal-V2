@@ -34,6 +34,7 @@ import { SyncSection } from "./admin/SyncSection";
 import { AuditHistorySection } from "./admin/AuditHistorySection";
 import { DataExplorerSection } from "./admin/DataExplorerSection";
 import { DerivedAccessSection } from "./admin/DerivedAccessSection";
+import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
 import {
   AccessIcon,
   AuditIcon,
@@ -481,6 +482,10 @@ export function AdminView() {
     const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
     return wanted && ids.includes(wanted) ? (wanted as AdminCategoryId) : "overview";
   });
+  const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
+  const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
+  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history">("eligible");
+  const [auditSubsection, setAuditSubsection] = useState<"events" | "retention">("events");
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
   // active-category fallback below all operate on this, not the full set.
@@ -1002,6 +1007,61 @@ export function AdminView() {
         {ADMIN_CATEGORIES.find((c) => c.id === activeCategory)?.description}
       </p>
 
+      {activeCategory === "access" && (
+        <nav aria-label="Access and Relationships sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur md:grid-cols-4" style={{ borderColor: "#f4c7ad" }}>
+          {[
+            ["users", "Users", "People and roles"],
+            ["relationships", "Relationships", "Client access scope"],
+            ["effective", "Effective Access", "Individual capabilities"],
+            ["derived", "Derived Access", "Automated access rules"],
+          ].map(([id, label, description]) => (
+            <button key={id} type="button" role="tab" aria-label={label} aria-selected={accessSubsection === id} onClick={() => setAccessSubsection(id as typeof accessSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 ${accessSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={accessSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : { color: "var(--dt-text-primary)" }}>
+              <span className="block text-xs font-semibold">{label}</span>
+              <span className="mt-0.5 hidden text-[10px] font-normal text-slate-500 lg:block">{description}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+      {activeCategory === "team" && (
+        <nav
+          aria-label="Team Assignment sections"
+          className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur"
+          style={{ borderColor: "#f4c7ad" }}
+        >
+          {[
+            ["admin-team", "Assignments", "Current manager teams"],
+            ["admin-preassignments", "Preassignments", "Access before first sign-in"],
+          ].map(([id, label, description]) => {
+            const sub = id === "admin-team" ? "assignments" : "preassignments";
+            const active = teamSubsection === sub;
+            return <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-label={label}
+              aria-selected={active}
+              onClick={() => setTeamSubsection(sub)}
+              title={description}
+              className={`cursor-pointer rounded-lg px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 ${active ? "shadow-sm" : "hover:bg-orange-50"}`}
+              style={active ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : { color: "var(--dt-text-primary)" }}
+            >
+              <span className="block text-xs font-semibold">{label}</span>
+              <span className="mt-0.5 hidden text-[10px] font-normal text-slate-500 sm:block">{description}</span>
+            </button>;
+          })}
+        </nav>
+      )}
+      {activeCategory === "invitations" && (
+        <nav aria-label="Portal Invitation sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur" style={{ borderColor: "#f4c7ad" }}>
+          {[["eligible", "Eligible Recipients", "Choose people for the portal rollout"], ["history", "Invitations & History", "Track delivery, sign-in and revoked access"]].map(([id, label, description]) => <button key={id} type="button" role="tab" aria-label={label} aria-selected={invitationSubsection === id} onClick={() => setInvitationSubsection(id as typeof invitationSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition ${invitationSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={invitationSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}><span className="block text-xs font-semibold">{label}</span><span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span></button>)}
+        </nav>
+      )}
+      {activeCategory === "audit" && (
+        <nav aria-label="Audit sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur" style={{ borderColor: "#f4c7ad" }}>
+          {[["events", "Audit Events", "Search user, security and operational activity"], ["retention", "Retention & Legal Holds", "Policy, searchable window and protected records"]].map(([id, label, description]) => <button key={id} type="button" role="tab" aria-label={label} aria-selected={auditSubsection === id} onClick={() => setAuditSubsection(id as typeof auditSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition ${auditSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={auditSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}><span className="block text-xs font-semibold">{label}</span><span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span></button>)}
+        </nav>
+      )}
+
       <div className="mt-4 space-y-10">
         {actionError && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>
@@ -1049,7 +1109,7 @@ export function AdminView() {
 
       {/* ---------------- Users ---------------- */}
       <UsersSection
-        hidden={activeCategory !== SECTION_CATEGORY["admin-users"]}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-users"] || accessSubsection !== "users"}
         headers={headers}
         me={me}
         users={users}
@@ -1061,7 +1121,7 @@ export function AdminView() {
 
       {/* ---------------- Relationships ---------------- */}
       <RelationshipsSection
-        hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"]}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "relationships"}
         headers={headers}
         users={users}
         clients={clients}
@@ -1069,23 +1129,27 @@ export function AdminView() {
         runAction={runAction}
       />
 
+      <section hidden={activeCategory !== "access" || accessSubsection !== "effective"} role="tabpanel" aria-label="Effective Access">
+        <EffectiveAccessPanel headers={headers} users={users} canManage={me?.roles?.includes("portal_administrator") ?? false} active={activeCategory === "access" && accessSubsection === "effective"} />
+      </section>
+
       {/* ---------------- Derived Access Control Centre ---------------- */}
       <section
         id="admin-derived-access"
-        hidden={activeCategory !== SECTION_CATEGORY["admin-derived-access"]}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-derived-access"] || accessSubsection !== "derived"}
         role="tabpanel"
         aria-labelledby="admin-tab-access"
       >
         <DerivedAccessSection
           headers={headers}
-          active={activeCategory === SECTION_CATEGORY["admin-derived-access"]}
+          active={activeCategory === SECTION_CATEGORY["admin-derived-access"] && accessSubsection === "derived"}
           onStatusChange={setDerivedStatusOverview}
         />
       </section>
 
       {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
       <TeamAssignmentsSection
-        hidden={activeCategory !== SECTION_CATEGORY["admin-team"]}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-team"] || teamSubsection !== "assignments"}
         headers={headers}
         users={users}
         employees={employees}
@@ -1096,7 +1160,7 @@ export function AdminView() {
 
       {/* ---------------- Portal preassignments ---------------- */}
       <PreassignmentsSection
-        hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"]}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"] || teamSubsection !== "preassignments"}
         headers={headers}
         clients={clients}
         setPreassignments={setPreassignments}
@@ -1118,6 +1182,7 @@ export function AdminView() {
       {/* ---------------- Portal Invitations ---------------- */}
       <InvitationsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"]}
+        activeSubsection={invitationSubsection}
         headers={headers}
         onError={setActionError}
         bumpOverview={bumpOverview}
@@ -1128,6 +1193,13 @@ export function AdminView() {
         hidden={activeCategory !== SECTION_CATEGORY["admin-viewas"]}
         headers={headers}
         viewAsCandidates={viewAsCandidates}
+        candidatesLoading={
+          activeCategory === SECTION_CATEGORY["admin-viewas"] &&
+          refreshing &&
+          viewAsCandidates.length === 0
+        }
+        candidatesError={partialErrors.viewAsCandidates ?? null}
+        onRetryCandidates={() => refresh({ keys: ["viewAsCandidates"], silent: true })}
         activeViewAsSession={activeViewAsSession}
         setActiveViewAsSession={setActiveViewAsSession}
         setViewAsKey={setViewAsKey}
@@ -1150,16 +1222,17 @@ export function AdminView() {
         role="tabpanel"
         aria-labelledby="admin-tab-audit"
       >
-        <AuditHistorySection
+        <div hidden={auditSubsection !== "events"}><AuditHistorySection
           headers={headers}
           users={users}
           active={activeCategory === SECTION_CATEGORY["admin-audit"]}
-        />
+        /></div>
         {hasPermission(me, PERMISSIONS.securityAuditView) && (
-          <RetentionPanel
+          <div hidden={auditSubsection !== "retention"}><RetentionPanel
             headers={headers}
             canEdit={me?.roles?.includes("portal_administrator") ?? false}
-          />
+            active={activeCategory === SECTION_CATEGORY["admin-audit"] && auditSubsection === "retention"}
+          /></div>
         )}
       </section>
 

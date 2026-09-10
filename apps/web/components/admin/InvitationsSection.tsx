@@ -15,6 +15,7 @@ import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Pagination } from "../ui/Pagination";
 import { neutralOutlineBtnCls, selectCls, SortableTh } from "./adminShared";
+import { InlineLoader } from "./InlineLoader";
 
 const INV_STATUSES = [
   "not_sent",
@@ -51,11 +52,13 @@ function statusTone(s: string): string {
 
 export function InvitationsSection({
   hidden,
+  activeSubsection = "eligible",
   headers,
   onError,
   bumpOverview,
 }: {
   hidden: boolean;
+  activeSubsection?: "eligible" | "history";
   headers: AuthHeaders;
   onError: (message: string | null) => void;
   bumpOverview: () => void;
@@ -64,6 +67,12 @@ export function InvitationsSection({
   const [candidates, setCandidates] = useState<InvitationCandidate[]>([]);
   const [candQuery, setCandQuery] = useState("");
   const [candLoading, setCandLoading] = useState(false);
+  const [candRole, setCandRole] = useState("");
+  const [candSignin, setCandSignin] = useState("");
+  const [candEntra, setCandEntra] = useState("");
+  const [candState, setCandState] = useState("");
+  const [candSort, setCandSort] = useState<"name" | "email" | "signin" | "entra" | "state">("name");
+  const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -112,6 +121,32 @@ export function InvitationsSection({
   const invitedEmails = useMemo(
     () => new Set(table.rows.map((r) => r.email_normalized)),
     [table.rows],
+  );
+
+  const candidateRoles = useMemo(
+    () => Array.from(new Set(candidates.flatMap((candidate) => candidate.roles))).sort(),
+    [candidates],
+  );
+  const visibleCandidates = useMemo(() => {
+    const rows = candidates.filter((candidate) => {
+      if (candRole && !candidate.roles.includes(candRole)) return false;
+      if (candSignin && String(candidate.has_logged_in) !== candSignin) return false;
+      if (candEntra && candidate.entra_match !== candEntra) return false;
+      if (candState && candidate.invitation_state !== candState) return false;
+      return true;
+    });
+    return [...rows].sort((a, b) => {
+      const av = candSort === "name" ? (a.display_name || a.email) : candSort === "email" ? a.email : candSort === "signin" ? String(a.has_logged_in) : candSort === "entra" ? a.entra_match : a.invitation_state;
+      const bv = candSort === "name" ? (b.display_name || b.email) : candSort === "email" ? b.email : candSort === "signin" ? String(b.has_logged_in) : candSort === "entra" ? b.entra_match : b.invitation_state;
+      const result = av.localeCompare(bv, undefined, { sensitivity: "base" });
+      return candDir === "asc" ? result : -result;
+    });
+  }, [candidates, candRole, candSignin, candEntra, candState, candSort, candDir]);
+
+  const candidateHeader = (label: string, key?: typeof candSort) => (
+    <th className="px-4 py-2 whitespace-nowrap">
+      {key ? <button type="button" className="inline-flex cursor-pointer items-center gap-1 font-semibold hover:text-orange-700" onClick={() => { if (candSort === key) setCandDir((v) => v === "asc" ? "desc" : "asc"); else { setCandSort(key); setCandDir("asc"); } }} aria-label={`Sort recipients by ${label}`}>{label}<span aria-hidden className="text-[10px]" style={{ opacity: candSort === key ? 1 : .35 }}>{candSort === key ? (candDir === "asc" ? "▲" : "▼") : "▲▼"}</span></button> : label}
+    </th>
   );
 
   async function run<T>(id: string, fn: () => Promise<T>, after?: (v: T) => void) {
@@ -163,8 +198,9 @@ export function InvitationsSection({
         </div>
       )}
 
+      <div hidden={activeSubsection !== "eligible"}>
       {/* ---- Eligible recipients ---- */}
-      <h3 className="mt-6 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+      <h3 id="admin-invitation-candidates" className="mt-6 scroll-mt-28 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Eligible recipients
       </h3>
       <div className="mt-2 flex flex-wrap items-end gap-3">
@@ -179,17 +215,46 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        {candLoading && <span className="text-xs text-slate-500">loading…</span>}
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
+          <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>
+            <option value="">Any</option>{candidateRoles.map((role) => <option key={role} value={role}>{role}</option>)}
+          </select>
+        </label>
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Signed in
+          <select value={candSignin} onChange={(e) => setCandSignin(e.target.value)} className={`${selectCls} mt-0.5 block`}>
+            <option value="">Any</option><option value="true">Yes</option><option value="false">No</option>
+          </select>
+        </label>
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Entra match
+          <select value={candEntra} onChange={(e) => setCandEntra(e.target.value)} className={`${selectCls} mt-0.5 block`}>
+            <option value="">Any</option><option value="oid">Object ID</option><option value="email">Email</option><option value="none">Unmatched</option>
+          </select>
+        </label>
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Invitation
+          <select value={candState} onChange={(e) => setCandState(e.target.value)} className={`${selectCls} mt-0.5 block`}>
+            <option value="">Any</option>{INV_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+          </select>
+        </label>
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Sort
+          <select value={candSort} onChange={(e) => setCandSort(e.target.value as typeof candSort)} className={`${selectCls} mt-0.5 block`}>
+            <option value="name">Name</option><option value="email">Email</option><option value="signin">Signed in</option><option value="entra">Entra match</option><option value="state">Invitation state</option>
+          </select>
+        </label>
+        {(candRole || candSignin || candEntra || candState) && <button type="button" onClick={() => { setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); }} className={neutralOutlineBtnCls}>Clear filters</button>}
+        {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
       </div>
-      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>{visibleCandidates.length} eligible recipient{visibleCandidates.length === 1 ? "" : "s"} shown</p>
+      <div className="mt-3 overflow-x-auto rounded-xl border bg-white shadow-sm" style={{ borderColor: "#eadfd8" }}>
         <table className="w-full text-left text-sm">
           <thead style={{ background: "var(--dt-surface-50)" }}>
             <tr>
-              {["Email", "Name", "Roles", "Signed in?", "Entra match", "Invitation", ""].map((h) => (
-                <th key={h || "act"} className="px-4 py-2 whitespace-nowrap">
-                  {h}
-                </th>
-              ))}
+              {candidateHeader("Email", "email")}
+              {candidateHeader("Name", "name")}
+              {candidateHeader("Roles")}
+              {candidateHeader("Signed in?", "signin")}
+              {candidateHeader("Entra match", "entra")}
+              {candidateHeader("Invitation", "state")}
+              {candidateHeader("")}
             </tr>
           </thead>
           <tbody>
@@ -200,7 +265,7 @@ export function InvitationsSection({
                 </td>
               </tr>
             ) : (
-              candidates.slice(0, 100).map((c) => {
+              visibleCandidates.slice(0, 100).map((c) => {
                 const already = invitedEmails.has(c.email) || Boolean(c.invitation_state);
                 return (
                   <tr key={c.email} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
@@ -229,7 +294,7 @@ export function InvitationsSection({
                               },
                             )
                           }
-                          className="text-emerald-700 underline"
+                          className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100"
                         >
                           {busyId === c.email ? "Adding…" : "Add invitation"}
                         </button>
@@ -243,8 +308,11 @@ export function InvitationsSection({
         </table>
       </div>
 
+      </div>
+
+      <div hidden={activeSubsection !== "history"}>
       {/* ---- Invitations ---- */}
-      <h3 className="mt-6 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+      <h3 id="admin-invitation-history" className="mt-6 scroll-mt-28 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Invitations
       </h3>
       <div className="mt-2 flex flex-wrap items-end gap-3">
@@ -280,10 +348,11 @@ export function InvitationsSection({
 
       <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
         {table.totalCount ?? "…"} invitation{table.totalCount === 1 ? "" : "s"}
-        {table.loading ? " · loading…" : ""}
-      </p>
+          {table.loading ? " · refreshing" : ""}
+        </p>
+        {table.loading && <InlineLoader label="Loading invitations…" size="xs" className="mt-2" />}
 
-      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+      <div className="mt-3 overflow-x-auto rounded-xl border bg-white shadow-sm" style={{ borderColor: "#eadfd8" }}>
         <table className="w-full text-left text-sm">
           <thead style={{ background: "var(--dt-surface-50)" }}>
             <tr>
@@ -308,7 +377,7 @@ export function InvitationsSection({
                 const canSend = inv.status !== "revoked";
                 const isSubmitted = inv.status === "submitted" || inv.status === "retried";
                 return (
-                  <tr key={inv.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                  <tr key={inv.id} aria-busy={busy} className="border-t" style={{ borderColor: busy ? "var(--dt-brand-orange-happy, #fcb040)" : "var(--dt-border-base)", background: busy ? "rgba(252,176,64,.06)" : undefined }}>
                     <td className="px-4 py-2">
                       {inv.email}
                       {inv.last_error && (
@@ -329,6 +398,7 @@ export function InvitationsSection({
                     <td className="px-4 py-2 tabular-nums">{inv.send_attempts}</td>
                     <td className="px-4 py-2">
                       <div className="flex flex-wrap gap-2 text-xs">
+                        {busy && <InlineLoader label="Updating invitation…" size="xs" />}
                         <button
                           type="button"
                           className="underline"
@@ -402,6 +472,26 @@ export function InvitationsSection({
                             Revoke
                           </button>
                         )}
+                        {inv.status === "revoked" && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className={neutralOutlineBtnCls}
+                            onClick={() => {
+                              if (!window.confirm(`Reopen and resend the previously revoked invitation to ${inv.email}? The revocation remains in the audit history.`)) return;
+                              run(
+                                inv.id,
+                                () => api.resendInvitation(headers, inv.id, true),
+                                (v) => {
+                                  table.mutateRow((x) => x.id === v.id, () => v);
+                                  loadCandidates();
+                                },
+                              );
+                            }}
+                          >
+                            Reopen and resend
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -413,6 +503,7 @@ export function InvitationsSection({
       </div>
       <div className="mt-3">
         <Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} />
+      </div>
       </div>
 
       {preview && (

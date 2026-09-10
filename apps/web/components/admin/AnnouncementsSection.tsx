@@ -147,6 +147,13 @@ export function AnnouncementsSection({
     setAnnStagedAttachmentUrl(null);
   }
 
+  function scrollToEditor(block: ScrollLogicalPosition = "nearest") {
+    const editor = document.getElementById("dashboard-content-editor");
+    if (editor && typeof editor.scrollIntoView === "function") {
+      editor.scrollIntoView({ behavior: "smooth", block });
+    }
+  }
+
   return (
     <section
       id="admin-announcements"
@@ -158,9 +165,62 @@ export function AnnouncementsSection({
         Dashboard content management
       </h2>
       <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Manage the hero carousel and news feed shown on the Dashboard. Scheduling uses start/end date; a live
-        preview of how each card renders is shown below the table.
+        Review existing content and create or edit the selected item without leaving this workspace.
       </p>
+
+      <div
+        className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+        style={{
+          borderColor: "var(--dt-border-base)",
+          background: "linear-gradient(105deg, var(--dt-surface-50), color-mix(in srgb, var(--dt-warning, #f5b800) 9%, white))",
+        }}
+      >
+        <div>
+          <p className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            Content workspace
+          </p>
+          <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Select Edit from the library to load an item into the editor. Scheduling and publishing behaviour is unchanged.
+          </p>
+        </div>
+        <button
+          type="button"
+          className={filterOutlineBtnCls}
+          onClick={() => {
+            resetAnnouncementForm();
+            scrollToEditor("start");
+          }}
+        >
+          + Create new content
+        </button>
+      </div>
+
+      <div className="mt-4 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(420px,0.85fr)]">
+        <div className="min-w-0 xl:order-2 xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]">
+          <div
+            id="dashboard-content-editor"
+            className="scroll-mt-36 overflow-hidden rounded-xl border shadow-sm"
+            style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
+          >
+            <div
+              className="flex items-center justify-between gap-3 border-b px-4 py-3"
+              style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+            >
+              <div>
+                <p className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                  {annEditingId ? "Edit dashboard content" : "Create dashboard content"}
+                </p>
+                <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                  {annEditingId ? "Update the selected library item." : "Prepare a new hero or news item."}
+                </p>
+              </div>
+              <span
+                className="rounded-full px-2.5 py-1 text-xs font-semibold"
+                style={{ background: "var(--dt-pill-active-bg)", color: "var(--dt-pill-active-text)" }}
+              >
+                {annArea}
+              </span>
+            </div>
 
       <form
         onSubmit={(e) => {
@@ -200,8 +260,7 @@ export function AnnouncementsSection({
           }).then(() => clearAnnouncementFormFields());
         }}
         data-testid="announcement-form"
-        className="mt-3 space-y-4 rounded-lg border p-4"
-        style={{ borderColor: "var(--dt-border-base)" }}
+        className="space-y-4 p-4"
       >
         <div className="grid gap-3 sm:grid-cols-[1.1fr_1fr]">
           <div className="min-w-0">
@@ -450,34 +509,49 @@ export function AnnouncementsSection({
         </div>
       </form>
 
-      <AnnouncementsTable
-        announcements={announcements}
-        server={annTable}
-        Pagination={Pagination}
-        statusOf={announcementStatus}
-        statusBadgeCls={announcementStatusBadgeCls}
-        onEdit={beginEditAnnouncement}
-        onToggleActive={(a) =>
-          runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }), undefined, {
-            apply: (row) => {
-              const ann = row as PortalAnnouncementAdmin;
-              setAnnouncements((prev) => prev.map((x) => (x.id === ann.id ? ann : x)));
-              annTable.mutateRow((x) => x.id === ann.id, () => ann);
-            },
-            bumpOverview: true,
-          })
-        }
-        onDelete={(a) => {
-          if (!window.confirm(`Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`)) return;
-          runAction(() => api.deleteAnnouncement(headers, a.id), announcementKeys, {
-            apply: () => {
-              setAnnouncements((prev) => prev.filter((x) => x.id !== a.id));
-              annTable.removeRow((x) => x.id === a.id);
-            },
-            bumpOverview: true,
-          });
-        }}
-      />
+          </div>
+        </div>
+
+        <div className="min-w-0 xl:order-1">
+          <div className="mb-2 flex items-end justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>Content library</h3>
+              <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Search, filter and manage existing dashboard items.</p>
+            </div>
+          </div>
+          <AnnouncementsTable
+            announcements={announcements}
+            server={annTable}
+            Pagination={Pagination}
+            statusOf={announcementStatus}
+            statusBadgeCls={announcementStatusBadgeCls}
+            onEdit={(a) => {
+              beginEditAnnouncement(a);
+              requestAnimationFrame(() => scrollToEditor());
+            }}
+            onToggleActive={(a) =>
+              runAction(() => api.updateAnnouncement(headers, a.id, { is_active: !a.is_active }), undefined, {
+                apply: (row) => {
+                  const ann = row as PortalAnnouncementAdmin;
+                  setAnnouncements((prev) => prev.map((x) => (x.id === ann.id ? ann : x)));
+                  annTable.mutateRow((x) => x.id === ann.id, () => ann);
+                },
+                bumpOverview: true,
+              })
+            }
+            onDelete={(a) => {
+              if (!window.confirm(`Delete the announcement "${richTextToPlain(a.title)}"? This cannot be undone.`)) return;
+              runAction(() => api.deleteAnnouncement(headers, a.id), announcementKeys, {
+                apply: () => {
+                  setAnnouncements((prev) => prev.filter((x) => x.id !== a.id));
+                  annTable.removeRow((x) => x.id === a.id);
+                },
+                bumpOverview: true,
+              });
+            }}
+          />
+        </div>
+      </div>
     </section>
   );
 }

@@ -61,6 +61,9 @@ test.describe("Management 2.3.0 - server-driven tables", () => {
   test("Relationships: a status filter narrows the rows and is shareable", async ({ page }) => {
     await openManagement(page);
     await page.getByRole("tab", { name: "Access & Relationships" }).click();
+    // Access & Relationships now has real sub-tabs; Relationships is one of them
+    // ("exact" - the category tab "Access & Relationships" also contains the word).
+    await page.getByRole("tab", { name: "Relationships", exact: true }).click();
 
     const rel = section(page, "admin-relationships");
     await rel.getByLabel("Status").selectOption("ACTIVE");
@@ -79,7 +82,8 @@ test.describe("Management 2.3.0 - Effective Access redesign", () => {
   test("grouped by area, plain-English names, and an inline reason field (no window.prompt)", async ({ page }) => {
     await openManagement(page);
     await page.getByRole("tab", { name: "Access & Relationships" }).click();
-    await page.getByRole("button", { name: /Effective access/i }).click();
+    // Effective Access is now a real sub-tab of Access & Relationships.
+    await page.getByRole("tab", { name: "Effective Access" }).click();
 
     // The Effective Access finder specifically (the Invitations recipient
     // search has a very similar placeholder).
@@ -87,7 +91,7 @@ test.describe("Management 2.3.0 - Effective Access redesign", () => {
     // The finder result button's name is "<display name> <email>".
     await page.getByRole("button", { name: /Diji CS.*cs\.ab@dijitalteam\.example/ }).click();
 
-    const panel = section(page, "admin-users");
+    const panel = section(page, "admin-effective-access");
     await expect(panel.getByText(/Unlocks:/).first()).toBeVisible({ timeout: 15000 });
 
     // toggling a capability opens an inline reason field + a preview. The
@@ -107,12 +111,13 @@ test.describe("Management 2.3.0 - Portal Invitations", () => {
     const inv = section(page, "admin-invitations");
     await expect(inv.getByText("Transport: null (no-send)")).toBeVisible({ timeout: 20000 });
 
-    // Add the first eligible recipient (the synthetic seed has never-
-    // logged-in manager identities), then preview the branded email.
+    // Portal Invitations now has real sub-tabs. "Eligible Recipients" is the
+    // default and holds "Add invitation"; "Invitations & History" holds Preview.
     const firstAdd = inv.getByRole("button", { name: /Add invitation/ }).first();
     await expect(firstAdd).toBeVisible({ timeout: 20000 });
     await firstAdd.click();
 
+    await page.getByRole("tab", { name: "Invitations & History" }).click();
     const preview = inv.getByRole("button", { name: "Preview" }).first();
     await expect(preview).toBeVisible({ timeout: 20000 });
     await preview.click();

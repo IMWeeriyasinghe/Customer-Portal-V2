@@ -22,6 +22,24 @@ type RunAction = (
   opts?: { apply?: (result: unknown) => void; bumpOverview?: boolean },
 ) => Promise<void>;
 
+function spinner(label: string) {
+  return (
+    <span className="inline-flex items-center gap-2 text-xs font-medium" role="status" aria-live="polite">
+      <svg
+        className="h-4 w-4 animate-spin motion-reduce:animate-none"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" opacity="0.2" />
+        <path d="M21 12a9 9 0 0 0-9-9" stroke="#f05a28" strokeWidth="3" strokeLinecap="round" />
+        <path d="M12 3a9 9 0 0 0-6.4 2.6" stroke="#c92a2a" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+      {label}
+    </span>
+  );
+}
+
 export function TeamAssignmentsSection({
   hidden,
   headers,
@@ -41,6 +59,8 @@ export function TeamAssignmentsSection({
 }) {
   const [teamAssignmentId, setTeamAssignmentId] = useState("");
   const [teamEmployeeId, setTeamEmployeeId] = useState("");
+  const [addingMember, setAddingMember] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -74,164 +94,323 @@ export function TeamAssignmentsSection({
     [relationships],
   );
 
+  const selectedRelationship = useMemo(
+    () => teamScopedRelationships.find((relationship) => relationship.id === teamAssignmentId),
+    [teamAssignmentId, teamScopedRelationships],
+  );
+  const selectedEmployee = useMemo(
+    () => employees.find((employee) => employee.id === teamEmployeeId) ?? null,
+    [employees, teamEmployeeId],
+  );
+  const activeOnPage = useMemo(() => table.rows.filter((row) => row.status === "ACTIVE").length, [table.rows]);
+  const revokedOnPage = useMemo(() => table.rows.filter((row) => row.status === "REVOKED").length, [table.rows]);
+
   return (
     <section id="admin-team" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Team-member assignment (team-scoped managers)
-      </h2>
-      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Adding a member outside the manager&apos;s own client is rejected server-side (same-client validation).
-      </p>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!teamAssignmentId || !teamEmployeeId) return;
-          runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId), teamKeys, {
-            apply: () => {
-              table.reload();
-              setTeamEmployeeId("");
-            },
-            bumpOverview: true,
-          });
-        }}
-        className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-        style={{ borderColor: "var(--dt-border-base)" }}
-      >
-        <Field label="Team-scoped manager relationship">
-          <Combobox
-            label="Team assignment: team-scoped manager relationship"
-            value={teamAssignmentId}
-            onChange={setTeamAssignmentId}
-            options={[
-              { value: "", label: "Select…" },
-              ...teamScopedRelationships.map((r) => {
-                const managerName = users.find((u) => u.id === r.user_id)?.display_name;
-                const hasName = Boolean(managerName && managerName.trim() && managerName !== r.user_email);
-                return {
-                  value: r.id,
-                  label: hasName ? `${managerName} — ${r.client_name}` : `${r.user_email} — ${r.client_name}`,
-                  sublabel: hasName ? r.user_email : undefined,
-                  searchText: `${managerName ?? ""} ${r.user_email} ${r.client_name}`,
-                };
-              }),
-            ]}
-            placeholder="Select…"
-            menuWidth={320}
-          />
-        </Field>
-        <Field label="Employee">
-          <Combobox
-            label="Team assignment: employee"
-            value={teamEmployeeId}
-            onChange={setTeamEmployeeId}
-            options={[
-              { value: "", label: "Select…" },
-              ...employees.map((emp) => ({
-                value: emp.id,
-                label: emp.display_name,
-                sublabel: emp.client_name ?? "No client",
-                searchText: `${emp.display_name} ${emp.first_name} ${emp.last_name} ${emp.preferred_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
-              })),
-            ]}
-            placeholder="Select…"
-            menuWidth={320}
-          />
-        </Field>
-        <button type="submit" disabled={!teamAssignmentId || !teamEmployeeId} className={primaryBtnCls}>
-          Add to team
-        </button>
-      </form>
-
-      <h3 className="mt-6 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Current team members
-      </h3>
-      <div className="mt-2 flex flex-wrap items-end gap-3">
-        <input
-          type="search"
-          value={table.q}
-          onChange={(e) => table.setQ(e.target.value)}
-          placeholder="Search by manager email or employee…"
-          aria-label="Search team members"
-          className="w-72 dt-control"
-        />
-        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Status
-          <select
-            value={table.filters.status ?? ""}
-            onChange={(e) => table.setFilter("status", e.target.value)}
-            className="dt-control mt-0.5 block"
-          >
-            <option value="">Any</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="REVOKED">REVOKED</option>
-          </select>
-        </label>
-        {(Boolean(table.q) || Object.values(table.filters).some(Boolean)) && (
-          <button type="button" onClick={table.clearFilters} className={neutralOutlineBtnCls}>
-            Clear
-          </button>
-        )}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>
+            Access workspace
+          </p>
+          <h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            Team assignments
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            Connect employees to team-scoped Client Managers. The API validates that the employee belongs to the
+            same client before saving.
+          </p>
+        </div>
+        <span
+          className="rounded-full border px-3 py-1.5 text-xs font-semibold"
+          style={{
+            borderColor: "var(--dt-border-base)",
+            background: "var(--dt-surface-50)",
+            color: "var(--dt-text-secondary)",
+          }}
+        >
+          {table.totalCount ?? "—"} assignment{table.totalCount === 1 ? "" : "s"}
+        </span>
       </div>
 
-      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-        {table.totalCount ?? "…"} team member{table.totalCount === 1 ? "" : "s"}
-        {table.loading ? " · loading…" : ""}
-      </p>
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        {[
+          { label: "Eligible manager relationships", value: teamScopedRelationships.length, colour: "#f05a28" },
+          { label: "Active on this page", value: activeOnPage, colour: "#d99a00" },
+          { label: "Revoked on this page", value: revokedOnPage, colour: "#c92a2a" },
+        ].map((metric) => (
+          <div
+            key={metric.label}
+            className="relative overflow-hidden rounded-xl border p-4 shadow-sm"
+            style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
+          >
+            <span className="absolute inset-y-0 left-0 w-1" style={{ background: metric.colour }} aria-hidden="true" />
+            <p className="text-2xl font-semibold tabular-nums" style={{ color: "var(--dt-text-primary)" }}>{metric.value}</p>
+            <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>{metric.label}</p>
+          </div>
+        ))}
+      </div>
 
-      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
-        <table className="w-full text-left text-sm">
-          <thead style={{ background: "var(--dt-surface-50)" }}>
-            <tr>
-              <SortableTh col="manager_email" label="Manager" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <th className="px-4 py-2 whitespace-nowrap">Client</th>
-              <SortableTh col="employee_display_name" label="Employee" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <th className="px-4 py-2 whitespace-nowrap" />
-            </tr>
-          </thead>
-          <tbody>
+      <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]">
+        <aside
+          className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]"
+          style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
+          aria-labelledby="team-assignment-form-title"
+        >
+          <div
+            className="border-b px-4 py-3"
+            style={{
+              borderColor: "var(--dt-border-base)",
+              background: "linear-gradient(110deg, var(--dt-surface-50), color-mix(in srgb, #f5b800 10%, white))",
+            }}
+          >
+            <h3 id="team-assignment-form-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+              Add a team member
+            </h3>
+            <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Choose the manager relationship first, then select an employee.
+            </p>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!teamAssignmentId || !teamEmployeeId || addingMember) return;
+              setAddingMember(true);
+              try {
+                await runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId), teamKeys, {
+                  apply: () => {
+                    table.reload();
+                    setTeamEmployeeId("");
+                  },
+                  bumpOverview: true,
+                });
+              } finally {
+                setAddingMember(false);
+              }
+            }}
+            className="space-y-4 p-4"
+            aria-busy={addingMember}
+          >
+            <Field label="Team-scoped manager relationship">
+              <Combobox
+                label="Team assignment: team-scoped manager relationship"
+                value={teamAssignmentId}
+                onChange={setTeamAssignmentId}
+                options={[
+                  { value: "", label: "Select manager and client…" },
+                  ...teamScopedRelationships.map((r) => {
+                    const managerName = users.find((u) => u.id === r.user_id)?.display_name;
+                    const hasName = Boolean(managerName && managerName.trim() && managerName !== r.user_email);
+                    return {
+                      value: r.id,
+                      label: hasName ? `${managerName} — ${r.client_name}` : `${r.user_email} — ${r.client_name}`,
+                      sublabel: hasName ? r.user_email : undefined,
+                      searchText: `${managerName ?? ""} ${r.user_email} ${r.client_name}`,
+                    };
+                  }),
+                ]}
+                placeholder="Select manager and client…"
+                menuWidth={360}
+              />
+            </Field>
+
+            {selectedRelationship && (
+              <div className="rounded-lg border p-3 text-xs" style={{ borderColor: "#f5b800", background: "#fffaf0" }}>
+                <p className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{selectedRelationship.client_name}</p>
+                <p className="mt-0.5 break-all" style={{ color: "var(--dt-text-muted)" }}>{selectedRelationship.user_email}</p>
+              </div>
+            )}
+
+            <Field label="Employee">
+              <Combobox
+                label="Team assignment: employee"
+                value={teamEmployeeId}
+                onChange={setTeamEmployeeId}
+                options={[
+                  { value: "", label: "Select employee…" },
+                  ...employees.map((emp) => ({
+                    value: emp.id,
+                    label: emp.display_name,
+                    sublabel: emp.client_name ?? "No client",
+                    searchText: `${emp.display_name} ${emp.first_name} ${emp.last_name} ${emp.preferred_name} ${emp.employee_number} ${emp.client_name ?? ""}`,
+                  })),
+                ]}
+                placeholder="Select employee…"
+                menuWidth={360}
+              />
+            </Field>
+
+            {selectedEmployee && (
+              <div className="rounded-lg border p-3 text-xs" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>
+                <p className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{selectedEmployee.display_name}</p>
+                <p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>
+                  {selectedEmployee.client_name ?? "No client assigned"}
+                  {selectedEmployee.employee_number ? ` · ${selectedEmployee.employee_number}` : ""}
+                </p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!teamAssignmentId || !teamEmployeeId || addingMember}
+              className={`${primaryBtnCls} w-full justify-center`}
+            >
+              {addingMember ? spinner("Adding member…") : "Add to team"}
+            </button>
+          </form>
+        </aside>
+
+        <div className="min-w-0 rounded-xl border shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}>
+          <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <h3 className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>Current team members</h3>
+            <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Search, sort and review assignment status. Removing an assignment affects only that record.
+            </p>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px_auto] sm:items-end">
+              <Field label="Search assignments">
+                <input
+                  type="search"
+                  value={table.q}
+                  onChange={(e) => table.setQ(e.target.value)}
+                  placeholder="Manager, client or employee…"
+                  aria-label="Search team members"
+                  className="w-full dt-control"
+                />
+              </Field>
+              <Field label="Status">
+                <select
+                  value={table.filters.status ?? ""}
+                  onChange={(e) => table.setFilter("status", e.target.value)}
+                  className="w-full dt-control"
+                >
+                  <option value="">Any status</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="REVOKED">Revoked</option>
+                </select>
+              </Field>
+              {(Boolean(table.q) || Object.values(table.filters).some(Boolean)) && (
+                <button type="button" onClick={table.clearFilters} className={neutralOutlineBtnCls}>Clear filters</button>
+              )}
+            </div>
+
+            <div className="mt-3 flex min-h-5 items-center justify-between gap-3 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              <span>{table.totalCount ?? "…"} result{table.totalCount === 1 ? "" : "s"}</span>
+              {table.loading && spinner("Refreshing assignments…")}
+            </div>
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-sm">
+              <thead style={{ background: "var(--dt-surface-50)" }}>
+                <tr>
+                  <SortableTh col="manager_email" label="Manager" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                  <th className="px-4 py-3 whitespace-nowrap">Client</th>
+                  <SortableTh col="employee_display_name" label="Employee" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                  <SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+                  <th className="px-4 py-3 whitespace-nowrap"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.length === 0 && !table.loading ? (
+                  <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">No team assignments match these filters.</td></tr>
+                ) : (
+                  table.rows.map((m) => (
+                    <tr
+                      key={m.id}
+                      className={`border-t transition-colors ${busyRowId === m.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`}
+                      style={{ borderColor: "var(--dt-border-base)" }}
+                      aria-busy={busyRowId === m.id}
+                    >
+                      <td className="max-w-[15rem] px-4 py-3 break-all font-medium">{m.manager_email ?? "—"}</td>
+                      <td className="px-4 py-3">{m.client_name ?? "—"}</td>
+                      <td className="px-4 py-3">{m.employee_display_name ?? "—"}</td>
+                      <td className="px-4 py-3">
+                        <span
+                          className="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold"
+                          style={m.status === "ACTIVE"
+                            ? { background: "#e8f7ed", color: "#176b35" }
+                            : { background: "#f2f3f5", color: "#5f6673" }}
+                        >
+                          {m.status === "ACTIVE" ? "Active" : "Revoked"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" ? (
+                          <button
+                            type="button"
+                            disabled={busyRowId !== null}
+                            onClick={async () => {
+                              if (!window.confirm(`Remove ${m.employee_display_name ?? "this member"} from the team?`)) return;
+                              setBusyRowId(m.id);
+                              try {
+                                await runAction(() => api.revokeTeamMember(headers, m.id), teamKeys, {
+                                  apply: () => table.mutateRow((x) => x.id === m.id, (x) => ({ ...x, status: "REVOKED" })),
+                                  bumpOverview: true,
+                                });
+                              } finally {
+                                setBusyRowId(null);
+                              }
+                            }}
+                            className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{ borderColor: "#efb4ba" }}
+                          >
+                            Remove
+                          </button>
+                        ) : <span className="text-xs text-slate-400">No action</span>}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="divide-y md:hidden" style={{ borderColor: "var(--dt-border-base)" }}>
             {table.rows.length === 0 && !table.loading ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
-                  No team members match.
-                </td>
-              </tr>
-            ) : (
-              table.rows.map((m) => (
-                <tr key={m.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                  <td className="px-4 py-2">{m.manager_email ?? "—"}</td>
-                  <td className="px-4 py-2">{m.client_name ?? "—"}</td>
-                  <td className="px-4 py-2">{m.employee_display_name ?? "—"}</td>
-                  <td className="px-4 py-2">{m.status}</td>
-                  <td className="px-4 py-2">
-                    {m.status === "ACTIVE" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!window.confirm(`Remove ${m.employee_display_name ?? "this member"} from the team?`)) return;
-                          runAction(() => api.revokeTeamMember(headers, m.id), teamKeys, {
-                            apply: () => {
-                              table.mutateRow((x) => x.id === m.id, (x) => ({ ...x, status: "REVOKED" }));
-                            },
+              <p className="px-4 py-10 text-center text-sm text-slate-500">No team assignments match these filters.</p>
+            ) : table.rows.map((m) => (
+              <article key={m.id} className={`p-4 ${busyRowId === m.id ? "bg-orange-50/70" : ""}`} aria-busy={busyRowId === m.id}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h4 className="font-semibold" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name ?? "Unnamed employee"}</h4>
+                    <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>{m.client_name ?? "No client"}</p>
+                  </div>
+                  <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold" style={m.status === "ACTIVE" ? { background: "#e8f7ed", color: "#176b35" } : { background: "#f2f3f5", color: "#5f6673" }}>
+                    {m.status === "ACTIVE" ? "Active" : "Revoked"}
+                  </span>
+                </div>
+                <p className="mt-3 break-all text-xs" style={{ color: "var(--dt-text-secondary)" }}><span className="font-semibold">Manager:</span> {m.manager_email ?? "—"}</p>
+                <div className="mt-3 flex justify-end">
+                  {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" ? (
+                    <button
+                      type="button"
+                      disabled={busyRowId !== null}
+                      onClick={async () => {
+                        if (!window.confirm(`Remove ${m.employee_display_name ?? "this member"} from the team?`)) return;
+                        setBusyRowId(m.id);
+                        try {
+                          await runAction(() => api.revokeTeamMember(headers, m.id), teamKeys, {
+                            apply: () => table.mutateRow((x) => x.id === m.id, (x) => ({ ...x, status: "REVOKED" })),
                             bumpOverview: true,
                           });
-                        }}
-                        className="text-red-700 underline"
-                      >
-                        Remove
-                      </button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                        } finally {
+                          setBusyRowId(null);
+                        }
+                      }}
+                      className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700"
+                      style={{ borderColor: "#efb4ba" }}
+                    >Remove</button>
+                  ) : null}
+                </div>
+              </article>
+            ))}
+          </div>
 
-      <div className="mt-3">
-        <Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} />
+          <div className="border-t px-4 py-3" style={{ borderColor: "var(--dt-border-base)" }}>
+            <Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} />
+          </div>
+        </div>
       </div>
     </section>
   );

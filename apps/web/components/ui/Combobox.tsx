@@ -54,6 +54,7 @@ export function Combobox({
   emptyMessage = "No matches",
   className,
   menuWidth,
+  disabled = false,
 }: {
   label: string;
   value: string;
@@ -62,6 +63,7 @@ export function Combobox({
   placeholder?: string;
   emptyMessage?: string;
   className?: string;
+  disabled?: boolean;
   /** Minimum popup width in pixels (defaults to the input's own width) - use for pickers whose options carry long text (e.g. email addresses). */
   menuWidth?: number;
 }) {
@@ -269,6 +271,7 @@ export function Combobox({
         aria-autocomplete="list"
         aria-label={label}
         autoComplete="off"
+        disabled={disabled}
         // `leading-10.5` is gone: it paired with the old hard-coded
         // h-10.5 to centre the text, and would fight the token-driven
         // height the moment --dt-control-height changed. A single-line
@@ -283,6 +286,7 @@ export function Combobox({
           setActiveIndex(0);
         }}
         onFocus={() => {
+          if (disabled) return;
           setOpen(true);
           // Standard combobox UX: focusing a filled field clears the
           // displayed label so the next keystroke starts a fresh filter

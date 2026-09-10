@@ -129,7 +129,7 @@ export function DerivedAccessSection({
   if (loadError) {
     return (
       <>
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        <h2 className="mt-8 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Derived Access Control Centre
         </h2>
         <p className="mt-3 text-sm text-red-600">{loadError}</p>
@@ -139,7 +139,7 @@ export function DerivedAccessSection({
   if (!status) {
     return (
       <>
-        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        <h2 className="mt-8 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Derived Access Control Centre
         </h2>
         <p className="mt-3 text-sm text-slate-500">Loading status…</p>
@@ -153,9 +153,10 @@ export function DerivedAccessSection({
 
   return (
     <>
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Derived Access Control Centre
-      </h2>
+      <div className="mt-8 border-t pt-7" style={{ borderColor: "var(--dt-border-base)" }}>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Automated access lifecycle</p>
+        <h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Derived Access Control Centre</h2>
+      </div>
       <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
         Automatic Business Partner (BambooHR &ldquo;Reports&nbsp;To&rdquo;) and Client Manager (BambooHR Client
         Details) access. Work through the guided steps: preview, reconcile everyone, review, activate, then turn on
@@ -176,7 +177,7 @@ export function DerivedAccessSection({
         </div>
       )}
 
-      <div className="mt-3 rounded-lg border p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+      <div className="mt-4 rounded-xl border p-5 shadow-sm" style={{ borderColor: "#f4c7ad", background: "linear-gradient(115deg, white, color-mix(in srgb, #fff7ed 55%, white))" }}>
         <div className="flex flex-wrap items-center gap-3">
           <span
             className="rounded-full px-3 py-1 text-xs font-semibold"

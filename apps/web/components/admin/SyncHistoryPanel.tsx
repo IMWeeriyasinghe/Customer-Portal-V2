@@ -43,12 +43,14 @@ export function SyncHistoryPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const cursorStack = useRef<(string | null)[]>([null]); // cursor used for each page
 
   const fetchPage = useCallback(
-    async (cursor: string | null, status: string) => {
+    async (cursor: string | null, status: string, mode: string, source: string) => {
       if (!headers) return;
       setLoading(true);
       setError(null);
@@ -57,6 +59,8 @@ export function SyncHistoryPanel({
           cursor,
           limit: PAGE_SIZE,
           status: status || undefined,
+          mode: mode || undefined,
+          source: source || undefined,
         });
         setRows(res.items);
         setNextCursor(res.nextCursor);
@@ -75,20 +79,20 @@ export function SyncHistoryPanel({
     if (!active) return;
     cursorStack.current = [null];
     setPageIndex(0);
-    void fetchPage(null, statusFilter);
-  }, [active, statusFilter, reloadKey, fetchPage]);
+    void fetchPage(null, statusFilter, modeFilter, sourceFilter);
+  }, [active, statusFilter, modeFilter, sourceFilter, reloadKey, fetchPage]);
 
   const goNext = () => {
     if (!nextCursor) return;
     cursorStack.current = [...cursorStack.current.slice(0, pageIndex + 1), nextCursor];
     setPageIndex((i) => i + 1);
-    void fetchPage(nextCursor, statusFilter);
+    void fetchPage(nextCursor, statusFilter, modeFilter, sourceFilter);
   };
   const goPrev = () => {
     if (pageIndex === 0) return;
     const target = cursorStack.current[pageIndex - 1] ?? null;
     setPageIndex((i) => i - 1);
-    void fetchPage(target, statusFilter);
+    void fetchPage(target, statusFilter, modeFilter, sourceFilter);
   };
 
   return (
@@ -108,6 +112,10 @@ export function SyncHistoryPanel({
           <option value="FAILED">Failed</option>
           <option value="RUNNING">Running</option>
         </select>
+        <label className="ml-2 text-xs font-medium" htmlFor="sync-mode-filter">Mode</label>
+        <select id="sync-mode-filter" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} className="h-8 rounded-md border px-2 text-sm"><option value="">All</option><option value="LIVE">Live</option><option value="DRY_RUN">Dry run</option></select>
+        <label className="ml-2 text-xs font-medium" htmlFor="sync-source-filter">Source</label>
+        <select id="sync-source-filter" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="h-8 rounded-md border px-2 text-sm"><option value="">All</option><option value="scheduled">Scheduled</option><option value="manual">Manual</option></select>
         <span className="ml-auto text-xs text-[var(--dt-text-secondary)]">
           Page {pageIndex + 1}
           {rows.length > 0 ? ` · ${rows.length} row${rows.length === 1 ? "" : "s"}` : ""}
@@ -134,7 +142,7 @@ export function SyncHistoryPanel({
               <tr>
                 <td colSpan={7} className="p-3 text-sm">
                   <span className="text-[var(--dt-danger,#bf1e2e)]">{error}</span>{" "}
-                  <button type="button" onClick={() => fetchPage(cursorStack.current[pageIndex] ?? null, statusFilter)} className="underline">
+                  <button type="button" onClick={() => fetchPage(cursorStack.current[pageIndex] ?? null, statusFilter, modeFilter, sourceFilter)} className="underline">
                     Retry
                   </button>
                 </td>

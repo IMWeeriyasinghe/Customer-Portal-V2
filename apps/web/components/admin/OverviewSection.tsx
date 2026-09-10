@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import {
   hasAnyPermission,
@@ -43,8 +43,8 @@ type Widget = {
   render: (c: Ctx) => ReactNode;
 };
 
-const card = "rounded-xl border p-4";
-const cardStyle = { borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" };
+const card = "rounded-2xl border bg-white p-4 shadow-[0_8px_24px_rgba(120,53,15,0.055)] transition-shadow hover:shadow-[0_12px_30px_rgba(120,53,15,0.09)]";
+const cardStyle = { borderColor: "#eadfd8", background: "linear-gradient(145deg, #ffffff 0%, #fffdf9 100%)" };
 const muted = { color: "var(--dt-text-muted)" };
 const primary = { color: "var(--dt-text-primary)" };
 // Amber "warn" tone as a token, not a bare hex, for design-system consistency.
@@ -85,6 +85,66 @@ function KpiCard({ label, value, onClick }: { label: string; value: number | str
         </span>
       </span>
     </button>
+  );
+}
+
+function RecentActivityCard({ rows, go, canOpenAudit }: {
+  rows: NonNullable<OverviewSummary["audit_recent"]>;
+  go: OverviewGo;
+  canOpenAudit: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [direction, setDirection] = useState<"desc" | "asc">("desc");
+  const categories = useMemo(
+    () => Array.from(new Set(rows.map((row) => row.category).filter(Boolean))).sort(),
+    [rows],
+  );
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return [...rows]
+      .filter((row) => !category || row.category === category)
+      .filter((row) => !needle || [row.action_label, row.action, row.subject_label, row.target_label, row.actor_label]
+        .some((value) => value?.toLowerCase().includes(needle)))
+      .sort((a, b) => direction === "desc"
+        ? Date.parse(b.created_at) - Date.parse(a.created_at)
+        : Date.parse(a.created_at) - Date.parse(b.created_at));
+  }, [rows, query, category, direction]);
+
+  return (
+    <div className={`${card} overflow-hidden`} style={cardStyle}>
+      <div className="flex items-center justify-between gap-3">
+        <H3>Recent activity</H3>
+        {canOpenAudit && (
+          <button type="button" onClick={() => go("audit")} className="cursor-pointer text-xs underline" style={muted}>
+            Full Audit Log →
+          </button>
+        )}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search activity…" aria-label="Search recent activity" className="dt-control min-w-0" />
+        <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter recent activity by category" className="dt-control min-w-0">
+          <option value="">All activity</option>
+          {categories.map((value) => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}
+        </select>
+        <select value={direction} onChange={(event) => setDirection(event.target.value as "asc" | "desc")} aria-label="Sort recent activity" className="dt-control min-w-0">
+          <option value="desc">Newest first</option><option value="asc">Oldest first</option>
+        </select>
+      </div>
+      {(query || category) && <button type="button" className="mt-2 cursor-pointer text-xs font-medium underline" onClick={() => { setQuery(""); setCategory(""); }}>Clear filters</button>}
+      {visible.length === 0 ? (
+        <p className="mt-3 text-sm" style={muted}>No recent activity matches these filters.</p>
+      ) : (
+        <ul className="mt-3 space-y-1.5 text-sm">
+          {visible.slice(0, 8).map((entry) => (
+            <li key={entry.id} className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2.5 transition-colors hover:border-orange-200 hover:bg-orange-50/40">
+              <span className="min-w-0"><span className="block font-medium" style={primary}>{entry.action_label || entry.action || "activity"}{entry.subject_label ? `: ${entry.subject_label}` : ""}</span><span className="block text-xs" style={muted}>{entry.target_label ? `${entry.target_label} · ` : ""}by {entry.actor_label}</span></span>
+              <span className="shrink-0 whitespace-nowrap text-xs" style={muted}>{formatTimestamp(entry.created_at)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -461,40 +521,7 @@ const WIDGETS: Widget[] = [
     render: ({ summary, go, permittedCategories }) => {
       const rows = summary.audit_recent;
       if (!rows) return null;
-      return (
-        <div className={card} style={cardStyle}>
-          <div className="flex items-center justify-between">
-            <H3>Recent activity</H3>
-            {permittedCategories.includes("audit") && (
-              <button type="button" onClick={() => go("audit")} className="text-xs underline" style={muted}>
-                Full Audit Log →
-              </button>
-            )}
-          </div>
-          {rows.length === 0 ? (
-            <p className="mt-2 text-sm" style={muted}>No recent activity.</p>
-          ) : (
-            <ul className="mt-2 divide-y text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
-              {rows.slice(0, 8).map((e) => (
-                <li key={e.id} className="flex items-start justify-between gap-3 py-1.5">
-                  <span className="min-w-0">
-                    <span className="block font-medium" style={primary}>
-                      {e.action_label || e.action || "activity"}
-                      {e.subject_label ? `: ${e.subject_label}` : ""}
-                    </span>
-                    <span className="block text-xs" style={muted}>
-                      {e.target_label ? `${e.target_label} · ` : ""}by {e.actor_label}
-                    </span>
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-xs" style={muted}>
-                    {formatTimestamp(e.created_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      );
+      return <RecentActivityCard rows={rows} go={go} canOpenAudit={permittedCategories.includes("audit")} />;
     },
   },
   {
@@ -660,13 +687,13 @@ export function OverviewSection({
   const halves = visible.filter((w) => w.span === "half");
 
   return (
-    <div className="mt-3 space-y-3 admin-alive">
+    <div className="admin-alive mt-4 space-y-4 rounded-[1.25rem] bg-[radial-gradient(circle_at_top_right,rgba(252,176,64,.10),transparent_30%)]">
       {fulls.map((w) => {
         const node = w.render(ctx);
         return node ? <div key={w.id}>{node}</div> : null;
       })}
       {halves.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           {halves.map((w) => {
             const node = w.render(ctx);
             return node ? <div key={w.id}>{node}</div> : null;

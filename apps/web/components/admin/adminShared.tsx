@@ -17,6 +17,7 @@ import { isRichTextEmpty, richTextToPlain } from "@/lib/richText";
 import { AuthenticatedImage } from "../ui/AuthenticatedImage";
 import { type ComboboxOption } from "../ui/Combobox";
 import { RichText } from "../ui/RichText";
+import { InlineLoader } from "./InlineLoader";
 
 export const ASSIGNMENT_TYPES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 export const MANAGER_SCOPES = ["CLIENT_WIDE", "TEAM_SCOPED"];
@@ -27,12 +28,14 @@ export const PREASSIGNMENT_ROLES = ["CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS"];
 export const selectCls = "dt-control";
 export const primaryBtnCls =
   "admin-primary-btn dt-btn text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
-// Compact row-action button variants (table rows need a tighter footprint than
-// the full-width form-submit primaryBtnCls above, but the same visual
-// vocabulary): filled-primary for the one constructive action per row,
-// bordered-neutral/-danger for everything else - never a bare underlined link.
+// Compact row-action confirmation button (table rows need a tighter footprint
+// than the full-width form-submit primaryBtnCls above). Restrained branded
+// treatment via `.dt-btn-branded --strong` (see globals.css) - a low-intensity
+// Dijital Team wash, NOT the saturated `admin-primary-btn` gradient, so it does
+// not fight the `.admin-alive .admin-primary-btn` !important rule. Geometry
+// only here; the surface is owned by the shared class.
 export const rowPrimaryBtnCls =
-  "admin-primary-btn rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-40 bg-[var(--dt-brand-red)]";
+  "dt-btn-branded dt-btn-branded--strong inline-flex items-center justify-center gap-2 rounded-md px-3 py-1 text-xs font-medium disabled:opacity-40";
 export const neutralOutlineBtnCls = "rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700";
 // The same neutral outline, but sized to --dt-control-height so it can sit
 // in a filter row next to inputs/selects/comboboxes without being the one
@@ -951,6 +954,7 @@ export function UserRoleEditor({
   headers,
   onClose,
   onChanged,
+  onSavingChange,
 }: {
   user: AdminUser;
   allUsers: AdminUser[];
@@ -958,6 +962,7 @@ export function UserRoleEditor({
   headers: AuthHeaders;
   onClose: () => void;
   onChanged: (roles: Set<string>) => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   // Mount-time snapshot of the persisted roles; maintained thereafter only
   // by this editor's own save outcomes (never resynced from props mid-edit,
@@ -1000,6 +1005,7 @@ export function UserRoleEditor({
     if (toGrant.length === 0 && toRevoke.length === 0) return;
 
     setSaving(true);
+    onSavingChange?.(true);
     setNotice(null);
     try {
       // One transaction: set the assignable roles to exactly the drafted set.
@@ -1020,10 +1026,12 @@ export function UserRoleEditor({
       setBaseline(persisted);
       setDraft(new Set(persisted));
       setSaving(false);
+      onSavingChange?.(false);
       onChanged(persisted); // splice the table + Overview, no refetch
       onClose();
     } catch (e) {
       setSaving(false);
+      onSavingChange?.(false);
       const msg = e instanceof ApiError ? e.message : "request failed";
       // Re-sync from the server so the editor shows the real persisted state.
       try {
@@ -1049,6 +1057,7 @@ export function UserRoleEditor({
 
   return (
     <div
+      aria-busy={saving}
       // sticky/left-pinned + viewport-bounded so the editor stays fully in
       // view even though its host <td> lives inside the users table's
       // horizontal-scroll container (a narrow screen would otherwise push
@@ -1112,7 +1121,7 @@ export function UserRoleEditor({
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" disabled={saving || !dirty} onClick={save} className={rowPrimaryBtnCls}>
-          {saving ? "Saving…" : "Save roles"}
+          {saving ? <InlineLoader label="Saving roles…" size="xs" /> : "Save roles"}
         </button>
         <button type="button" onClick={cancel} disabled={saving} className={neutralOutlineBtnCls}>
           Cancel
@@ -1120,6 +1129,11 @@ export function UserRoleEditor({
         {dirty && !saving && (
           <span className="text-xs font-medium" style={{ color: "#9a3412" }}>
             Unsaved changes
+          </span>
+        )}
+        {saving && (
+          <span className="rounded-full border px-2.5 py-1" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+            <InlineLoader label={`Updating access for ${user.display_name || user.email}…`} size="xs" />
           </span>
         )}
       </div>
@@ -1167,10 +1181,12 @@ export function Table({
   headers,
   rows,
   emptyMessage,
+  renderHeader,
 }: {
   headers: string[];
   rows: React.ReactNode[][];
   emptyMessage: string;
+  renderHeader?: (header: string, index: number) => React.ReactNode;
 }) {
   return (
     <div className="mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
@@ -1179,7 +1195,7 @@ export function Table({
           <tr>
             {headers.map((h, i) => (
               <th key={i} className="px-4 py-2 whitespace-nowrap">
-                {h}
+                {renderHeader ? renderHeader(h, i) : h}
               </th>
             ))}
           </tr>

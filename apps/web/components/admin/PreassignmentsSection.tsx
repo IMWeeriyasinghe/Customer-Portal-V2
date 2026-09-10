@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { api, type AdminClient, type AuthHeaders, type Preassignment } from "@/lib/api";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
@@ -24,6 +24,29 @@ type RunAction = (
 
 const PRE_STATUSES = ["PENDING", "APPROVED", "REJECTED", "CONVERTED"];
 
+function displayLabel(value: string): string {
+  return value.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function statusStyle(status: string): React.CSSProperties {
+  if (status === "APPROVED") return { background: "#e8f7ed", color: "#176b35" };
+  if (status === "PENDING") return { background: "#fff4d6", color: "#805600" };
+  if (status === "REJECTED") return { background: "#fdebed", color: "#a71d2a" };
+  return { background: "#f2f3f5", color: "#5f6673" };
+}
+
+function spinner(label: string) {
+  return (
+    <span role="status" aria-live="polite" className="inline-flex items-center gap-2 text-xs font-medium">
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 animate-spin motion-reduce:animate-none">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="3" opacity="0.2" />
+        <path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="#f05a28" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+      {label}
+    </span>
+  );
+}
+
 export function PreassignmentsSection({
   hidden,
   headers,
@@ -43,6 +66,8 @@ export function PreassignmentsSection({
   const [preEmail, setPreEmail] = useState("");
   const [preRole, setPreRole] = useState(PREASSIGNMENT_ROLES[0]);
   const [preClientId, setPreClientId] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -67,201 +92,140 @@ export function PreassignmentsSection({
   });
 
   const anyFilter = Boolean(table.q) || Object.values(table.filters).some(Boolean);
+  const selectedClient = useMemo(() => clients.find((client) => client.id === preClientId) ?? null, [clients, preClientId]);
+  const pendingOnPage = table.rows.filter((row) => row.status === "PENDING").length;
+  const approvedOnPage = table.rows.filter((row) => row.status === "APPROVED").length;
+
+  async function updateStatus(preassignment: Preassignment, status: "APPROVED" | "REJECTED") {
+    if (busyRowId) return;
+    if (status === "REJECTED" && !window.confirm(`Reject the preassignment for ${preassignment.email}?`)) return;
+    setBusyRowId(preassignment.id);
+    try {
+      await runAction(() => api.patchPreassignment(headers, preassignment.id, status), preassignmentKeys, {
+        apply: (row) => {
+          const updated = row as Preassignment;
+          table.mutateRow((item) => item.id === updated.id, () => updated);
+          setPreassignments((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
+        },
+        bumpOverview: true,
+      });
+    } finally {
+      setBusyRowId(null);
+    }
+  }
 
   return (
-    <section id="admin-preassignments" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Portal preassignments
-      </h2>
-      <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-        Approved access intent for a person who hasn&apos;t signed in yet — activated automatically on their first
-        Entra login.
-      </p>
+    <section id="admin-preassignments" className="scroll-mt-36" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
+      <div className="mt-8 border-t pt-7" style={{ borderColor: "var(--dt-border-base)" }}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Before first sign-in</p>
+            <h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Portal preassignments</h2>
+            <p className="mt-1 max-w-3xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
+              Record approved access for someone who has not signed in yet. Approved access activates automatically on their first Entra login.
+            </p>
+          </div>
+          <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>
+            {table.totalCount ?? "—"} preassignment{table.totalCount === 1 ? "" : "s"}
+          </span>
+        </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!preEmail) return;
-          runAction(
-            () =>
-              api.createPreassignment(headers, {
-                email: preEmail,
-                intended_role: preRole,
-                client_id_hint: preClientId || null,
-              }),
-            preassignmentKeys,
-            {
-              apply: (row) => {
-                const pre = row as Preassignment;
-                setPreassignments((prev) => [pre, ...prev.filter((p) => p.id !== pre.id)]);
-                table.reload();
-                setPreEmail("");
-              },
-              bumpOverview: true,
-            },
-          );
-        }}
-        className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-        style={{ borderColor: "var(--dt-border-base)" }}
-      >
-        <Field label="Email">
-          <input
-            type="email"
-            value={preEmail}
-            onChange={(e) => setPreEmail(e.target.value)}
-            className="w-full dt-control sm:w-72"
-            placeholder="new.hire@example.com"
-          />
-        </Field>
-        <Field label="Intended role">
-          <select value={preRole} onChange={(e) => setPreRole(e.target.value)} className={selectCls}>
-            {PREASSIGNMENT_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Client hint (optional)">
-          <Combobox
-            label="Preassignment: client hint"
-            value={preClientId}
-            onChange={setPreClientId}
-            options={[{ value: "", label: "None" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]}
-            placeholder="None"
-          />
-        </Field>
-        <button type="submit" disabled={!preEmail} className={primaryBtnCls}>
-          Create
-        </button>
-      </form>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <div className="relative overflow-hidden rounded-xl border p-4 shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+            <span className="absolute inset-y-0 left-0 w-1 bg-amber-400" aria-hidden="true" />
+            <p className="text-2xl font-semibold tabular-nums">{pendingOnPage}</p>
+            <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>Pending review on this page</p>
+          </div>
+          <div className="relative overflow-hidden rounded-xl border p-4 shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+            <span className="absolute inset-y-0 left-0 w-1 bg-emerald-500" aria-hidden="true" />
+            <p className="text-2xl font-semibold tabular-nums">{approvedOnPage}</p>
+            <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>Approved on this page</p>
+          </div>
+        </div>
 
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <input
-          type="search"
-          value={table.q}
-          onChange={(e) => table.setQ(e.target.value)}
-          placeholder="Search by email…"
-          aria-label="Search preassignments"
-          className="w-64 dt-control"
-        />
-        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Status
-          <select
-            value={table.filters.status ?? ""}
-            onChange={(e) => table.setFilter("status", e.target.value)}
-            className={`${selectCls} mt-0.5 block`}
-          >
-            <option value="">Any</option>
-            {PRE_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Role
-          <select
-            value={table.filters.intended_role ?? ""}
-            onChange={(e) => table.setFilter("intended_role", e.target.value)}
-            className={`${selectCls} mt-0.5 block`}
-          >
-            <option value="">Any</option>
-            {PREASSIGNMENT_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </label>
-        {anyFilter && (
-          <button type="button" onClick={table.clearFilters} className={neutralOutlineBtnCls}>
-            Clear
-          </button>
-        )}
-      </div>
+        <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]">
+          <aside className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+            <div className="border-b px-4 py-3" style={{ borderColor: "var(--dt-border-base)", background: "linear-gradient(110deg, var(--dt-surface-50), color-mix(in srgb, #f5b800 10%, white))" }}>
+              <h3 className="text-base font-semibold">Create preassignment</h3>
+              <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>Define the intended role and optional client before first login.</p>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!preEmail || creating) return;
+                setCreating(true);
+                try {
+                  await runAction(() => api.createPreassignment(headers, { email: preEmail, intended_role: preRole, client_id_hint: preClientId || null }), preassignmentKeys, {
+                    apply: (row) => {
+                      const pre = row as Preassignment;
+                      setPreassignments((prev) => [pre, ...prev.filter((item) => item.id !== pre.id)]);
+                      table.reload();
+                      setPreEmail("");
+                    },
+                    bumpOverview: true,
+                  });
+                } finally {
+                  setCreating(false);
+                }
+              }}
+              className="space-y-4 p-4"
+              aria-busy={creating}
+            >
+              <Field label="Email address"><input type="email" value={preEmail} onChange={(e) => setPreEmail(e.target.value)} className="w-full dt-control" placeholder="new.hire@example.com" /></Field>
+              <Field label="Intended role">
+                <select value={preRole} onChange={(e) => setPreRole(e.target.value)} className={`w-full ${selectCls}`}>
+                  {PREASSIGNMENT_ROLES.map((role) => <option key={role} value={role}>{displayLabel(role)}</option>)}
+                </select>
+              </Field>
+              <Field label="Client hint (optional)">
+                <Combobox label="Preassignment: client hint" value={preClientId} onChange={setPreClientId} options={[{ value: "", label: "No client hint" }, ...clients.map((client) => ({ value: client.id, label: client.name }))]} placeholder="No client hint" menuWidth={360} />
+              </Field>
+              {selectedClient && <div className="rounded-lg border p-3 text-xs" style={{ borderColor: "#f5b800", background: "#fffaf0" }}><p className="font-semibold">Client scope</p><p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>{selectedClient.name}</p></div>}
+              <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed" style={{ color: "var(--dt-text-muted)" }}>
+                This does not send an invitation. It records the access that will be applied after the person authenticates.
+              </div>
+              <button type="submit" disabled={!preEmail || creating} className={`${primaryBtnCls} w-full justify-center`}>{creating ? spinner("Creating…") : "Create"}</button>
+            </form>
+          </aside>
 
-      <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-        {table.totalCount ?? "…"} preassignment{table.totalCount === 1 ? "" : "s"}
-        {table.loading ? " · loading…" : ""}
-      </p>
+          <div className="min-w-0 overflow-hidden rounded-xl border shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+            <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+              <h3 className="text-base font-semibold">Preassignment register</h3>
+              <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>Review pending access, approve or reject individual records, and inspect previous outcomes.</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px_180px_auto] sm:items-end">
+                <Field label="Search"><input type="search" value={table.q} onChange={(e) => table.setQ(e.target.value)} placeholder="Search by email…" aria-label="Search preassignments" className="w-full dt-control" /></Field>
+                <Field label="Status"><select value={table.filters.status ?? ""} onChange={(e) => table.setFilter("status", e.target.value)} className={`w-full ${selectCls}`}><option value="">Any status</option>{PRE_STATUSES.map((status) => <option key={status} value={status}>{displayLabel(status)}</option>)}</select></Field>
+                <Field label="Role"><select value={table.filters.intended_role ?? ""} onChange={(e) => table.setFilter("intended_role", e.target.value)} className={`w-full ${selectCls}`}><option value="">Any role</option>{PREASSIGNMENT_ROLES.map((role) => <option key={role} value={role}>{displayLabel(role)}</option>)}</select></Field>
+                {anyFilter && <button type="button" onClick={table.clearFilters} className={neutralOutlineBtnCls}>Clear filters</button>}
+              </div>
+              <div className="mt-3 flex min-h-5 items-center justify-between text-xs" style={{ color: "var(--dt-text-muted)" }}><span>{table.totalCount ?? "…"} result{table.totalCount === 1 ? "" : "s"}</span>{table.loading && spinner("Refreshing…")}</div>
+            </div>
 
-      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
-        <table className="w-full text-left text-sm">
-          <thead style={{ background: "var(--dt-surface-50)" }}>
-            <tr>
-              <SortableTh col="email" label="Email" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <SortableTh col="intended_role" label="Intended role" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <th className="px-4 py-2 whitespace-nowrap" />
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.length === 0 && !table.loading ? (
-              <tr>
-                <td colSpan={4} className="px-4 py-4 text-center text-slate-500">
-                  No preassignments match.
-                </td>
-              </tr>
-            ) : (
-              table.rows.map((p) => (
-                <tr key={p.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                  <td className="px-4 py-2">{p.email}</td>
-                  <td className="px-4 py-2">{p.intended_role}</td>
-                  <td className="px-4 py-2">{p.status}</td>
-                  <td className="px-4 py-2">
-                    {p.status === "PENDING" ? (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            runAction(() => api.patchPreassignment(headers, p.id, "APPROVED"), preassignmentKeys, {
-                              apply: (row) => {
-                                const pre = row as Preassignment;
-                                table.mutateRow((x) => x.id === pre.id, () => pre);
-                                setPreassignments((prev) => prev.map((x) => (x.id === pre.id ? pre : x)));
-                              },
-                              bumpOverview: true,
-                            })
-                          }
-                          className="text-emerald-700 underline"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!window.confirm(`Reject the preassignment for ${p.email}?`)) return;
-                            runAction(
-                              () => api.patchPreassignment(headers, p.id, "REJECTED"),
-                              preassignmentKeys,
-                              {
-                                apply: (row) => {
-                                  const pre = row as Preassignment;
-                                  table.mutateRow((x) => x.id === pre.id, () => pre);
-                                  setPreassignments((prev) => prev.map((x) => (x.id === pre.id ? pre : x)));
-                                },
-                                bumpOverview: true,
-                              },
-                            );
-                          }}
-                          className="text-red-700 underline"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    ) : null}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead style={{ background: "var(--dt-surface-50)" }}><tr><SortableTh col="email" label="Email" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><SortableTh col="intended_role" label="Intended role" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  {table.rows.length === 0 && !table.loading ? <tr><td colSpan={4} className="px-4 py-10 text-center text-slate-500">No preassignments match these filters.</td></tr> : table.rows.map((preassignment) => (
+                    <tr key={preassignment.id} className={`border-t transition-colors ${busyRowId === preassignment.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`} style={{ borderColor: "var(--dt-border-base)" }} aria-busy={busyRowId === preassignment.id}>
+                      <td className="px-4 py-3 font-medium break-all">{preassignment.email}</td><td className="px-4 py-3">{displayLabel(preassignment.intended_role)}</td><td className="px-4 py-3"><span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span></td>
+                      <td className="px-4 py-3 text-right">{busyRowId === preassignment.id ? spinner("Updating…") : preassignment.status === "PENDING" ? <div className="flex justify-end gap-2"><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Approve</button><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Reject</button></div> : <span className="text-xs text-slate-400">No action</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-      <div className="mt-3">
-        <Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} />
+            <div className="divide-y md:hidden">
+              {table.rows.length === 0 && !table.loading ? <p className="px-4 py-10 text-center text-sm text-slate-500">No preassignments match these filters.</p> : table.rows.map((preassignment) => (
+                <article key={preassignment.id} className={`p-4 ${busyRowId === preassignment.id ? "bg-orange-50/70" : ""}`} aria-busy={busyRowId === preassignment.id}>
+                  <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h4 className="break-all font-semibold">{preassignment.email}</h4><p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>{displayLabel(preassignment.intended_role)}</p></div><span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span></div>
+                  {preassignment.status === "PENDING" && <div className="mt-4 flex justify-end gap-2">{busyRowId === preassignment.id ? spinner("Updating…") : <><button type="button" onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700">Approve</button><button type="button" onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button></>}</div>}
+                </article>
+              ))}
+            </div>
+            <div className="border-t px-4 py-3" style={{ borderColor: "var(--dt-border-base)" }}><Pagination page={table.page} totalPages={table.totalPages} onChange={table.setPage} /></div>
+          </div>
+        </div>
       </div>
     </section>
   );

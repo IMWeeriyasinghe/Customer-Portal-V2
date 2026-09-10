@@ -55,6 +55,8 @@ export function RelationshipsSection({
   const [grantClientId, setGrantClientId] = useState("");
   const [grantType, setGrantType] = useState(ASSIGNMENT_TYPES[0]);
   const [grantManagerScope, setGrantManagerScope] = useState(MANAGER_SCOPES[0]);
+  const [granting, setGranting] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -95,16 +97,18 @@ export function RelationshipsSection({
     Boolean(table.q) || Object.values(table.filters).some(Boolean) || table.sort !== "status";
 
   return (
-    <section id="admin-relationships" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-        Relationships (Client User / Client Manager / Diji CS)
-      </h2>
+    <section id="admin-relationships" className="scroll-mt-36 mt-8 border-t pt-7" style={{ borderColor: "var(--dt-border-base)" }} hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Client access scope</p><h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Relationships</h2><p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>Connect Client Users, Client Managers and Diji CS users to the clients they are authorised to access.</p></div>
+        <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>{table.totalCount ?? "—"} relationship{table.totalCount === 1 ? "" : "s"}</span>
+      </div>
 
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (!grantUserId || !grantClientId) return;
-          runAction(
+          if (!grantUserId || !grantClientId || granting) return;
+          setGranting(true);
+          try { await runAction(
             () =>
               api.grantRelationship(headers, {
                 user_id: grantUserId,
@@ -122,10 +126,11 @@ export function RelationshipsSection({
               },
               bumpOverview: true,
             },
-          );
+          ); } finally { setGranting(false); }
         }}
-        className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-        style={{ borderColor: "var(--dt-border-base)" }}
+        className="mt-5 flex flex-wrap items-end gap-3 rounded-xl border p-4 shadow-sm"
+        style={{ borderColor: "#f4c7ad", background: "linear-gradient(110deg, white, color-mix(in srgb, #fff7ed 75%, white))" }}
+        aria-busy={granting}
       >
         <Field label="User">
           <Combobox
@@ -170,8 +175,8 @@ export function RelationshipsSection({
             </select>
           </Field>
         )}
-        <button type="submit" disabled={!grantUserId || !grantClientId} className={primaryBtnCls}>
-          Grant
+        <button type="submit" disabled={!grantUserId || !grantClientId || granting} className={primaryBtnCls}>
+          {granting ? "Granting…" : "Grant"}
         </button>
       </form>
 
@@ -250,7 +255,7 @@ export function RelationshipsSection({
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+      <div className="mt-3 overflow-x-auto rounded-xl border shadow-sm" style={{ borderColor: "var(--dt-border-base)" }}>
         <table className="w-full text-left text-sm">
           <thead style={{ background: "var(--dt-surface-50)" }}>
             <tr>
@@ -272,7 +277,7 @@ export function RelationshipsSection({
               </tr>
             ) : (
               table.rows.map((r) => (
-                <tr key={r.id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+                <tr key={r.id} className={`border-t transition-colors ${busyRowId === r.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`} style={{ borderColor: "var(--dt-border-base)" }} aria-busy={busyRowId === r.id}>
                   <td className="px-4 py-2">{r.user_email}</td>
                   <td className="px-4 py-2">{r.client_name}</td>
                   <td className="px-4 py-2">{r.assignment_type}</td>
@@ -286,7 +291,7 @@ export function RelationshipsSection({
                       : r.status}
                   </td>
                   <td className="px-4 py-2">
-                    {r.status === "ACTIVE" ? (
+                    {busyRowId === r.id ? <span role="status" className="text-xs font-medium text-orange-700">Revoking…</span> : r.status === "ACTIVE" ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -296,6 +301,7 @@ export function RelationshipsSection({
                             )
                           )
                             return;
+                          setBusyRowId(r.id);
                           runAction(() => api.revokeRelationship(headers, r.id), undefined, {
                             apply: (row) => {
                               const rel = row as Relationship;
@@ -303,9 +309,9 @@ export function RelationshipsSection({
                               syncShared(rel, "replace");
                             },
                             bumpOverview: true,
-                          });
+                          }).finally(() => setBusyRowId(null));
                         }}
-                        className="text-red-700 underline"
+                        className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
                       >
                         Revoke
                       </button>

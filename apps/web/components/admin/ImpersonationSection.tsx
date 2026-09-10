@@ -6,6 +6,7 @@ import { api, type AuthHeaders, type ViewAsCandidate, type ViewAsSession } from 
 
 import { Combobox, CONTROL_HEIGHT_CLS } from "../ui/Combobox";
 import { Field, ineligibleReasonLabel, primaryBtnCls, viewAsCandidateOptions } from "./adminShared";
+import { InlineLoader } from "./InlineLoader";
 
 type RunAction = (
   action: () => Promise<unknown>,
@@ -22,6 +23,9 @@ export function ImpersonationSection({
   setViewAsKey,
   runAction,
   onNavigateHome,
+  candidatesLoading = false,
+  candidatesError = null,
+  onRetryCandidates,
 }: {
   hidden: boolean;
   headers: AuthHeaders;
@@ -31,6 +35,9 @@ export function ImpersonationSection({
   setViewAsKey: (k: string | null) => void;
   runAction: RunAction;
   onNavigateHome: () => void;
+  candidatesLoading?: boolean;
+  candidatesError?: string | null;
+  onRetryCandidates?: () => void;
 }) {
   const [viewAsTarget, setViewAsTarget] = useState("");
   const [viewAsReason, setViewAsReason] = useState("");
@@ -102,18 +109,26 @@ export function ImpersonationSection({
               onNavigateHome();
             });
           }}
-          className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-4"
-          style={{ borderColor: "var(--dt-border-base)" }}
+          className="mt-4 flex max-w-4xl flex-wrap items-end gap-3 rounded-xl border bg-white p-4 shadow-sm"
+          style={{ borderColor: "#eadfd8" }}
         >
           <Field label="Target person">
-            <Combobox
-              label="View-As: target person"
-              value={viewAsTarget}
-              onChange={setViewAsTarget}
-              options={[{ value: "", label: "Select…" }, ...viewAsCandidateOptions(viewAsCandidates)]}
-              placeholder="Search by name, email, or role…"
-              menuWidth={420}
-            />
+            <div className="relative min-w-[18rem]" aria-busy={candidatesLoading}>
+              <Combobox
+                label="View-As: target person"
+                value={viewAsTarget}
+                onChange={setViewAsTarget}
+                options={[{ value: "", label: "Select…" }, ...viewAsCandidateOptions(viewAsCandidates)]}
+                placeholder={candidatesLoading ? "Loading available users…" : "Search by name, email, or role…"}
+                menuWidth={420}
+                disabled={candidatesLoading || Boolean(candidatesError)}
+              />
+              {candidatesLoading && (
+                <div className="pointer-events-none absolute inset-y-0 right-9 flex items-center">
+                  <InlineLoader label="Loading available users…" size="xs" visuallyHiddenLabel />
+                </div>
+              )}
+            </div>
           </Field>
           <Field label="Reason (mandatory)">
             <input
@@ -126,7 +141,7 @@ export function ImpersonationSection({
           </Field>
           <button
             type="submit"
-            disabled={!viewAsTarget || !viewAsReason.trim() || !selected?.eligible}
+            disabled={candidatesLoading || !viewAsTarget || !viewAsReason.trim() || !selected?.eligible}
             className={primaryBtnCls}
           >
             {selected?.target_user_id ? "Start view-as" : "Start preview"}
@@ -137,6 +152,21 @@ export function ImpersonationSection({
         <p className="mt-2 text-sm text-red-700">
           Not eligible: {ineligibleReasonLabel(selected.ineligible_reason)}
         </p>
+      )}
+      {!candidatesLoading && !candidatesError && viewAsCandidates.length === 0 && !activeViewAsSession && (
+        <p className="mt-2 text-sm" role="status" style={{ color: "var(--dt-text-muted)" }}>
+          No eligible users are currently available for View-As.
+        </p>
+      )}
+      {candidatesError && (
+        <div className="mt-2 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <span>{candidatesError}</span>
+          {onRetryCandidates && (
+            <button type="button" onClick={onRetryCandidates} className="font-semibold underline">
+              Retry
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

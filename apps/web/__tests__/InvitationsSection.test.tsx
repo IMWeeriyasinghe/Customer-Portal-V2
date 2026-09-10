@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InvitationsSection } from "@/components/admin/InvitationsSection";
@@ -80,9 +80,15 @@ beforeEach(() => {
   });
 });
 
-function renderSection() {
+function renderSection(activeSubsection: "eligible" | "history" = "eligible") {
   return render(
-    <InvitationsSection hidden={false} headers={HEADERS} onError={vi.fn()} bumpOverview={vi.fn()} />,
+    <InvitationsSection
+      hidden={false}
+      headers={HEADERS}
+      onError={vi.fn()}
+      bumpOverview={vi.fn()}
+      activeSubsection={activeSubsection}
+    />,
   );
 }
 
@@ -97,8 +103,7 @@ describe("InvitationsSection", () => {
     vi.mocked(api.createInvitation).mockResolvedValue({ ...INV, id: "inv-2", email: CAND.email });
     renderSection();
     await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
-    const row = screen.getByText("new.hire@example.com").closest("tr")!;
-    fireEvent.click(within(row).getByRole("button", { name: /Add invitation/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add invitation/ }));
     await waitFor(() =>
       expect(api.createInvitation).toHaveBeenCalledWith(HEADERS, { email: "new.hire@example.com" }),
     );
@@ -107,10 +112,9 @@ describe("InvitationsSection", () => {
   it("lists invitations and resend prompts before calling the API", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(api.resendInvitation).mockResolvedValue({ ...INV, send_attempts: 2, status: "retried" });
-    renderSection();
+    renderSection("history");
     await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
-    const row = screen.getByText("sent@example.com").closest("tr")!;
-    fireEvent.click(within(row).getByRole("button", { name: /Resend/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Resend/ }));
     expect(confirmSpy).toHaveBeenCalled();
     await waitFor(() => expect(api.resendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1", true));
     confirmSpy.mockRestore();
@@ -124,10 +128,9 @@ describe("InvitationsSection", () => {
       recipient_email: "sent@example.com",
       recipient_roles: ["CLIENT_MANAGER"],
     });
-    renderSection();
+    renderSection("history");
     await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
-    const row = screen.getByText("sent@example.com").closest("tr")!;
-    fireEvent.click(within(row).getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: /preview/i })).toBeInTheDocument());
     expect(screen.getByText(/Subject: You're invited/)).toBeInTheDocument();
   });

@@ -206,6 +206,19 @@ export function AuditHistorySection({
 
   const hasActiveFilters = !!(search || actorId || since || until || eventType || statusFilter || sourceFilter || modeFilter);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / AUDIT_PAGE_SIZE)) : 1;
+  const auditSortKey: Record<string, "timestamp" | "action" | "actor" | "category" | undefined> = {
+    When: "timestamp", Actor: "actor", Category: "category", Action: "action",
+  };
+  const renderAuditHeader = (header: string) => {
+    const key = auditSortKey[header];
+    if (!key) return header;
+    const activeSort = sortCol === key;
+    return (
+      <button type="button" className="inline-flex cursor-pointer items-center gap-1 font-semibold hover:text-orange-700" aria-label={`Sort by ${header}`} onClick={() => { setPage(1); if (activeSort) setSortOrder((v) => v === "asc" ? "desc" : "asc"); else { setSortCol(key); setSortOrder(key === "timestamp" ? "desc" : "asc"); } }}>
+        {header}<span aria-hidden className="text-[10px]" style={{ opacity: activeSort ? 1 : .35 }}>{activeSort ? (sortOrder === "asc" ? "▲" : "▼") : "▲▼"}</span>
+      </button>
+    );
+  };
   const actorOptions: ComboboxOption[] = [
     { value: "", label: "All actors" },
     ...users.map((u) => ({ value: u.id, label: u.display_name || u.email, sublabel: u.email })),
@@ -468,7 +481,7 @@ export function AuditHistorySection({
       {loading && !data && <p className="mt-3 text-sm text-slate-500">Loading audit history…</p>}
 
       {(!loading || data) && !error && (
-        <Table headers={columnsFor(tab)} rows={visibleEntries.map(rowFor)} emptyMessage="No audit activity yet." />
+        <Table headers={columnsFor(tab)} rows={visibleEntries.map(rowFor)} emptyMessage="No audit activity yet." renderHeader={renderAuditHeader} />
       )}
 
       {data && totalPages > 1 && (

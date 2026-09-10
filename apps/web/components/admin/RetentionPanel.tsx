@@ -30,11 +30,12 @@ const CLASS_LABELS: Record<string, string> = {
 export function RetentionPanel({
   headers,
   canEdit,
+  active,
 }: {
   headers: AuthHeaders;
   canEdit: boolean;
+  active: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const [config, setConfig] = useState<AuditRetentionConfig | null>(null);
   const [projection, setProjection] = useState<AuditRetentionProjection | null>(null);
   const [holds, setHolds] = useState<AuditHold[] | null>(null);
@@ -73,8 +74,8 @@ export function RetentionPanel({
   }, [headers]);
 
   useEffect(() => {
-    if (open && config === null && !loading) void load();
-  }, [open, config, loading, load]);
+    if (active && config === null && !loading) void load();
+  }, [active, config, loading, load]);
 
   async function saveHotDays() {
     if (!headers || !draft) return;
@@ -129,22 +130,11 @@ export function RetentionPanel({
     "dt-btn rounded border px-3 text-sm";
 
   return (
-    <div className="dt-card mt-6 p-4">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between text-left"
-      >
-        <span className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-          Audit retention &amp; legal holds
-        </span>
-        <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          {open ? "Hide" : "Show"}
-        </span>
-      </button>
+    <div id="admin-retention" className="dt-card mt-6 scroll-mt-28 border-l-4 p-4" style={{ borderLeftColor: "var(--dt-brand-orange-happy, #fcb040)" }}>
+      <h2 className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Audit retention &amp; legal holds
+      </h2>
 
-      {open && (
         <div className="mt-3 space-y-4 text-sm">
           {loading && !config && <SkeletonBlock className="h-40" />}
           {error && <ErrorState message={error} onRetry={load} />}
@@ -177,7 +167,7 @@ export function RetentionPanel({
                     </label>
                   ))}
                   {canEdit && (
-                    <button type="button" onClick={saveHotDays} disabled={saving} className={`${btn} admin-primary-btn`}>
+                    <button type="button" onClick={saveHotDays} disabled={saving} className={`${btn} dt-btn-branded dt-btn-branded--strong`}>
                       {saving ? "Saving…" : "Save"}
                     </button>
                   )}
@@ -304,7 +294,6 @@ export function RetentionPanel({
             </>
           )}
         </div>
-      )}
     </div>
   );
 }

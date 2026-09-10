@@ -404,6 +404,7 @@ describe("AdminView", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
     const user = userEvent.setup();
     await selectCategory(user, "Access & Relationships");
+    await user.click(screen.getByRole("tab", { name: "Relationships" }));
 
     await waitFor(() => expect(screen.getByText("Acme Corp")).toBeInTheDocument());
     expect(screen.getByText("Portal")).toBeInTheDocument();
@@ -421,8 +422,12 @@ describe("AdminView", () => {
     const searchInput = screen.getByLabelText("Search users") as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "cs@" } });
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "admin@example.com" })).not.toBeInTheDocument()
+    // The By-User table is server-driven: this search is a 300ms-debounced
+    // request round-trip (not a synchronous client filter), so allow more than
+    // the 1000ms default when the box is under load.
+    await waitFor(
+      () => expect(screen.queryByRole("button", { name: "admin@example.com" })).not.toBeInTheDocument(),
+      { timeout: 5000 },
     );
     expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument();
   });
@@ -1056,6 +1061,7 @@ describe("AdminView", () => {
   describe("Derived Access Control Centre", () => {
     async function openDerivedAccess(user: ReturnType<typeof userEvent.setup>) {
       await selectCategory(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Derived Access" }));
       await waitFor(() =>
         expect(screen.getByRole("heading", { name: "Derived Access Control Centre" })).toBeInTheDocument()
       );
@@ -1266,6 +1272,7 @@ describe("AdminView", () => {
       render(<AdminView />);
       const user = userEvent.setup();
       await selectCategory(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Derived Access" }));
       await waitFor(() => expect(screen.getByText("boom")).toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Reconcile all users" })).not.toBeInTheDocument();
     });
@@ -2047,6 +2054,7 @@ describe("AdminView", () => {
       render(<AdminView />);
 
       await openTab(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Relationships" }));
       // Grant is a real, control-height button - never a bare hyperlink.
       const grant = await screen.findByRole("button", { name: "Grant" });
       expect(grant.tagName).toBe("BUTTON");
@@ -2057,6 +2065,7 @@ describe("AdminView", () => {
 
       await openTab(user, /Team Assignments/);
       expect((await screen.findByRole("button", { name: "Add to team" })).className).toContain("dt-btn");
+      await user.click(screen.getByRole("tab", { name: "Preassignments" }));
       expect(screen.getByRole("button", { name: "Create" }).className).toContain("dt-btn");
       // The preassignment email field is a shared control, not a bare
       // `px-2 py-1` input a third shorter than the combobox beside it.
