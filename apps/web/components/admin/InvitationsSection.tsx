@@ -81,6 +81,15 @@ export function InvitationsSection({
   const [busyId, setBusyId] = useState<string | null>(null);
   // A per-row non-error note (e.g. "reopened but still Entra-unmatched").
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);
+  // Production is the only environment where MAIL_INVITATION_POLICY doesn't
+  // gate on an allowlist, so a Send/Resend/Reopen there is immediately a real
+  // external email - it gets a dedicated confirmation dialog instead of the
+  // generic window.confirm the other environments use.
+  const [prodConfirm, setProdConfirm] = useState<{
+    inv: Invitation;
+    action: "send" | "resend" | "reopen";
+  } | null>(null);
+  const isProduction = health?.environment?.toLowerCase() === "prod";
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -177,6 +186,25 @@ export function InvitationsSection({
       onError(e instanceof ApiError ? e.message : "Action failed");
     } finally {
       setBusyId(null);
+    }
+  }
+
+/**
+   * Runs the actual send/resend/reopen API call. Shared by the direct
+   * (non-Production) button path and the Production confirmation dialog, so
+   * there is exactly one place that ever invokes these endpoints.
+   */
+  function performSend(inv: Invitation, action: "send" | "resend" | "reopen") {
+    if (action === "send") {
+      run(inv.id, () => api.sendInvitation(headers, inv.id), (v) => table.mutateRow((x) => x.id === v.id, () => v));
+    } else if (action === "resend") {
+      run(
+        inv.id,
+        () => api.resendInvitation(headers, inv.id, true),
+        (v) => table.mutateRow((x) => x.id === v.id, () => v),
+      );
+    } else {
+      reopenAndResend(inv);
     }
   }
 
@@ -486,12 +514,12 @@ export function InvitationsSection({
                             disabled={busy}
                             className="text-emerald-700 underline"
                             onClick={() => {
+                              if (isProduction) {
+                                setProdConfirm({ inv, action: "send" });
+                                return;
+                              }
                               if (!window.confirm(`Send the invitation email to ${inv.email} now?`)) return;
-                              run(
-                                inv.id,
-                                () => api.sendInvitation(headers, inv.id),
-                                (v) => table.mutateRow((x) => x.id === v.id, () => v),
-                              );
+                              performSend(inv, "send");
                             }}
                           >
                             {busy ? "Sending…" : "Send"}
@@ -503,12 +531,12 @@ export function InvitationsSection({
                             disabled={busy}
                             className="text-emerald-700 underline"
                             onClick={() => {
+                              if (isProduction) {
+                                setProdConfirm({ inv, action: "resend" });
+                                return;
+                              }
                               if (!window.confirm(`Resend the invitation to ${inv.email}?`)) return;
-                              run(
-                                inv.id,
-                                () => api.resendInvitation(headers, inv.id, true),
-                                (v) => table.mutateRow((x) => x.id === v.id, () => v),
-                              );
+                              performSend(inv, "resend");
                             }}
                           >
                             {busy ? "Resending…" : "Resend"}
@@ -553,13 +581,17 @@ export function InvitationsSection({
                             disabled={busy}
                             className={neutralOutlineBtnCls}
                             onClick={() => {
+                              if (isProduction) {
+                                setProdConfirm({ inv, action: "reopen" });
+                                return;
+                              }
                               if (
                                 !window.confirm(
                                   `Reopen and resend the previously revoked invitation to ${inv.email}? The revocation remains in the audit history.`,
                                 )
                               )
                                 return;
-                              reopenAndResend(inv);
+                              performSend(inv, "reopen");
                             }}
                           >
                             {busy ? "Reopening…" : "Reopen and resend"}
@@ -628,6 +660,69 @@ export function InvitationsSection({
               // template (inline CSS only, no scripts / external assets).
               dangerouslySetInnerHTML={{ __html: preview.html_body }}
             />
+          </div>
+        </div>
+      )}
+
+      {prodConfirm && (
+        <div
+          role="dialog"
+          aria-label="Production invitation"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setProdConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl"
+            style={{ border: "1px solid var(--dt-brand-red, #bf1e2e)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="text-sm font-bold" style={{ color: "var(--dt-brand-red, #bf1e2e)" }}>
+              Production invitation
+            </h4>
+            <p className="mt-2 text-sm" style={{ color: "var(--dt-text-primary)" }}>
+              You are about to send a live Customer Portal invitation to an external recipient.
+              Confirm the recipient and organization before continuing.
+            </p>
+            <dl className="mt-3 space-y-1 rounded-md p-3 text-xs" style={{ background: "var(--dt-surface-50)" }}>
+              <div className="flex justify-between gap-3">
+                <dt className="font-medium" style={{ color: "var(--dt-text-muted)" }}>Recipient name</dt>
+                <dd>{prodConfirm.inv.email.split("@")[0]}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="font-medium" style={{ color: "var(--dt-text-muted)" }}>Recipient email</dt>
+                <dd className="break-all text-right">{prodConfirm.inv.email}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="font-medium" style={{ color: "var(--dt-text-muted)" }}>Client / organization</dt>
+                <dd>{prodConfirm.inv.cohort || "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="font-medium" style={{ color: "var(--dt-text-muted)" }}>Production portal URL</dt>
+                <dd className="break-all text-right">{health?.portal_url || "https://customerportal.dijitalteam.com"}</dd>
+              </div>
+            </dl>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setProdConfirm(null)}
+                className={neutralOutlineBtnCls}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { inv, action } = prodConfirm;
+                  setProdConfirm(null);
+                  performSend(inv, action);
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
+                style={{ background: "var(--dt-brand-red, #bf1e2e)" }}
+              >
+                Send invitation
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -192,6 +192,47 @@ describe("InvitationsSection", () => {
     confirmSpy.mockRestore();
   });
 
+  it("Production shows a dedicated confirmation dialog instead of window.confirm, and Cancel sends nothing", async () => {
+    vi.mocked(api.getMailHealth).mockResolvedValue({
+      ...HEALTH, transport: "graph", sends_email: true, environment: "prod", portal_url: "https://customerportal.dijitalteam.com",
+    });
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [{ ...INV, status: "ready_to_send", sent_at: null, email: "client@example.org", cohort: "Acme Co" }],
+      totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+    });
+    const confirmSpy = vi.spyOn(window, "confirm");
+    renderSection("history");
+    await waitFor(() => expect(screen.getByText("client@example.org")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Production invitation" });
+    expect(within(dialog).getByText("client@example.org")).toBeInTheDocument();
+    expect(within(dialog).getByText("Acme Co")).toBeInTheDocument();
+    expect(within(dialog).getByText("https://customerportal.dijitalteam.com")).toBeInTheDocument();
+    expect(confirmSpy).not.toHaveBeenCalled(); // the dedicated dialog replaces window.confirm here
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Production invitation" })).not.toBeInTheDocument();
+    expect(api.sendInvitation).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it("Production 'Send invitation' in the dialog actually sends", async () => {
+    vi.mocked(api.getMailHealth).mockResolvedValue({ ...HEALTH, environment: "prod" });
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [{ ...INV, status: "ready_to_send", sent_at: null, email: "client@example.org" }],
+      totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+    });
+    vi.mocked(api.sendInvitation).mockResolvedValue({ ...INV, status: "submitted", email: "client@example.org" });
+    renderSection("history");
+    await waitFor(() => expect(screen.getByText("client@example.org")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Production invitation" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    await waitFor(() => expect(api.sendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1"));
+  });
+
   it("lists invitations and resend prompts before calling the API", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(api.resendInvitation).mockResolvedValue({ ...INV, send_attempts: 2, status: "retried" });
