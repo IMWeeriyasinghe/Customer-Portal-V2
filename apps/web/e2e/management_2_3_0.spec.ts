@@ -122,7 +122,12 @@ test.describe("Management 2.3.0 - Portal Invitations", () => {
     await expect(preview).toBeVisible({ timeout: 20000 });
     await preview.click();
     await expect(page.getByRole("dialog", { name: /preview/i })).toBeVisible();
-    await expect(page.getByText(/Subject: You're invited/)).toBeVisible();
+    // Local ENVIRONMENT=dev renders the non-production subject marker.
+    await expect(page.getByText(/Subject: (\[DEV TEST\] )?You're invited/)).toBeVisible();
+    // Branded content + the inline logo (a data: URI in the browser preview,
+    // never an externally hosted image) render in the dialog.
+    await expect(page.getByRole("dialog", { name: /preview/i }).getByText("Access the Customer Portal")).toBeVisible();
+    await expect(page.locator('img[src^="data:image/png;base64,"]')).toBeVisible();
   });
 });
 
