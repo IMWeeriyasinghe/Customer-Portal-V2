@@ -19,7 +19,7 @@ from app.services.mail import (
     build_transport,
     render_invitation_email,
 )
-from app.services.mail.transport import GraphMailTransport
+from app.services.mail.transport import GraphMailTransport, sanitize_sender_display_name
 
 
 class _FakeResp:
@@ -259,3 +259,117 @@ def test_only_the_invitations_api_reaches_the_mail_transport():
         f"unexpected importer(s) of the mail transport: {offenders} - "
         "an invitation email could now be sent from outside the admin API"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Welcome-copy de-duplication (eyebrow no longer repeats the heading)         #
+# --------------------------------------------------------------------------- #
+def test_render_invitation_email_welcome_heading_appears_exactly_once():
+    _subject, html_body, text_body = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com"
+    )
+    # the old uppercase-styled eyebrow duplicating the heading is gone - the
+    # phrase now renders exactly once (the heading itself), not twice
+    assert html_body.upper().count("WELCOME TO THE DIJITAL TEAM CUSTOMER PORTAL") == 1
+    assert html_body.count("Welcome to the Dijital Team Customer Portal") == 1
+    assert text_body.count("Welcome to the Dijital Team Customer Portal") == 1
+    # ...replaced by the new, distinct eyebrow
+    assert "Your portal access is ready" in html_body
+    # the (still preserved) heading itself is unchanged
+    assert "<h1" in html_body and "Welcome to the Dijital Team Customer Portal</h1>" in html_body
+
+
+def test_render_invitation_email_body_copy_is_the_canonical_non_duplicated_wording():
+    _subject, html_body, text_body = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com"
+    )
+    assert "You've been invited to access the" in html_body
+    assert "your secure" in html_body
+    assert "space for information and services shared with you by Dijital Team" in html_body
+    assert "You've been invited to access the Dijital Team Customer Portal" in text_body
+    # nothing preserved from the old wording ("space to access the information")
+    assert "space to access the information" not in html_body
+    assert "space to access the information" not in text_body
+
+
+def test_render_invitation_email_preview_and_delivered_share_one_template():
+    """The admin preview endpoint and the real send both call
+    render_invitation_email() with the same arguments (bar logo_src) - there
+    is no second copy of the wording anywhere else to drift."""
+    _s1, delivered_html, delivered_text = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+    )
+    _s2, preview_html, preview_text = render_invitation_email(
+        recipient_name="Ada",
+        portal_url="https://customerportal-dev.dijitalteam.com",
+        environment="azure-dev",
+        logo_src="data:image/png;base64,AAAA",
+    )
+    assert delivered_text == preview_text
+    # only the logo src attribute differs between the two renders
+    normalized_delivered = delivered_html.replace('src="cid:dijital-team-logo"', "")
+    normalized_preview = preview_html.replace('src="data:image/png;base64,AAAA"', "")
+    assert normalized_delivered == normalized_preview
+
+
+def test_render_invitation_email_preserves_required_elements():
+    subject, html_body, text_body = render_invitation_email(
+        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+    )
+    assert "non-production test invitation" in html_body  # warning banner
+    assert "no separate portal password to create" in html_body  # sign-in info
+    assert "https://customerportal-dev.dijitalteam.com" in html_body  # env-specific URL
+    assert "Access the Customer Portal" in html_body  # CTA button
+    assert "https://customerportal-dev.dijitalteam.com" in text_body  # plain fallback URL
+    assert "authorised portal administrator" in html_body  # security footer
+    assert subject and html_body and text_body  # both HTML and plain-text alternatives are non-empty
+
+
+# --------------------------------------------------------------------------- #
+# MAIL_FROM_NAME: server-controlled, sanitized, safe default                  #
+# --------------------------------------------------------------------------- #
+def test_sanitize_sender_display_name_strips_control_characters():
+    dirty_dev = "DEV \r\n— Dijital Team Customer Portal"
+    clean_dev = "DEV — Dijital Team Customer Portal"
+    assert sanitize_sender_display_name(dirty_dev) == clean_dev
+    assert sanitize_sender_display_name("A\x00B\x7fC") == "ABC"
+    dirty_uat = "  UAT — Dijital Team Customer Portal  "
+    clean_uat = "UAT — Dijital Team Customer Portal"
+    assert sanitize_sender_display_name(dirty_uat) == clean_uat
+
+
+def test_sanitize_sender_display_name_falls_back_when_empty():
+    assert sanitize_sender_display_name("") == "Dijital Team Customer Portal"
+    assert sanitize_sender_display_name("\r\n\x00") == "Dijital Team Customer Portal"
+    assert sanitize_sender_display_name(None) == "Dijital Team Customer Portal"  # type: ignore[arg-type]
+
+
+def test_graph_transport_sanitizes_from_name_and_never_changes_the_address(tmp_path):
+    posted = []
+    s = Settings(
+        environment="test", database_url="sqlite:///:memory:", mail_transport="graph",
+        mail_shared_mailbox="appassistant@dijitalteam.com",
+        mail_from_name="DEV \r\n— Dijital Team Customer Portal",
+        mail_allowlist_disabled=True,
+    )
+    t = GraphMailTransport(
+        s, token_provider=lambda: "fake-token",
+        http_post=lambda url, json=None, headers=None: (posted.append(json) or _FakeResp(202)),
+    )
+    t.send(MailMessage(to="allow@example.com", subject="s", html_body="h", text_body="t"))
+    sent_from = posted[0]["message"]["from"]["emailAddress"]
+    assert sent_from["address"] == "appassistant@dijitalteam.com"  # fixed - never fabricated
+    assert "\r" not in sent_from["name"] and "\n" not in sent_from["name"]
+    assert sent_from["name"] == "DEV — Dijital Team Customer Portal"
+
+
+def test_graph_transport_caller_cannot_override_from_name_via_the_message():
+    """MailMessage.from_name only ever carries settings.mail_from_name - no
+    HTTP request path feeds an arbitrary caller-supplied value into it (see
+    app/api/v1/invitations.py::_do_send, the only caller)."""
+    import inspect
+
+    from app.api.v1 import invitations as inv_mod
+
+    src = inspect.getsource(inv_mod._do_send)
+    assert "from_name=settings.mail_from_name" in src

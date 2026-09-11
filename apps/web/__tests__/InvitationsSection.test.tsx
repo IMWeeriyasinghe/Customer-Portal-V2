@@ -117,7 +117,10 @@ beforeEach(() => {
   vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue(CONTROLS);
 });
 
-function renderSection(activeSubsection: "eligible" | "history" | "controls" = "eligible") {
+function renderSection(
+  activeSubsection: "eligible" | "history" | "controls" = "eligible",
+  showDeliveryControlsTab = true,
+) {
   return render(
     <InvitationsSection
       hidden={false}
@@ -125,6 +128,7 @@ function renderSection(activeSubsection: "eligible" | "history" | "controls" = "
       onError={vi.fn()}
       bumpOverview={vi.fn()}
       activeSubsection={activeSubsection}
+      showDeliveryControlsTab={showDeliveryControlsTab}
     />,
   );
 }
@@ -535,6 +539,15 @@ describe("InvitationsSection", () => {
       fireEvent.click(within(row).getByRole("button", { name: /Remove/ }));
       await waitFor(() => expect(api.deleteMailAllowlistEntry).toHaveBeenCalledWith(HEADERS, "e1"));
       confirmSpy.mockRestore();
+    });
+  });
+
+  describe("showDeliveryControlsTab (Production defense-in-depth)", () => {
+    it("never renders the Delivery Controls panel when showDeliveryControlsTab is false, even if activeSubsection is 'controls'", async () => {
+      renderSection("controls", false);
+      await waitFor(() => expect(api.getMailHealth).toHaveBeenCalled());
+      expect(screen.queryByText("Invitation Delivery Controls")).not.toBeInTheDocument();
+      expect(api.getInvitationDeliveryControls).not.toHaveBeenCalled();
     });
   });
 });

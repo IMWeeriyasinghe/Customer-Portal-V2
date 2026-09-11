@@ -6,6 +6,7 @@ import {
   api,
   ApiError,
   type AuthHeaders,
+  type DeliveryControls,
   type Invitation,
   type InvitationCandidate,
   type InvitationPreview,
@@ -90,17 +91,26 @@ function truncateMessage(text: string, max = 140): string {
 export function InvitationsSection({
   hidden,
   activeSubsection = "eligible",
+  showDeliveryControlsTab = true,
+  onOpenDeliveryControls,
   headers,
   onError,
   bumpOverview,
 }: {
   hidden: boolean;
   activeSubsection?: "eligible" | "history" | "controls";
+  // Production has no Delivery Controls workflow (no allowlist gates there) -
+  // this is the trusted, backend-environment-derived answer computed by the
+  // caller (AdminView), never a client build variable. Defaults to true so
+  // this component behaves exactly as before when used standalone (tests).
+  showDeliveryControlsTab?: boolean;
+  onOpenDeliveryControls?: () => void;
   headers: AuthHeaders;
   onError: (message: string | null) => void;
   bumpOverview: () => void;
 }) {
   const [health, setHealth] = useState<MailHealth | null>(null);
+  const [controls, setControls] = useState<DeliveryControls | null>(null);
   const [candidates, setCandidates] = useState<InvitationCandidate[]>([]);
   const [candQuery, setCandQuery] = useState("");
   const [candLoading, setCandLoading] = useState(false);
@@ -150,6 +160,19 @@ export function InvitationsSection({
     if (hidden || !headers) return;
     api.getMailHealth(headers).then(setHealth).catch(() => setHealth(null));
   }, [hidden, headers]);
+
+  // Only needed to tell an admin, on the Eligible Recipients tab, that a
+  // recipient isn't yet approved for delivery - Production has no allowlist
+  // to check against, so this is skipped there entirely.
+  useEffect(() => {
+    if (hidden || !headers || !showDeliveryControlsTab) return;
+    api.getInvitationDeliveryControls(headers).then(setControls).catch(() => setControls(null));
+  }, [hidden, headers, showDeliveryControlsTab]);
+
+  const approvedEmails = useMemo(
+    () => new Set((controls?.entries ?? []).filter((e) => e.enabled).map((e) => e.normalized_email)),
+    [controls],
+  );
 
   const loadCandidates = useCallback(() => {
     if (!headers) return;
@@ -408,6 +431,16 @@ export function InvitationsSection({
             ) : (
               pagedCandidates.map((c) => {
                 const already = invitedEmails.has(c.email) || Boolean(c.invitation_state);
+                // Dev/UAT only: a recipient can be perfectly eligible for the
+                // portal but not yet on the delivery allowlist, so a later
+                // Send will be blocked. Surface that now, before the admin
+                // wonders why nothing arrived - not as an error, since
+                // nothing has failed yet.
+                const notApprovedForDelivery =
+                  showDeliveryControlsTab &&
+                  !already &&
+                  controls !== null &&
+                  !approvedEmails.has(c.email.trim().toLowerCase());
                 return (
                   <tr key={c.email} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
                     <td className="px-4 py-2">{c.email}</td>
@@ -422,23 +455,37 @@ export function InvitationsSection({
                       {already ? (
                         <span className="text-xs text-slate-400">already invited</span>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={busyId === c.email}
-                          onClick={() =>
-                            run(
-                              c.email,
-                              () => api.createInvitation(headers, { email: c.email }),
-                              () => {
-                                table.reload();
-                                loadCandidates();
-                              },
-                            )
-                          }
-                          className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100"
-                        >
-                          {busyId === c.email ? "Adding…" : "Add invitation"}
-                        </button>
+                        <div className="flex flex-col items-start gap-1">
+                          <button
+                            type="button"
+                            disabled={busyId === c.email}
+                            onClick={() =>
+                              run(
+                                c.email,
+                                () => api.createInvitation(headers, { email: c.email }),
+                                () => {
+                                  table.reload();
+                                  loadCandidates();
+                                },
+                              )
+                            }
+                            className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100"
+                          >
+                            {busyId === c.email ? "Adding…" : "Add invitation"}
+                          </button>
+                          {notApprovedForDelivery && (
+                            <span className="text-[11px]" style={{ color: "var(--dt-text-muted)" }}>
+                              Not yet approved for delivery.{" "}
+                              <button
+                                type="button"
+                                onClick={onOpenDeliveryControls}
+                                className="underline"
+                              >
+                                Open Delivery Controls
+                              </button>
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -678,13 +725,15 @@ export function InvitationsSection({
       </div>
       </div>
 
-      <div hidden={activeSubsection !== "controls"}>
-        <DeliveryControlsPanel
-          hidden={activeSubsection !== "controls"}
-          headers={headers}
-          active={activeSubsection === "controls"}
-        />
-      </div>
+      {showDeliveryControlsTab && (
+        <div hidden={activeSubsection !== "controls"}>
+          <DeliveryControlsPanel
+            hidden={activeSubsection !== "controls"}
+            headers={headers}
+            active={activeSubsection === "controls" && showDeliveryControlsTab}
+          />
+        </div>
+      )}
 
       {preview && (
         <div

@@ -154,6 +154,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
     getEffectiveAccess: vi.fn(),
     grantUserPermission: vi.fn(),
     revokeUserPermission: vi.fn(),
+    getMailHealth: vi.fn(),
+    getInvitationDeliveryControls: vi.fn(),
+    listInvitationCandidates: vi.fn(),
+    listInvitationsPaged: vi.fn(),
   },
   };
 });
@@ -343,6 +347,22 @@ describe("AdminView", () => {
       items: [], totalCount: null, totalPages: null, page: null, nextCursor: null,
     });
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
+    vi.mocked(api.listInvitationCandidates).mockResolvedValue([]);
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [], totalCount: 0, totalPages: 1, page: 1, nextCursor: null,
+    });
+    vi.mocked(api.getMailHealth).mockResolvedValue({
+      transport: "null", sends_email: false, environment: "azure-dev",
+      invitation_policy: "internal_allowlist", delivery_enabled: false,
+      delivery_label: "Development — Internal test delivery disabled",
+    });
+    vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue({
+      environment: "azure-dev", environment_label: "Development — Internal test delivery disabled",
+      policy: "internal_allowlist", is_production: false, is_non_production: true,
+      corporate_domain_required: false, internal_domain: "dijitalteam.com",
+      delivery_enabled: false, delivery_label: "Development — Internal test delivery disabled",
+      entries: [],
+    });
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
     vi.mocked(api.getOverviewSummary).mockResolvedValue({
@@ -2376,6 +2396,117 @@ describe("AdminView", () => {
           expect.objectContaining({ category: "users_access", page: 1 }),
         ),
       );
+    });
+  });
+
+  describe("Portal Invitations tab order / visibility (environment-aware)", () => {
+    function invHealth(env: string, policy: string) {
+      return {
+        transport: env === "prod" ? "graph" : "null",
+        sends_email: env === "prod",
+        environment: env,
+        invitation_policy: policy,
+        delivery_enabled: env === "prod",
+        delivery_label: env === "prod" ? "Production — Live client delivery enabled" : `${env} disabled`,
+      };
+    }
+
+    function invNav() {
+      return screen.getByRole("navigation", { name: "Portal Invitation sections" });
+    }
+
+    it("Dev: Eligible Recipients, Delivery Controls, Invitations & History, in that order", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+        ]),
+      );
+    });
+
+    it("UAT: same non-production tab order as Dev", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("uat", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+        ]),
+      );
+    });
+
+    it("Production: only Eligible Recipients and Invitations & History - Delivery Controls is hidden", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Invitations & History",
+        ]),
+      );
+      expect(screen.queryByRole("tab", { name: "Delivery Controls" })).not.toBeInTheDocument();
+      // the layout grid genuinely reflects two columns, not three with a gap
+      expect(invNav()).toHaveAttribute("style", expect.stringContaining("repeat(2"));
+    });
+
+    it("Production direct navigation to ?invtab=controls safely redirects to Eligible Recipients", async () => {
+      window.history.replaceState(null, "", "/?tab=invitations&invtab=controls");
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      render(<AdminView />);
+      // the trusted backend answer (prod) arrives asynchronously and snaps
+      // the sub-tab back before Delivery Controls could ever render
+      await waitFor(() =>
+        expect(document.getElementById("admin-invitation-candidates")).not.toHaveAttribute("hidden"),
+      );
+      expect(screen.queryByText("Invitation Delivery Controls")).not.toBeInTheDocument();
+      await waitFor(() => expect(window.location.search).toContain("invtab=eligible"));
+    });
+
+    it("Dev/UAT: an eligible recipient not yet approved for delivery shows guidance and an Open Delivery Controls action", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue({
+        environment: "azure-dev", environment_label: "Development disabled", policy: "internal_allowlist",
+        is_production: false, is_non_production: true, corporate_domain_required: false,
+        internal_domain: "dijitalteam.com", delivery_enabled: false, delivery_label: "Development disabled",
+        entries: [], // nobody approved yet
+      });
+      vi.mocked(api.listInvitationCandidates).mockResolvedValue([
+        {
+          email: "new.hire@dijitalteam.com", display_name: "New Hire", has_logged_in: false,
+          roles: ["CLIENT_MANAGER"], target_user_id: null, entra_object_id: null, entra_tenant_id: null,
+          entra_match: "none", entra_external_state: null, invitation_state: "", welcome_state: "not_submitted",
+          first_login_state: "pending", client_labels: [],
+        },
+      ]);
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() => expect(screen.getByText("new.hire@dijitalteam.com")).toBeInTheDocument());
+      expect(screen.getByText(/Not yet approved for delivery/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Open Delivery Controls" }));
+      await waitFor(() => expect(screen.getByText("Invitation Delivery Controls")).toBeInTheDocument());
+    });
+
+    it("keyboard: Enter on a focused sub-tab activates it", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      const controlsTab = await screen.findByRole("tab", { name: "Delivery Controls" });
+      controlsTab.focus();
+      await user.keyboard("{Enter}");
+      expect(controlsTab).toHaveAttribute("aria-selected", "true");
+      await waitFor(() => expect(screen.getByText("Invitation Delivery Controls")).toBeInTheDocument());
     });
   });
 });

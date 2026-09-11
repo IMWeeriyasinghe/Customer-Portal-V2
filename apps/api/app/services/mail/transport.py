@@ -106,6 +106,28 @@ class MailTransport(Protocol):
     def health(self) -> dict: ...
 
 
+def sanitize_sender_display_name(raw: str, *, fallback: str = "Dijital Team Customer Portal") -> str:
+    """
+    The sender display name (``MAIL_FROM_NAME``) is a server-controlled
+    setting - never a request/recipient-supplied value - but it still ends
+    up in an outbound message header equivalent (the Graph ``from.name``
+    field), so it gets the same defensive treatment any header value would:
+    strip CR/LF/NUL and other control characters (a header-injection vector
+    if this were ever a raw SMTP header, and simply invalid either way),
+    collapse the rest to single spaces, and fall back to a safe default if
+    what's left is empty. This never widens who mail can be addressed
+    from - ``MAIL_FROM_ADDRESS``/the shared mailbox stay fixed.
+    """
+    if not raw:
+        return fallback
+    # Drop ASCII control characters (0x00-0x1F, 0x7F) outright - this is
+    # where a literal CR/LF would live - then collapse any run of
+    # whitespace left behind into a single space.
+    cleaned = "".join(ch for ch in raw if ch >= " " and ch != "\x7f")
+    cleaned = " ".join(cleaned.split()).strip()
+    return cleaned or fallback
+
+
 def _allowlisted(recipient: str, settings: Settings) -> bool:
     if settings.mail_allowlist_disabled:
         return True
@@ -252,11 +274,17 @@ class GraphMailTransport:
             "body": {"contentType": "HTML", "content": message.html_body},
             "toRecipients": [{"emailAddress": {"address": message.to}}],
         }
-        from_name = (message.from_name or self._settings.mail_from_name or "").strip()
-        if from_name:
-            # Exchange Online may still substitute the mailbox's directory
-            # display name at delivery - see the sender-name test + docs.
-            graph_message["from"] = {"emailAddress": {"address": mailbox, "name": from_name}}
+        # MAIL_FROM_NAME is a server-side Settings value - a caller/request
+        # can never supply or override it. Sanitized defensively (strips
+        # CR/LF/control characters) even though it never carries untrusted
+        # input, since it lands in an outbound message header equivalent.
+        # The sender ADDRESS is not set here at all - Exchange Online always
+        # uses the shared mailbox's own address (MAIL_SHARED_MAILBOX); only
+        # the display name is ever configurable.
+        from_name = sanitize_sender_display_name(message.from_name or self._settings.mail_from_name)
+        # Exchange Online may still substitute the mailbox's directory
+        # display name at delivery - see the sender-name test + docs.
+        graph_message["from"] = {"emailAddress": {"address": mailbox, "name": from_name}}
         if message.inline_images:
             graph_message["attachments"] = [
                 {
@@ -419,7 +447,7 @@ def render_invitation_email(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta name="supported-color-schemes" content="light">
-<title>Welcome to the {BRAND_NAME}</title>
+<title>Your {BRAND_NAME} invitation</title>
 </head>
 <body style="margin:0;padding:0;background-color:#eef1f5;color:#0f0b0a;
   font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
@@ -437,13 +465,13 @@ def render_invitation_email(
 </td></tr>
 <tr><td style="padding:22px 34px 4px;">
   <div style="font-size:11px;line-height:16px;color:#bf1e2e;font-weight:700;
-    text-transform:uppercase;letter-spacing:1px;">Welcome to the {BRAND_NAME}</div>
+    text-transform:uppercase;letter-spacing:1px;">Your portal access is ready</div>
   <h1 style="margin:8px 0 12px;font-size:24px;line-height:30px;color:#0f0b0a;font-weight:600;">
     Welcome to the {BRAND_NAME}</h1>
   <p style="margin:0 0 8px;font-size:15px;line-height:23px;color:#344054;">Hi {safe_name},</p>
   <p style="margin:0;font-size:15px;line-height:23px;color:#4d586b;">
-    You've been invited to the <strong style="color:#0f0b0a;">{BRAND_NAME}</strong>, your secure
-    space to access the information and services shared with you by Dijital Team.</p>
+    You've been invited to access the <strong style="color:#0f0b0a;">{BRAND_NAME}</strong>, your secure
+    space for information and services shared with you by Dijital Team.</p>
 </td></tr>{banner_html}
 <tr><td style="padding:14px 34px 22px;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
@@ -480,7 +508,7 @@ def render_invitation_email(
         f"{banner_text}"
         f"Welcome to the {BRAND_NAME}\n\n"
         f"Hi {recipient_name or 'there'},\n\n"
-        f"You've been invited to the {BRAND_NAME}, your secure space to access the information "
+        f"You've been invited to access the {BRAND_NAME}, your secure space for information "
         "and services shared with you by Dijital Team.\n\n"
         "Sign in with your Microsoft account - or your Google account as a guest - to access the "
         "portal. There is no separate portal password to create.\n\n"

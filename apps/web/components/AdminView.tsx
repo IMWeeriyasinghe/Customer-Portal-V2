@@ -485,9 +485,62 @@ export function AdminView() {
   });
   const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
-  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls">(
-    "eligible",
-  );
+  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls">(() => {
+    if (typeof window === "undefined") return "eligible";
+    const wanted = new URLSearchParams(window.location.search).get("invtab");
+    return wanted === "controls" || wanted === "history" ? wanted : "eligible";
+  });
+  // Whether Portal Invitations is running under the `production` delivery
+  // policy - decides the sub-tab set (Production has no Delivery Controls
+  // workflow: there is no allowlist to manage there) and their order. This
+  // MUST come from the trusted backend health response, never a client
+  // build-time flag - `null` (not yet known) intentionally shows the
+  // narrower, safe two-tab set until the real answer arrives, so a
+  // Production administrator can never even briefly see the Delivery
+  // Controls tab while this is loading.
+  const [invitationDeliveryEnv, setInvitationDeliveryEnv] = useState<"production" | "non_production" | null>(null);
+  useEffect(() => {
+    if (activeCategory !== "invitations" || !headers) return;
+    let cancelled = false;
+    api
+      .getMailHealth(headers)
+      .then((h) => {
+        if (cancelled) return;
+        setInvitationDeliveryEnv((h.environment || "").trim().toLowerCase() === "prod" ? "production" : "non_production");
+      })
+      .catch(() => {
+        if (!cancelled) setInvitationDeliveryEnv(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCategory, headers]);
+  // Production has no "controls" sub-tab - snap back to Eligible Recipients
+  // the moment the trusted environment answer confirms Production, whether
+  // that came from a `?invtab=controls` deep link or a stale client state.
+  useEffect(() => {
+    if (invitationDeliveryEnv === "production" && invitationSubsection === "controls") {
+      setInvitationSubsection("eligible");
+    }
+  }, [invitationDeliveryEnv, invitationSubsection]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("invtab") === invitationSubsection) return;
+    params.set("invtab", invitationSubsection);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  }, [invitationSubsection]);
+  const invitationTabs: Array<[typeof invitationSubsection, string, string]> =
+    invitationDeliveryEnv === "non_production"
+      ? [
+          ["eligible", "Eligible Recipients", "Choose people for the portal rollout"],
+          ["controls", "Delivery Controls", "Approve internal test recipients (administrators)"],
+          ["history", "Invitations & History", "Track delivery, sign-in and revoked access"],
+        ]
+      : [
+          ["eligible", "Eligible Recipients", "Choose people for the portal rollout"],
+          ["history", "Invitations & History", "Track delivery, sign-in and revoked access"],
+        ];
   const [auditSubsection, setAuditSubsection] = useState<"events" | "retention">("events");
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
@@ -1055,8 +1108,26 @@ export function AdminView() {
         </nav>
       )}
       {activeCategory === "invitations" && (
-        <nav aria-label="Portal Invitation sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur sm:grid-cols-3" style={{ borderColor: "#f4c7ad" }}>
-          {[["eligible", "Eligible Recipients", "Choose people for the portal rollout"], ["history", "Invitations & History", "Track delivery, sign-in and revoked access"], ["controls", "Delivery Controls", "Environment and approved recipient allowlist"]].map(([id, label, description]) => <button key={id} type="button" role="tab" aria-label={label} aria-selected={invitationSubsection === id} onClick={() => setInvitationSubsection(id as typeof invitationSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition ${invitationSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={invitationSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}><span className="block text-xs font-semibold">{label}</span><span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span></button>)}
+        <nav
+          aria-label="Portal Invitation sections"
+          className="sticky top-2 z-20 mt-3 grid gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur"
+          style={{ borderColor: "#f4c7ad", gridTemplateColumns: `repeat(${invitationTabs.length}, minmax(0, 1fr))` }}
+        >
+          {invitationTabs.map(([id, label, description]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-label={label}
+              aria-selected={invitationSubsection === id}
+              onClick={() => setInvitationSubsection(id)}
+              className={`cursor-pointer rounded-lg px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 ${invitationSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`}
+              style={invitationSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : undefined}
+            >
+              <span className="block text-xs font-semibold">{label}</span>
+              <span className="mt-0.5 hidden text-[10px] text-slate-500 sm:block">{description}</span>
+            </button>
+          ))}
         </nav>
       )}
       {activeCategory === "audit" && (
@@ -1186,6 +1257,8 @@ export function AdminView() {
       <InvitationsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"]}
         activeSubsection={invitationSubsection}
+        showDeliveryControlsTab={invitationDeliveryEnv === "non_production"}
+        onOpenDeliveryControls={() => setInvitationSubsection("controls")}
         headers={headers}
         onError={setActionError}
         bumpOverview={bumpOverview}
