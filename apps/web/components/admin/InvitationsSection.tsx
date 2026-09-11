@@ -37,9 +37,9 @@ const STATUS_LABEL: Record<string, string> = {
   not_sent: "Not sent",
   ready_to_send: "Ready to send",
   entra_unmatched: "Entra unmatched",
-  submitted: "Submitted",
+  submitted: "Recorded",
   send_failed: "Send failed",
-  retried: "Resent",
+  retried: "Recorded (resend)",
   welcome_submitted: "Welcome submitted",
   first_login_completed: "Logged in",
   access_disabled: "Access disabled",
@@ -50,6 +50,25 @@ function statusTone(s: string): string {
   if (s === "send_failed") return "var(--dt-brand-red, #bf1e2e)";
   if (s === "entra_unmatched") return "var(--dt-brand-orange-happy, #fcb040)";
   if (s === "first_login_completed") return "var(--dt-brand-green, #056839)";
+  return "var(--dt-text-secondary)";
+}
+
+// The invitation *record* status ("submitted"/"retried") only means an
+// attempt was recorded - it is not proof an email was sent. `delivery_status`
+// is the authoritative field for that; this is its own label/tone map, shown
+// as a separate "Delivery" column so the two axes are never conflated.
+const DELIVERY_LABEL: Record<string, string> = {
+  not_attempted: "Not attempted",
+  blocked: "Blocked by policy",
+  disabled: "Not sent — delivery disabled",
+  sent: "Sent",
+  failed: "Failed",
+};
+
+function deliveryTone(s: string): string {
+  if (s === "sent") return "var(--dt-brand-green, #056839)";
+  if (s === "failed" || s === "blocked") return "var(--dt-brand-red, #bf1e2e)";
+  if (s === "disabled") return "var(--dt-brand-orange-happy, #fcb040)";
   return "var(--dt-text-secondary)";
 }
 
@@ -272,37 +291,47 @@ export function InvitationsSection({
         null / no-send transport writes to a dev outbox and emails nobody.
       </p>
 
-      {health?.environment && health.environment.toLowerCase() !== "prod" && (
+      {health && (
         <div
           className="mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold"
-          style={{ background: "#fff7ed", borderColor: "#f4d3bb", color: "#8c4e21" }}
+          style={
+            health.delivery_enabled
+              ? { background: "#eaf5ee", borderColor: "#bfe0cb", color: "#075c34" }
+              : { background: "#fff7ed", borderColor: "#f4d3bb", color: "#8c4e21" }
+          }
           role="status"
         >
-          {(health.environment.toLowerCase().includes("dev") ? "Development" : health.environment.toUpperCase())} — internal email testing only
+          {health.delivery_label ?? (health.sends_email ? "Delivery enabled" : "Delivery disabled")}
         </div>
       )}
 
       {health && (
-        <div
-          className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border p-3 text-xs"
-          style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
-        >
-          <span>
-            <strong>Transport:</strong> {health.transport} {health.sends_email ? "(sends email)" : "(no-send)"}
-          </span>
-          <span>
-            <strong>Allowlist:</strong>{" "}
-            {health.allowlist_enforced === false
-              ? "disabled"
-              : (health.allowlist ?? []).join(", ") || "empty (nothing can be sent live)"}
-          </span>
-          {health.shared_mailbox && (
+        <details className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          <summary className="cursor-pointer select-none font-medium">Technical details (administrators)</summary>
+          <div
+            className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border p-3"
+            style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+          >
             <span>
-              <strong>Mailbox:</strong> {health.shared_mailbox}
+              <strong>Transport:</strong> {health.transport} {health.sends_email ? "(sends email)" : "(no-send)"}
             </span>
-          )}
-          {health.note && <span style={{ color: "var(--dt-text-muted)" }}>{health.note}</span>}
-        </div>
+            <span>
+              <strong>Policy:</strong> {health.invitation_policy ?? "(unset)"}
+            </span>
+            <span>
+              <strong>Allowlist:</strong>{" "}
+              {health.allowlist_enforced === false
+                ? "disabled"
+                : (health.allowlist ?? []).join(", ") || "empty (nothing can be sent live)"}
+            </span>
+            {health.shared_mailbox && (
+              <span>
+                <strong>Mailbox:</strong> {health.shared_mailbox}
+              </span>
+            )}
+            {health.note && <span>{health.note}</span>}
+          </div>
+        </details>
       )}
 
       <div hidden={activeSubsection !== "eligible"}>
@@ -475,8 +504,9 @@ export function InvitationsSection({
             <tr>
               <SortableTh col="email" label="Email" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
               <SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+              <th className="px-4 py-2 whitespace-nowrap">Delivery</th>
               <SortableTh col="cohort" label="Cohort" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
-              <SortableTh col="sent_at" label="Sent" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
+              <SortableTh col="sent_at" label="Sent at" sort={table.sort} dir={table.dir} onSort={table.toggleSort} />
               <th className="px-4 py-2 whitespace-nowrap">Attempts</th>
               <th className="px-4 py-2 whitespace-nowrap" />
             </tr>
@@ -484,7 +514,7 @@ export function InvitationsSection({
           <tbody>
             {table.rows.length === 0 && !table.loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
                   No invitations yet.
                 </td>
               </tr>
@@ -508,9 +538,16 @@ export function InvitationsSection({
                         {STATUS_LABEL[inv.status] ?? inv.status}
                       </span>
                     </td>
+                    <td className="px-4 py-2" title={inv.delivery_reason || undefined}>
+                      <span style={{ color: deliveryTone(inv.delivery_status), fontWeight: 500 }}>
+                        {DELIVERY_LABEL[inv.delivery_status] ?? inv.delivery_status}
+                      </span>
+                    </td>
                     <td className="px-4 py-2 text-xs">{inv.cohort || "—"}</td>
                     <td className="px-4 py-2 text-xs">
-                      {inv.sent_at ? new Date(inv.sent_at).toLocaleString() : "—"}
+                      {inv.delivery_status === "sent" && inv.sent_at
+                        ? new Date(inv.sent_at).toLocaleString()
+                        : "—"}
                     </td>
                     <td className="px-4 py-2 tabular-nums">{inv.send_attempts}</td>
                     <td className="px-4 py-2">
@@ -533,7 +570,12 @@ export function InvitationsSection({
                                 setProdConfirm({ inv, action: "send" });
                                 return;
                               }
-                              if (!window.confirm(`Send the invitation email to ${inv.email} now?`)) return;
+                              if (
+                                !window.confirm(
+                                  `Send the invitation email to ${inv.email} now? Internal test delivery only - this environment never emails a real client.`,
+                                )
+                              )
+                                return;
                               performSend(inv, "send");
                             }}
                           >
@@ -550,7 +592,12 @@ export function InvitationsSection({
                                 setProdConfirm({ inv, action: "resend" });
                                 return;
                               }
-                              if (!window.confirm(`Resend the invitation to ${inv.email}?`)) return;
+                              if (
+                                !window.confirm(
+                                  `Resend the invitation to ${inv.email}? Internal test delivery only - this environment never emails a real client.`,
+                                )
+                              )
+                                return;
                               performSend(inv, "resend");
                             }}
                           >
@@ -735,7 +782,7 @@ export function InvitationsSection({
                 className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
                 style={{ background: "var(--dt-brand-red, #bf1e2e)" }}
               >
-                Send invitation
+                Send live invitation
               </button>
             </div>
           </div>

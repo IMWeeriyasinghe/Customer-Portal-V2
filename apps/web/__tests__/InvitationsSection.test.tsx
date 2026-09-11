@@ -45,6 +45,10 @@ const HEALTH: MailHealth = {
   allowlist: ["allow@gmail.com"],
   dev_outbox: "/tmp/dev_outbox.jsonl",
   note: "null transport",
+  environment: "azure-dev",
+  invitation_policy: "internal_allowlist",
+  delivery_enabled: false,
+  delivery_label: "Development — Internal test delivery disabled",
 };
 
 const CAND: InvitationCandidate = {
@@ -80,6 +84,8 @@ const INV: Invitation = {
   last_error: "",
   graph_message_id: "",
   b2b_redeem_url: "",
+  delivery_status: "sent",
+  delivery_reason: "",
   created_at: "2026-09-08T09:00:00Z",
   updated_at: "2026-09-08T10:00:00Z",
 };
@@ -92,6 +98,8 @@ const CONTROLS = {
   is_non_production: true,
   corporate_domain_required: false,
   internal_domain: "dijitalteam.com",
+  delivery_enabled: false,
+  delivery_label: "Development — Internal test delivery disabled",
   entries: [
     { id: null, normalized_email: "corp@dijitalteam.com", enabled: true, note: "", source: "environment" as const },
     { id: "e1", normalized_email: "madusankaweeriyasinghe20@gmail.com", enabled: true, note: "gmail test", source: "portal_managed" as const },
@@ -122,9 +130,14 @@ function renderSection(activeSubsection: "eligible" | "history" | "controls" = "
 }
 
 describe("InvitationsSection", () => {
-  it("shows the mail-health strip with the no-send transport", async () => {
+  it("shows a friendly delivery-state banner and the raw transport behind a technical expander", async () => {
     renderSection();
-    await waitFor(() => expect(screen.getByText(/Transport:/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Development — Internal test delivery disabled")).toBeInTheDocument(),
+    );
+    // never the raw "Transport: null" / "Allowlist: empty" wording at top level -
+    // it's demoted to the administrator-only technical-details expander.
+    expect(screen.getByText(/Transport:/)).toBeInTheDocument();
     expect(screen.getByText(/null \(no-send\)/)).toBeInTheDocument();
   });
 
@@ -229,7 +242,7 @@ describe("InvitationsSection", () => {
     await waitFor(() => expect(screen.getByText("client@example.org")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     const dialog = await screen.findByRole("dialog", { name: "Production invitation" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send live invitation" }));
     await waitFor(() => expect(api.sendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1"));
   });
 
@@ -328,7 +341,7 @@ describe("InvitationsSection", () => {
       const row = await openHistory();
 
       fireEvent.click(within(row).getByRole("button", { name: /Reopen and resend/ }));
-      await waitFor(() => expect(within(row).getByText("Resent")).toBeInTheDocument());
+      await waitFor(() => expect(within(row).getByText("Recorded (resend)")).toBeInTheDocument());
       expect(within(row).queryByRole("button", { name: /Reopen and resend/ })).not.toBeInTheDocument();
       await waitFor(() =>
         expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(candCalls),
@@ -382,6 +395,76 @@ describe("InvitationsSection", () => {
         expect(call[1].q).toBeFalsy();
         expect(call[1].status).toBeFalsy();
       }
+    });
+  });
+
+  describe("Delivery status is separate from the invitation record status", () => {
+    it("a null-transport 'recorded' invitation never shows as Sent", async () => {
+      vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+        items: [{ ...INV, status: "submitted", delivery_status: "disabled", delivery_reason: "Email delivery is disabled in this environment (no-send transport); no email was sent." }],
+        totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+      });
+      renderSection("history");
+      await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
+      const row = screen.getByText("sent@example.com").closest("tr")!;
+      expect(within(row).getByText("Not sent — delivery disabled")).toBeInTheDocument();
+      expect(within(row).queryByText("Sent")).not.toBeInTheDocument();
+    });
+
+    it("a Graph-accepted send shows Sent with its timestamp", async () => {
+      vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+        items: [{ ...INV, status: "submitted", delivery_status: "sent" }],
+        totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+      });
+      renderSection("history");
+      await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
+      const row = screen.getByText("sent@example.com").closest("tr")!;
+      expect(within(row).getByText("Sent")).toBeInTheDocument();
+    });
+
+    it("a policy-blocked send shows 'Blocked by policy' in the Delivery column", async () => {
+      vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+        items: [{ ...INV, status: "send_failed", delivery_status: "blocked", delivery_reason: "Not on the allowlist." }],
+        totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+      });
+      renderSection("history");
+      await waitFor(() => expect(screen.getByText("sent@example.com")).toBeInTheDocument());
+      expect(screen.getByText("Blocked by policy")).toBeInTheDocument();
+    });
+  });
+
+  describe("The Production banner is derived from transport AND policy together", () => {
+    it("Production + null transport reads 'configured, but email delivery disabled', never 'enabled'", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue({
+        ...HEALTH,
+        transport: "null",
+        sends_email: false,
+        environment: "prod",
+        invitation_policy: "production",
+        delivery_enabled: false,
+        delivery_label: "Production configured, but email delivery disabled",
+      });
+      renderSection();
+      await waitFor(() =>
+        expect(screen.getByText("Production configured, but email delivery disabled")).toBeInTheDocument(),
+      );
+      expect(screen.queryByText(/Live client delivery enabled/)).not.toBeInTheDocument();
+    });
+
+    it("Production + graph transport reads 'Live client delivery enabled'", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue({
+        ...HEALTH,
+        transport: "graph",
+        sends_email: true,
+        environment: "prod",
+        invitation_policy: "production",
+        delivery_enabled: true,
+        delivery_label: "Production — Live client delivery enabled",
+      });
+      renderSection();
+      await waitFor(() =>
+        expect(screen.getByText("Production — Live client delivery enabled")).toBeInTheDocument(),
+      );
     });
   });
 

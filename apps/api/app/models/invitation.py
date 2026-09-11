@@ -45,6 +45,27 @@ INVITATION_STATUSES = (
 # Terminal-ish states a resend must refuse without an explicit force.
 RESEND_GUARDED_STATUSES = (STATUS_SUBMITTED, STATUS_FIRST_LOGIN_COMPLETED)
 
+# --- delivery lifecycle (separate axis from the invitation-record `status`
+# above). `status` tracks the *invitation record* (created / ready / revoked /
+# accepted / ...); `delivery_status` tracks whether an actual email was ever
+# handed to Microsoft Graph and accepted. A `status` of "submitted"/"retried"
+# means only "an attempt was recorded" - `delivery_status` is the field that
+# is authoritative about whether mail actually left the building. Migration
+# j6f7a8b9c0d1.
+DELIVERY_NOT_ATTEMPTED = "not_attempted"
+DELIVERY_BLOCKED = "blocked"
+DELIVERY_DISABLED = "disabled"
+DELIVERY_SENT = "sent"
+DELIVERY_FAILED = "failed"
+
+DELIVERY_STATUSES = (
+    DELIVERY_NOT_ATTEMPTED,
+    DELIVERY_BLOCKED,
+    DELIVERY_DISABLED,
+    DELIVERY_SENT,
+    DELIVERY_FAILED,
+)
+
 MATCH_CONFIDENCE = ("oid", "email", "none")
 
 WELCOME_NOT_SUBMITTED = "not_submitted"
@@ -78,9 +99,18 @@ class PortalInvitation(UUIDPKMixin, TimestampMixin, Base):
     send_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # A Graph message id - NOT proof of delivery.
+    # A Graph message id - NOT proof of delivery (Graph's sendMail does not
+    # return one on 202; kept for a future draft-then-send provider id).
     graph_message_id: Mapped[str] = mapped_column(String(256), default="", nullable=False)
     last_error: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+
+    # The authoritative delivery-lifecycle fields - see DELIVERY_STATUSES
+    # above. `delivery_status` is never "sent" unless the `graph` transport
+    # received an HTTP 202; the `null` transport always leaves it "disabled".
+    delivery_status: Mapped[str] = mapped_column(
+        String(16), default=DELIVERY_NOT_ATTEMPTED, nullable=False, index=True
+    )
+    delivery_reason: Mapped[str] = mapped_column(String(500), default="", nullable=False)
 
     b2b_invitation_id: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     b2b_redeem_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)

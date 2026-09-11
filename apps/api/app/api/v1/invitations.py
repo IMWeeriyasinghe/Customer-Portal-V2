@@ -23,6 +23,10 @@ from app.api.pagination import MAX_PAGE_SIZE, resolve_offset_page, set_offset_he
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.models.invitation import (
+    DELIVERY_BLOCKED,
+    DELIVERY_DISABLED,
+    DELIVERY_FAILED,
+    DELIVERY_SENT,
     RESEND_GUARDED_STATUSES,
     STATUS_ENTRA_UNMATCHED,
     STATUS_READY_TO_SEND,
@@ -100,6 +104,10 @@ class InvitationOut(BaseModel):
     last_error: str
     graph_message_id: str
     b2b_redeem_url: str
+    # The authoritative delivery-lifecycle fields - never derive "was this
+    # emailed?" from `status`/`sent_at` alone; see app/models/invitation.py.
+    delivery_status: str
+    delivery_reason: str
     created_at: datetime
     updated_at: datetime
 
@@ -158,6 +166,8 @@ def _out(inv: PortalInvitation) -> InvitationOut:
         last_error=inv.last_error,
         graph_message_id=inv.graph_message_id,
         b2b_redeem_url=inv.b2b_redeem_url,
+        delivery_status=inv.delivery_status,
+        delivery_reason=inv.delivery_reason,
         created_at=inv.created_at,
         updated_at=inv.updated_at,
     )
@@ -238,6 +248,8 @@ def _do_send(
             "PORTAL_PUBLIC_URL is not configured with a valid absolute http(s) URL; "
             "refusing to send an invitation with a wrong link."
         )
+        inv.delivery_status = DELIVERY_FAILED
+        inv.delivery_reason = "The portal link is not configured; the invitation was not sent."
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.send_failed",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
@@ -260,6 +272,8 @@ def _do_send(
         inv.last_attempt_at = datetime.now(UTC)
         inv.status = STATUS_SEND_FAILED
         inv.last_error = decision.user_message
+        inv.delivery_status = DELIVERY_BLOCKED
+        inv.delivery_reason = decision.user_message
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.blocked_by_policy",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
@@ -302,6 +316,8 @@ def _do_send(
     except NotAllowlistedError as exc:
         inv.status = STATUS_SEND_FAILED
         inv.last_error = str(exc)
+        inv.delivery_status = DELIVERY_BLOCKED
+        inv.delivery_reason = str(exc)
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.send_failed",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
@@ -316,6 +332,8 @@ def _do_send(
         # before this call returns/raises, so the outcome is durable.
         inv.status = STATUS_SEND_FAILED
         inv.last_error = f"{type(exc).__name__}: {exc}"[:1024]
+        inv.delivery_status = DELIVERY_FAILED
+        inv.delivery_reason = "The mail transport raised an unexpected error."
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.send_failed",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
@@ -334,11 +352,25 @@ def _do_send(
         "recipient_scope": decision.recipient_scope,
     }
     if result.status in ("submitted", "logged"):
+        # `status` (the invitation record) advances the same way regardless of
+        # transport - an attempt was recorded and accepted by the selected
+        # transport. `delivery_status` is what must never lie: only a real
+        # Graph 202 ("submitted") is ever "sent"; the null transport's
+        # "logged" result means no email left the building, full stop.
         inv.status = STATUS_RETRIED if resend else STATUS_SUBMITTED
         inv.sent_at = datetime.now(UTC)
         inv.sent_by_user_id = admin.id
         inv.graph_message_id = result.provider_message_id
         inv.last_error = ""
+        if result.status == "submitted":
+            inv.delivery_status = DELIVERY_SENT
+            inv.delivery_reason = ""
+        else:  # "logged" - the null (no-send) transport
+            inv.delivery_status = DELIVERY_DISABLED
+            inv.delivery_reason = (
+                "Email delivery is disabled in this environment (no-send transport); "
+                "no email was sent. The attempt was recorded only."
+            )
         record_audit_event(
             db, actor_user_id=admin.id,
             action="invitation.resent" if resend else "invitation.sent",
@@ -349,6 +381,8 @@ def _do_send(
     else:
         inv.status = STATUS_SEND_FAILED
         inv.last_error = result.detail[:1024]
+        inv.delivery_status = DELIVERY_FAILED
+        inv.delivery_reason = result.detail[:500]
         record_audit_event(
             db, actor_user_id=admin.id, action="invitation.send_failed",
             correlation_id=str(inv.id), target_type="portal_invitation", target_id=str(inv.id),
@@ -733,12 +767,51 @@ def entra_b2b_invite(
     return _out(inv)
 
 
+def _env_prefix(environment: str) -> str:
+    e = (environment or "").strip().lower()
+    if e in ("dev", "azure-dev"):
+        return "Development"
+    if e == "uat":
+        return "UAT"
+    if e == "prod":
+        return "Production"
+    return environment or "This environment"
+
+
+def delivery_state_label(*, environment: str, transport_name: str, policy: str) -> tuple[bool, str]:
+    """Derives the human-facing "is delivery actually enabled?" state from
+    BOTH the transport and the policy together - never from policy alone,
+    which is how the Production banner used to read "Live client delivery
+    enabled" even while MAIL_TRANSPORT=null made that false."""
+    prefix = _env_prefix(environment)
+    sends = transport_name == "graph"
+    p = (policy or "").strip().lower()
+    if p not in ("internal_allowlist", "production"):
+        return False, f"{prefix} — email delivery is not configured"
+    if p == "production":
+        if sends:
+            return True, f"{prefix} — Live client delivery enabled"
+        return False, f"{prefix} configured, but email delivery disabled"
+    # internal_allowlist
+    if sends:
+        return True, f"{prefix} — Internal test delivery enabled"
+    return False, f"{prefix} — Internal test delivery disabled"
+
+
 @router.get("/mail/health")
 def mail_health(
     admin: User = Depends(_PERM),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    return get_transport(settings).health()
+    health = get_transport(settings).health()
+    delivery_enabled, delivery_label = delivery_state_label(
+        environment=settings.environment,
+        transport_name=health.get("transport", ""),
+        policy=health.get("invitation_policy", ""),
+    )
+    health["delivery_enabled"] = delivery_enabled
+    health["delivery_label"] = delivery_label
+    return health
 
 
 # --------------------------------------------------------------------------- #
@@ -746,15 +819,6 @@ def mail_health(
 # recipient allowlist. Management is restricted to full Portal Administrators  #
 # and blocked during a View-As session. Nothing here ever sends an email.     #
 # --------------------------------------------------------------------------- #
-_ENV_LABEL = {
-    "dev": "Development — Internal test delivery only",
-    "azure-dev": "Development — Internal test delivery only",
-    "uat": "UAT — Internal test delivery only",
-    "prod": "Production — Live client delivery enabled",
-    "test": "Test — Internal test delivery only",
-}
-
-
 class MailAllowlistEntryOut(BaseModel):
     id: str | None
     normalized_email: str
@@ -774,6 +838,9 @@ class DeliveryControlsOut(BaseModel):
     corporate_domain_required: bool
     internal_domain: str
     entries: list[MailAllowlistEntryOut]
+    # Derived from transport + policy together - see delivery_state_label().
+    delivery_enabled: bool
+    delivery_label: str
 
 
 class MailAllowlistCreate(BaseModel):
@@ -788,15 +855,22 @@ class MailAllowlistUpdate(BaseModel):
 
 def _delivery_controls(db: Session, settings: Settings) -> DeliveryControlsOut:
     env = settings.environment
+    transport_name = get_transport(settings).name
+    policy = (settings.mail_invitation_policy or "").strip().lower() or "(unset)"
+    delivery_enabled, delivery_label = delivery_state_label(
+        environment=env, transport_name=transport_name, policy=policy
+    )
     return DeliveryControlsOut(
         environment=env,
-        environment_label=_ENV_LABEL.get(env.strip().lower(), env),
-        policy=(settings.mail_invitation_policy or "").strip().lower() or "(unset)",
+        environment_label=delivery_label,
+        policy=policy,
         is_production=env.strip().lower() == "prod",
         is_non_production=env.strip().lower() in ("dev", "azure-dev", "uat", "test"),
         corporate_domain_required=corporate_domain_required(settings),
         internal_domain=_INTERNAL_DOMAIN,
         entries=[MailAllowlistEntryOut(**e) for e in effective_allowlist(db, settings)],
+        delivery_enabled=delivery_enabled,
+        delivery_label=delivery_label,
     )
 
 

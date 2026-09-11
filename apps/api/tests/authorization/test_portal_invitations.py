@@ -87,9 +87,13 @@ def test_create_then_send_lifecycle_with_null_transport(client_factory, seeded, 
     sent = c.post(f"/api/v1/admin/invitations/{inv['id']}/send")
     assert sent.status_code == 200
     body = sent.json()
-    assert body["status"] == "submitted"  # null transport still "sends" -> submitted, never delivered
+    assert body["status"] == "submitted"  # null transport still "records" the attempt
     assert body["send_attempts"] == 1
     assert body["sent_at"] is not None
+    # ...but the delivery lifecycle - the authoritative "was an email actually
+    # sent?" field - must never read "sent" for the null (no-send) transport.
+    assert body["delivery_status"] == "disabled"
+    assert body["delivery_reason"]
     # the null transport wrote a dev_outbox line and sent no email
     outbox = tmp_path / "dev_outbox.jsonl"
     assert outbox.exists()
@@ -495,3 +499,115 @@ def test_overview_summary_has_an_invitations_block_for_the_holder(client_factory
     assert inv["needs_attention"] == inv["send_failed"] + inv["entra_unmatched"]
     # the unmatched alert is surfaced
     assert any(a["code"] == "invitations_unmatched" for a in s["alerts"])
+
+
+# --------------------------------------------------------------------------- #
+# Delivery-status semantics (separate from the invitation-record `status`) -  #
+# final release-closing brief §2/§9.                                          #
+# --------------------------------------------------------------------------- #
+def test_graph_transport_success_records_sent(client_factory, seeded, monkeypatch):
+    db = seeded["db"]
+    from app.services.mail import transport as transport_mod
+
+    class _OkTransport:
+        name = "graph"
+
+        def send(self, _message):
+            return transport_mod.MailResult(status="submitted", detail="graph sendMail accepted (HTTP 202)")
+
+        def health(self):
+            return {"transport": "graph", "sends_email": True}
+
+    monkeypatch.setattr("app.api.v1.invitations.get_transport", lambda *_a, **_k: _OkTransport())
+
+    c = client_factory("admin")
+    _make_entra_match(db, "graph.ok@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "graph.ok@example.com"}).json()["id"]
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/send")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "submitted"
+    assert body["delivery_status"] == "sent"
+    assert body["delivery_reason"] == ""
+    assert body["sent_at"] is not None
+
+
+def test_graph_transport_failure_records_failed_never_sent(client_factory, seeded, monkeypatch):
+    db = seeded["db"]
+    from app.services.mail import transport as transport_mod
+
+    class _DeniedTransport:
+        name = "graph"
+
+        def send(self, _message):
+            return transport_mod.MailResult(status="failed", detail="graph sendMail returned HTTP 403: Forbidden")
+
+        def health(self):
+            return {"transport": "graph", "sends_email": True}
+
+    monkeypatch.setattr("app.api.v1.invitations.get_transport", lambda *_a, **_k: _DeniedTransport())
+
+    c = client_factory("admin")
+    _make_entra_match(db, "graph.denied@example.com")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "graph.denied@example.com"}).json()["id"]
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/send")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "send_failed"
+    assert body["delivery_status"] == "failed"
+    assert body["delivery_reason"]
+
+
+def test_policy_block_records_blocked_delivery_status(client_factory, seeded):
+    c = client_factory("admin")
+    # not on the allowlist, no + tag needed - a plain external address under
+    # internal_allowlist policy is refused before the transport is reached.
+    inv_id = c.post(
+        "/api/v1/admin/invitations", json={"email": "outsider@not-allowed.example"}
+    ).json()["id"]
+    r = c.post(f"/api/v1/admin/invitations/{inv_id}/send")
+    assert r.status_code == 422
+    row = seeded["db"].query(PortalInvitation).filter(PortalInvitation.id == uuid.UUID(inv_id)).first()
+    seeded["db"].refresh(row)
+    assert row.delivery_status == "blocked"
+    assert row.delivery_reason
+    assert row.sent_at is None
+
+
+def test_never_configured_invitation_has_not_attempted_delivery_status(client_factory, seeded):
+    c = client_factory("admin")
+    inv = c.post("/api/v1/admin/invitations", json={"email": "never.sent@example.com"}).json()
+    assert inv["delivery_status"] == "not_attempted"
+    assert inv["sent_at"] is None
+
+
+def test_delivery_state_label_is_derived_from_transport_and_policy_together(client_factory, monkeypatch):
+    """§4 of the brief: the Production banner must never say 'enabled' from
+    policy alone - it has to agree with the transport actually in use."""
+    from app.api.v1 import invitations as inv_mod
+
+    # graph + production -> enabled
+    assert inv_mod.delivery_state_label(
+        environment="prod", transport_name="graph", policy="production"
+    ) == (True, "Production — Live client delivery enabled")
+    # null + production -> explicitly NOT enabled, never the "enabled" wording
+    assert inv_mod.delivery_state_label(
+        environment="prod", transport_name="null", policy="production"
+    ) == (False, "Production configured, but email delivery disabled")
+    # graph + internal_allowlist -> internal test delivery enabled
+    assert inv_mod.delivery_state_label(
+        environment="uat", transport_name="graph", policy="internal_allowlist"
+    ) == (True, "UAT — Internal test delivery enabled")
+    # null + internal_allowlist -> internal test delivery disabled
+    assert inv_mod.delivery_state_label(
+        environment="uat", transport_name="null", policy="internal_allowlist"
+    ) == (False, "UAT — Internal test delivery disabled")
+
+
+def test_mail_health_endpoint_exposes_delivery_enabled_and_label(client_factory):
+    r = client_factory("admin").get("/api/v1/admin/mail/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["transport"] == "null"
+    assert body["delivery_enabled"] is False
+    assert "disabled" in body["delivery_label"].lower()

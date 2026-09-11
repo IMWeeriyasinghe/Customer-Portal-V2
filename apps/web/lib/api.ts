@@ -783,6 +783,11 @@ export interface Invitation {
   last_error: string;
   graph_message_id: string;
   b2b_redeem_url: string;
+  // Authoritative delivery-lifecycle fields - separate from `status` (the
+  // invitation record). Never infer "was this emailed?" from `status` or
+  // `sent_at` alone; `delivery_status` is the field that cannot lie.
+  delivery_status: "not_attempted" | "blocked" | "disabled" | "sent" | "failed";
+  delivery_reason: string;
   created_at: string;
   updated_at: string;
 }
@@ -813,6 +818,10 @@ export interface DeliveryControls {
   corporate_domain_required: boolean;
   internal_domain: string;
   entries: MailAllowlistEntry[];
+  // True only when the transport actually sends (graph) - never derived from
+  // policy alone. See app/api/v1/invitations.py::delivery_state_label.
+  delivery_enabled: boolean;
+  delivery_label: string;
 }
 export interface MailHealth {
   transport: string;
@@ -826,6 +835,8 @@ export interface MailHealth {
   environment?: string;
   invitation_policy?: string;
   portal_url?: string | null;
+  delivery_enabled?: boolean;
+  delivery_label?: string;
 }
 
 export interface AuditEvent {
