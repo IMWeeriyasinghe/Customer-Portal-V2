@@ -244,6 +244,22 @@ describe("InvitationsSection", () => {
     confirmSpy.mockRestore();
   });
 
+  it("shows a blocked-send error in full, without a mid-word cut, and still exposes it via a tooltip", async () => {
+    const fullMessage =
+      "Invitation not sent. This email address is not currently approved for portal invitations. " +
+      "Add it to the Mail Allowlist and try again.";
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [{ ...INV, status: "send_failed", last_error: fullMessage }],
+      totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+    });
+    renderSection("history");
+    // the full ~133-char message renders untruncated (under the 140 cap) -
+    // never a mid-word cut like the old fixed 80-char slice produced
+    await waitFor(() => expect(screen.getByText(fullMessage)).toBeInTheDocument());
+    expect(screen.queryByText(/portal inv$/)).not.toBeInTheDocument();
+    expect(screen.getByTitle(fullMessage)).toBeInTheDocument();
+  });
+
   it("opens the branded email preview in a dialog with the new subject", async () => {
     vi.mocked(api.previewInvitation).mockResolvedValue({
       subject: "You're invited to the Dijital Team Customer Portal",

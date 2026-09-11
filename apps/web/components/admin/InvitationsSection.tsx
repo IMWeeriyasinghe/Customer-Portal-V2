@@ -53,6 +53,21 @@ function statusTone(s: string): string {
   return "var(--dt-text-secondary)";
 }
 
+/**
+ * Truncates a long error/status message for the invitations table without
+ * cutting mid-word (e.g. the policy service's "...not currently approved for
+ * portal invitations." reads as a garbled "...portal inv" when hard-sliced at
+ * a fixed character count). Breaks at the last whitespace before the limit
+ * and appends an ellipsis; the untruncated text is always still available via
+ * the row's `title` tooltip.
+ */
+function truncateMessage(text: string, max = 140): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
 export function InvitationsSection({
   hidden,
   activeSubsection = "eligible",
@@ -484,7 +499,7 @@ export function InvitationsSection({
                       {inv.email}
                       {inv.last_error && (
                         <div className="text-xs text-red-700" title={inv.last_error}>
-                          {inv.last_error.slice(0, 80)}
+                          {truncateMessage(inv.last_error)}
                         </div>
                       )}
                     </td>
