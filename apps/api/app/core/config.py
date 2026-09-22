@@ -113,6 +113,21 @@ class Settings(BaseSettings):
     # environments. Only takes effect where the scheduler is already running
     # (BAMBOO_SYNC_SCHEDULER_ENABLED or AUDIT_RETENTION_JOB_ENABLED).
     session_idle_sweep_enabled: bool = False
+    # Global expired View-As session sweep on the scheduler (every 30 min):
+    # closes view_as_sessions rows whose expires_at has passed but were
+    # never explicitly exited (closed tab, cleared storage, different
+    # device) - previously these lingered forever and could wrongly block
+    # a Portal Administrator's next "Start view-as" with a false "already
+    # active" 409 (2.3.2 fix). OFF by default, same safe-rollout convention
+    # as SESSION_IDLE_SWEEP_ENABLED above; set VIEW_AS_SWEEP_ENABLED=true in
+    # the deployed environments. Only takes effect where the scheduler is
+    # already running (BAMBOO_SYNC_SCHEDULER_ENABLED or
+    # AUDIT_RETENTION_JOB_ENABLED) - same as the idle sweep. Independent of
+    # start_view_as's own inline expired-session close (app/services/
+    # view_as_lifecycle.py), which already prevents the false block
+    # regardless of this setting; the sweep is a proactive complement, not
+    # a prerequisite for the fix.
+    view_as_sweep_enabled: bool = False
     # Process-local TTL (seconds) for GET /admin/overview-summary. The summary
     # is ~20-30 sequential COUNT/GROUP BY queries; within this window an
     # identical request (same effective permission set + View-As target) is
@@ -148,11 +163,14 @@ class Settings(BaseSettings):
     # The shared mailbox the graph transport draft-then-sends from
     # (proposed customerportal@dijitalteam.com, pending IT).
     mail_shared_mailbox: str = ""
-    # "From" display name supplied on the branded invitation email. Set per
-    # environment (MAIL_FROM_NAME): "Dijital Team Customer Portal Dev" /
-    # "... UAT" / "Dijital Team Customer Portal". Microsoft 365 / Exchange
-    # Online may still replace this with the shared mailbox's own directory
-    # display name at delivery - see docs and the sender-name test.
+    # "From" display name supplied on invitation and mail-delivery-test
+    # emails (MAIL_FROM_NAME) - the single agreed identity across Dev/UAT/
+    # Prod is "Diji App Notifications" for appassistant@dijitalteam.com.
+    # Microsoft 365 / Exchange Online overrides this with the shared
+    # mailbox's own Entra/Exchange directory displayName at delivery for
+    # this mailbox - confirmed live (docs/ENVIRONMENT_RELEASES.md, the
+    # 2026-09-11/12 entry) - so the mailbox's own displayName must be kept
+    # in sync with this setting; see docs and the sender-name test.
     mail_from_name: str = "Dijital Team Customer Portal"
     # Server-side invitation delivery policy (never taken from a request):
     #   "internal_allowlist" - Dev/UAT: only send to recipients explicitly

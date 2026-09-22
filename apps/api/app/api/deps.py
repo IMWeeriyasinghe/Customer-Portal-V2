@@ -29,6 +29,7 @@ from app.services.permissions import EMPTY_PERMISSION_SET, PermissionSet, comput
 from app.services.provisioning import get_or_provision_user, resolve_entra_email
 from app.services.scope import Scope, compute_scope
 from app.services.user_sessions import compute_fingerprint, establish_or_touch_session
+from app.services.view_as_lifecycle import close_expired_view_as_sessions
 from app.services.view_as_security import session_key_matches
 
 logger = logging.getLogger("app.auth")
@@ -347,27 +348,13 @@ def _active_view_as_session(db: Session, *, actor_user_id, session_key: str) -> 
     lazily closed here (audited as an automatic expiry) rather than left
     looking active.
     """
+    close_expired_view_as_sessions(db, actor_user_id=actor_user_id)
     candidates = (
         db.query(ViewAsSession)
         .filter(ViewAsSession.actor_user_id == actor_user_id, ViewAsSession.ended_at.is_(None))
         .all()
     )
-    now = datetime.now(UTC)
     for session in candidates:
-        expires_at = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=UTC)
-        if expires_at <= now:
-            session.ended_at = now
-            session.ended_reason = "expired"
-            db.commit()
-            record_audit_event(
-                db,
-                actor_user_id=actor_user_id,
-                action="view_as.expired",
-                correlation_id=str(session.id),
-                target_type="user",
-                target_id=str(session.target_user_id),
-            )
-            continue
         if session_key_matches(session_key, session.session_key_hash):
             return session
     return None

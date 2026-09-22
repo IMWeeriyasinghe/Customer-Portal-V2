@@ -198,6 +198,7 @@ from app.services.scope import Scope, compute_scope, internal_bench_client_ids
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
+from app.services.view_as_lifecycle import close_expired_view_as_sessions
 from app.services.view_as_security import generate_session_key, hash_session_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -415,13 +416,31 @@ def start_view_as(
         )
 
     # One active session per admin at a time - prevents chained/stacked
-    # impersonation and keeps the audit trail unambiguous.
+    # impersonation and keeps the audit trail unambiguous. An expired row
+    # the admin never explicitly exited (closed tab, cleared storage,
+    # different device) must not count as "active" here - close it first,
+    # exactly like the per-request lazy-expire already does, so it can
+    # never wrongly block a genuinely new session.
+    close_expired_view_as_sessions(db, actor_user_id=admin.id)
     existing = (
         db.query(ViewAsSession)
         .filter(ViewAsSession.actor_user_id == admin.id, ViewAsSession.ended_at.is_(None))
         .first()
     )
     if existing is not None:
+        existing_target_id = (
+            str(existing.target_user_id)
+            if existing.target_user_id is not None
+            else (existing.prospective_email_normalized or "")
+        )
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="view_as.blocked",
+            correlation_id=str(existing.id),
+            target_type="user" if existing.target_user_id is not None else "prospective_identity",
+            target_id=existing_target_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A View-As session is already active. Exit it before starting another.",

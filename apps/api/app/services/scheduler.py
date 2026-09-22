@@ -54,6 +54,31 @@ _scheduler: BackgroundScheduler | None = None
 JOB_ID = "bamboo_sync"
 RETENTION_JOB_ID = "audit_retention"
 IDLE_SESSION_JOB_ID = "idle_session_sweep"
+VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
+
+
+def run_view_as_sweep() -> None:
+    """
+    Close view_as_sessions rows whose expires_at has passed but were never
+    explicitly exited, globally, every 30 minutes (2.3.2). Complements
+    (does not replace) start_view_as's own inline close-before-block check
+    - this proactively clears stale rows even for an admin who never
+    attempts another "Start view-as". Idempotent (a row is only matched
+    while ended_at IS NULL); best-effort - a failure is logged and
+    swallowed, same convention as the idle session sweep.
+    """
+    from app.services.view_as_lifecycle import close_expired_view_as_sessions
+
+    db = SessionLocal()
+    try:
+        closed = close_expired_view_as_sessions(db)
+        if closed:
+            logger.info("View-As sweep closed %d stale session(s).", len(closed))
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("View-As sweep tick failed: %s", exc)
+    finally:
+        db.close()
 
 
 def run_idle_session_sweep() -> None:
@@ -269,6 +294,7 @@ def start_scheduler(settings: Settings) -> None:
         getattr(settings, "session_idle_sweep_enabled", False)
         and getattr(settings, "session_audit_enabled", True)
     )
+    want_view_as_sweep = getattr(settings, "view_as_sweep_enabled", False)
 
     _scheduler = BackgroundScheduler(daemon=True)
     if want_idle_sweep:
@@ -280,6 +306,15 @@ def start_scheduler(settings: Settings) -> None:
             coalesce=True,
         )
         logger.info("Idle session sweep registered (pid=%s): every 30 minutes.", pid)
+    if want_view_as_sweep:
+        _scheduler.add_job(
+            run_view_as_sweep,
+            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
+            id=VIEW_AS_SWEEP_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("View-As sweep registered (pid=%s): every 30 minutes.", pid)
     if want_retention:
         # Daily 02:30 UTC (well clear of the sync slots). run_retention_job
         # re-checks every gate; a tick with nothing eligible is a clean no-op.
