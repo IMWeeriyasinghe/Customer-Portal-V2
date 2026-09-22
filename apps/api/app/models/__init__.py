@@ -14,6 +14,7 @@ from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.mail_allowlist import MailRecipientAllowlist
+from app.models.mail_delivery_test import MailDeliveryTest
 from app.models.preassignment import PortalPreassignment
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
 from app.models.sync import SyncRun
@@ -37,6 +38,7 @@ __all__ = [
     "LeaveBalanceSnapshot",
     "LeaveRequest",
     "LeaveType",
+    "MailDeliveryTest",
     "MailRecipientAllowlist",
     "ManagerEmployeeAssignment",
     "Permission",

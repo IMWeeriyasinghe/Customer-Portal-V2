@@ -19,13 +19,14 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
     buildInfo.gitSha ? `commit ${buildInfo.gitSha.slice(0, 12)}` : null,
     buildInfo.buildId ? `build ${buildInfo.buildId}` : null,
     buildInfo.buildTime ? buildInfo.buildTime : null,
+    buildInfo.releaseDate ? `released ${buildInfo.releaseDate}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
 
   return (
     <div
-      className="border-t px-3 py-2 text-[10px] leading-tight"
+      className="min-w-0 border-t px-3 py-2 text-[10px] leading-tight break-words"
       style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}
       title={full}
     >
@@ -37,6 +38,7 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
             Customer Portal V2
           </span>
           <span className="block">{label}</span>
+          {buildInfo.releaseDate && <span className="block">Released {buildInfo.releaseDate}</span>}
         </>
       )}
     </div>

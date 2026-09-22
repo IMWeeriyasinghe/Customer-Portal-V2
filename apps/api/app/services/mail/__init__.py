@@ -5,6 +5,7 @@ from app.services.mail.transport import (
     NotAllowlistedError,
     build_transport,
     get_transport,
+    render_delivery_test_email,
     render_invitation_email,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "NotAllowlistedError",
     "build_transport",
     "get_transport",
+    "render_delivery_test_email",
     "render_invitation_email",
 ]
