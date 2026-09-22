@@ -373,3 +373,16 @@ def test_graph_transport_caller_cannot_override_from_name_via_the_message():
 
     src = inspect.getsource(inv_mod._do_send)
     assert "from_name=settings.mail_from_name" in src
+
+
+def test_delivery_test_caller_cannot_override_from_name_via_the_message():
+    """The mail delivery test (2.3.1+) is a second, independent send path -
+    it must lock to settings.mail_from_name exactly like invitations do, and
+    a request body field must never be able to supply a different sender
+    name (app/api/v1/invitations.py::send_delivery_test, the only caller)."""
+    import inspect
+
+    from app.api.v1 import invitations as inv_mod
+
+    src = inspect.getsource(inv_mod.send_delivery_test)
+    assert "from_name=settings.mail_from_name" in src

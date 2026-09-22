@@ -124,6 +124,127 @@ def test_one_active_session_at_a_time(client_factory, seeded):
     assert second.status_code == 409
 
 
+def test_expired_unended_session_does_not_block_a_new_one(client_factory, seeded):
+    """2.3.2 regression: a session whose TTL passed without the admin ever
+    clicking "Exit view" (raw key gone - closed tab, cleared storage,
+    different device) must not count as "active" for the next Start
+    view-as - this is the actual reported Production bug ("already active"
+    with nothing visibly active in the UI)."""
+    admin_client = client_factory("admin")
+    target_a = seeded["users"]["client_user_a"].id
+    target_b = seeded["users"]["manager_wide_a"].id
+
+    first = _start_view_as(admin_client, str(target_a))
+    db = seeded["db"]
+    row = db.query(ViewAsSession).filter(ViewAsSession.id == uuid.UUID(first["id"])).one()
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db.commit()
+
+    second = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target_b), "reason": "after expiry"}
+    )
+    assert second.status_code == 201, second.text
+
+    db.refresh(row)
+    assert row.ended_at is not None
+    assert row.ended_reason == "expired"
+
+    from app.models.audit import AuditEvent
+
+    actions = {e.action for e in db.query(AuditEvent).filter(AuditEvent.correlation_id == str(row.id)).all()}
+    assert "view_as.expired" in actions
+
+
+def test_genuinely_active_session_still_blocks_and_is_audited(client_factory, seeded):
+    admin_client = client_factory("admin")
+    target_a = seeded["users"]["client_user_a"].id
+    target_b = seeded["users"]["manager_wide_a"].id
+
+    first = _start_view_as(admin_client, str(target_a))
+    second = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target_b), "reason": "second attempt"}
+    )
+    assert second.status_code == 409
+
+    from app.models.audit import AuditEvent
+
+    actions = {
+        e.action
+        for e in seeded["db"].query(AuditEvent).filter(AuditEvent.correlation_id == first["id"]).all()
+    }
+    assert "view_as.blocked" in actions
+
+
+def test_expired_session_sweep_closes_only_expired_rows_and_is_idempotent(seeded):
+    """Built directly at the DB level (not via the HTTP endpoint) so the
+    sweep's own behavior is isolated from start_view_as's inline
+    close-before-block check, which would otherwise clean up the stale row
+    itself before the sweep gets a chance to."""
+    from app.services.view_as_lifecycle import close_expired_view_as_sessions
+
+    db = seeded["db"]
+    actor = seeded["users"]["admin"].id
+    now = datetime.now(UTC)
+
+    expired_row = ViewAsSession(
+        actor_user_id=actor, target_user_id=seeded["users"]["client_user_a"].id,
+        target_kind="PROVISIONED", reason="stale", started_at=now - timedelta(minutes=40),
+        expires_at=now - timedelta(minutes=10), session_key_hash="expired-key",
+    )
+    active_row = ViewAsSession(
+        actor_user_id=actor, target_user_id=seeded["users"]["manager_team_b"].id,
+        target_kind="PROVISIONED", reason="still active", started_at=now - timedelta(minutes=5),
+        expires_at=now + timedelta(minutes=25), session_key_hash="active-key",
+    )
+    db.add_all([expired_row, active_row])
+    db.commit()
+
+    closed_first = close_expired_view_as_sessions(db)
+    assert {str(s.id) for s in closed_first} == {str(expired_row.id)}
+
+    db.refresh(expired_row)
+    db.refresh(active_row)
+    assert expired_row.ended_at is not None and expired_row.ended_reason == "expired"
+    assert active_row.ended_at is None  # untouched - still active
+
+    closed_second = close_expired_view_as_sessions(db)
+    assert closed_second == []  # idempotent - nothing left to close
+
+
+def test_expired_session_sweep_is_scoped_per_actor_when_requested(seeded):
+    """The same helper start_view_as uses (scoped to one actor) must never
+    let one admin's stale row affect a different admin's query - proven
+    directly at the service layer since only one seeded identity is a
+    Portal Administrator."""
+    from app.services.view_as_lifecycle import close_expired_view_as_sessions
+
+    db = seeded["db"]
+    actor_a = seeded["users"]["admin"].id
+    actor_b = seeded["users"]["manager_wide_a"].id
+    now = datetime.now(UTC)
+
+    row_a = ViewAsSession(
+        actor_user_id=actor_a, target_user_id=seeded["users"]["client_user_a"].id,
+        target_kind="PROVISIONED", reason="a", started_at=now - timedelta(minutes=40),
+        expires_at=now - timedelta(minutes=10), session_key_hash="x",
+    )
+    row_b = ViewAsSession(
+        actor_user_id=actor_b, target_user_id=seeded["users"]["client_user_a"].id,
+        target_kind="PROVISIONED", reason="b", started_at=now - timedelta(minutes=40),
+        expires_at=now - timedelta(minutes=10), session_key_hash="y",
+    )
+    db.add_all([row_a, row_b])
+    db.commit()
+
+    closed = close_expired_view_as_sessions(db, actor_user_id=actor_a)
+    assert {str(s.id) for s in closed} == {str(row_a.id)}
+
+    db.refresh(row_a)
+    db.refresh(row_b)
+    assert row_a.ended_at is not None
+    assert row_b.ended_at is None  # a different actor's expired row is untouched by a scoped call
+
+
 def test_write_route_refused_while_viewing_as(client_factory, seeded):
     admin_client = client_factory("admin")
     target = seeded["users"]["client_user_a"].id

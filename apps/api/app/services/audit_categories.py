@@ -40,6 +40,7 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "view_as.start": "sessions",
     "view_as.end": "sessions",
     "view_as.expired": "sessions",
+    "view_as.blocked": "sessions",
     # --- Sync & Operations -------------------------------------------------
     "sync_run.trigger": "sync_operations",
     "derived_access.verify": "sync_operations",

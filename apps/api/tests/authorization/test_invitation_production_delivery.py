@@ -36,7 +36,7 @@ class _FakeGraph:
 def _graph_env(monkeypatch, tmp_path):
     monkeypatch.setenv("MAIL_TRANSPORT", "graph")
     monkeypatch.setenv("MAIL_SHARED_MAILBOX", "appassistant@dijitalteam.com")
-    monkeypatch.setenv("MAIL_FROM_NAME", "Diji Apps Notify")
+    monkeypatch.setenv("MAIL_FROM_NAME", "Diji App Notifications")
     monkeypatch.setenv("MAIL_ALLOWLIST", "")  # Production ships with an empty env allowlist
     monkeypatch.setenv("MAIL_ALLOWLIST_DISABLED", "false")
     monkeypatch.setenv("MAIL_DEV_OUTBOX_DIR", str(tmp_path))
