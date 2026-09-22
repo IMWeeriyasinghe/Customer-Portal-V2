@@ -186,6 +186,25 @@ class Settings(BaseSettings):
     # Hard cap on one bulk send.
     invitation_send_batch_max: int = 25
 
+    # --- Mail delivery test (2.3.1) ---
+    # A Portal Administrator-only diagnostic that sends a fixed, non-
+    # invitation email to an arbitrary address to verify the configured mail
+    # channel actually works - deliberately separate from the invitation
+    # eligibility pipeline (no Eligible Recipients row, no Entra guest, no
+    # portal invitation is ever created by this path). Off by default; each
+    # environment opts in explicitly.
+    mail_delivery_test_enabled: bool = False
+    # "internal_allowlist" (Dev/UAT: reuses the same effective allowlist as
+    # invitations) or "admin_any_recipient" (Prod: any recipient, subject to
+    # the confirmation dialog). Fail closed: empty/unrecognised blocks every
+    # request, same philosophy as mail_invitation_policy.
+    mail_delivery_test_policy: str = ""
+    # Per-administrator cooldown and rolling caps - independent of the
+    # invitation resend cooldown.
+    mail_delivery_test_cooldown_seconds: int = 60
+    mail_delivery_test_hourly_limit: int = 5
+    mail_delivery_test_daily_limit: int = 20
+
     enable_bamboo_sync_writes: bool = False
     # Off by default everywhere (local dev, test, and a freshly-provisioned
     # environment) - an environment opts in explicitly once BambooHR sync
@@ -281,6 +300,10 @@ class Settings(BaseSettings):
     git_sha: str = ""
     build_id: str = ""
     build_time: str = ""
+    # The deployment/release date shown in the UI footer, e.g. "2026-09-22".
+    # Supplied by the release pipeline at deploy time (RELEASE_DATE) -
+    # deliberately never computed from the browser's current date.
+    release_date: str = ""
 
     @property
     def allowed_origins_list(self) -> list[str]:

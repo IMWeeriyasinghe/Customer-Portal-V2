@@ -38,6 +38,7 @@ from app.models.invitation import (
     PortalInvitation,
 )
 from app.models.mail_allowlist import MailRecipientAllowlist
+from app.models.mail_delivery_test import MailDeliveryTest, RESULT_BLOCKED, RESULT_FAILED, RESULT_SUBMITTED
 from app.models.user import User
 from app.services.audit import record_audit_event
 from app.services.invitation_policy import INTERNAL_DOMAIN as _INTERNAL_DOMAIN
@@ -54,9 +55,11 @@ from app.services.mail import (
     MailMessage,
     NotAllowlistedError,
     get_transport,
+    render_delivery_test_email,
     render_invitation_email,
 )
 from app.services.mail.transport import invitation_logo_image, logo_data_uri
+from app.services.mail_delivery_test import check_rate_limits, evaluate_delivery_test_recipient
 from app.services.provisioning import normalize_email
 
 # A non-forced /send for an invitation delivered within this many seconds is
@@ -1029,3 +1032,229 @@ def refresh_entra_directory(
         "synced": False,
         "note": "Entra directory sync via Graph is not enabled in this build (IT prerequisite pending).",
     }
+
+
+# --------------------------------------------------------------------------- #
+# Mail delivery test (2.3.1) - a Portal Administrator-only diagnostic,       #
+# deliberately gated by its own permission (portal_invitations.test_delivery) #
+# and its own policy (evaluate_delivery_test_recipient), never the ordinary   #
+# invitation eligibility pipeline. Sending one never creates an Entra guest,  #
+# an Eligible Recipients row, or a portal invitation.                        #
+# --------------------------------------------------------------------------- #
+_PERM_TEST_DELIVERY = require_permission("portal_invitations.test_delivery")
+
+
+class DeliveryTestConfigOut(BaseModel):
+    enabled: bool
+    environment: str
+    policy: str
+    transport: str
+    sender_address: str
+    sender_name: str
+    requires_confirmation: bool  # true for admin_any_recipient (Production)
+
+
+class DeliveryTestSendRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+
+
+class DeliveryTestOut(BaseModel):
+    id: str
+    correlation_id: str
+    recipient_normalized: str
+    recipient_scope: str
+    environment: str
+    policy: str
+    transport: str
+    result: str
+    failure_reason: str
+    http_status: int | None
+    requested_at: datetime
+    requested_by_user_id: str
+
+
+def _delivery_test_out(row: MailDeliveryTest) -> DeliveryTestOut:
+    return DeliveryTestOut(
+        id=str(row.id),
+        correlation_id=row.correlation_id,
+        recipient_normalized=row.recipient_normalized,
+        recipient_scope=row.recipient_scope,
+        environment=row.environment,
+        policy=row.policy,
+        transport=row.transport,
+        result=row.result,
+        failure_reason=row.failure_reason,
+        http_status=row.http_status,
+        requested_at=row.created_at,
+        requested_by_user_id=str(row.requested_by_user_id),
+    )
+
+
+@router.get("/mail/delivery-test/config", response_model=DeliveryTestConfigOut)
+def get_delivery_test_config(
+    admin: User = Depends(_PERM_TEST_DELIVERY),
+    settings: Settings = Depends(get_settings),
+) -> DeliveryTestConfigOut:
+    policy = (settings.mail_delivery_test_policy or "").strip().lower()
+    return DeliveryTestConfigOut(
+        enabled=settings.mail_delivery_test_enabled,
+        environment=settings.environment,
+        policy=policy or "(unset)",
+        transport=settings.mail_transport,
+        sender_address=settings.mail_shared_mailbox,
+        sender_name=settings.mail_from_name,
+        requires_confirmation=policy == "admin_any_recipient",
+    )
+
+
+@router.get("/mail/delivery-test/history", response_model=list[DeliveryTestOut])
+def get_delivery_test_history(
+    admin: User = Depends(_PERM_TEST_DELIVERY),
+    db: Session = Depends(get_db),
+) -> list[DeliveryTestOut]:
+    rows = (
+        db.query(MailDeliveryTest)
+        .order_by(MailDeliveryTest.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [_delivery_test_out(r) for r in rows]
+
+
+@router.post("/mail/delivery-test/send", response_model=DeliveryTestOut)
+def send_delivery_test(
+    payload: DeliveryTestSendRequest,
+    admin: User = Depends(_PERM_TEST_DELIVERY),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _v: None = Depends(require_no_active_view_as),
+) -> DeliveryTestOut:
+    correlation_id = uuid.uuid4().hex
+
+    decision = evaluate_delivery_test_recipient(db, recipient_email=payload.email, settings=settings)
+    if not decision.allowed:
+        record_audit_event(
+            db, actor_user_id=admin.id, action="mail.delivery_test.requested",
+            correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+            details={
+                "rejection_code": decision.rejection_code, "environment": decision.environment,
+                "policy": decision.policy, "recipient_scope": decision.recipient_scope,
+            },
+            commit=False,
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=decision.user_message)
+
+    rate = check_rate_limits(db, actor_user_id=admin.id, settings=settings)
+    if not rate.allowed:
+        record_audit_event(
+            db, actor_user_id=admin.id, action="mail.delivery_test.requested",
+            correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+            details={"rejection_code": rate.rejection_code, "environment": decision.environment},
+            commit=False,
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=rate.user_message)
+
+    record_audit_event(
+        db, actor_user_id=admin.id, action="mail.delivery_test.requested",
+        correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+        details={
+            "environment": decision.environment, "policy": decision.policy,
+            "recipient_scope": decision.recipient_scope,
+        },
+        commit=False,
+    )
+    db.commit()
+
+    sent_at_utc = datetime.now(UTC).isoformat()
+    subject, html_body, text_body = render_delivery_test_email(
+        environment=settings.environment, correlation_id=correlation_id, sent_at_utc=sent_at_utc,
+    )
+    transport = get_transport(settings)
+    try:
+        result = transport.send(
+            MailMessage(
+                to=decision.normalized_recipient,
+                subject=subject,
+                html_body=html_body,
+                text_body=text_body,
+                correlation_id=correlation_id,
+                from_name=settings.mail_from_name,
+                policy_approved=True,
+                inline_images=(invitation_logo_image(),),
+            )
+        )
+    except NotAllowlistedError as exc:
+        row = MailDeliveryTest(
+            requested_by_user_id=admin.id, recipient_normalized=decision.normalized_recipient,
+            recipient_scope=decision.recipient_scope, environment=decision.environment,
+            policy=decision.policy, transport=transport.name, correlation_id=correlation_id,
+            result=RESULT_BLOCKED, failure_reason=str(exc)[:500],
+        )
+        db.add(row)
+        record_audit_event(
+            db, actor_user_id=admin.id, action="mail.delivery_test.failed",
+            correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+            details={"reason": "not_allowlisted", "transport": transport.name}, commit=False,
+        )
+        db.commit()
+        db.refresh(row)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:  # transport error must still persist a durable outcome
+        row = MailDeliveryTest(
+            requested_by_user_id=admin.id, recipient_normalized=decision.normalized_recipient,
+            recipient_scope=decision.recipient_scope, environment=decision.environment,
+            policy=decision.policy, transport=getattr(transport, "name", "?"), correlation_id=correlation_id,
+            result=RESULT_FAILED, failure_reason=f"{type(exc).__name__}: {exc}"[:500],
+        )
+        db.add(row)
+        record_audit_event(
+            db, actor_user_id=admin.id, action="mail.delivery_test.failed",
+            correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+            details={"reason": "transport_exception", "transport": getattr(transport, "name", "?")}, commit=False,
+        )
+        db.commit()
+        db.refresh(row)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The mail transport raised an error; the delivery test is marked failed.",
+        ) from exc
+
+    if result.status in ("submitted", "logged"):
+        # Only a real Graph submission is ever "submitted" - the null
+        # transport's "logged" result is recorded as failed here (unlike an
+        # invitation's "disabled" delivery_status): a delivery *test*'s
+        # whole purpose is to prove the transport actually sends, so a
+        # no-send transport did not satisfy that purpose.
+        outcome = RESULT_SUBMITTED if result.status == "submitted" else RESULT_FAILED
+        failure_reason = "" if result.status == "submitted" else (
+            "Email delivery is disabled in this environment (no-send transport); "
+            "no email was sent, so the delivery test did not run."
+        )
+        action = "mail.delivery_test.submitted" if outcome == RESULT_SUBMITTED else "mail.delivery_test.failed"
+    else:
+        outcome = RESULT_FAILED
+        failure_reason = result.detail[:500]
+        action = "mail.delivery_test.failed"
+
+    row = MailDeliveryTest(
+        requested_by_user_id=admin.id, recipient_normalized=decision.normalized_recipient,
+        recipient_scope=decision.recipient_scope, environment=decision.environment,
+        policy=decision.policy, transport=transport.name, correlation_id=correlation_id,
+        result=outcome, failure_reason=failure_reason,
+        http_status=(result.extra or {}).get("http_status") if result.extra else None,
+    )
+    db.add(row)
+    record_audit_event(
+        db, actor_user_id=admin.id, action=action,
+        correlation_id=correlation_id, target_type="mail_delivery_test", target_id="",
+        details={
+            "transport": transport.name, "result": result.status, "environment": decision.environment,
+            "policy": decision.policy, "recipient_scope": decision.recipient_scope,
+        },
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    return _delivery_test_out(row)

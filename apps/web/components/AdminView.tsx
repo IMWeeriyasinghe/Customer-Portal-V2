@@ -47,6 +47,7 @@ import {
   TeamAssignmentsIcon,
 } from "./adminIcons";
 import { DismissibleNotice } from "./admin/adminShared";
+import { DeliveryTestPanel } from "./admin/DeliveryTestPanel";
 import { InvitationsSection } from "./admin/InvitationsSection";
 import { ManagementLoader, type LoadStage } from "./admin/ManagementLoader";
 import { OverviewSection } from "./admin/OverviewSection";
@@ -485,10 +486,10 @@ export function AdminView() {
   });
   const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
-  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls">(() => {
+  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls" | "test">(() => {
     if (typeof window === "undefined") return "eligible";
     const wanted = new URLSearchParams(window.location.search).get("invtab");
-    return wanted === "controls" || wanted === "history" ? wanted : "eligible";
+    return wanted === "controls" || wanted === "history" || wanted === "test" ? wanted : "eligible";
   });
   // Whether Portal Invitations is running under the `production` delivery
   // policy - decides the sub-tab set (Production has no Delivery Controls
@@ -530,17 +531,24 @@ export function AdminView() {
     params.set("invtab", invitationSubsection);
     window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
   }, [invitationSubsection]);
-  const invitationTabs: Array<[typeof invitationSubsection, string, string]> =
-    invitationDeliveryEnv === "non_production"
-      ? [
+  const canTestDelivery = hasPermission(me, PERMISSIONS.portalInvitationsTestDelivery);
+  const invitationTabs: Array<[typeof invitationSubsection, string, string]> = [
+    ...(invitationDeliveryEnv === "non_production"
+      ? ([
           ["eligible", "Eligible Recipients", "Choose people for the portal rollout"],
           ["controls", "Delivery Controls", "Approve internal test recipients (administrators)"],
           ["history", "Invitations & History", "Track delivery, sign-in and revoked access"],
-        ]
-      : [
+        ] as Array<[typeof invitationSubsection, string, string]>)
+      : ([
           ["eligible", "Eligible Recipients", "Choose people for the portal rollout"],
           ["history", "Invitations & History", "Track delivery, sign-in and revoked access"],
-        ];
+        ] as Array<[typeof invitationSubsection, string, string]>)),
+    ...(canTestDelivery
+      ? ([["test", "Delivery Test", "Verify the mail channel with a diagnostic email"]] as Array<
+          [typeof invitationSubsection, string, string]
+        >)
+      : []),
+  ];
   const [auditSubsection, setAuditSubsection] = useState<"events" | "retention">("events");
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
@@ -1255,14 +1263,22 @@ export function AdminView() {
 
       {/* ---------------- Portal Invitations ---------------- */}
       <InvitationsSection
-        hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"]}
-        activeSubsection={invitationSubsection}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"] || invitationSubsection === "test"}
+        activeSubsection={invitationSubsection === "test" ? "eligible" : invitationSubsection}
         showDeliveryControlsTab={invitationDeliveryEnv === "non_production"}
         onOpenDeliveryControls={() => setInvitationSubsection("controls")}
         headers={headers}
         onError={setActionError}
         bumpOverview={bumpOverview}
       />
+
+      {canTestDelivery && (
+        <DeliveryTestPanel
+          hidden={activeCategory !== SECTION_CATEGORY["admin-invitations"] || invitationSubsection !== "test"}
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-invitations"] && invitationSubsection === "test"}
+        />
+      )}
 
       {/* ---------------- Impersonation (audited view-as) ---------------- */}
       <ImpersonationSection

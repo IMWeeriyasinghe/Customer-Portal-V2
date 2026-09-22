@@ -25,6 +25,7 @@ class VersionOut(BaseModel):
     git_sha: str
     build_id: str
     build_time: str
+    release_date: str
     environment: str
     # The Alembic revision the connected database is actually at. None if
     # the database is unreachable or has no alembic_version row - the rest
@@ -51,6 +52,7 @@ def read_version(
         git_sha=settings.git_sha,
         build_id=settings.build_id,
         build_time=settings.build_time,
+        release_date=settings.release_date,
         environment=settings.environment,
         migration=_current_migration_head(db),
     )

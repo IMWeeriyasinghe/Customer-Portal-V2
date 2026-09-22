@@ -29,6 +29,10 @@ export const buildInfo = {
   buildId: process.env.NEXT_PUBLIC_BUILD_ID ?? "",
   buildTime: process.env.NEXT_PUBLIC_BUILD_TIME ?? "",
   environment: process.env.NEXT_PUBLIC_ENVIRONMENT ?? "",
+  // The deployment/release date, e.g. "2026-09-22" - supplied by the
+  // release pipeline (RELEASE_DATE), never computed from the browser's
+  // current date. Empty on a plain local run, same as the fields above.
+  releaseDate: process.env.NEXT_PUBLIC_RELEASE_DATE ?? "",
 };
 
 /** Short "v2.1.0 · DEV · 77fceaf" style label for the footer. */

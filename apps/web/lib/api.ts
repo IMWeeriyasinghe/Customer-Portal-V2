@@ -273,6 +273,7 @@ export const PERMISSIONS = {
   derivedAccessManage: "derived_access.manage",
   dataExplorerView: "data_explorer.view",
   portalInvitationsManage: "portal_invitations.manage",
+  portalInvitationsTestDelivery: "portal_invitations.test_delivery",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -292,6 +293,7 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.derivedAccessManage,
   PERMISSIONS.dataExplorerView,
   PERMISSIONS.portalInvitationsManage,
+  PERMISSIONS.portalInvitationsTestDelivery,
 ];
 
 export function hasPermission(me: Me | null | undefined, key: string): boolean {
@@ -837,6 +839,31 @@ export interface MailHealth {
   portal_url?: string | null;
   delivery_enabled?: boolean;
   delivery_label?: string;
+}
+
+export interface DeliveryTestConfig {
+  enabled: boolean;
+  environment: string;
+  policy: string;
+  transport: string;
+  sender_address: string;
+  sender_name: string;
+  requires_confirmation: boolean;
+}
+
+export interface DeliveryTestResult {
+  id: string;
+  correlation_id: string;
+  recipient_normalized: string;
+  recipient_scope: string;
+  environment: string;
+  policy: string;
+  transport: string;
+  result: "submitted" | "failed" | "blocked";
+  failure_reason: string;
+  http_status: number | null;
+  requested_at: string;
+  requested_by_user_id: string;
 }
 
 export interface AuditEvent {
@@ -1719,6 +1746,15 @@ export const api = {
   entraB2bInvite: (auth: AuthHeaders, id: string) =>
     apiFetch<Invitation>(`/api/v1/admin/invitations/${id}/entra-b2b-invite`, auth, { method: "POST" }),
   getMailHealth: (auth: AuthHeaders) => apiFetch<MailHealth>("/api/v1/admin/mail/health", auth),
+  getDeliveryTestConfig: (auth: AuthHeaders) =>
+    apiFetch<DeliveryTestConfig>("/api/v1/admin/mail/delivery-test/config", auth),
+  getDeliveryTestHistory: (auth: AuthHeaders) =>
+    apiFetch<DeliveryTestResult[]>("/api/v1/admin/mail/delivery-test/history", auth),
+  sendDeliveryTest: (auth: AuthHeaders, email: string) =>
+    apiFetch<DeliveryTestResult>("/api/v1/admin/mail/delivery-test/send", auth, {
+      method: "POST",
+      body: { email },
+    }),
   getInvitationDeliveryControls: (auth: AuthHeaders) =>
     apiFetch<DeliveryControls>("/api/v1/admin/invitation-delivery-controls", auth),
   addMailAllowlistEntry: (auth: AuthHeaders, body: { email: string; note?: string }) =>

@@ -71,6 +71,7 @@ PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
 PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
 PERM_PORTAL_INVITATIONS_MANAGE = "portal_invitations.manage"
+PERM_PORTAL_INVITATIONS_TEST_DELIVERY = "portal_invitations.test_delivery"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -109,6 +110,10 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     PERM_PORTAL_INVITATIONS_MANAGE: (
         "Invite people to the portal and track rollout: select recipients, send single or controlled "
         "bulk invitations, preview the branded message, and see sent / failed / logged-in status."
+    ),
+    PERM_PORTAL_INVITATIONS_TEST_DELIVERY: (
+        "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "
+        "working, without creating portal access, an Entra guest, or a portal invitation."
     ),
 }
 

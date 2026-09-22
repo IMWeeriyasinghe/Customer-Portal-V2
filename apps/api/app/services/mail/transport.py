@@ -517,3 +517,88 @@ def render_invitation_email(
         "it, you can safely ignore this email.\n"
     )
     return subject, html_body, text_body
+
+
+# --------------------------------------------------------------------------- #
+# Mail delivery test - a fixed, server-owned diagnostic message (2.3.1).      #
+# Never an invitation: no token, no redemption URL, no client/employee data,  #
+# no user-controlled content of any kind.                                    #
+# --------------------------------------------------------------------------- #
+def render_delivery_test_email(
+    *,
+    environment: str,
+    correlation_id: str,
+    sent_at_utc: str,
+    logo_src: str | None = None,
+) -> tuple[str, str, str]:
+    """Returns (subject, html_body, text_body) for the fixed mail-delivery
+    diagnostic. `environment` / `correlation_id` / `sent_at_utc` are all
+    server-generated values, never request input, but are still escaped
+    defensively before landing in the HTML body."""
+    safe_logo_src = html.escape(logo_src or f"cid:{LOGO_CID}", quote=True)
+    safe_env = html.escape(environment or "unknown")
+    safe_corr = html.escape(correlation_id)
+    safe_sent_at = html.escape(sent_at_utc)
+    prefix, _banner = _env_marker(environment)
+    subject = f"{prefix}Diji Customer Portal email delivery check"
+
+    html_body = f"""\
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{BRAND_NAME} email delivery check</title>
+</head>
+<body style="margin:0;padding:0;background-color:#eef1f5;color:#0f0b0a;
+  font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+  style="width:100%;background:#eef1f5;">
+<tr><td align="center" style="padding:34px 14px;">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;
+  max-width:600px;background:#ffffff;border:1px solid #e1e5eb;border-radius:16px;overflow:hidden;">
+<tr><td style="height:6px;font-size:0;line-height:0;
+  background:#f1592a;background-image:linear-gradient(90deg,#bf1e2e 0%,#f1592a 58%,#fcb040 100%);">&nbsp;</td></tr>
+<tr><td style="padding:26px 34px 6px;">
+  <img src="{safe_logo_src}" width="170" alt="Dijital Team"
+    style="display:block;width:170px;max-width:60%;height:auto;border:0;">
+</td></tr>
+<tr><td style="padding:22px 34px 6px;">
+  <div style="font-size:11px;line-height:16px;color:#bf1e2e;font-weight:700;
+    text-transform:uppercase;letter-spacing:1px;">Email delivery check</div>
+  <h1 style="margin:8px 0 12px;font-size:22px;line-height:28px;color:#0f0b0a;font-weight:600;">
+    {BRAND_NAME} email delivery check</h1>
+  <p style="margin:0 0 8px;font-size:15px;line-height:23px;color:#344054;">
+    This is an authorised email-delivery diagnostic, sent by a Portal Administrator to confirm the
+    mail channel is working.</p>
+  <p style="margin:0 0 14px;font-size:15px;line-height:23px;color:#344054;font-weight:600;">
+    This message does not grant portal access. No action is required.</p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+    style="background:#fcfcfb;border:1px solid #e6e8ec;border-radius:10px;">
+    <tr><td style="width:5px;background:#fcb040;font-size:0;line-height:0;">&nbsp;</td>
+    <td style="padding:14px 16px;font-size:13px;line-height:20px;color:#566176;">
+      <strong style="display:block;color:#8c4e21;font-size:11px;text-transform:uppercase;letter-spacing:.6px;">
+        Diagnostic details</strong>
+      Environment: {safe_env}<br>
+      Sent (UTC): {safe_sent_at}<br>
+      Reference ID: {safe_corr}
+    </td></tr></table>
+</td></tr>
+<tr><td style="padding:18px 34px 22px;background:#fafafa;border-top:1px solid #e8ebf0;">
+  <p style="margin:0;font-size:11px;line-height:16px;color:#98a2b3;">&copy; Dijital Team Pty Ltd</p>
+</td></tr>
+</table></td></tr></table>
+</body></html>"""
+
+    text_body = (
+        f"{BRAND_NAME} email delivery check\n\n"
+        "This is an authorised email-delivery diagnostic, sent by a Portal Administrator to confirm "
+        "the mail channel is working.\n\n"
+        "This message does not grant portal access. No action is required.\n\n"
+        f"Environment: {environment or 'unknown'}\n"
+        f"Sent (UTC): {sent_at_utc}\n"
+        f"Reference ID: {correlation_id}\n"
+    )
+    return subject, html_body, text_body
