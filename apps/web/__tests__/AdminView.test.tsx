@@ -114,6 +114,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     revokeUserRole: vi.fn(),
     setUserRoles: vi.fn(),
     listAdminClients: vi.fn(),
+    listClientLookup: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
     listPreassignments: vi.fn(),
@@ -336,6 +337,7 @@ describe("AdminView", () => {
       pagedOf([], {}),
     );
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
+    vi.mocked(api.listClientLookup).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);
     vi.mocked(api.listPreassignments).mockResolvedValue([]);
@@ -2134,6 +2136,44 @@ describe("AdminView", () => {
       // The preassignment email field is a shared control, not a bare
       // `px-2 py-1` input a third shorter than the combobox beside it.
       expect(document.querySelector('input[type="email"]')?.className).toContain("dt-control");
+    });
+
+    it("opening Team Assignments directly (without visiting Access & Relationships first) populates the Preassignment Client field", async () => {
+      // Regression test for the reported Production bug: the Client
+      // dropdown must not depend on Access & Relationships having been
+      // opened earlier in the session. This test never calls openTab for
+      // Access & Relationships at all.
+      const user = userEvent.setup();
+      vi.mocked(api.listClientLookup).mockResolvedValue([
+        { id: "c1", name: "Microsavvy", is_active: true },
+      ]);
+      render(<AdminView />);
+
+      await openTab(user, /Team Assignments/);
+      await user.click(screen.getByRole("tab", { name: "Preassignments" }));
+
+      await waitFor(() => expect(api.listClientLookup).toHaveBeenCalled());
+      // access.manage's own /admin/clients must never be called just to
+      // populate this field - that would defeat the restricted-lookup fix.
+      expect(api.listAdminClients).not.toHaveBeenCalled();
+
+      const roleSelect = screen.getByRole("combobox", { name: "Intended role" });
+      await user.selectOptions(roleSelect, "CLIENT_USER");
+
+      const emailInput = document.querySelector('input[type="email"]') as HTMLInputElement;
+      await user.type(emailInput, "andrew@example.com");
+
+      // Mandatory for CLIENT_USER: Create stays disabled until a client is
+      // actually selected, even though email is filled in and clients have
+      // finished loading.
+      const createButton = screen.getByRole("button", { name: "Create" });
+      expect(createButton).toBeDisabled();
+
+      const clientCombobox = await screen.findByRole("combobox", { name: "Preassignment: client" });
+      await user.click(clientCombobox);
+      await user.click(await screen.findByRole("option", { name: "Microsavvy" }));
+
+      expect(createButton).not.toBeDisabled();
     });
 
     it("the Dashboard Content form groups its fields instead of one flat wrapping row", async () => {

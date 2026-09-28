@@ -81,6 +81,7 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "preassignment.rejected": "users_access",
     "preassignment.reopen": "users_access",
     "preassignment.convert": "users_access",
+    "preassignment.convert_blocked": "users_access",
     "data_explorer.view": "users_access",
     "employee.purge": "users_access",
     "derived_access.create": "users_access",
