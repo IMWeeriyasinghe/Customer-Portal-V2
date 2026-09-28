@@ -14,6 +14,7 @@ import {
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
+  type ClientLookupOption,
   type DerivedAccessStatus,
   type Me,
   type OverviewSummary,
@@ -398,6 +399,7 @@ export function AdminView() {
   const router = useRouter();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
+  const [clientLookup, setClientLookup] = useState<ClientLookupOption[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   // Task 5 - searchable union of already-provisioned users and never-
@@ -750,6 +752,12 @@ export function AdminView() {
     const allLoaders: Loader<unknown>[] = [
       { key: "users", label: "users", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
       { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, categories: ["access"], run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      // Separate from `clients` above: reachable by team_assignments.manage
+      // alone (via the restricted /admin/clients/lookup endpoint), so the
+      // Preassignments Client field populates whenever Team Assignments is
+      // opened directly - never dependent on Access & Relationships having
+      // been visited first in this session (that was the original bug).
+      { key: "clientLookup", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listClientLookup(headers), apply: (v) => setClientLookup(v as ClientLookupOption[]) },
       { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
       { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
       { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, categories: ["team"], run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
@@ -1244,7 +1252,14 @@ export function AdminView() {
       <PreassignmentsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"] || teamSubsection !== "preassignments"}
         headers={headers}
-        clients={clients}
+        clientOptions={clientLookup}
+        clientsLoading={
+          activeCategory === SECTION_CATEGORY["admin-preassignments"] &&
+          refreshing &&
+          clientLookup.length === 0
+        }
+        clientsError={partialErrors.clientLookup ?? null}
+        onRetryClients={() => refresh({ keys: ["clientLookup"], silent: true })}
         setPreassignments={setPreassignments}
         runAction={runAction}
         preassignmentKeys={MUTATION_KEYS.preassignments}

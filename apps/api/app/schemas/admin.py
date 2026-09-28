@@ -152,6 +152,18 @@ class AdminClientOut(BaseModel):
     classification: str = "external"
 
 
+class ClientLookupOut(BaseModel):
+    """
+    Minimal client projection for pickers reachable by team_assignments.manage
+    alone (e.g. the Preassignments Client field) - deliberately excludes
+    is_internal_bench/classification, which are access.manage-only concerns.
+    """
+
+    id: uuid.UUID
+    name: str
+    is_active: bool
+
+
 class AdminEmployeeOut(BaseModel):
     id: uuid.UUID
     # Resolved, preferred-aware presentation name (resolve_display_name).

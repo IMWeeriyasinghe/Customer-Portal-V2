@@ -177,12 +177,24 @@ def resolve_preassignment_client_hint(db: Session, preassignment: PortalPreassig
     return db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
 
 
-def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
+# Mirrors admin.py's _CLIENT_MANDATORY_PREASSIGNMENT_ROLES: a CLIENT_USER/
+# CLIENT_MANAGER preassignment is meaningless without a real client, so an
+# unresolvable hint here must block conversion rather than silently no-op
+# it - see _activate_preassignment below. DIJI_CS stays optional (its
+# existing behaviour: consumed either way, relationship created only if a
+# client resolves).
+_CLIENT_MANDATORY_ROLES = (CLIENT_USER, CLIENT_MANAGER)
+
+
+def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> bool:
     """
     Applies the intended role/relationship. Does NOT touch preassignment
     status/provenance - that is centralized in _maybe_convert_preassignment
     so "converted exactly once, with an actor and a timestamp" lives in one
-    place.
+    place. Returns False when a CLIENT_USER/CLIENT_MANAGER preassignment's
+    client_id_hint does not resolve - the caller must NOT mark such a row
+    CONVERTED (that would silently grant no access, forever, with no
+    visible trace - see preassignment.convert_blocked).
     """
     if preassignment.intended_role == PORTAL_ADMIN_ROLE:
         # Global role, not a client relationship - explicitly admin-
@@ -190,15 +202,21 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
         # the admin API), so activating it does not violate "never
         # auto-promote": the decision was already made by a human admin.
         user.is_portal_admin = True
-        return
+        return True
 
     client = resolve_preassignment_client_hint(db, preassignment)
     if not client:
-        # Unresolvable/inactive hint, or a non-client-based role: the
+        if preassignment.intended_role in _CLIENT_MANDATORY_ROLES:
+            return False
+        # DIJI_CS (or any future non-mandatory client-based role): the
         # intent is consumed (status will be marked CONVERTED by the
         # caller) but NO relationship is created - an admin grants it
-        # manually if still wanted.
-        return
+        # manually if still wanted. New preassignments for CLIENT_USER/
+        # CLIENT_MANAGER can no longer reach this branch (the create
+        # endpoint requires a valid client) - it only remains reachable by
+        # legacy rows predating that validation, and those are handled by
+        # the branch above instead.
+        return True
 
     # A pre-assignment can only ever produce a CLIENT_WIDE manager (the
     # record carries no team scope, and an admin creating it deliberately
@@ -213,6 +231,7 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
             manager_scope=manager_scope,
         )
     )
+    return True
 
 
 def find_matching_preassignment(db: Session, email_normalized: str) -> PortalPreassignment | None:
@@ -262,7 +281,27 @@ def _maybe_convert_preassignment(db: Session, user: User) -> bool:
         )
         return False
 
-    _activate_preassignment(db, user, preassignment)
+    if not _activate_preassignment(db, user, preassignment):
+        # CLIENT_USER/CLIENT_MANAGER with a missing/inactive/invalid
+        # client_id_hint (a legacy row predating the mandatory-client
+        # validation on create). Leave it PENDING/APPROVED - visible in the
+        # Preassignment register, fixable by an admin, and retried on this
+        # person's next login - rather than silently marking it CONVERTED
+        # with no relationship ever created.
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="preassignment.convert_blocked",
+            target_type="portal_preassignment",
+            target_id=str(preassignment.id),
+            details={
+                "reason": "missing_or_inactive_client",
+                "intended_role": preassignment.intended_role,
+                "email_normalized": preassignment.email_normalized,
+            },
+        )
+        return False
+
     preassignment.status = STATUS_CONVERTED
     preassignment.converted_at = datetime.now(UTC)
     preassignment.converted_user_id = user.id

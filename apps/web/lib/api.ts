@@ -700,6 +700,15 @@ export interface AdminClient {
   classification: "dijital_team" | "internal_bench" | "external" | "needs_review";
 }
 
+/** Minimal active-client projection from /admin/clients/lookup - reachable
+ * by team_assignments.manage alone (see PreassignmentsSection's Client
+ * field), unlike the full AdminClient/GET /admin/clients surface. */
+export interface ClientLookupOption {
+  id: string;
+  name: string;
+  is_active: boolean;
+}
+
 export interface AdminEmployee {
   id: string;
   // Resolved, preferred-aware presentation name.
@@ -1335,6 +1344,8 @@ export const api = {
       body: { role_keys: roleKeys },
     }),
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
+  listClientLookup: (auth: AuthHeaders) =>
+    apiFetch<ClientLookupOption[]>("/api/v1/admin/clients/lookup", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
   grantRelationship: (

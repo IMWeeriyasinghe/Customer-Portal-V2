@@ -123,6 +123,7 @@ from app.schemas.admin import (
     AuditRetentionConfigOut,
     AuditTimelineEntryOut,
     AuditTimelineOut,
+    ClientLookupOut,
     CreateAnnouncementRequest,
     CreateAuditHoldRequest,
     CreatePreassignmentRequest,
@@ -2457,6 +2458,26 @@ def list_clients(
     ]
 
 
+@router.get("/clients/lookup", response_model=list[ClientLookupOut])
+def list_client_lookup(
+    q: str | None = Query(default=None, description="Case-insensitive substring of the client name"),
+    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    db: Session = Depends(get_db),
+) -> list[ClientLookupOut]:
+    """
+    Minimal, active-only client projection for the Preassignments Client
+    field - reachable by team_assignments.manage alone so a Team
+    Assignments-only persona never needs access.manage (and thus never
+    needs the full Access & Relationships surface, which GET /clients and
+    its admin-only fields are reserved for) just to pick a client here.
+    """
+    query = db.query(Client).filter(Client.is_active == true())
+    if q:
+        query = query.filter(func.lower(Client.name).like(f"%{q.strip().lower()}%"))
+    query = query.order_by(Client.name, Client.id)
+    return [ClientLookupOut(id=c.id, name=c.name, is_active=c.is_active) for c in query.all()]
+
+
 @router.get("/employees", response_model=list[AdminEmployeeOut])
 def list_employees(
     response: Response,
@@ -3373,7 +3394,7 @@ def list_preassignments_endpoint(
     dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
     offset_page = resolve_offset_page(page, page_size)
@@ -3408,11 +3429,17 @@ def list_preassignments_endpoint(
 # (app/services/derived_access.py) - it never needs a pre-assignment.
 _VALID_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS, PORTAL_ADMIN_ROLE)
 
+# A pre-assignment for these two roles is meaningless without a real client -
+# first login would otherwise silently grant no access at all (see
+# provisioning._activate_preassignment). DIJI_CS/PORTAL_ADMIN keep the
+# existing optional behaviour - neither is inherently client-scoped.
+_CLIENT_MANDATORY_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER)
+
 
 @router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)
 def create_preassignment_endpoint(
     payload: CreatePreassignmentRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
@@ -3426,6 +3453,22 @@ def create_preassignment_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"mode must be one of {SUPPORTED_MODES} (REPLACE/RESTRICT are reserved, not implemented)",
         )
+    if payload.intended_role in _CLIENT_MANDATORY_PREASSIGNMENT_ROLES:
+        if payload.client_id_hint is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A client is required for Client User and Client Manager pre-assignments.",
+            )
+        valid_client = (
+            db.query(Client)
+            .filter(Client.id == payload.client_id_hint, Client.is_active == true())
+            .first()
+        )
+        if valid_client is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Select a valid, active client.",
+            )
     try:
         row = create_preassignment(
             db,
@@ -3453,7 +3496,7 @@ def create_preassignment_endpoint(
 def patch_preassignment_endpoint(
     preassignment_id: uuid.UUID,
     payload: PatchPreassignmentRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:

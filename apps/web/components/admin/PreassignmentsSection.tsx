@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 
-import { api, type AdminClient, type AuthHeaders, type Preassignment } from "@/lib/api";
+import { api, type AuthHeaders, type ClientLookupOption, type Preassignment } from "@/lib/api";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Combobox } from "../ui/Combobox";
@@ -15,6 +15,12 @@ import {
   selectCls,
   SortableTh,
 } from "./adminShared";
+import { InlineLoader } from "./InlineLoader";
+
+// CLIENT_USER/CLIENT_MANAGER are meaningless without a real client - an
+// unresolved hint would otherwise grant no access at all on first login
+// (see provisioning._activate_preassignment). DIJI_CS stays optional.
+const CLIENT_MANDATORY_ROLES = new Set(["CLIENT_USER", "CLIENT_MANAGER"]);
 
 type RunAction = (
   action: () => Promise<unknown>,
@@ -50,14 +56,20 @@ function spinner(label: string) {
 export function PreassignmentsSection({
   hidden,
   headers,
-  clients,
+  clientOptions,
+  clientsLoading,
+  clientsError,
+  onRetryClients,
   setPreassignments,
   runAction,
   preassignmentKeys,
 }: {
   hidden: boolean;
   headers: AuthHeaders;
-  clients: AdminClient[];
+  clientOptions: ClientLookupOption[];
+  clientsLoading: boolean;
+  clientsError: string | null;
+  onRetryClients: () => void;
   /** AdminView's shared list feeds the Team tab's pending badge. */
   setPreassignments: React.Dispatch<React.SetStateAction<Preassignment[]>>;
   runAction: RunAction;
@@ -68,6 +80,8 @@ export function PreassignmentsSection({
   const [preClientId, setPreClientId] = useState("");
   const [creating, setCreating] = useState(false);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const clientMandatory = CLIENT_MANDATORY_ROLES.has(preRole);
+  const clientBlocksSubmit = clientMandatory && (clientsLoading || Boolean(clientsError) || !preClientId);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -92,7 +106,10 @@ export function PreassignmentsSection({
   });
 
   const anyFilter = Boolean(table.q) || Object.values(table.filters).some(Boolean);
-  const selectedClient = useMemo(() => clients.find((client) => client.id === preClientId) ?? null, [clients, preClientId]);
+  const selectedClient = useMemo(
+    () => clientOptions.find((client) => client.id === preClientId) ?? null,
+    [clientOptions, preClientId],
+  );
   const pendingOnPage = table.rows.filter((row) => row.status === "PENDING").length;
   const approvedOnPage = table.rows.filter((row) => row.status === "APPROVED").length;
 
@@ -152,7 +169,7 @@ export function PreassignmentsSection({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!preEmail || creating) return;
+                if (!preEmail || creating || clientBlocksSubmit) return;
                 setCreating(true);
                 try {
                   await runAction(() => api.createPreassignment(headers, { email: preEmail, intended_role: preRole, client_id_hint: preClientId || null }), preassignmentKeys, {
@@ -161,6 +178,7 @@ export function PreassignmentsSection({
                       setPreassignments((prev) => [pre, ...prev.filter((item) => item.id !== pre.id)]);
                       table.reload();
                       setPreEmail("");
+                      setPreClientId("");
                     },
                     bumpOverview: true,
                   });
@@ -173,18 +191,58 @@ export function PreassignmentsSection({
             >
               <Field label="Email address"><input type="email" value={preEmail} onChange={(e) => setPreEmail(e.target.value)} className="w-full dt-control" placeholder="new.hire@example.com" /></Field>
               <Field label="Intended role">
-                <select value={preRole} onChange={(e) => setPreRole(e.target.value)} className={`w-full ${selectCls}`}>
+                <select
+                  aria-label="Intended role"
+                  value={preRole}
+                  onChange={(e) => {
+                    setPreRole(e.target.value);
+                    if (!CLIENT_MANDATORY_ROLES.has(e.target.value)) setPreClientId("");
+                  }}
+                  className={`w-full ${selectCls}`}
+                >
                   {PREASSIGNMENT_ROLES.map((role) => <option key={role} value={role}>{displayLabel(role)}</option>)}
                 </select>
               </Field>
-              <Field label="Client hint (optional)">
-                <Combobox label="Preassignment: client hint" value={preClientId} onChange={setPreClientId} options={[{ value: "", label: "No client hint" }, ...clients.map((client) => ({ value: client.id, label: client.name }))]} placeholder="No client hint" menuWidth={360} />
+              <Field label={clientMandatory ? "Client" : "Client (optional)"}>
+                <div className="relative" aria-busy={clientsLoading}>
+                  <Combobox
+                    label={clientMandatory ? "Preassignment: client" : "Preassignment: client (optional)"}
+                    value={preClientId}
+                    onChange={setPreClientId}
+                    options={
+                      clientMandatory
+                        ? clientOptions.map((client) => ({ value: client.id, label: client.name }))
+                        : [{ value: "", label: "No client" }, ...clientOptions.map((client) => ({ value: client.id, label: client.name }))]
+                    }
+                    placeholder={clientsLoading ? "Loading clients…" : clientsError ? "Unable to load clients" : "No client"}
+                    menuWidth={360}
+                    disabled={clientsLoading || Boolean(clientsError)}
+                  />
+                  {clientsLoading && (
+                    <div className="pointer-events-none absolute inset-y-0 right-9 flex items-center">
+                      <InlineLoader label="Loading clients…" size="xs" visuallyHiddenLabel />
+                    </div>
+                  )}
+                </div>
+                {!clientsLoading && !clientsError && clientOptions.length === 0 && (
+                  <p className="mt-1.5 text-xs" role="status" style={{ color: "var(--dt-text-muted)" }}>
+                    No active clients available.
+                  </p>
+                )}
+                {clientsError && (
+                  <div className="mt-1.5 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+                    <span>Unable to load clients.</span>
+                    <button type="button" onClick={onRetryClients} className="font-semibold underline">
+                      Retry
+                    </button>
+                  </div>
+                )}
               </Field>
               {selectedClient && <div className="rounded-lg border p-3 text-xs" style={{ borderColor: "#f5b800", background: "#fffaf0" }}><p className="font-semibold">Client scope</p><p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>{selectedClient.name}</p></div>}
               <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed" style={{ color: "var(--dt-text-muted)" }}>
                 This does not send an invitation. It records the access that will be applied after the person authenticates.
               </div>
-              <button type="submit" disabled={!preEmail || creating} className={`${primaryBtnCls} w-full justify-center`}>{creating ? spinner("Creating…") : "Create"}</button>
+              <button type="submit" disabled={!preEmail || creating || clientBlocksSubmit} className={`${primaryBtnCls} w-full justify-center`}>{creating ? spinner("Creating…") : "Create"}</button>
             </form>
           </aside>
 
