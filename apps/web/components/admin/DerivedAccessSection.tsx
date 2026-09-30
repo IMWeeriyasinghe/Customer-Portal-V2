@@ -42,10 +42,18 @@ export function derivedStatusTone(state: DerivedAccessStatus["display_state"]): 
 export function DerivedAccessSection({
   headers,
   active,
+  canManage,
   onStatusChange,
 }: {
   headers: AuthHeaders;
   active: boolean;
+  // derived_access.manage (or legacy access.manage) - a derived_access.view-
+  // only holder sees status/grants/orphans/dry-run results but never the
+  // Preview/Reconcile/Activate/Pause/auto-maintenance/rollback controls,
+  // all of which the backend also gates on derived_access.manage (v2.5.0
+  // correction 4 - every one of these, including Preview, is a `manage`-
+  // gated endpoint server-side, not `view`).
+  canManage: boolean;
   // Lifts the latest known status to the Overview tab's status strip -
   // no separate/duplicate fetch there, just whatever this section (the
   // single source of truth for derived-access status) has loaded so far.
@@ -219,78 +227,85 @@ export function DerivedAccessSection({
         </dl>
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={secondaryBtn}
-          disabled={busy !== null || !status.can_preview}
-          onClick={() => run("preview", () => api.previewDerivedAccess(headers))}
-        >
-          {busy === "preview" ? "Previewing…" : "Preview changes"}
-        </button>
-        <button
-          type="button"
-          className={secondaryBtn}
-          disabled={busy !== null || !status.can_reconcile}
-          onClick={() => {
-            if (window.confirm("Reconcile all users now? This creates, verifies and revokes derived grants to match BambooHR.")) {
-              void run("reconcile", () => api.reconcileDerivedAccess(headers));
+      {canManage ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={secondaryBtn}
+            disabled={busy !== null || !status.can_preview}
+            onClick={() => run("preview", () => api.previewDerivedAccess(headers))}
+          >
+            {busy === "preview" ? "Previewing…" : "Preview changes"}
+          </button>
+          <button
+            type="button"
+            className={secondaryBtn}
+            disabled={busy !== null || !status.can_reconcile}
+            onClick={() => {
+              if (window.confirm("Reconcile all users now? This creates, verifies and revokes derived grants to match BambooHR.")) {
+                void run("reconcile", () => api.reconcileDerivedAccess(headers));
+              }
+            }}
+          >
+            {busy === "reconcile" ? "Reconciling…" : "Reconcile all users"}
+          </button>
+          <button
+            type="button"
+            className={primaryBtnCls}
+            disabled={busy !== null || !status.can_activate}
+            onClick={onActivate}
+          >
+            {busy === "activate" ? "Activating…" : "Activate derived access"}
+          </button>
+          <button
+            type="button"
+            className={secondaryBtn}
+            disabled={busy !== null || !status.can_pause}
+            onClick={() => {
+              if (window.confirm("Pause derived access? Existing grants are kept but stop being used, and automatic maintenance is switched off.")) {
+                void run("pause", () => api.pauseDerivedAccess(headers));
+              }
+            }}
+          >
+            {busy === "pause" ? "Pausing…" : "Pause derived access"}
+          </button>
+          <button
+            type="button"
+            className={secondaryBtn}
+            disabled={busy !== null || (!status.can_enable_auto_maintenance && !status.auto_maintenance_enabled)}
+            onClick={() =>
+              run("auto", () => api.setDerivedAccessAutoMaintenance(headers, !status.auto_maintenance_enabled))
             }
-          }}
-        >
-          {busy === "reconcile" ? "Reconciling…" : "Reconcile all users"}
-        </button>
-        <button
-          type="button"
-          className={primaryBtnCls}
-          disabled={busy !== null || !status.can_activate}
-          onClick={onActivate}
-        >
-          {busy === "activate" ? "Activating…" : "Activate derived access"}
-        </button>
-        <button
-          type="button"
-          className={secondaryBtn}
-          disabled={busy !== null || !status.can_pause}
-          onClick={() => {
-            if (window.confirm("Pause derived access? Existing grants are kept but stop being used, and automatic maintenance is switched off.")) {
-              void run("pause", () => api.pauseDerivedAccess(headers));
-            }
-          }}
-        >
-          {busy === "pause" ? "Pausing…" : "Pause derived access"}
-        </button>
-        <button
-          type="button"
-          className={secondaryBtn}
-          disabled={busy !== null || (!status.can_enable_auto_maintenance && !status.auto_maintenance_enabled)}
-          onClick={() =>
-            run("auto", () => api.setDerivedAccessAutoMaintenance(headers, !status.auto_maintenance_enabled))
-          }
-        >
-          {busy === "auto"
-            ? "Saving…"
-            : status.auto_maintenance_enabled
-              ? "Turn off automatic maintenance"
-              : "Enable automatic maintenance"}
-        </button>
-        <button
-          type="button"
-          className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-40"
-          disabled={busy !== null || !status.can_emergency_rollback}
-          onClick={() => {
-            if (
-              window.confirm(
-                "EMERGENCY ROLLBACK: immediately pause derived access and switch automatic maintenance off. Grants and audit history are kept. Continue?"
-              )
-            ) {
-              void run("rollback", () => api.emergencyRollbackDerivedAccess(headers));
-            }
-          }}
-        >
-          {busy === "rollback" ? "Rolling back…" : "Emergency rollback"}
-        </button>
-      </div>
+          >
+            {busy === "auto"
+              ? "Saving…"
+              : status.auto_maintenance_enabled
+                ? "Turn off automatic maintenance"
+                : "Enable automatic maintenance"}
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-40"
+            disabled={busy !== null || !status.can_emergency_rollback}
+            onClick={() => {
+              if (
+                window.confirm(
+                  "EMERGENCY ROLLBACK: immediately pause derived access and switch automatic maintenance off. Grants and audit history are kept. Continue?"
+                )
+              ) {
+                void run("rollback", () => api.emergencyRollbackDerivedAccess(headers));
+              }
+            }}
+          >
+            {busy === "rollback" ? "Rolling back…" : "Emergency rollback"}
+          </button>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          You have view-only access to Derived Access. Ask a Portal Administrator for
+          derived_access.manage to preview, reconcile, activate, pause or roll back.
+        </p>
+      )}
 
       {notice && <p className="mt-3 text-sm text-green-700">{notice}</p>}
       {actionError && <p className="mt-3 text-sm text-red-600">{actionError}</p>}

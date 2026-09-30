@@ -67,6 +67,24 @@ PERM_SECURITY_AUDIT_VIEW = "security_audit.view"
 PERM_IMPERSONATION_USE = "impersonation.use"
 PERM_ACCESS_MANAGE = "access.manage"
 PERM_TEAM_ASSIGNMENTS_MANAGE = "team_assignments.manage"
+# Granular successors to access.manage (v2.5.0) - access.manage itself is kept
+# as a still-valid alternative on every endpoint below during the transition
+# (see require_any_permission call sites in api/v1/admin.py); it is not
+# granted by any ROLE_PERMISSIONS row today (only portal_administrator, via
+# ALL_PERMISSIONS), so splitting it needed no role-mapping migration.
+PERM_ACCESS_USERS_VIEW = "access_users.view"
+PERM_ACCESS_USERS_MANAGE = "access_users.manage"
+PERM_ACCESS_RELATIONSHIPS_VIEW = "access_relationships.view"
+PERM_ACCESS_RELATIONSHIPS_MANAGE = "access_relationships.manage"
+PERM_ACCESS_EFFECTIVE_VIEW = "access_effective.view"
+# Deliberately NOT independently grantable (see NON_GRANTABLE_PERMISSIONS
+# below) - _require_actor_is_portal_administrator() in api/v1/admin.py hard-
+# requires the portal_administrator ROLE for every Effective Access mutation
+# regardless of which permission gates the route, so granting this key to
+# anyone else would be a checkbox that can never do anything.
+PERM_ACCESS_EFFECTIVE_MANAGE = "access_effective.manage"
+PERM_PREASSIGNMENTS_VIEW = "preassignments.view"
+PERM_PREASSIGNMENTS_MANAGE = "preassignments.manage"
 PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
 PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
@@ -103,6 +121,20 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     ),
     PERM_IMPERSONATION_USE: "Start and stop View-As sessions (targets limited to the operator's data scope).",
     PERM_ACCESS_MANAGE: "Manage portal users, client relationships and pre-assignments.",
+    PERM_ACCESS_USERS_VIEW: "View the portal users list and detail.",
+    PERM_ACCESS_USERS_MANAGE: "Deactivate/reactivate portal users and promote/demote Portal Administrator status.",
+    PERM_ACCESS_RELATIONSHIPS_VIEW: (
+        "View client relationships (Client User / Client Manager / Diji CS assignments)."
+    ),
+    PERM_ACCESS_RELATIONSHIPS_MANAGE: "Grant and revoke client relationships.",
+    PERM_ACCESS_EFFECTIVE_VIEW: "View a user's effective permissions (role-derived and directly granted).",
+    PERM_ACCESS_EFFECTIVE_MANAGE: (
+        "Grant or revoke one individual capability grant. Portal-Administrator-only in practice: "
+        "the mutation endpoints also hard-require the portal_administrator role, so this key is "
+        "never independently grantable to anyone else."
+    ),
+    PERM_PREASSIGNMENTS_VIEW: "View Portal Preassignments (approved access intent before first Entra login).",
+    PERM_PREASSIGNMENTS_MANAGE: "Create, update and revoke Portal Preassignments.",
     PERM_TEAM_ASSIGNMENTS_MANAGE: "Manage team-scoped manager/employee assignments.",
     PERM_DERIVED_ACCESS_VIEW: "View derived-access grants, status, orphans and dry-run results.",
     PERM_DERIVED_ACCESS_MANAGE: "Manage derived-access suppressions, per-user reconcile and phase transitions.",
@@ -134,7 +166,16 @@ MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k 
 # no-op and is rejected with a 400 at the API boundary. Roles stay the source
 # of *default* capability; this layer only ever ADDS a capability to one user
 # (grant-only - there is no per-user deny in this phase).
-GRANTABLE_DIRECT_PERMISSIONS: tuple[str, ...] = MANAGEMENT_PERMISSIONS
+# Excluded from direct-grant eligibility even though non-baseline: granting
+# access_effective.manage to anyone who isn't already a Portal Administrator
+# would be inert (the mutation endpoints separately hard-require the
+# portal_administrator ROLE, see _require_actor_is_portal_administrator in
+# api/v1/admin.py) - offering it as a grantable checkbox would be misleading.
+NON_GRANTABLE_PERMISSIONS: frozenset[str] = frozenset({PERM_ACCESS_EFFECTIVE_MANAGE})
+
+GRANTABLE_DIRECT_PERMISSIONS: tuple[str, ...] = tuple(
+    k for k in MANAGEMENT_PERMISSIONS if k not in NON_GRANTABLE_PERMISSIONS
+)
 
 # --------------------------------------------------------------------------- #
 # Role catalogue                                                              #
