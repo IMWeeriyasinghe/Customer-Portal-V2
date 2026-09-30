@@ -115,6 +115,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     setUserRoles: vi.fn(),
     listAdminClients: vi.fn(),
     listClientLookup: vi.fn(),
+    listUserLookup: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
     listPreassignments: vi.fn(),
@@ -338,6 +339,7 @@ describe("AdminView", () => {
     );
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listClientLookup).mockResolvedValue([]);
+    vi.mocked(api.listUserLookup).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);
     vi.mocked(api.listPreassignments).mockResolvedValue([]);
@@ -1632,6 +1634,52 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Manage roles" })).not.toBeInTheDocument();
       void user;
+    });
+
+    it("v2.5.0: an access_relationships.manage-only persona sees only the Relationships sub-tab", async () => {
+      mockMeState.current = {
+        me: {
+          user_id: "carla", email: "carla@example.com", display_name: "Carla", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["access_relationships.view", "access_relationships.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument(),
+      );
+      await selectCategory(user, "Access & Relationships");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Relationships" })).toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: "Relationships" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("tab", { name: "Users" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Effective Access" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Derived Access" })).not.toBeInTheDocument();
+    });
+
+    it("v2.5.0: a preassignments.manage-only persona sees only the Preassignments subsection under Team Assignments, not the manager/employee Assignments subsection", async () => {
+      mockMeState.current = {
+        me: {
+          user_id: "carla", email: "carla@example.com", display_name: "Carla", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["preassignments.view", "preassignments.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Team Assignments/ })).toBeInTheDocument());
+      await selectCategory(user, "Team Assignments");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Preassignments" })).toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: "Preassignments" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("tab", { name: "Assignments" })).not.toBeInTheDocument();
+      // preassignments.manage holds the Create form.
+      expect(await screen.findByRole("button", { name: "Create" })).toBeInTheDocument();
     });
 
     it("the users table keeps a horizontal-scroll wrapper so the extra column stays usable on narrow screens", async () => {

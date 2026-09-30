@@ -101,8 +101,8 @@ def test_permissions_for_role_keys_unions_correctly():
 
 
 def test_sixteen_permissions_exactly():
-    assert len(ALL_PERMISSIONS) == 18
-    assert len(set(ALL_PERMISSIONS)) == 18  # no duplicates
+    assert len(ALL_PERMISSIONS) == 26
+    assert len(set(ALL_PERMISSIONS)) == 26  # no duplicates
 
 
 # --------------------------------------------------------------------------- #
@@ -259,7 +259,7 @@ def test_a_revoked_row_can_be_reactivated_without_creating_another_row(db_sessio
 def test_seed_rbac_catalogue_populates_expected_counts(db_session):
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 18
+    assert db_session.query(Permission).count() == 26
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
@@ -269,7 +269,7 @@ def test_seed_rbac_catalogue_is_idempotent(db_session):
     seed_rbac_catalogue(db_session)
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 18
+    assert db_session.query(Permission).count() == 26
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges

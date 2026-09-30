@@ -15,6 +15,7 @@ import {
   type AdminEmployee,
   type AdminUser,
   type ClientLookupOption,
+  type UserLookupOption,
   type DerivedAccessStatus,
   type Me,
   type OverviewSummary,
@@ -161,11 +162,30 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
 // its permissions (architecture plan §8). Backend enforcement is
 // authoritative - this list only decides what the UI offers.
 const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonly string[]> = {
-  // `access` also opens for a Portal Operations Manager (derived_access.*) so
-  // they can reach the Derived Access sub-section; the Users / Relationships
-  // sub-sections stay independently gated on access.manage in their own markup.
-  access: [PERMISSIONS.accessManage, PERMISSIONS.derivedAccessView, PERMISSIONS.derivedAccessManage],
-  team: [PERMISSIONS.teamAssignmentsManage],
+  // `access` opens for anyone holding at least one of its four sub-tabs'
+  // permissions (v2.5.0: the granular access_users.*/access_relationships.*/
+  // access_effective.*/derived_access.* pairs, plus legacy access.manage as
+  // a still-valid alternative). ACCESS_SUBTAB_PERMISSIONS below decides
+  // which of the four sub-tabs an individual holder actually sees.
+  access: [
+    PERMISSIONS.accessManage,
+    PERMISSIONS.accessUsersView,
+    PERMISSIONS.accessUsersManage,
+    PERMISSIONS.accessRelationshipsView,
+    PERMISSIONS.accessRelationshipsManage,
+    PERMISSIONS.accessEffectiveView,
+    PERMISSIONS.accessEffectiveManage,
+    PERMISSIONS.derivedAccessView,
+    PERMISSIONS.derivedAccessManage,
+  ],
+  // `team` opens for team_assignments.manage OR the new preassignments.*
+  // pair - TEAM_SUBTAB_PERMISSIONS below decides which of its two
+  // sub-tabs an individual holder actually sees.
+  team: [
+    PERMISSIONS.teamAssignmentsManage,
+    PERMISSIONS.preassignmentsView,
+    PERMISSIONS.preassignmentsManage,
+  ],
   content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
   sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
   invitations: [PERMISSIONS.portalInvitationsManage],
@@ -173,6 +193,32 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
   explorer: [PERMISSIONS.dataExplorerView],
 };
+
+// Which sub-tab(s) of the "access" category an individual permission holder
+// may see (v2.5.0 - genuine per-sub-tab frontend gating; previously none of
+// the four sub-tabs had any real permission check, only this category-level
+// list above). access.manage remains a valid alternative on every one.
+const ACCESS_SUBTAB_PERMISSIONS = {
+  users: [PERMISSIONS.accessManage, PERMISSIONS.accessUsersView, PERMISSIONS.accessUsersManage],
+  relationships: [
+    PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage,
+  ],
+  effective: [PERMISSIONS.accessManage, PERMISSIONS.accessEffectiveView, PERMISSIONS.accessEffectiveManage],
+  derived: [PERMISSIONS.derivedAccessView, PERMISSIONS.derivedAccessManage],
+} as const;
+
+// Which sub-tab(s) of the "team" category an individual permission holder
+// may see - "assignments" (team-scoped manager/employee rosters) and
+// "preassignments" are independent capabilities (v2.5.0 correction 5): a
+// preassignments.*-only holder must not also see the unrelated
+// manager/employee assignments sub-tab, and vice versa.
+const TEAM_SUBTAB_PERMISSIONS = {
+  assignments: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage],
+  preassignments: [
+    PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage,
+    PERMISSIONS.preassignmentsView, PERMISSIONS.preassignmentsManage,
+  ],
+} as const;
 
 function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
   const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
@@ -400,6 +446,7 @@ export function AdminView() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [clientLookup, setClientLookup] = useState<ClientLookupOption[]>([]);
+  const [userLookup, setUserLookup] = useState<UserLookupOption[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   // Task 5 - searchable union of already-provisioned users and never-
@@ -568,6 +615,32 @@ export function AdminView() {
       setActiveCategory(permittedCategories[0]);
     }
   }, [permittedCategories, activeCategory]);
+
+  // Same pattern, one level down (v2.5.0): which of the "access" category's
+  // four sub-tabs, and the "team" category's two sub-tabs, this caller may
+  // actually see - and snap the current selection to the first permitted
+  // one if it isn't (never default to a hidden "users"/"assignments" tab).
+  const permittedAccessSubtabs = useMemo<(keyof typeof ACCESS_SUBTAB_PERMISSIONS)[]>(() => {
+    return (Object.keys(ACCESS_SUBTAB_PERMISSIONS) as (keyof typeof ACCESS_SUBTAB_PERMISSIONS)[]).filter(
+      (id) => hasAnyPermission(me, ACCESS_SUBTAB_PERMISSIONS[id]),
+    );
+  }, [me]);
+  useEffect(() => {
+    if (permittedAccessSubtabs.length > 0 && !permittedAccessSubtabs.includes(accessSubsection)) {
+      setAccessSubsection(permittedAccessSubtabs[0]);
+    }
+  }, [permittedAccessSubtabs, accessSubsection]);
+
+  const permittedTeamSubtabs = useMemo<(keyof typeof TEAM_SUBTAB_PERMISSIONS)[]>(() => {
+    return (Object.keys(TEAM_SUBTAB_PERMISSIONS) as (keyof typeof TEAM_SUBTAB_PERMISSIONS)[]).filter((id) =>
+      hasAnyPermission(me, TEAM_SUBTAB_PERMISSIONS[id]),
+    );
+  }, [me]);
+  useEffect(() => {
+    if (permittedTeamSubtabs.length > 0 && !permittedTeamSubtabs.includes(teamSubsection)) {
+      setTeamSubsection(permittedTeamSubtabs[0]);
+    }
+  }, [permittedTeamSubtabs, teamSubsection]);
 
   // Reflect the active tab into `?tab=` (merging, so a section's own
   // search/sort/filter/page params are left untouched). Covers every entry
@@ -757,7 +830,8 @@ export function AdminView() {
       // Preassignments Client field populates whenever Team Assignments is
       // opened directly - never dependent on Access & Relationships having
       // been visited first in this session (that was the original bug).
-      { key: "clientLookup", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listClientLookup(headers), apply: (v) => setClientLookup(v as ClientLookupOption[]) },
+      { key: "clientLookup", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage, PERMISSIONS.preassignmentsView, PERMISSIONS.preassignmentsManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access", "team"], run: () => api.listClientLookup(headers), apply: (v) => setClientLookup(v as ClientLookupOption[]) },
+      { key: "userLookup", label: "users", needs: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access"], run: () => api.listUserLookup(headers), apply: (v) => setUserLookup(v as UserLookupOption[]) },
       { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
       { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
       { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, categories: ["team"], run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
@@ -1086,7 +1160,9 @@ export function AdminView() {
             ["relationships", "Relationships", "Client access scope"],
             ["effective", "Effective Access", "Individual capabilities"],
             ["derived", "Derived Access", "Automated access rules"],
-          ].map(([id, label, description]) => (
+          ]
+            .filter(([id]) => permittedAccessSubtabs.includes(id as keyof typeof ACCESS_SUBTAB_PERMISSIONS))
+            .map(([id, label, description]) => (
             <button key={id} type="button" role="tab" aria-label={label} aria-selected={accessSubsection === id} onClick={() => setAccessSubsection(id as typeof accessSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 ${accessSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={accessSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : { color: "var(--dt-text-primary)" }}>
               <span className="block text-xs font-semibold">{label}</span>
               <span className="mt-0.5 hidden text-[10px] font-normal text-slate-500 lg:block">{description}</span>
@@ -1103,7 +1179,12 @@ export function AdminView() {
           {[
             ["admin-team", "Assignments", "Current manager teams"],
             ["admin-preassignments", "Preassignments", "Access before first sign-in"],
-          ].map(([id, label, description]) => {
+          ]
+            .filter(([id]) => {
+              const sub = id === "admin-team" ? "assignments" : "preassignments";
+              return permittedTeamSubtabs.includes(sub as keyof typeof TEAM_SUBTAB_PERMISSIONS);
+            })
+            .map(([id, label, description]) => {
             const sub = id === "admin-team" ? "assignments" : "preassignments";
             const active = teamSubsection === sub;
             return <button
@@ -1213,8 +1294,25 @@ export function AdminView() {
       <RelationshipsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "relationships"}
         headers={headers}
-        users={users}
-        clients={clients}
+        canManage={hasAnyPermission(me, [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsManage])}
+        userOptions={userLookup}
+        usersLoading={
+          activeCategory === SECTION_CATEGORY["admin-relationships"] &&
+          accessSubsection === "relationships" &&
+          refreshing &&
+          userLookup.length === 0
+        }
+        usersError={partialErrors.userLookup ?? null}
+        onRetryUsers={() => refresh({ keys: ["userLookup"], silent: true })}
+        clientOptions={clientLookup}
+        clientsLoading={
+          activeCategory === SECTION_CATEGORY["admin-relationships"] &&
+          accessSubsection === "relationships" &&
+          refreshing &&
+          clientLookup.length === 0
+        }
+        clientsError={partialErrors.clientLookup ?? null}
+        onRetryClients={() => refresh({ keys: ["clientLookup"], silent: true })}
         setRelationships={setRelationships}
         runAction={runAction}
       />
@@ -1233,6 +1331,7 @@ export function AdminView() {
         <DerivedAccessSection
           headers={headers}
           active={activeCategory === SECTION_CATEGORY["admin-derived-access"] && accessSubsection === "derived"}
+          canManage={hasAnyPermission(me, [PERMISSIONS.accessManage, PERMISSIONS.derivedAccessManage])}
           onStatusChange={setDerivedStatusOverview}
         />
       </section>
@@ -1252,6 +1351,11 @@ export function AdminView() {
       <PreassignmentsSection
         hidden={activeCategory !== SECTION_CATEGORY["admin-preassignments"] || teamSubsection !== "preassignments"}
         headers={headers}
+        canManage={hasAnyPermission(me, [
+          PERMISSIONS.accessManage,
+          PERMISSIONS.teamAssignmentsManage,
+          PERMISSIONS.preassignmentsManage,
+        ])}
         clientOptions={clientLookup}
         clientsLoading={
           activeCategory === SECTION_CATEGORY["admin-preassignments"] &&

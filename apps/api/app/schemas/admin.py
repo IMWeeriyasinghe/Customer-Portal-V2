@@ -164,6 +164,19 @@ class ClientLookupOut(BaseModel):
     is_active: bool
 
 
+class UserLookupOut(BaseModel):
+    """
+    Minimal, active-only user projection for the Relationships grant form's
+    User picker (v2.5.0) - reachable by access_relationships.view/.manage
+    alone, deliberately excluding is_portal_admin/roles/access_basis, which
+    are access_users.*-only concerns (the full GET /admin/users surface).
+    """
+
+    id: uuid.UUID
+    email: str
+    display_name: str
+
+
 class AdminEmployeeOut(BaseModel):
     id: uuid.UUID
     # Resolved, preferred-aware presentation name (resolve_display_name).

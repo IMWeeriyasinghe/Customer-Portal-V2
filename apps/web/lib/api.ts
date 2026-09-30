@@ -268,6 +268,19 @@ export const PERMISSIONS = {
   securityAuditView: "security_audit.view",
   impersonationUse: "impersonation.use",
   accessManage: "access.manage",
+  // Granular successors to access.manage (v2.5.0) - access.manage itself
+  // stays valid on every endpoint during the transition; these are additive.
+  accessUsersView: "access_users.view",
+  accessUsersManage: "access_users.manage",
+  accessRelationshipsView: "access_relationships.view",
+  accessRelationshipsManage: "access_relationships.manage",
+  accessEffectiveView: "access_effective.view",
+  // Not independently grantable (see the backend's NON_GRANTABLE_PERMISSIONS)
+  // - included here only so portal_administrator's own permission set and
+  // any route-gate checks resolve correctly. Never offered as a checkbox.
+  accessEffectiveManage: "access_effective.manage",
+  preassignmentsView: "preassignments.view",
+  preassignmentsManage: "preassignments.manage",
   teamAssignmentsManage: "team_assignments.manage",
   derivedAccessView: "derived_access.view",
   derivedAccessManage: "derived_access.manage",
@@ -288,6 +301,14 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.securityAuditView,
   PERMISSIONS.impersonationUse,
   PERMISSIONS.accessManage,
+  PERMISSIONS.accessUsersView,
+  PERMISSIONS.accessUsersManage,
+  PERMISSIONS.accessRelationshipsView,
+  PERMISSIONS.accessRelationshipsManage,
+  PERMISSIONS.accessEffectiveView,
+  PERMISSIONS.accessEffectiveManage,
+  PERMISSIONS.preassignmentsView,
+  PERMISSIONS.preassignmentsManage,
   PERMISSIONS.teamAssignmentsManage,
   PERMISSIONS.derivedAccessView,
   PERMISSIONS.derivedAccessManage,
@@ -707,6 +728,15 @@ export interface ClientLookupOption {
   id: string;
   name: string;
   is_active: boolean;
+}
+
+/** Minimal active-user projection from /admin/users/lookup - reachable by
+ * access_relationships.view/.manage alone (the Relationships grant form's
+ * User field), unlike the full AdminUser/GET /admin/users surface. */
+export interface UserLookupOption {
+  id: string;
+  email: string;
+  display_name: string;
 }
 
 export interface AdminEmployee {
@@ -1346,6 +1376,8 @@ export const api = {
   listAdminClients: (auth: AuthHeaders) => apiFetch<AdminClient[]>("/api/v1/admin/clients", auth),
   listClientLookup: (auth: AuthHeaders) =>
     apiFetch<ClientLookupOption[]>("/api/v1/admin/clients/lookup", auth),
+  listUserLookup: (auth: AuthHeaders) =>
+    apiFetch<UserLookupOption[]>("/api/v1/admin/users/lookup", auth),
   listAdminEmployees: (auth: AuthHeaders) => apiFetch<AdminEmployee[]>("/api/v1/admin/employees", auth),
   listRelationships: (auth: AuthHeaders) => apiFetch<Relationship[]>("/api/v1/admin/relationships", auth),
   grantRelationship: (

@@ -4,10 +4,10 @@ import { useCallback, useState } from "react";
 
 import {
   api,
-  type AdminClient,
-  type AdminUser,
   type AuthHeaders,
+  type ClientLookupOption,
   type Relationship,
+  type UserLookupOption,
 } from "@/lib/api";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
@@ -22,8 +22,8 @@ import {
   primaryBtnCls,
   selectCls,
   SortableTh,
-  userPickerOptions,
 } from "./adminShared";
+import { InlineLoader } from "./InlineLoader";
 
 type RunAction = (
   action: () => Promise<unknown>,
@@ -37,15 +37,32 @@ const REL_SOURCES = ["PORTAL", "BAMBOO_HR", "SYSTEM", "LEGACY_MIGRATION"];
 export function RelationshipsSection({
   hidden,
   headers,
-  users,
-  clients,
+  canManage,
+  userOptions,
+  usersLoading,
+  usersError,
+  onRetryUsers,
+  clientOptions,
+  clientsLoading,
+  clientsError,
+  onRetryClients,
   setRelationships,
   runAction,
 }: {
   hidden: boolean;
   headers: AuthHeaders;
-  users: AdminUser[];
-  clients: AdminClient[];
+  /** access_relationships.manage (or legacy access.manage) - view-only
+   *  holders (access_relationships.view alone) see the list but not the
+   *  Grant form or Revoke buttons (v2.5.0). */
+  canManage: boolean;
+  userOptions: UserLookupOption[];
+  usersLoading: boolean;
+  usersError: string | null;
+  onRetryUsers: () => void;
+  clientOptions: ClientLookupOption[];
+  clientsLoading: boolean;
+  clientsError: string | null;
+  onRetryClients: () => void;
   /** The shared list AdminView keeps for Team Assignments - this section
    *  only writes to it (its own table is server-driven). */
   setRelationships: React.Dispatch<React.SetStateAction<Relationship[]>>;
@@ -103,82 +120,120 @@ export function RelationshipsSection({
         <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>{table.totalCount ?? "—"} relationship{table.totalCount === 1 ? "" : "s"}</span>
       </div>
 
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!grantUserId || !grantClientId || granting) return;
-          setGranting(true);
-          try { await runAction(
-            () =>
-              api.grantRelationship(headers, {
-                user_id: grantUserId,
-                client_id: grantClientId,
-                assignment_type: grantType,
-                manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
-              }),
-            undefined,
-            {
-              apply: (row) => {
-                syncShared(row as Relationship, "upsert");
-                table.reload();
-                setGrantUserId("");
-                setGrantClientId("");
+      {canManage && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!grantUserId || !grantClientId || granting) return;
+            setGranting(true);
+            try { await runAction(
+              () =>
+                api.grantRelationship(headers, {
+                  user_id: grantUserId,
+                  client_id: grantClientId,
+                  assignment_type: grantType,
+                  manager_scope: grantType === "CLIENT_MANAGER" ? grantManagerScope : null,
+                }),
+              undefined,
+              {
+                apply: (row) => {
+                  syncShared(row as Relationship, "upsert");
+                  table.reload();
+                  setGrantUserId("");
+                  setGrantClientId("");
+                },
+                bumpOverview: true,
               },
-              bumpOverview: true,
-            },
-          ); } finally { setGranting(false); }
-        }}
-        className="mt-5 flex flex-wrap items-end gap-3 rounded-xl border p-4 shadow-sm"
-        style={{ borderColor: "#f4c7ad", background: "linear-gradient(110deg, white, color-mix(in srgb, #fff7ed 75%, white))" }}
-        aria-busy={granting}
-      >
-        <Field label="User">
-          <Combobox
-            label="Grant relationship: user"
-            value={grantUserId}
-            onChange={setGrantUserId}
-            options={[{ value: "", label: "Select…" }, ...userPickerOptions(users)]}
-            placeholder="Select…"
-            menuWidth={320}
-          />
-        </Field>
-        <Field label="Client">
-          <Combobox
-            label="Grant relationship: client"
-            value={grantClientId}
-            onChange={setGrantClientId}
-            options={[{ value: "", label: "Select…" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]}
-            placeholder="Select…"
-          />
-        </Field>
-        <Field label="Type">
-          <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className={selectCls}>
-            {ASSIGNMENT_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {grantType === "CLIENT_MANAGER" && (
-          <Field label="Manager scope">
-            <select
-              value={grantManagerScope}
-              onChange={(e) => setGrantManagerScope(e.target.value)}
-              className={selectCls}
-            >
-              {MANAGER_SCOPES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
+            ); } finally { setGranting(false); }
+          }}
+          className="mt-5 flex flex-wrap items-end gap-3 rounded-xl border p-4 shadow-sm"
+          style={{ borderColor: "#f4c7ad", background: "linear-gradient(110deg, white, color-mix(in srgb, #fff7ed 75%, white))" }}
+          aria-busy={granting}
+        >
+          <Field label="User">
+            <div className="relative" aria-busy={usersLoading}>
+              <Combobox
+                label="Grant relationship: user"
+                value={grantUserId}
+                onChange={setGrantUserId}
+                options={userOptions.map((u) => ({
+                  value: u.id,
+                  label: u.display_name || u.email,
+                  sublabel: u.display_name ? u.email : undefined,
+                }))}
+                placeholder={usersLoading ? "Loading users…" : usersError ? "Unable to load users" : "Search…"}
+                menuWidth={320}
+                disabled={usersLoading || Boolean(usersError)}
+              />
+              {usersLoading && (
+                <div className="pointer-events-none absolute inset-y-0 right-9 flex items-center">
+                  <InlineLoader label="Loading users…" size="xs" visuallyHiddenLabel />
+                </div>
+              )}
+            </div>
+            {usersError && (
+              <div className="mt-1.5 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+                <span>Unable to load users.</span>
+                <button type="button" onClick={onRetryUsers} className="font-semibold underline">Retry</button>
+              </div>
+            )}
+          </Field>
+          <Field label="Client">
+            <div className="relative" aria-busy={clientsLoading}>
+              <Combobox
+                label="Grant relationship: client"
+                value={grantClientId}
+                onChange={setGrantClientId}
+                options={clientOptions.map((c) => ({ value: c.id, label: c.name }))}
+                placeholder={clientsLoading ? "Loading clients…" : clientsError ? "Unable to load clients" : "Search…"}
+                disabled={clientsLoading || Boolean(clientsError)}
+              />
+              {clientsLoading && (
+                <div className="pointer-events-none absolute inset-y-0 right-9 flex items-center">
+                  <InlineLoader label="Loading clients…" size="xs" visuallyHiddenLabel />
+                </div>
+              )}
+            </div>
+            {clientsError && (
+              <div className="mt-1.5 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+                <span>Unable to load clients.</span>
+                <button type="button" onClick={onRetryClients} className="font-semibold underline">Retry</button>
+              </div>
+            )}
+          </Field>
+          <Field label="Type">
+            <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className={selectCls}>
+              {ASSIGNMENT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
                 </option>
               ))}
             </select>
           </Field>
-        )}
-        <button type="submit" disabled={!grantUserId || !grantClientId || granting} className={primaryBtnCls}>
-          {granting ? "Granting…" : "Grant"}
-        </button>
-      </form>
+          {grantType === "CLIENT_MANAGER" && (
+            <Field label="Manager scope">
+              <select
+                value={grantManagerScope}
+                onChange={(e) => setGrantManagerScope(e.target.value)}
+                className={selectCls}
+              >
+                {MANAGER_SCOPES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <button
+            type="submit"
+            disabled={!grantUserId || !grantClientId || granting || usersLoading || clientsLoading}
+            className={primaryBtnCls}
+          >
+            {granting ? "Granting…" : "Grant"}
+          </button>
+        </form>
+      )}
 
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <input
@@ -291,7 +346,7 @@ export function RelationshipsSection({
                       : r.status}
                   </td>
                   <td className="px-4 py-2">
-                    {busyRowId === r.id ? <span role="status" className="text-xs font-medium text-orange-700">Revoking…</span> : r.status === "ACTIVE" ? (
+                    {busyRowId === r.id ? <span role="status" className="text-xs font-medium text-orange-700">Revoking…</span> : canManage && r.status === "ACTIVE" ? (
                       <button
                         type="button"
                         onClick={() => {

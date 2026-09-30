@@ -5,6 +5,8 @@ import { Fragment, useCallback, useRef, useState } from "react";
 import {
   api,
   ApiError,
+  hasAnyPermission,
+  PERMISSIONS,
   roleLabel,
   type AdminUser,
   type AdminUserDetail,
@@ -79,6 +81,11 @@ export function UsersSection({
   const [usersSubView, setUsersSubView] = useState<"byUser" | "byRole">("byUser");
 
   const canManageFunctionRoles = me?.roles?.includes("portal_administrator") ?? false;
+  // Deactivate/reactivate is gated on the narrower access_users.manage
+  // permission (v2.5.0) - promote-to-admin and role grant/revoke stay
+  // exclusively role-gated above (canManageFunctionRoles), unchanged: an
+  // access_users.manage-only holder must never see either control.
+  const canManage = hasAnyPermission(me, [PERMISSIONS.accessManage, PERMISSIONS.accessUsersManage]);
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -423,20 +430,22 @@ export function UsersSection({
                                   {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={userMut.isPendingId(u.id)}
-                                onClick={() => toggleActive(u)}
-                                className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
-                              >
-                                {userMut.isPendingId(u.id)
-                                  ? u.is_active
-                                    ? "Deactivating…"
-                                    : "Activating…"
-                                  : u.is_active
-                                    ? "Deactivate"
-                                    : "Activate"}
-                              </button>
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  disabled={userMut.isPendingId(u.id)}
+                                  onClick={() => toggleActive(u)}
+                                  className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
+                                >
+                                  {userMut.isPendingId(u.id)
+                                    ? u.is_active
+                                      ? "Deactivating…"
+                                      : "Activating…"
+                                    : u.is_active
+                                      ? "Deactivate"
+                                      : "Activate"}
+                                </button>
+                              )}
                               {userMut.error?.id === u.id && (
                                 <span
                                   className="text-xs"

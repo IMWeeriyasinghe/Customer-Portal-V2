@@ -66,6 +66,7 @@ from app.models.rbac import (
     FIXED_GRANTABLE_ROLES,
     GRANTABLE_DIRECT_PERMISSIONS,
     MANAGEMENT_PERMISSIONS,
+    NON_GRANTABLE_PERMISSIONS,
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
     ROLE_ORG_WIDE_VIEWER,
@@ -164,6 +165,7 @@ from app.schemas.admin import (
     SyncRunOut,
     UpdateAnnouncementRequest,
     UpdateAuditRetentionConfigRequest,
+    UserLookupOut,
 )
 from app.services import derived_access_workflow
 from app.services.audit import record_audit_event
@@ -1216,7 +1218,9 @@ def list_users(
     active: bool | None = Query(default=None, description="Filter by is_active"),
     has_direct_grant: bool | None = Query(default=None, description="Has an active direct permission grant"),
     access_basis: list[str] | None = Query(default=None, description="Match ANY access-basis token"),
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_users.view", "access_users.manage")
+    ),
     db: Session = Depends(get_db),
 ) -> list[AdminUserOut]:
     query = db.query(User)
@@ -1553,10 +1557,38 @@ def _suppressions_out(db: Session, rows: list[DerivedAccessSuppression]) -> list
     ]
 
 
+@router.get("/users/lookup", response_model=list[UserLookupOut])
+def list_user_lookup(
+    q: str | None = Query(default=None, description="Case-insensitive substring of email or display name"),
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_relationships.view", "access_relationships.manage")
+    ),
+    db: Session = Depends(get_db),
+) -> list[UserLookupOut]:
+    """
+    Minimal, active-only user projection for the Relationships grant form's
+    User picker (v2.5.0) - reachable by access_relationships.view/.manage
+    alone, so a Relationships-only persona never needs access_users.view/
+    .manage (and thus never needs the full GET /admin/users surface) just
+    to pick a user here. Registered before /users/{user_id} so "lookup"
+    is never swallowed as a path parameter.
+    """
+    query = db.query(User).filter(User.is_active == true())
+    if q:
+        needle = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(func.lower(User.email).like(needle), func.lower(User.display_name).like(needle))
+        )
+    query = query.order_by(User.display_name, User.email, User.id)
+    return [UserLookupOut(id=u.id, email=u.email, display_name=u.display_name) for u in query.all()]
+
+
 @router.get("/users/{user_id}", response_model=AdminUserDetailOut)
 def get_user_detail(
     user_id: uuid.UUID,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_users.view", "access_users.manage")
+    ),
     db: Session = Depends(get_db),
 ) -> AdminUserDetailOut:
     user = db.query(User).filter(User.id == user_id).first()
@@ -1604,7 +1636,7 @@ def get_user_detail(
 def patch_user_active(
     user_id: uuid.UUID,
     payload: PatchUserActiveRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_users.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
@@ -1654,7 +1686,7 @@ def patch_user_active(
 def patch_user_portal_admin(
     user_id: uuid.UUID,
     payload: PatchUserPortalAdminRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_users.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
@@ -1662,6 +1694,10 @@ def patch_user_portal_admin(
     Promote a portal user to Portal Administrator, or remove that role.
 
     Backend/DB-enforced safety rules (never only the UI):
+      * The actor must hold the portal_administrator ROLE itself (not just
+        access_users.manage) - v2.5.0 closes a real pre-existing gap here,
+        matching the same hard guard already used by role grant/revoke and
+        Effective Access grant/revoke (_require_actor_is_portal_administrator).
       * The permanently protected system owner cannot be demoted (403).
       * An admin cannot remove their own Portal Administrator access in
         the same session (403) - promote another admin first.
@@ -1674,6 +1710,7 @@ def patch_user_portal_admin(
     transaction (user.portal_admin_granted / _revoked): a failure to
     record the audit event rolls the role change back with it.
     """
+    _require_actor_is_portal_administrator(db, admin)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
@@ -1770,7 +1807,7 @@ def _require_actor_is_portal_administrator(db: Session, admin: User) -> None:
 def grant_user_role(
     user_id: uuid.UUID,
     payload: GrantRoleRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_users.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserRolesOut:
@@ -1820,7 +1857,7 @@ def grant_user_role(
 def revoke_user_role(
     user_id: uuid.UUID,
     role_key: str,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_users.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> UserRolesOut:
@@ -1894,7 +1931,7 @@ class SetUserRolesRequest(BaseModel):
 def set_user_roles(
     user_id: uuid.UUID,
     payload: SetUserRolesRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_users.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> AdminUserOut:
@@ -2024,7 +2061,12 @@ _ROLES_GRANTING: dict[str, list[str]] = {
 
 @router.get("/permission-catalogue", response_model=PermissionCatalogueOut)
 def get_permission_catalogue(
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(
+        require_any_permission(
+            "access.manage", "access_users.view", "access_users.manage",
+            "access_effective.view", "access_effective.manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ) -> PermissionCatalogueOut:
     """
@@ -2080,7 +2122,9 @@ def _effective_access_out(db: Session, target: User) -> EffectiveAccessOut:
 @router.get("/users/{user_id}/effective-access", response_model=EffectiveAccessOut)
 def get_user_effective_access(
     user_id: uuid.UUID,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_effective.view", "access_effective.manage")
+    ),
     db: Session = Depends(get_db),
 ) -> EffectiveAccessOut:
     """Assigned roles, role-inherited permissions, direct grants (with history) and the enforced union."""
@@ -2096,7 +2140,7 @@ def get_user_effective_access(
 def grant_user_permission(
     user_id: uuid.UUID,
     payload: GrantPermissionRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_effective.manage")),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -2113,6 +2157,11 @@ def grant_user_permission(
             detail="The per-user entitlement layer is currently disabled (ENTITLEMENTS_ENABLED).",
         )
     _require_actor_is_portal_administrator(db, admin)
+    if payload.permission_key in NON_GRANTABLE_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Effective Access management is Portal-Administrator-only and cannot be granted directly.",
+        )
     if payload.permission_key not in GRANTABLE_DIRECT_PERMISSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2168,7 +2217,7 @@ def grant_user_permission(
 def revoke_user_permission(
     user_id: uuid.UUID,
     permission_key: str,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_effective.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> EffectiveAccessOut:
@@ -2461,15 +2510,22 @@ def list_clients(
 @router.get("/clients/lookup", response_model=list[ClientLookupOut])
 def list_client_lookup(
     q: str | None = Query(default=None, description="Case-insensitive substring of the client name"),
-    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission(
+            "access.manage", "team_assignments.manage",
+            "preassignments.view", "preassignments.manage",
+            "access_relationships.view", "access_relationships.manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ) -> list[ClientLookupOut]:
     """
-    Minimal, active-only client projection for the Preassignments Client
-    field - reachable by team_assignments.manage alone so a Team
-    Assignments-only persona never needs access.manage (and thus never
-    needs the full Access & Relationships surface, which GET /clients and
-    its admin-only fields are reserved for) just to pick a client here.
+    Minimal, active-only client projection for the Preassignments and
+    Relationships Client fields - reachable by team_assignments.manage,
+    preassignments.*, or access_relationships.* alone (v2.5.0) so none of
+    those narrower personas ever needs the full Access & Relationships
+    surface, which GET /clients and its admin-only fields are reserved for,
+    just to pick a client here.
     """
     query = db.query(Client).filter(Client.is_active == true())
     if q:
@@ -2574,7 +2630,9 @@ def list_relationships(
     status_filter: str | None = Query(default=None, alias="status"),
     assignment_type: str | None = Query(default=None),
     source: str | None = Query(default=None),
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_relationships.view", "access_relationships.manage")
+    ),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:
     query = (
@@ -2652,7 +2710,7 @@ def _relationship_out(db: Session, assignment) -> RelationshipOut:
 )
 def create_user_client_assignment(
     payload: GrantUserClientAssignmentRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_relationships.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> RelationshipOut:
@@ -2681,7 +2739,7 @@ def create_user_client_assignment(
 def patch_user_client_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
-    admin: User = Depends(require_permission("access.manage")),
+    admin: User = Depends(require_any_permission("access.manage", "access_relationships.manage")),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> RelationshipOut:
@@ -3394,7 +3452,11 @@ def list_preassignments_endpoint(
     dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
-    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission(
+            "access.manage", "team_assignments.manage", "preassignments.view", "preassignments.manage"
+        )
+    ),
     db: Session = Depends(get_db),
 ) -> list[PreassignmentOut]:
     offset_page = resolve_offset_page(page, page_size)
@@ -3439,7 +3501,9 @@ _CLIENT_MANDATORY_PREASSIGNMENT_ROLES = (CLIENT_USER, CLIENT_MANAGER)
 @router.post("/preassignments", response_model=PreassignmentOut, status_code=status.HTTP_201_CREATED)
 def create_preassignment_endpoint(
     payload: CreatePreassignmentRequest,
-    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "team_assignments.manage", "preassignments.manage")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:
@@ -3496,7 +3560,9 @@ def create_preassignment_endpoint(
 def patch_preassignment_endpoint(
     preassignment_id: uuid.UUID,
     payload: PatchPreassignmentRequest,
-    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "team_assignments.manage", "preassignments.manage")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> PreassignmentOut:

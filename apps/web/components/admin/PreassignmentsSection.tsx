@@ -56,6 +56,7 @@ function spinner(label: string) {
 export function PreassignmentsSection({
   hidden,
   headers,
+  canManage,
   clientOptions,
   clientsLoading,
   clientsError,
@@ -66,6 +67,10 @@ export function PreassignmentsSection({
 }: {
   hidden: boolean;
   headers: AuthHeaders;
+  /** preassignments.manage (or legacy access.manage/team_assignments.manage)
+   *  - view-only holders (preassignments.view alone) see the register but
+   *  not the Create form or Approve/Reject controls (v2.5.0). */
+  canManage: boolean;
   clientOptions: ClientLookupOption[];
   clientsLoading: boolean;
   clientsError: string | null;
@@ -160,8 +165,8 @@ export function PreassignmentsSection({
           </div>
         </div>
 
-        <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]">
-          <aside className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
+        <div className={`mt-5 grid min-w-0 items-start gap-5 ${canManage ? "xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]" : ""}`}>
+          {canManage && <aside className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
             <div className="border-b px-4 py-3" style={{ borderColor: "var(--dt-border-base)", background: "linear-gradient(110deg, var(--dt-surface-50), color-mix(in srgb, #f5b800 10%, white))" }}>
               <h3 className="text-base font-semibold">Create preassignment</h3>
               <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>Define the intended role and optional client before first login.</p>
@@ -244,7 +249,7 @@ export function PreassignmentsSection({
               </div>
               <button type="submit" disabled={!preEmail || creating || clientBlocksSubmit} className={`${primaryBtnCls} w-full justify-center`}>{creating ? spinner("Creating…") : "Create"}</button>
             </form>
-          </aside>
+          </aside>}
 
           <div className="min-w-0 overflow-hidden rounded-xl border shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "white" }}>
             <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
@@ -266,7 +271,7 @@ export function PreassignmentsSection({
                   {table.rows.length === 0 && !table.loading ? <tr><td colSpan={4} className="px-4 py-10 text-center text-slate-500">No preassignments match these filters.</td></tr> : table.rows.map((preassignment) => (
                     <tr key={preassignment.id} className={`border-t transition-colors ${busyRowId === preassignment.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`} style={{ borderColor: "var(--dt-border-base)" }} aria-busy={busyRowId === preassignment.id}>
                       <td className="px-4 py-3 font-medium break-all">{preassignment.email}</td><td className="px-4 py-3">{displayLabel(preassignment.intended_role)}</td><td className="px-4 py-3"><span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span></td>
-                      <td className="px-4 py-3 text-right">{busyRowId === preassignment.id ? spinner("Updating…") : preassignment.status === "PENDING" ? <div className="flex justify-end gap-2"><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Approve</button><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Reject</button></div> : <span className="text-xs text-slate-400">No action</span>}</td>
+                      <td className="px-4 py-3 text-right">{busyRowId === preassignment.id ? spinner("Updating…") : canManage && preassignment.status === "PENDING" ? <div className="flex justify-end gap-2"><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Approve</button><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Reject</button></div> : <span className="text-xs text-slate-400">No action</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -277,7 +282,7 @@ export function PreassignmentsSection({
               {table.rows.length === 0 && !table.loading ? <p className="px-4 py-10 text-center text-sm text-slate-500">No preassignments match these filters.</p> : table.rows.map((preassignment) => (
                 <article key={preassignment.id} className={`p-4 ${busyRowId === preassignment.id ? "bg-orange-50/70" : ""}`} aria-busy={busyRowId === preassignment.id}>
                   <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h4 className="break-all font-semibold">{preassignment.email}</h4><p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>{displayLabel(preassignment.intended_role)}</p></div><span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span></div>
-                  {preassignment.status === "PENDING" && <div className="mt-4 flex justify-end gap-2">{busyRowId === preassignment.id ? spinner("Updating…") : <><button type="button" onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700">Approve</button><button type="button" onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button></>}</div>}
+                  {canManage && preassignment.status === "PENDING" && <div className="mt-4 flex justify-end gap-2">{busyRowId === preassignment.id ? spinner("Updating…") : <><button type="button" onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700">Approve</button><button type="button" onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button></>}</div>}
                 </article>
               ))}
             </div>
