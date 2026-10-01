@@ -138,10 +138,13 @@ def test_client_mandatory_role_rejects_inactive_client(client_factory, role, ina
 @pytest.mark.parametrize("role", ["CLIENT_USER", "CLIENT_MANAGER"])
 def test_client_mandatory_role_accepts_a_valid_active_client(client_factory, seeded, role):
     client_a = seeded["clients"]["a"]
-    resp = client_factory("admin").post(
-        "/api/v1/admin/preassignments",
-        json={"email": f"good.client.{role}@example.com", "intended_role": role, "client_id_hint": str(client_a.id)},
-    )
+    payload = {"email": f"good.client.{role}@example.com", "intended_role": role, "client_id_hint": str(client_a.id)}
+    if role == "CLIENT_MANAGER":
+        # A Client Manager pre-assignment requires an explicit, deliberate
+        # access-scope choice (v2.6.0 Team-Scoped Client Manager
+        # Pre-assignments) - it is never silently defaulted to Client-wide.
+        payload["manager_scope"] = "CLIENT_WIDE"
+    resp = client_factory("admin").post("/api/v1/admin/preassignments", json=payload)
     assert resp.status_code == 201, resp.text
 
 

@@ -1,14 +1,22 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, type AuthHeaders, type ClientLookupOption, type Preassignment } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type AdminEmployee,
+  type AuthHeaders,
+  type ClientLookupOption,
+  type Preassignment,
+} from "@/lib/api";
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Combobox } from "../ui/Combobox";
 import { Pagination } from "../ui/Pagination";
 import {
   Field,
+  MANAGER_SCOPES,
   neutralOutlineBtnCls,
   PREASSIGNMENT_ROLES,
   primaryBtnCls,
@@ -16,6 +24,173 @@ import {
   SortableTh,
 } from "./adminShared";
 import { InlineLoader } from "./InlineLoader";
+
+const MANAGER_SCOPE_HELP: Record<string, string> = {
+  CLIENT_WIDE: "Can view all active team members assigned to the selected client.",
+  TEAM_SCOPED: "Can view only the team members selected below.",
+};
+
+function scopeLabel(scope: string): string {
+  return scope === "CLIENT_WIDE" ? "Client-wide" : scope === "TEAM_SCOPED" ? "Team-scoped" : scope;
+}
+
+/**
+ * Searchable, loading-aware multi-select of active employees belonging to
+ * one client - backs the Team-scoped manager pre-assignment flow (Required
+ * behaviour §3). Loads only when a client is selected; resets its own
+ * selection the moment the caller signals the client changed from under it
+ * (see the `clientId` effect dependency in the parent form below).
+ */
+function TeamMemberPicker({
+  headers,
+  clientId,
+  selectedIds,
+  onChange,
+}: {
+  headers: AuthHeaders;
+  clientId: string;
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<AdminEmployee[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  useEffect(() => {
+    if (!clientId) {
+      setOptions([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .listPreassignmentEligibleEmployees(headers, clientId, query || undefined)
+      .then((rows) => {
+        if (!cancelled) setOptions(rows);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Unable to load team members.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId, query, reloadToken]);
+
+  const selectedOptions = useMemo(
+    () => options.filter((e) => selectedIds.includes(e.id)),
+    [options, selectedIds],
+  );
+  // Any selected id the current options page doesn't (yet) include still
+  // needs to be shown as a selected chip - resolve from a best-effort label.
+  const unresolvedSelectedIds = selectedIds.filter((id) => !options.some((e) => e.id === id));
+
+  function toggle(id: string) {
+    if (selectedIds.includes(id)) onChange(selectedIds.filter((x) => x !== id));
+    else onChange([...selectedIds, id]);
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <label className="text-xs font-medium" style={{ color: "var(--dt-text-muted)" }}>
+          Team members
+        </label>
+        <span className="text-xs font-semibold" style={{ color: "var(--dt-text-muted)" }}>
+          {selectedIds.length} selected
+        </span>
+      </div>
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search active team members…"
+        aria-label="Search team members"
+        className="mt-1.5 w-full dt-control"
+        disabled={!clientId}
+      />
+      <div
+        className="mt-1.5 max-h-48 overflow-y-auto rounded-lg border"
+        style={{ borderColor: "var(--dt-border-base)" }}
+        role="listbox"
+        aria-multiselectable="true"
+      >
+        {!clientId && <p className="p-3 text-xs" style={{ color: "var(--dt-text-muted)" }}>Select a client first.</p>}
+        {clientId && loading && (
+          <div className="p-3">
+            <InlineLoader label="Loading team members…" size="xs" />
+          </div>
+        )}
+        {clientId && !loading && error && (
+          <div className="flex items-center justify-between gap-3 p-3 text-xs text-red-700">
+            <span>{error}</span>
+            <button type="button" className="font-semibold underline" onClick={() => setReloadToken((t) => t + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+        {clientId && !loading && !error && options.length === 0 && (
+          <p className="p-3 text-xs" style={{ color: "var(--dt-text-muted)" }}>No active team members found for this client.</p>
+        )}
+        {clientId && !loading && !error && options.length > 0 && (
+          <ul>
+            {options.map((employee) => (
+              <li key={employee.id}>
+                <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(employee.id)}
+                    onChange={() => toggle(employee.id)}
+                  />
+                  <span className="min-w-0 truncate">{employee.display_name}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {(selectedOptions.length > 0 || unresolvedSelectedIds.length > 0) && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {selectedOptions.map((employee) => (
+            <span
+              key={employee.id}
+              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
+              style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+            >
+              {employee.display_name}
+              <button
+                type="button"
+                aria-label={`Remove ${employee.display_name}`}
+                onClick={() => toggle(employee.id)}
+                className="font-semibold"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {unresolvedSelectedIds.map((id) => (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
+              style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}
+            >
+              Selected team member
+              <button type="button" aria-label="Remove selection" onClick={() => toggle(id)} className="font-semibold">
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // CLIENT_USER/CLIENT_MANAGER are meaningless without a real client - an
 // unresolved hint would otherwise grant no access at all on first login
@@ -83,10 +258,25 @@ export function PreassignmentsSection({
   const [preEmail, setPreEmail] = useState("");
   const [preRole, setPreRole] = useState(PREASSIGNMENT_ROLES[0]);
   const [preClientId, setPreClientId] = useState("");
+  // Deliberately uninitialized (no default) - an admin must explicitly
+  // choose Client-wide or Team-scoped for a Client Manager pre-assignment
+  // (Required behaviour §1: "Do not silently default a newly created
+  // Client Manager pre-assignment to Client-wide").
+  const [preManagerScope, setPreManagerScope] = useState<string>("");
+  const [preTeamIds, setPreTeamIds] = useState<string[]>([]);
+  const [teamResetWarning, setTeamResetWarning] = useState(false);
   const [creating, setCreating] = useState(false);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editScope, setEditScope] = useState<string>("");
+  const [editTeamIds, setEditTeamIds] = useState<string[]>([]);
+  const [editSaving, setEditSaving] = useState(false);
   const clientMandatory = CLIENT_MANDATORY_ROLES.has(preRole);
+  const isManagerRole = preRole === "CLIENT_MANAGER";
+  const isTeamScoped = isManagerRole && preManagerScope === "TEAM_SCOPED";
   const clientBlocksSubmit = clientMandatory && (clientsLoading || Boolean(clientsError) || !preClientId);
+  const scopeBlocksSubmit = isManagerRole && !preManagerScope;
+  const teamBlocksSubmit = isTeamScoped && preTeamIds.length === 0;
 
   const fetcher = useCallback(
     (q: ServerTableQuery) =>
@@ -110,6 +300,21 @@ export function PreassignmentsSection({
     filterKeys: ["status", "intended_role"],
   });
 
+  // Required behaviour §3: "Reset and warn the administrator if the
+  // selected client changes and existing employee selections no longer
+  // belong to that client." A selection is only ever built against the
+  // currently-selected client (TeamMemberPicker's own options are
+  // client-scoped), so any client change invalidates it outright.
+  const previousClientRef = useRef(preClientId);
+  useEffect(() => {
+    if (previousClientRef.current !== preClientId) {
+      if (preTeamIds.length > 0) setTeamResetWarning(true);
+      setPreTeamIds([]);
+      previousClientRef.current = preClientId;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preClientId]);
+
   const anyFilter = Boolean(table.q) || Object.values(table.filters).some(Boolean);
   const selectedClient = useMemo(
     () => clientOptions.find((client) => client.id === preClientId) ?? null,
@@ -117,6 +322,33 @@ export function PreassignmentsSection({
   );
   const pendingOnPage = table.rows.filter((row) => row.status === "PENDING").length;
   const approvedOnPage = table.rows.filter((row) => row.status === "APPROVED").length;
+
+  function startEditTeam(preassignment: Preassignment) {
+    setEditingRowId(preassignment.id);
+    setEditScope(preassignment.manager_scope || "TEAM_SCOPED");
+    setEditTeamIds(preassignment.team_members.map((m) => m.employee_id));
+  }
+
+  async function saveEditTeam(preassignment: Preassignment) {
+    if (editScope === "TEAM_SCOPED" && editTeamIds.length === 0) return;
+    setEditSaving(true);
+    try {
+      await runAction(
+        () => api.patchPreassignmentTeam(headers, preassignment.id, { manager_scope: editScope, employee_ids: editScope === "TEAM_SCOPED" ? editTeamIds : [] }),
+        preassignmentKeys,
+        {
+          apply: (row) => {
+            const updated = row as Preassignment;
+            table.mutateRow((item) => item.id === updated.id, () => updated);
+            setPreassignments((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
+            setEditingRowId(null);
+          },
+        },
+      );
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   async function updateStatus(preassignment: Preassignment, status: "APPROVED" | "REJECTED") {
     if (busyRowId) return;
@@ -174,19 +406,32 @@ export function PreassignmentsSection({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!preEmail || creating || clientBlocksSubmit) return;
+                if (!preEmail || creating || clientBlocksSubmit || scopeBlocksSubmit || teamBlocksSubmit) return;
                 setCreating(true);
                 try {
-                  await runAction(() => api.createPreassignment(headers, { email: preEmail, intended_role: preRole, client_id_hint: preClientId || null }), preassignmentKeys, {
-                    apply: (row) => {
-                      const pre = row as Preassignment;
-                      setPreassignments((prev) => [pre, ...prev.filter((item) => item.id !== pre.id)]);
-                      table.reload();
-                      setPreEmail("");
-                      setPreClientId("");
+                  await runAction(
+                    () =>
+                      api.createPreassignment(headers, {
+                        email: preEmail,
+                        intended_role: preRole,
+                        client_id_hint: preClientId || null,
+                        manager_scope: isManagerRole ? preManagerScope : null,
+                        employee_ids: isTeamScoped ? preTeamIds : [],
+                      }),
+                    preassignmentKeys,
+                    {
+                      apply: (row) => {
+                        const pre = row as Preassignment;
+                        setPreassignments((prev) => [pre, ...prev.filter((item) => item.id !== pre.id)]);
+                        table.reload();
+                        setPreEmail("");
+                        setPreClientId("");
+                        setPreManagerScope("");
+                        setPreTeamIds([]);
+                      },
+                      bumpOverview: true,
                     },
-                    bumpOverview: true,
-                  });
+                  );
                 } finally {
                   setCreating(false);
                 }
@@ -202,6 +447,10 @@ export function PreassignmentsSection({
                   onChange={(e) => {
                     setPreRole(e.target.value);
                     if (!CLIENT_MANDATORY_ROLES.has(e.target.value)) setPreClientId("");
+                    if (e.target.value !== "CLIENT_MANAGER") {
+                      setPreManagerScope("");
+                      setPreTeamIds([]);
+                    }
                   }}
                   className={`w-full ${selectCls}`}
                 >
@@ -244,10 +493,57 @@ export function PreassignmentsSection({
                 )}
               </Field>
               {selectedClient && <div className="rounded-lg border p-3 text-xs" style={{ borderColor: "#f5b800", background: "#fffaf0" }}><p className="font-semibold">Client scope</p><p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>{selectedClient.name}</p></div>}
+
+              {isManagerRole && (
+                <Field label="Manager access scope">
+                  <select
+                    aria-label="Manager access scope"
+                    value={preManagerScope}
+                    onChange={(e) => {
+                      setPreManagerScope(e.target.value);
+                      if (e.target.value !== "TEAM_SCOPED") setPreTeamIds([]);
+                    }}
+                    className={`w-full ${selectCls}`}
+                  >
+                    <option value="">Choose a scope…</option>
+                    {MANAGER_SCOPES.map((scope) => (
+                      <option key={scope} value={scope}>{scopeLabel(scope)}</option>
+                    ))}
+                  </select>
+                  {preManagerScope ? (
+                    <p className="mt-1.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                      <span className="font-semibold">{scopeLabel(preManagerScope)}:</span> {MANAGER_SCOPE_HELP[preManagerScope]}
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-xs text-amber-700">An explicit scope choice is required for a Client Manager.</p>
+                  )}
+                </Field>
+              )}
+
+              {isTeamScoped && (
+                <Field label="">
+                  {teamResetWarning && (
+                    <p className="mb-1.5 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800" role="status">
+                      The client changed - previous team member selections were cleared because they no longer apply.
+                    </p>
+                  )}
+                  <TeamMemberPicker headers={headers} clientId={preClientId} selectedIds={preTeamIds} onChange={setPreTeamIds} />
+                  {teamBlocksSubmit && (
+                    <p className="mt-1.5 text-xs text-amber-700">Select at least one active team member.</p>
+                  )}
+                </Field>
+              )}
+
               <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed" style={{ color: "var(--dt-text-muted)" }}>
                 This does not send an invitation. It records the access that will be applied after the person authenticates.
               </div>
-              <button type="submit" disabled={!preEmail || creating || clientBlocksSubmit} className={`${primaryBtnCls} w-full justify-center`}>{creating ? spinner("Creating…") : "Create"}</button>
+              <button
+                type="submit"
+                disabled={!preEmail || creating || clientBlocksSubmit || scopeBlocksSubmit || teamBlocksSubmit}
+                className={`${primaryBtnCls} w-full justify-center`}
+              >
+                {creating ? spinner("Creating…") : "Create"}
+              </button>
             </form>
           </aside>}
 
@@ -269,11 +565,87 @@ export function PreassignmentsSection({
                 <thead style={{ background: "var(--dt-surface-50)" }}><tr><SortableTh col="email" label="Email" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><SortableTh col="intended_role" label="Intended role" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><SortableTh col="status" label="Status" sort={table.sort} dir={table.dir} onSort={table.toggleSort} /><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {table.rows.length === 0 && !table.loading ? <tr><td colSpan={4} className="px-4 py-10 text-center text-slate-500">No preassignments match these filters.</td></tr> : table.rows.map((preassignment) => (
-                    <tr key={preassignment.id} className={`border-t transition-colors ${busyRowId === preassignment.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`} style={{ borderColor: "var(--dt-border-base)" }} aria-busy={busyRowId === preassignment.id}>
-                      <td className="px-4 py-3 font-medium break-all">{preassignment.email}</td><td className="px-4 py-3">{displayLabel(preassignment.intended_role)}</td><td className="px-4 py-3"><span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span></td>
-                      <td className="px-4 py-3 text-right">{busyRowId === preassignment.id ? spinner("Updating…") : canManage && preassignment.status === "PENDING" ? <div className="flex justify-end gap-2"><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Approve</button><button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Reject</button></div> : <span className="text-xs text-slate-400">No action</span>}</td>
+                    <Fragment key={preassignment.id}>
+                    <tr className={`border-t transition-colors ${busyRowId === preassignment.id ? "bg-orange-50/70" : "hover:bg-slate-50/70"}`} style={{ borderColor: "var(--dt-border-base)" }} aria-busy={busyRowId === preassignment.id}>
+                      <td className="px-4 py-3 font-medium break-all">
+                        {preassignment.email}
+                        {preassignment.client_name && <span className="block text-xs font-normal" style={{ color: "var(--dt-text-muted)" }}>{preassignment.client_name}</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        {displayLabel(preassignment.intended_role)}
+                        {preassignment.intended_role === "CLIENT_MANAGER" && (
+                          <span className="block text-xs font-normal" style={{ color: "var(--dt-text-muted)" }}>
+                            {preassignment.manager_scope ? scopeLabel(preassignment.manager_scope) : "Scope pending"}
+                            {preassignment.manager_scope === "TEAM_SCOPED" && ` · Assigned team members: ${preassignment.team_members.length}`}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={statusStyle(preassignment.status)}>{displayLabel(preassignment.status)}</span>
+                        {preassignment.status !== "CONVERTED" && preassignment.status !== "REJECTED" && (
+                          <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>Pending first sign-in</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {busyRowId === preassignment.id ? (
+                          spinner("Updating…")
+                        ) : (
+                          <div className="flex flex-wrap justify-end gap-2">
+                            {canManage && preassignment.status === "PENDING" && (
+                              <>
+                                <button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "APPROVED")} className="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Approve</button>
+                                <button type="button" disabled={busyRowId !== null} onClick={() => updateStatus(preassignment, "REJECTED")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Reject</button>
+                              </>
+                            )}
+                            {canManage && preassignment.intended_role === "CLIENT_MANAGER" && (preassignment.status === "PENDING" || preassignment.status === "APPROVED") && (
+                              <button type="button" onClick={() => startEditTeam(preassignment)} className="rounded-md border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)" }}>
+                                Edit team
+                              </button>
+                            )}
+                            {!canManage && preassignment.status !== "PENDING" && <span className="text-xs text-slate-400">No action</span>}
+                          </div>
+                        )}
+                      </td>
                     </tr>
-                  ))}
+                    {editingRowId === preassignment.id && (
+                      <tr style={{ borderColor: "var(--dt-border-base)" }}>
+                        <td colSpan={4} className="border-t bg-slate-50/70 px-4 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
+                          <div className="max-w-md">
+                            <Field label="Manager access scope">
+                              <select
+                                aria-label="Edit manager access scope"
+                                value={editScope}
+                                onChange={(e) => setEditScope(e.target.value)}
+                                className={`w-full ${selectCls}`}
+                              >
+                                {MANAGER_SCOPES.map((scope) => (
+                                  <option key={scope} value={scope}>{scopeLabel(scope)}</option>
+                                ))}
+                              </select>
+                            </Field>
+                            {editScope === "TEAM_SCOPED" && preassignment.client_id_hint && (
+                              <div className="mt-3">
+                                <TeamMemberPicker headers={headers} clientId={preassignment.client_id_hint} selectedIds={editTeamIds} onChange={setEditTeamIds} />
+                              </div>
+                            )}
+                            <div className="mt-3 flex gap-2">
+                              <button
+                                type="button"
+                                disabled={editSaving || (editScope === "TEAM_SCOPED" && editTeamIds.length === 0)}
+                                onClick={() => saveEditTeam(preassignment)}
+                                className={`${primaryBtnCls} px-4 py-1.5 text-xs`}
+                              >
+                                {editSaving ? spinner("Saving…") : "Save"}
+                              </button>
+                              <button type="button" disabled={editSaving} onClick={() => setEditingRowId(null)} className={neutralOutlineBtnCls}>
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>))}
                 </tbody>
               </table>
             </div>

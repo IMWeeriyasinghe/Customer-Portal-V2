@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.services.html_sanitize import sanitize_rich_text
 
@@ -356,6 +356,22 @@ class CreatePreassignmentRequest(BaseModel):
     # Set true to deliberately reopen a CONVERTED row (otherwise a create
     # for an already-converted email is refused with 409).
     reopen: bool = False
+    # Required (and ONLY meaningful) when intended_role == CLIENT_MANAGER -
+    # CLIENT_WIDE | TEAM_SCOPED. Deliberately has no default: an admin must
+    # choose explicitly (never silently defaulted to Client-wide). Must be
+    # omitted/null for every other role.
+    manager_scope: str | None = None
+    # Required, non-empty when manager_scope == TEAM_SCOPED; must be empty
+    # otherwise. Every id must be an active employee currently associated
+    # with client_id_hint (enforced server-side in the repository layer).
+    employee_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class PreassignmentTeamMemberOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    display_name: str
+    status: str
 
 
 class PreassignmentOut(BaseModel):
@@ -363,13 +379,28 @@ class PreassignmentOut(BaseModel):
     email: str
     intended_role: str
     client_id_hint: str | None
+    client_name: str | None = None
     status: str
     mode: str = "ADD"
+    manager_scope: str | None = None
     converted_at: datetime | None = None
+    team_members: list[PreassignmentTeamMemberOut] = Field(default_factory=list)
 
 
 class PatchPreassignmentRequest(BaseModel):
     status: str  # APPROVED | REJECTED | PENDING (PENDING = reopen a CONVERTED row)
+
+
+class PatchPreassignmentTeamRequest(BaseModel):
+    """
+    Edits a PENDING/APPROVED Team-scoped pre-assignment's selected team
+    before first-login conversion. Full-replace semantics (the endpoint
+    diffs against the current ACTIVE set) - never accepted against a
+    CONVERTED or REJECTED row.
+    """
+
+    manager_scope: str | None = None  # optional scope change, CLIENT_WIDE | TEAM_SCOPED
+    employee_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class CreateAnnouncementRequest(BaseModel):

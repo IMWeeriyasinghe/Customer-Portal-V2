@@ -1062,15 +1062,29 @@ export interface ViewAsCandidate {
   represented_client_count: number;
 }
 
+export interface PreassignmentTeamMember {
+  id: string;
+  employee_id: string;
+  display_name: string;
+  status: string;
+}
+
 export interface Preassignment {
   id: string;
   email: string;
   intended_role: string;
   client_id_hint: string | null;
+  client_name: string | null;
   status: string;
   // Only "ADD" is honoured this release.
   mode: string;
+  // CLIENT_WIDE | TEAM_SCOPED | null - only meaningful for CLIENT_MANAGER.
+  manager_scope: string | null;
   converted_at: string | null;
+  // Pending team members selected for a Team-scoped Client Manager
+  // pre-assignment, before first login. Empty for every other
+  // role/scope.
+  team_members: PreassignmentTeamMember[];
 }
 
 export interface PortalAnnouncementAdmin {
@@ -1429,7 +1443,17 @@ export const api = {
   listPreassignments: (auth: AuthHeaders) => apiFetch<Preassignment[]>("/api/v1/admin/preassignments", auth),
   createPreassignment: (
     auth: AuthHeaders,
-    body: { email: string; intended_role: string; client_id_hint?: string | null; mode?: string; reopen?: boolean }
+    body: {
+      email: string;
+      intended_role: string;
+      client_id_hint?: string | null;
+      mode?: string;
+      reopen?: boolean;
+      // Required (and only meaningful) when intended_role is
+      // CLIENT_MANAGER - CLIENT_WIDE | TEAM_SCOPED. Never defaulted.
+      manager_scope?: string | null;
+      employee_ids?: string[];
+    }
   ) => apiFetch<Preassignment>("/api/v1/admin/preassignments", auth, { method: "POST", body }),
   // "PENDING" reopens a CONVERTED intent so it can be reissued.
   patchPreassignment: (auth: AuthHeaders, id: string, statusValue: "APPROVED" | "REJECTED" | "PENDING") =>
@@ -1437,6 +1461,21 @@ export const api = {
       method: "PATCH",
       body: { status: statusValue },
     }),
+  // Edits a pending Team-scoped (or Client-wide) Client Manager
+  // pre-assignment's scope and/or selected team before first login.
+  // manage-only; refused server-side once CONVERTED/REJECTED.
+  patchPreassignmentTeam: (
+    auth: AuthHeaders,
+    id: string,
+    body: { manager_scope?: string | null; employee_ids: string[] }
+  ) => apiFetch<Preassignment>(`/api/v1/admin/preassignments/${id}/team`, auth, { method: "PATCH", body }),
+  // Active-employee-of-this-client-only projection backing the
+  // Team-scoped multi-select - never another client's roster.
+  listPreassignmentEligibleEmployees: (auth: AuthHeaders, clientId: string, q?: string) =>
+    apiFetch<AdminEmployee[]>(
+      `/api/v1/admin/preassignments/eligible-employees?client_id=${encodeURIComponent(clientId)}${q ? `&q=${encodeURIComponent(q)}` : ""}`,
+      auth,
+    ),
 
   // --- Derived access (auto Business Partner / Client Manager) ---
   listDerivedAccessGrants: (auth: AuthHeaders, userId?: string) =>
