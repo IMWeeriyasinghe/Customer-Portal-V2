@@ -15,7 +15,7 @@ from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.mail_allowlist import MailRecipientAllowlist
 from app.models.mail_delivery_test import MailDeliveryTest
-from app.models.preassignment import PortalPreassignment
+from app.models.preassignment import PortalPreassignment, PortalPreassignmentEmployeeAssignment
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
 from app.models.sync import SyncRun
 from app.models.user import User
@@ -45,6 +45,7 @@ __all__ = [
     "PortalAnnouncement",
     "PortalInvitation",
     "PortalPreassignment",
+    "PortalPreassignmentEmployeeAssignment",
     "Role",
     "RolePermission",
     "SyncRun",

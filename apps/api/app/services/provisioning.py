@@ -39,16 +39,23 @@ from app.models.assignment import (
     CLIENT_USER,
     CLIENT_WIDE,
     DIJI_CS,
+    TEAM_SCOPED,
+    ManagerEmployeeAssignment,
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
 from app.models.client import Client
+from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.preassignment import (
+    MANAGER_SCOPE_CLIENT_WIDE,
+    MANAGER_SCOPE_TEAM_SCOPED,
     STATUS_APPROVED,
     STATUS_CONVERTED,
     STATUS_PENDING,
     SUPPORTED_MODES,
+    TEAM_MEMBER_STATUS_ACTIVE,
     PortalPreassignment,
+    PortalPreassignmentEmployeeAssignment,
 )
 from app.models.user import User
 
@@ -186,15 +193,80 @@ def resolve_preassignment_client_hint(db: Session, preassignment: PortalPreassig
 _CLIENT_MANDATORY_ROLES = (CLIENT_USER, CLIENT_MANAGER)
 
 
+def _resolve_manager_scope(preassignment: PortalPreassignment) -> str:
+    """
+    A CLIENT_MANAGER pre-assignment's effective scope. A NULL manager_scope
+    (every row created before this release) is interpreted as CLIENT_WIDE -
+    the historical, pre-release behaviour every existing pending Client
+    Manager pre-assignment was created under. This is a one-time,
+    documented compatibility interpretation (see
+    app/models/preassignment.py), never a path by which a NEW
+    pre-assignment can reach conversion without an explicit admin choice -
+    the create/update endpoints reject a missing manager_scope outright.
+    """
+    return preassignment.manager_scope or MANAGER_SCOPE_CLIENT_WIDE
+
+
+def _team_scope_conversion_blocked_reason(
+    db: Session, preassignment: PortalPreassignment, client: Client
+) -> tuple[str, dict] | None:
+    """
+    Re-validates every selected team member at the moment of conversion
+    (not just at pre-assignment create/edit time - the employee roster can
+    change between then and first login). Returns (reason_code, details)
+    if conversion must be blocked, else None. Never partially provisions -
+    the caller checks this BEFORE creating anything.
+    """
+    team_rows = (
+        db.query(PortalPreassignmentEmployeeAssignment)
+        .filter(
+            PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+            PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    if not team_rows:
+        return "no_team_members_selected", {"selected_count": 0}
+
+    employee_ids = {row.employee_id for row in team_rows}
+    valid_ids = {
+        row[0]
+        for row in (
+            db.query(Employee.id)
+            .join(EmployeeClientAssignment, EmployeeClientAssignment.employee_id == Employee.id)
+            .filter(
+                Employee.id.in_(employee_ids),
+                Employee.status == "Active",
+                EmployeeClientAssignment.client_id == client.id,
+                EmployeeClientAssignment.status == "CURRENT",
+            )
+            .all()
+        )
+    }
+    invalid_ids = employee_ids - valid_ids
+    if invalid_ids:
+        return "invalid_team_members", {
+            "selected_count": len(employee_ids),
+            "invalid_count": len(invalid_ids),
+        }
+    return None
+
+
 def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> bool:
     """
     Applies the intended role/relationship. Does NOT touch preassignment
     status/provenance - that is centralized in _maybe_convert_preassignment
     so "converted exactly once, with an actor and a timestamp" lives in one
     place. Returns False when a CLIENT_USER/CLIENT_MANAGER preassignment's
-    client_id_hint does not resolve - the caller must NOT mark such a row
-    CONVERTED (that would silently grant no access, forever, with no
-    visible trace - see preassignment.convert_blocked).
+    client_id_hint does not resolve, OR when a Team-scoped manager's
+    selected team can no longer be safely honoured - in both cases the
+    caller must NOT mark the row CONVERTED (that would silently grant
+    wrong/no access, forever, with no visible trace - see
+    preassignment.convert_blocked). A Team-scoped pre-assignment NEVER
+    falls back to Client-wide and NEVER partially provisions: the
+    UserClientAssignment and every ManagerEmployeeAssignment are only ever
+    added together, in this one still-uncommitted transaction (the caller,
+    get_or_provision_user, performs the single commit).
     """
     if preassignment.intended_role == PORTAL_ADMIN_ROLE:
         # Global role, not a client relationship - explicitly admin-
@@ -218,17 +290,82 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
         # the branch above instead.
         return True
 
-    # A pre-assignment can only ever produce a CLIENT_WIDE manager (the
-    # record carries no team scope, and an admin creating it deliberately
-    # intends full access). A derived Client Manager grant is always
-    # TEAM_SCOPED and comes from app/services/derived_access.py instead.
-    manager_scope = CLIENT_WIDE if preassignment.intended_role == CLIENT_MANAGER else None
+    if preassignment.intended_role != CLIENT_MANAGER:
+        db.add(
+            UserClientAssignment(
+                user_id=user.id,
+                client_id=client.id,
+                assignment_type=preassignment.intended_role,
+                manager_scope=None,
+            )
+        )
+        return True
+
+    effective_scope = _resolve_manager_scope(preassignment)
+
+    if effective_scope == MANAGER_SCOPE_TEAM_SCOPED:
+        blocked = _team_scope_conversion_blocked_reason(db, preassignment, client)
+        if blocked:
+            reason, details = blocked
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="preassignment.convert_blocked",
+                target_type="portal_preassignment",
+                target_id=str(preassignment.id),
+                details={
+                    "reason": reason,
+                    "intended_role": preassignment.intended_role,
+                    "manager_scope": effective_scope,
+                    **details,
+                },
+            )
+            return False
+
+        assignment = UserClientAssignment(
+            user_id=user.id,
+            client_id=client.id,
+            assignment_type=CLIENT_MANAGER,
+            manager_scope=TEAM_SCOPED,
+        )
+        db.add(assignment)
+        db.flush()  # need assignment.id for the ManagerEmployeeAssignment rows below
+
+        team_rows = (
+            db.query(PortalPreassignmentEmployeeAssignment)
+            .filter(
+                PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+                PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+            )
+            .all()
+        )
+        for team_row in team_rows:
+            db.add(
+                ManagerEmployeeAssignment(
+                    user_client_assignment_id=assignment.id,
+                    employee_id=team_row.employee_id,
+                    granted_by_user_id=None,
+                )
+            )
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="preassignment.team_assignments_created",
+            target_type="user_client_assignment",
+            target_id=str(assignment.id),
+            details={"client_id": str(client.id), "team_member_count": len(team_rows)},
+        )
+        return True
+
+    # CLIENT_WIDE (explicit choice, or a legacy NULL-scope row interpreted
+    # as CLIENT_WIDE for compatibility - see _resolve_manager_scope). Never
+    # creates any individual team-member assignment.
     db.add(
         UserClientAssignment(
             user_id=user.id,
             client_id=client.id,
-            assignment_type=preassignment.intended_role,
-            manager_scope=manager_scope,
+            assignment_type=CLIENT_MANAGER,
+            manager_scope=CLIENT_WIDE,
         )
     )
     return True

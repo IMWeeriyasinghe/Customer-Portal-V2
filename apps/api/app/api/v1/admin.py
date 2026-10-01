@@ -54,7 +54,7 @@ from app.models.derived_access import (
     DerivedAccessGrant,
     DerivedAccessSuppression,
 )
-from app.models.employee import Employee
+from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.preassignment import (
     STATUS_APPROVED,
     STATUS_PENDING,
@@ -95,8 +95,12 @@ from app.repositories.manager_employee_assignments import (
 )
 from app.repositories.preassignments import (
     PreassignmentAlreadyConvertedError,
+    PreassignmentNotEditableError,
+    PreassignmentValidationError,
     create_preassignment,
     list_preassignments,
+    list_team_members,
+    update_pending_team,
     update_preassignment_status,
 )
 from app.repositories.rbac import (
@@ -151,6 +155,7 @@ from app.schemas.admin import (
     OverviewSummaryOut,
     OverviewSyncOut,
     PatchPreassignmentRequest,
+    PatchPreassignmentTeamRequest,
     PatchSuppressionRequest,
     PatchUserActiveRequest,
     PatchUserClientAssignmentRequest,
@@ -158,6 +163,7 @@ from app.schemas.admin import (
     PermissionCatalogueEntryOut,
     PermissionCatalogueOut,
     PreassignmentOut,
+    PreassignmentTeamMemberOut,
     ReconcileUserResultOut,
     RelationshipOut,
     RetentionJobRunRequest,
@@ -3426,11 +3432,38 @@ def list_audit_timeline(
 # ---------------------------------------------------------------------------
 
 
-def _preassignment_out(row) -> PreassignmentOut:
+def _preassignment_out(db: Session, row) -> PreassignmentOut:
+    client_name = None
+    if row.client_id_hint:
+        try:
+            client_row = db.query(Client).filter(Client.id == uuid.UUID(row.client_id_hint)).first()
+            client_name = client_row.name if client_row else None
+        except (ValueError, AttributeError):
+            client_name = None
+    team_members = []
+    if row.intended_role == CLIENT_MANAGER:
+        team_rows = list_team_members(db, row.id)
+        if team_rows:
+            employees_by_id = {
+                e.id: e
+                for e in db.query(Employee).filter(Employee.id.in_([t.employee_id for t in team_rows])).all()
+            }
+            team_members = [
+                PreassignmentTeamMemberOut(
+                    id=t.id,
+                    employee_id=t.employee_id,
+                    display_name=(
+                        employees_by_id[t.employee_id].display_name if t.employee_id in employees_by_id else ""
+                    ),
+                    status=t.status,
+                )
+                for t in team_rows
+            ]
     return PreassignmentOut(
         id=row.id, email=row.email, intended_role=row.intended_role,
-        client_id_hint=row.client_id_hint, status=row.status,
-        mode=row.mode, converted_at=row.converted_at,
+        client_id_hint=row.client_id_hint, client_name=client_name, status=row.status,
+        mode=row.mode, manager_scope=row.manager_scope, converted_at=row.converted_at,
+        team_members=team_members,
     )
 
 
@@ -3462,7 +3495,7 @@ def list_preassignments_endpoint(
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is None and not q and not status_filter and not intended_role and not sort:
         # Unchanged historical behaviour (repo ordering preserved).
-        return [_preassignment_out(r) for r in list_preassignments(db)]
+        return [_preassignment_out(db, r) for r in list_preassignments(db)]
     query = db.query(PortalPreassignment)
     if q:
         query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
@@ -3482,7 +3515,7 @@ def list_preassignments_endpoint(
         rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
     else:
         rows = query.all()
-    return [_preassignment_out(r) for r in rows]
+    return [_preassignment_out(db, r) for r in rows]
 
 
 # DIJI_BP is deliberately excluded: a Business Partner relationship targets
@@ -3541,9 +3574,16 @@ def create_preassignment_endpoint(
             client_id_hint=payload.client_id_hint,
             mode=payload.mode,
             reopen=payload.reopen,
+            manager_scope=payload.manager_scope,
+            employee_ids=payload.employee_ids,
+            actor_user_id=admin.id,
         )
     except PreassignmentAlreadyConvertedError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except PreassignmentValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"code": exc.code, "message": exc.message}
+        ) from exc
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -3551,9 +3591,15 @@ def create_preassignment_endpoint(
         correlation_id=str(row.id),
         target_type="portal_preassignment",
         target_id=str(row.id),
-        details={"email": row.email, "intended_role": row.intended_role, "mode": row.mode},
+        details={
+            "email": row.email,
+            "intended_role": row.intended_role,
+            "mode": row.mode,
+            "manager_scope": row.manager_scope,
+            "team_member_count": len(payload.employee_ids),
+        },
     )
-    return _preassignment_out(row)
+    return _preassignment_out(db, row)
 
 
 @router.patch("/preassignments/{preassignment_id}", response_model=PreassignmentOut)
@@ -3590,7 +3636,129 @@ def patch_preassignment_endpoint(
         target_type="portal_preassignment",
         target_id=str(row.id),
     )
-    return _preassignment_out(row)
+    return _preassignment_out(db, row)
+
+
+@router.get("/preassignments/eligible-employees", response_model=list[AdminEmployeeOut])
+def list_preassignment_eligible_employees(
+    client_id: uuid.UUID = Query(..., description="Only active employees currently associated with this client"),
+    q: str | None = Query(default=None, description="Case-insensitive substring of name / employee number"),
+    admin: User = Depends(
+        require_any_permission(
+            "access.manage", "team_assignments.manage", "preassignments.view", "preassignments.manage"
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> list[AdminEmployeeOut]:
+    """
+    Active-employee-of-this-client-only projection backing the Team-scoped
+    pre-assignment multi-select (Required behaviour §3) - never exposes an
+    employee from another client, and never an inactive one.
+    """
+    valid_client = db.query(Client).filter(Client.id == client_id, Client.is_active == true()).first()
+    if valid_client is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Select a valid, active client.")
+
+    query = (
+        db.query(Employee)
+        .join(EmployeeClientAssignment, EmployeeClientAssignment.employee_id == Employee.id)
+        .filter(
+            Employee.status == "Active",
+            EmployeeClientAssignment.client_id == client_id,
+            EmployeeClientAssignment.status == "CURRENT",
+        )
+    )
+    if q:
+        like = f"%{q.strip().lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(Employee.display_name).like(like),
+                func.lower(Employee.first_name).like(like),
+                func.lower(Employee.last_name).like(like),
+                func.lower(Employee.preferred_name).like(like),
+                func.lower(Employee.employee_number).like(like),
+            )
+        )
+    employees = query.order_by(Employee.display_name, Employee.id).all()
+    return [
+        AdminEmployeeOut(
+            id=e.id,
+            display_name=e.display_name,
+            first_name=e.first_name,
+            last_name=e.last_name,
+            preferred_name=e.preferred_name,
+            employee_number=e.employee_number,
+            bamboo_employee_id=e.bamboo_employee_id,
+            job_title=e.job_title,
+            status=e.status,
+            client_id=valid_client.id,
+            client_name=valid_client.name,
+            employment_lifecycle_state=e.employment_lifecycle_state,
+            hire_date=e.hire_date,
+        )
+        for e in employees
+    ]
+
+
+@router.patch("/preassignments/{preassignment_id}/team", response_model=PreassignmentOut)
+def patch_preassignment_team_endpoint(
+    preassignment_id: uuid.UUID,
+    payload: PatchPreassignmentTeamRequest,
+    admin: User = Depends(
+        require_any_permission("access.manage", "team_assignments.manage", "preassignments.manage")
+    ),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> PreassignmentOut:
+    """
+    Edits a PENDING/APPROVED Team-scoped (or Client-wide -> Team-scoped)
+    Client Manager pre-assignment's scope and/or selected team before first
+    login (Required behaviour §4/§7). Manage-only (never reachable with
+    view-only preassignments.view) - enforced here, not just hidden in the
+    frontend. Refuses a CONVERTED/REJECTED row (Required behaviour §7).
+    """
+    row = db.query(PortalPreassignment).filter(PortalPreassignment.id == preassignment_id).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preassignment not found")
+    if row.intended_role != CLIENT_MANAGER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only a Client Manager pre-assignment has a manager scope/team to edit.",
+        )
+
+    before_scope = row.manager_scope
+    before_team_ids = sorted(str(t.employee_id) for t in list_team_members(db, row.id))
+    try:
+        row = update_pending_team(
+            db,
+            preassignment=row,
+            manager_scope=payload.manager_scope,
+            employee_ids=payload.employee_ids,
+            actor_user_id=admin.id,
+        )
+    except PreassignmentNotEditableError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except PreassignmentValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"code": exc.code, "message": exc.message}
+        ) from exc
+
+    after_team_ids = sorted(str(eid) for eid in payload.employee_ids)
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="preassignment.team_updated",
+        correlation_id=str(row.id),
+        target_type="portal_preassignment",
+        target_id=str(row.id),
+        details={
+            "scope_before": before_scope,
+            "scope_after": row.manager_scope,
+            "team_count_before": len(before_team_ids),
+            "team_count_after": len(after_team_ids),
+        },
+    )
+    return _preassignment_out(db, row)
 
 
 # ---------------------------------------------------------------------------
