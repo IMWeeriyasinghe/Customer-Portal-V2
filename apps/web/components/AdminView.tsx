@@ -833,7 +833,14 @@ export function AdminView() {
       { key: "clientLookup", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage, PERMISSIONS.preassignmentsView, PERMISSIONS.preassignmentsManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access", "team"], run: () => api.listClientLookup(headers), apply: (v) => setClientLookup(v as ClientLookupOption[]) },
       { key: "userLookup", label: "users", needs: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access"], run: () => api.listUserLookup(headers), apply: (v) => setUserLookup(v as UserLookupOption[]) },
       { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
-      { key: "relationships", label: "relationships", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
+      // Same class of bug the clientLookup comment above describes, missed
+      // when that fix was made: relationships (the Team-scoped manager
+      // relationship dropdown's data source) must also be reachable by
+      // team_assignments.manage alone, so a Team-Assignments-only admin
+      // (no access.manage) sees eligible relationships populate on first
+      // open of Team Assignments directly, not only after visiting Access
+      // & Relationships first in this session.
+      { key: "relationships", label: "relationships", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access", "team"], run: () => api.listRelationships(headers), apply: (v) => setRelationships(v as Relationship[]) },
       { key: "preassignments", label: "pre-assignments", needs: PERMISSIONS.accessManage, categories: ["team"], run: () => api.listPreassignments(headers), apply: (v) => setPreassignments(v as Preassignment[]) },
       { key: "announcements", label: "announcements", needs: PERMISSIONS.dashboardContentView, categories: ["content"], run: () => api.listAnnouncementsAdmin(headers), apply: (v) => setAnnouncements(v as PortalAnnouncementAdmin[]) },
       { key: "viewAsCandidates", label: "impersonation candidates", needs: PERMISSIONS.impersonationUse, categories: ["impersonation"], run: () => api.listViewAsCandidates(headers), apply: (v) => setViewAsCandidates(v as ViewAsCandidate[]) },

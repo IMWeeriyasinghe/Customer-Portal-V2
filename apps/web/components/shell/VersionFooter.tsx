@@ -1,6 +1,6 @@
 "use client";
 
-import { buildInfo, shortVersionLabel } from "@/lib/config";
+import { buildInfo, formatReleaseDate, shortVersionLabel } from "@/lib/config";
 
 /**
  * Subtle build/version stamp pinned to the bottom of the sidebar. Muted,
@@ -12,6 +12,10 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
   const label = shortVersionLabel();
   if (!label && !collapsed) return null;
 
+  // Display-formatted ("02 Oct 2026"); "" (never a half-broken string)
+  // when releaseDate is empty or unparseable - see formatReleaseDate.
+  const releaseDateDisplay = formatReleaseDate(buildInfo.releaseDate);
+
   const full = [
     "Customer Portal V2",
     buildInfo.appVersion ? `v${buildInfo.appVersion}` : null,
@@ -19,7 +23,7 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
     buildInfo.gitSha ? `commit ${buildInfo.gitSha.slice(0, 12)}` : null,
     buildInfo.buildId ? `build ${buildInfo.buildId}` : null,
     buildInfo.buildTime ? buildInfo.buildTime : null,
-    buildInfo.releaseDate ? `released ${buildInfo.releaseDate}` : null,
+    releaseDateDisplay ? `released ${releaseDateDisplay}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -29,6 +33,7 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
       className="min-w-0 border-t px-3 py-2 text-[10px] leading-tight break-words"
       style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}
       title={full}
+      aria-label={full}
     >
       {collapsed ? (
         <span className="block text-center">{buildInfo.appVersion ? `v${buildInfo.appVersion}` : "—"}</span>
@@ -38,7 +43,7 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
             Customer Portal V2
           </span>
           <span className="block">{label}</span>
-          {buildInfo.releaseDate && <span className="block">Released {buildInfo.releaseDate}</span>}
+          {releaseDateDisplay && <span className="block">Released {releaseDateDisplay}</span>}
         </>
       )}
     </div>

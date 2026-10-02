@@ -35,6 +35,38 @@ export const buildInfo = {
   releaseDate: process.env.NEXT_PUBLIC_RELEASE_DATE ?? "",
 };
 
+/**
+ * Formats `buildInfo.releaseDate` (a plain "YYYY-MM-DD" from the release
+ * pipeline's `NEXT_PUBLIC_RELEASE_DATE`) for display as "02 Oct 2026"
+ * rather than the raw ISO string. Pure/display-only - the underlying
+ * value is never mutated, so other consumers (tests, a future API-vs-
+ * frontend date comparison) keep reading the exact raw string via
+ * `buildInfo.releaseDate`.
+ *
+ * Returns "" (never a broken/partial string) when the input is empty or
+ * not a parseable calendar date - callers must treat that exactly like
+ * "no release date" and render nothing, the same fallback behaviour as
+ * every other optional buildInfo field.
+ */
+export function formatReleaseDate(raw: string): string {
+  if (!raw) return "";
+  // New Date("YYYY-MM-DD") parses as UTC midnight - format in UTC too, so
+  // the displayed day never shifts by one depending on the viewer's local
+  // timezone offset from UTC.
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(parsed);
+  } catch {
+    return "";
+  }
+}
+
 /** Short "v2.1.0 · DEV · 77fceaf" style label for the footer. */
 export function shortVersionLabel(): string {
   const parts: string[] = [];

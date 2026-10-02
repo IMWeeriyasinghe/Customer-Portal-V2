@@ -2658,7 +2658,18 @@ def list_relationships(
     assignment_type: str | None = Query(default=None),
     source: str | None = Query(default=None),
     admin: User = Depends(
-        require_any_permission("access.manage", "access_relationships.view", "access_relationships.manage")
+        # team_assignments.manage added alongside the access_relationships.*
+        # permissions (not merely a frontend-only fix - see
+        # apps/web/components/AdminView.tsx's `relationships` loader
+        # comment): a Team-Assignments-only administrator must be able to
+        # see which TEAM_SCOPED Client Manager relationships exist so the
+        # Team Assignments manager/client dropdown can populate when that
+        # tab is opened directly, exactly the same reasoning that already
+        # granted team_assignments.manage read access to the narrower
+        # /admin/clients/lookup endpoint above.
+        require_any_permission(
+            "access.manage", "access_relationships.view", "access_relationships.manage", "team_assignments.manage"
+        )
     ),
     db: Session = Depends(get_db),
 ) -> list[RelationshipOut]:

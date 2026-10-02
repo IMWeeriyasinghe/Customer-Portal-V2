@@ -107,6 +107,30 @@ def test_relationships_only_can_reach_lookup_pickers(client_factory, relationshi
     assert c.get("/api/v1/admin/clients").status_code == 403
 
 
+def test_team_assignments_manage_only_can_list_relationships(client_factory, seeded):
+    """
+    v2.7.0.1 fix: GET /admin/relationships must also accept
+    team_assignments.manage alone (mirroring the already-established
+    /admin/clients/lookup precedent) so a Team-Assignments-only
+    administrator (no access.manage / access_relationships.*) can see
+    which TEAM_SCOPED Client Manager relationships exist - otherwise the
+    Team Assignments manager/client dropdown would silently stay empty
+    for that persona even with real eligible relationships in the
+    database. This permission alone must still 403 on the full admin
+    user/client registers and on preassignments, exactly like
+    relationships_only above - it is additive, not a backdoor into
+    anything else.
+    """
+    _grant(seeded, "no_relationship", "team_assignments.manage")
+    c = client_factory("no_relationship")
+
+    listed = c.get("/api/v1/admin/relationships")
+    assert listed.status_code == 200
+
+    assert c.get("/api/v1/admin/users").status_code == 403
+    assert c.get("/api/v1/admin/clients").status_code == 403
+
+
 # --------------------------------------------------------------------------- #
 # Preassignments - fully independent, never implied by Relationships          #
 # --------------------------------------------------------------------------- #
