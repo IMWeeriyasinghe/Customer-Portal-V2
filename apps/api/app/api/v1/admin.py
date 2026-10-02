@@ -77,6 +77,7 @@ from app.models.rbac import (
     UserRole,
 )
 from app.models.sync import SOURCE_MANUAL, SOURCE_SCHEDULED, SyncRun
+from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, TARGET_KIND_PROVISIONED, ViewAsSession
 from app.repositories.announcements_admin import (
@@ -115,6 +116,22 @@ from app.repositories.rbac import (
     revoke_permission,
     revoke_role,
 )
+from app.repositories.team_member_exclusions import (
+    CrossClientValidationError as TeamOverrideCrossClientValidationError,
+)
+from app.repositories.team_member_exclusions import (
+    InactiveClientError as TeamOverrideInactiveClientError,
+)
+from app.repositories.team_member_exclusions import (
+    InactiveEmployeeError as TeamOverrideInactiveEmployeeError,
+)
+from app.repositories.team_member_exclusions import (
+    NotTeamScopedError,
+    PortalOnlyMemberError,
+    hide_team_member,
+    list_effective_team,
+    restore_team_member,
+)
 from app.schemas.admin import (
     AddTeamMemberRequest,
     AdminClientOut,
@@ -140,8 +157,10 @@ from app.schemas.admin import (
     DerivedAccessSuppressionOut,
     DirectGrantOut,
     EffectiveAccessOut,
+    EffectiveTeamMemberOut,
     GrantPermissionRequest,
     GrantUserClientAssignmentRequest,
+    HideTeamMemberRequest,
     ManagerEmployeeAssignmentOut,
     OverviewAccessOut,
     OverviewAlertOut,
@@ -166,9 +185,11 @@ from app.schemas.admin import (
     PreassignmentTeamMemberOut,
     ReconcileUserResultOut,
     RelationshipOut,
+    RestoreTeamMemberRequest,
     RetentionJobRunRequest,
     SetAutoMaintenanceRequest,
     SyncRunOut,
+    TeamMemberExclusionOut,
     UpdateAnnouncementRequest,
     UpdateAuditRetentionConfigRequest,
     UserLookupOut,
@@ -2912,6 +2933,184 @@ def patch_manager_employee_assignment(
     )
 
 
+@router.get(
+    "/manager-employee-assignments/{user_client_assignment_id}/effective-team",
+    response_model=list[EffectiveTeamMemberOut],
+)
+def get_effective_team(
+    user_client_assignment_id: uuid.UUID,
+    admin: User = Depends(require_any_permission("team_assignments.manage", "access.manage")),
+    db: Session = Depends(get_db),
+) -> list[EffectiveTeamMemberOut]:
+    """
+    BambooHR Team Defaults with Portal Add/Hide Overrides (v2.7.0). The
+    full roster - BambooHR default UNION portal-added, including currently
+    hidden members so the admin can restore them - for exactly one
+    Team-scoped Client Manager relationship. Centralizes the same
+    union/subtraction arithmetic app/services/scope.py uses for real
+    employee visibility, so this view and Assigned Team/Leave never
+    disagree.
+    """
+    try:
+        members = list_effective_team(db, user_client_assignment_id=user_client_assignment_id)
+    except NotTeamScopedError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    if not members:
+        return []
+    names = {
+        row.id: resolve_display_name(row.preferred_name, row.display_name, row.first_name, row.last_name)
+        for row in db.query(Employee).filter(Employee.id.in_([m.employee_id for m in members])).all()
+    }
+    return [
+        EffectiveTeamMemberOut(
+            employee_id=m.employee_id,
+            employee_display_name=names.get(m.employee_id, ""),
+            in_bamboo=m.in_bamboo,
+            portal_added=m.portal_added,
+            portal_added_assignment_id=m.portal_added_assignment_id,
+            hidden=m.hidden,
+            exclusion_id=m.exclusion_id,
+            effective_visible=m.effective_visible,
+            source_label=m.source_label,
+        )
+        for m in members
+    ]
+
+
+@router.post(
+    "/manager-employee-assignments/{user_client_assignment_id}/hide",
+    response_model=TeamMemberExclusionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def hide_effective_team_member(
+    user_client_assignment_id: uuid.UUID,
+    payload: HideTeamMemberRequest,
+    admin: User = Depends(require_permission("team_assignments.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> TeamMemberExclusionOut:
+    """
+    Hides a BambooHR-derived (or BambooHR + portal-added, i.e. dual-source)
+    employee from exactly one Team-scoped Client Manager's portal view.
+    Never writes to BambooHR, never affects any other manager/client
+    relationship, and is fully reversible via the restore endpoint below.
+
+    Hide is REJECTED (400) for a portal-only member - there is no BambooHR
+    relationship for an exclusion to act on; that member must be removed
+    via the existing ManagerEmployeeAssignment removal endpoint instead
+    (PATCH /manager-employee-assignments/{id} status=REVOKED). Enforced
+    here server-side regardless of what the frontend offers.
+    """
+    try:
+        row, created = hide_team_member(
+            db,
+            user_client_assignment_id=user_client_assignment_id,
+            employee_id=payload.employee_id,
+            actor_user_id=admin.id,
+            reason=payload.reason,
+        )
+    except NotTeamScopedError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except (
+        TeamOverrideCrossClientValidationError,
+        TeamOverrideInactiveEmployeeError,
+        TeamOverrideInactiveClientError,
+        PortalOnlyMemberError,
+    ) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    if created:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="team_member_exclusion.hide",
+            correlation_id=str(row.id),
+            target_type="team_member_exclusion",
+            target_id=str(row.id),
+            details={
+                "user_client_assignment_id": str(user_client_assignment_id),
+                "employee_id": str(payload.employee_id),
+                "previous_state": "visible",
+                "resulting_state": "hidden",
+                "reason": payload.reason,
+            },
+        )
+    return TeamMemberExclusionOut(
+        id=row.id,
+        user_client_assignment_id=row.user_client_assignment_id,
+        employee_id=row.employee_id,
+        status=row.status,
+        reason=row.reason,
+        created_at=row.created_at,
+        restored_at=row.restored_at,
+    )
+
+
+@router.post(
+    "/manager-employee-assignments/{user_client_assignment_id}/restore",
+    response_model=TeamMemberExclusionOut,
+)
+def restore_effective_team_member(
+    user_client_assignment_id: uuid.UUID,
+    payload: RestoreTeamMemberRequest,
+    admin: User = Depends(require_permission("team_assignments.manage")),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> TeamMemberExclusionOut:
+    """
+    Restores a previously hidden employee: removes the exclusion and hands
+    control back to the normal effective-scope calculation (BambooHR
+    default, or BambooHR + Portal added, applies again automatically).
+    Never creates a new BambooHR relationship - restoring only ever
+    reverses a portal-only exclusion.
+    """
+    existing = (
+        db.query(TeamMemberExclusion)
+        .filter(
+            TeamMemberExclusion.user_client_assignment_id == user_client_assignment_id,
+            TeamMemberExclusion.employee_id == payload.employee_id,
+        )
+        .first()
+    )
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No hide override found for this employee"
+        )
+
+    was_active = existing.status == EXCLUSION_STATUS_ACTIVE
+    row = restore_team_member(db, exclusion_id=existing.id, actor_user_id=admin.id)
+
+    if was_active:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="team_member_exclusion.restore",
+            correlation_id=str(row.id),
+            target_type="team_member_exclusion",
+            target_id=str(row.id),
+            details={
+                "user_client_assignment_id": str(user_client_assignment_id),
+                "employee_id": str(payload.employee_id),
+                "previous_state": "hidden",
+                "resulting_state": "visible",
+            },
+        )
+    return TeamMemberExclusionOut(
+        id=row.id,
+        user_client_assignment_id=row.user_client_assignment_id,
+        employee_id=row.employee_id,
+        status=row.status,
+        reason=row.reason,
+        created_at=row.created_at,
+        restored_at=row.restored_at,
+    )
+
+
 def _actor_labels_by_id(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     """One batched lookup (never N+1) resolving User.display_name, falling back to User.email when blank."""
     if not user_ids:
@@ -2924,6 +3123,7 @@ _TARGET_TYPE_LABELS: dict[str, str] = {
     "derived_access_config": "Derived Access configuration",
     "derived_access_suppression": "Derived Access suppression",
     "manager_employee_assignment": "Team assignment",
+    "team_member_exclusion": "Team member override",
     "portal_preassignment": "Pending access assignment",
     "portal_announcement": "Announcement",
     "sync_run": "BambooHR sync run",

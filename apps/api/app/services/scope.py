@@ -38,6 +38,7 @@ from app.models.derived_access import (
 )
 from app.models.employee import EmployeeClientAssignment
 from app.models.rbac import ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR
+from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
 from app.repositories.rbac import active_role_keys_for_user
 from app.services.derived_access_config import resolve_effective_config
@@ -192,10 +193,19 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
                 # correctly ends up with zero employees — never falls
                 # back to the whole client (FLOW.md §13 case 7).
                 scope.visible_client_ids.add(assignment.client_id)
-                scope.visible_employee_ids |= _team_scoped_employee_ids(db, assignment.id)
-                scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
+                team_employee_ids = _team_scoped_employee_ids(db, assignment.id)
+                team_employee_ids |= _bamboo_client_manager_employee_ids(
                     db, email_normalized=user.email_normalized, client_id=assignment.client_id
                 )
+                # BambooHR Team Defaults with Portal Add/Hide Overrides
+                # (v2.7.0): a portal-hidden employee is subtracted LAST,
+                # after the bamboo UNION portal-added union, so a hide
+                # always wins regardless of which source(s) supplied the
+                # employee - and strictly for THIS manager's own
+                # user_client_assignment_id, never affecting any other
+                # manager who may independently see the same employee.
+                team_employee_ids -= _hidden_team_member_employee_ids(db, assignment.id)
+                scope.visible_employee_ids |= team_employee_ids
 
     if ROLE_ORG_WIDE_VIEWER in active_role_keys:
         # Manager-equivalent read across every EXTERNAL client (architecture
@@ -325,6 +335,23 @@ def _team_scoped_employee_ids(db: Session, user_client_assignment_id: uuid.UUID)
         .filter(
             ManagerEmployeeAssignment.user_client_assignment_id == user_client_assignment_id,
             ManagerEmployeeAssignment.status == STATUS_ACTIVE,
+        )
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def _hidden_team_member_employee_ids(db: Session, user_client_assignment_id: uuid.UUID) -> set[uuid.UUID]:
+    """
+    Employee ids this ONE Team-scoped Client Manager relationship has
+    portal-hidden (app/models/team_member_override.py). Never affects any
+    other manager/client relationship, and never touches BambooHR.
+    """
+    rows = (
+        db.query(TeamMemberExclusion.employee_id)
+        .filter(
+            TeamMemberExclusion.user_client_assignment_id == user_client_assignment_id,
+            TeamMemberExclusion.status == EXCLUSION_STATUS_ACTIVE,
         )
         .all()
     )
