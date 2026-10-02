@@ -127,6 +127,7 @@ from app.repositories.team_member_exclusions import (
 )
 from app.repositories.team_member_exclusions import (
     NotTeamScopedError,
+    PortalOnlyMemberError,
     hide_team_member,
     list_effective_team,
     restore_team_member,
@@ -2992,10 +2993,16 @@ def hide_effective_team_member(
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> TeamMemberExclusionOut:
     """
-    Hides a BambooHR-derived (or portal-added) employee from exactly one
-    Team-scoped Client Manager's portal view. Never writes to BambooHR,
-    never affects any other manager/client relationship, and is fully
-    reversible via the restore endpoint below.
+    Hides a BambooHR-derived (or BambooHR + portal-added, i.e. dual-source)
+    employee from exactly one Team-scoped Client Manager's portal view.
+    Never writes to BambooHR, never affects any other manager/client
+    relationship, and is fully reversible via the restore endpoint below.
+
+    Hide is REJECTED (400) for a portal-only member - there is no BambooHR
+    relationship for an exclusion to act on; that member must be removed
+    via the existing ManagerEmployeeAssignment removal endpoint instead
+    (PATCH /manager-employee-assignments/{id} status=REVOKED). Enforced
+    here server-side regardless of what the frontend offers.
     """
     try:
         row, created = hide_team_member(
@@ -3011,6 +3018,7 @@ def hide_effective_team_member(
         TeamOverrideCrossClientValidationError,
         TeamOverrideInactiveEmployeeError,
         TeamOverrideInactiveClientError,
+        PortalOnlyMemberError,
     ) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except ValueError as exc:

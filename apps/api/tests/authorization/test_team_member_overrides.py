@@ -28,6 +28,7 @@ from app.repositories.team_member_exclusions import (
     InactiveClientError,
     InactiveEmployeeError,
     NotTeamScopedError,
+    PortalOnlyMemberError,
     hide_team_member,
     list_effective_team,
     restore_team_member,
@@ -167,6 +168,103 @@ def test_hide_bamboo_derived_member_removes_visibility_without_touching_source(s
     junction = team_b_bamboo_emp_b2["junction"]
     db.refresh(junction)
     assert junction.is_current is True
+
+
+def test_hide_dual_source_member_removes_both_sources_from_effective_scope(seeded, team_b_bamboo_emp_b2):
+    """Hiding a dual-source (BambooHR + portal-added) employee hides the COMPLETE effective relationship."""
+    db = seeded["db"]
+    assignment = _team_b_assignment(seeded)
+    b2 = seeded["employees"]["b2"].id
+    add_team_member(db, user_client_assignment_id=assignment.id, employee_id=b2)
+
+    members = {m.employee_id: m for m in list_effective_team(db, user_client_assignment_id=assignment.id)}
+    assert members[b2].in_bamboo is True
+    assert members[b2].portal_added is True
+
+    _, created = hide_team_member(
+        db, user_client_assignment_id=assignment.id, employee_id=b2, actor_user_id=seeded["users"]["admin"].id
+    )
+    assert created is True
+
+    scope = compute_scope(db, seeded["users"]["manager_team_b"])
+    assert b2 not in scope.visible_employee_ids
+
+    members_after = {m.employee_id: m for m in list_effective_team(db, user_client_assignment_id=assignment.id)}
+    assert members_after[b2].hidden is True
+    assert members_after[b2].effective_visible is False
+    assert members_after[b2].source_label == "Hidden by portal"
+
+
+def test_hide_rejects_portal_only_member(seeded):
+    """emp_b1 has no bamboo junction in the base fixture - Hide must be rejected; Remove is the correct action."""
+    db = seeded["db"]
+    assignment = _team_b_assignment(seeded)
+    b1 = seeded["employees"]["b1"].id
+
+    members = {m.employee_id: m for m in list_effective_team(db, user_client_assignment_id=assignment.id)}
+    assert members[b1].in_bamboo is False
+    assert members[b1].portal_added is True
+
+    with pytest.raises(PortalOnlyMemberError):
+        hide_team_member(
+            db, user_client_assignment_id=assignment.id, employee_id=b1, actor_user_id=seeded["users"]["admin"].id
+        )
+
+    # Rejected hide must not have created any exclusion row or changed visibility.
+    assert db.query(TeamMemberExclusion).filter(TeamMemberExclusion.employee_id == b1).count() == 0
+    assert b1 in compute_scope(db, seeded["users"]["manager_team_b"]).visible_employee_ids
+
+
+def test_portal_only_member_is_removed_via_existing_removal_workflow_not_hide(seeded):
+    """The only supported removal path for a portal-only member is the existing MEA revoke endpoint."""
+    db = seeded["db"]
+    assignment = _team_b_assignment(seeded)
+    b1 = seeded["employees"]["b1"].id
+    mea = (
+        db.query(ManagerEmployeeAssignment)
+        .filter(
+            ManagerEmployeeAssignment.user_client_assignment_id == assignment.id,
+            ManagerEmployeeAssignment.employee_id == b1,
+            ManagerEmployeeAssignment.status == STATUS_ACTIVE,
+        )
+        .one()
+    )
+    revoke_team_member(db, assignment_id=mea.id)
+    assert b1 not in compute_scope(db, seeded["users"]["manager_team_b"]).visible_employee_ids
+    # No exclusion row was ever involved in removing a portal-only member.
+    assert db.query(TeamMemberExclusion).filter(TeamMemberExclusion.employee_id == b1).count() == 0
+
+
+def test_removing_portal_added_source_from_dual_source_leaves_bamboo_visible_without_exclusion(
+    seeded, team_b_bamboo_emp_b2
+):
+    db = seeded["db"]
+    assignment = _team_b_assignment(seeded)
+    b2 = seeded["employees"]["b2"].id
+    mea, _ = add_team_member(db, user_client_assignment_id=assignment.id, employee_id=b2)
+
+    revoke_team_member(db, assignment_id=mea.id)
+
+    assert db.query(TeamMemberExclusion).filter(TeamMemberExclusion.employee_id == b2).count() == 0
+    assert b2 in compute_scope(db, seeded["users"]["manager_team_b"]).visible_employee_ids
+
+
+def test_removing_portal_added_source_does_not_bypass_an_active_exclusion(seeded, team_b_bamboo_emp_b2):
+    """An active hide on a dual-source member must survive the portal-added half being removed afterward."""
+    db = seeded["db"]
+    assignment = _team_b_assignment(seeded)
+    b2 = seeded["employees"]["b2"].id
+    actor = seeded["users"]["admin"].id
+    mea, _ = add_team_member(db, user_client_assignment_id=assignment.id, employee_id=b2)
+    hide_team_member(db, user_client_assignment_id=assignment.id, employee_id=b2, actor_user_id=actor)
+    assert b2 not in compute_scope(db, seeded["users"]["manager_team_b"]).visible_employee_ids
+
+    revoke_team_member(db, assignment_id=mea.id)
+
+    # Still hidden - the exclusion is not bypassed just because the
+    # portal-added source was separately removed. BambooHR still supplies
+    # the relationship, so only Restore can bring it back.
+    assert b2 not in compute_scope(db, seeded["users"]["manager_team_b"]).visible_employee_ids
 
 
 def test_hide_is_idempotent(seeded, team_b_bamboo_emp_b2):
@@ -447,6 +545,26 @@ def test_cross_client_hide_rejected_over_http(client_factory, seeded):
     assert resp.status_code == 400
 
 
+def test_portal_only_hide_rejected_over_http_with_400_and_clear_detail(client_factory, seeded):
+    """emp_b1 is portal-only (no bamboo junction) - Hide must be rejected with a 400 and a clear detail."""
+    client = client_factory("admin")
+    assignment = _team_b_assignment(seeded)
+    resp = client.post(
+        f"/api/v1/admin/manager-employee-assignments/{assignment.id}/hide",
+        json={"employee_id": str(seeded["employees"]["b1"].id)},
+    )
+    assert resp.status_code == 400
+    body = resp.json()
+    assert "detail" in body
+    assert "portal" in body["detail"].lower()
+    assert "remove" in body["detail"].lower()
+
+    # No exclusion row was created by the rejected request.
+    db = seeded["db"]
+    b1 = seeded["employees"]["b1"].id
+    assert db.query(TeamMemberExclusion).filter(TeamMemberExclusion.employee_id == b1).count() == 0
+
+
 # --------------------------------------------------------------------------- #
 # One-way BambooHR boundary                                                  #
 # --------------------------------------------------------------------------- #
@@ -472,10 +590,14 @@ def test_hide_and_restore_never_instantiate_the_bamboo_client(seeded, team_b_bam
 
     row, _ = hide_team_member(db, user_client_assignment_id=assignment.id, employee_id=b2, actor_user_id=actor)
     restore_team_member(db, exclusion_id=row.id, actor_user_id=actor)
-    mea, _ = add_team_member(db, user_client_assignment_id=assignment.id, employee_id=seeded["employees"]["b1"].id)
+    b1 = seeded["employees"]["b1"].id
+    mea, _ = add_team_member(db, user_client_assignment_id=assignment.id, employee_id=b1)
     revoke_team_member(db, assignment_id=mea.id)
-    # No assertion needed beyond "did not raise" - the poisoned constructor
-    # would have raised AssertionError had any write path been reachable.
+    with pytest.raises(PortalOnlyMemberError):
+        hide_team_member(db, user_client_assignment_id=assignment.id, employee_id=b1, actor_user_id=actor)
+    # No assertion needed beyond "did not raise" (other than the expected
+    # PortalOnlyMemberError above) - the poisoned constructor would have
+    # raised AssertionError instead had any write path been reachable.
 
 
 def test_team_member_exclusion_model_has_no_bamboo_write_fields(seeded):

@@ -42,6 +42,18 @@ class InactiveClientError(Exception):
     pass
 
 
+class PortalOnlyMemberError(Exception):
+    """
+    The employee is visible to this manager ONLY through a portal addition
+    (no BambooHR-derived relationship exists) - Hide is reserved for a
+    BambooHR-derived (or BambooHR + portal-added, i.e. dual-source)
+    relationship. A portal-only member must be removed via the existing
+    ManagerEmployeeAssignment removal workflow (PATCH
+    /manager-employee-assignments/{id} status=REVOKED) instead, since
+    there is no BambooHR relationship for a hide/restore to act on.
+    """
+
+
 def _require_team_scoped_manager_assignment(
     db: Session, user_client_assignment_id: uuid.UUID
 ) -> UserClientAssignment:
@@ -79,6 +91,14 @@ def _require_active_employee_same_client(db: Session, employee_id: uuid.UUID, cl
     return employee
 
 
+def _is_bamboo_derived(db: Session, *, assignment: UserClientAssignment, employee_id: uuid.UUID) -> bool:
+    manager = db.query(User).filter(User.id == assignment.user_id).first()
+    email_normalized = manager.email_normalized if manager else ""
+    return employee_id in _bamboo_employee_ids(
+        db, email_normalized=email_normalized, client_id=assignment.client_id
+    )
+
+
 def hide_team_member(
     db: Session,
     *,
@@ -92,6 +112,13 @@ def hide_team_member(
     relationship / employee pair. Idempotent: re-hiding an already-hidden
     employee returns the existing row with created=False rather than
     erroring or duplicating.
+
+    Hide is reserved for a relationship that BambooHR actually supplies -
+    BambooHR-only or dual-source (BambooHR + portal-added). A portal-only
+    member has no BambooHR relationship for an exclusion to act on and
+    must be removed via the existing ManagerEmployeeAssignment removal
+    workflow instead (see PortalOnlyMemberError). This check is enforced
+    server-side regardless of what the frontend shows.
     """
     assignment = _require_team_scoped_manager_assignment(db, user_client_assignment_id)
     _require_active_employee_same_client(db, employee_id, assignment.client_id)
@@ -105,7 +132,17 @@ def hide_team_member(
         .first()
     )
     if existing and existing.status == EXCLUSION_STATUS_ACTIVE:
+        # Idempotent: an already-hidden relationship stays hidden without
+        # re-checking its current source mix (it was valid when hidden;
+        # BambooHR churn while hidden must never silently un-hide it, and
+        # restore is the only path back - see Required behaviour §3/§6).
         return existing, False
+
+    if not _is_bamboo_derived(db, assignment=assignment, employee_id=employee_id):
+        raise PortalOnlyMemberError(
+            "This employee is visible only through a portal addition. Remove the portal-added relationship "
+            "instead of hiding it - Hide only applies to a BambooHR-derived relationship."
+        )
 
     if existing:
         # Previously restored - reactivate the SAME row (history-preserving

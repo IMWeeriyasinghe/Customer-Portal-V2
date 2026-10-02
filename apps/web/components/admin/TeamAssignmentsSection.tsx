@@ -245,17 +245,22 @@ export function TeamAssignmentsSection({
                               }
                             }}
                             className={neutralOutlineBtnCls}
+                            aria-label={`Restore ${m.employee_display_name}`}
                           >
                             Restore
                           </button>
-                        ) : (
+                        ) : m.in_bamboo ? (
+                          // BambooHR-only or dual-source (BambooHR + Portal
+                          // added): Hide is allowed - it suppresses the
+                          // COMPLETE effective relationship (both sources,
+                          // if both are present), reversible via Restore.
                           <button
                             type="button"
                             disabled={overrideBusyId !== null}
                             onClick={async () => {
                               if (
                                 !window.confirm(
-                                  `Hide ${m.employee_display_name} from this manager's portal view? This never changes BambooHR and can be reversed with Restore.`,
+                                  `Hide ${m.employee_display_name} from this manager's portal view? This hides the BambooHR-derived relationship from Customer Portal only - it never changes BambooHR, and can be reversed with Restore.`,
                                 )
                               )
                                 return;
@@ -272,8 +277,42 @@ export function TeamAssignmentsSection({
                             }}
                             className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                             style={{ borderColor: "#efb4ba" }}
+                            aria-label={`Hide ${m.employee_display_name}`}
                           >
                             Hide
+                          </button>
+                        ) : (
+                          // Portal-only member: no BambooHR relationship
+                          // exists for a hide/restore to act on - this must
+                          // go through the existing portal-team-member
+                          // removal workflow instead (never Hide).
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null || !m.portal_added_assignment_id}
+                            onClick={async () => {
+                              if (!m.portal_added_assignment_id) return;
+                              if (
+                                !window.confirm(
+                                  `Remove ${m.employee_display_name} from this manager's portal-added team? This removes the portal-only relationship - it was never part of BambooHR.`,
+                                )
+                              )
+                                return;
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.revokeTeamMember(headers, m.portal_added_assignment_id as string),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{ borderColor: "#efb4ba" }}
+                            aria-label={`Remove ${m.employee_display_name}`}
+                          >
+                            Remove
                           </button>
                         )}
                       </div>
