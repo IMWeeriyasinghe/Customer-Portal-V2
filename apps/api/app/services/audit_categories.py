@@ -76,6 +76,8 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "user_client_assignment.revoke": "users_access",
     "manager_employee_assignment.grant": "users_access",
     "manager_employee_assignment.revoke": "users_access",
+    "team_member_exclusion.hide": "users_access",
+    "team_member_exclusion.restore": "users_access",
     "preassignment.create": "users_access",
     "preassignment.approved": "users_access",
     "preassignment.rejected": "users_access",

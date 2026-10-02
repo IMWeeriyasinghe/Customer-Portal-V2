@@ -18,6 +18,7 @@ from app.models.mail_delivery_test import MailDeliveryTest
 from app.models.preassignment import PortalPreassignment, PortalPreassignmentEmployeeAssignment
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
 from app.models.sync import SyncRun
+from app.models.team_member_override import TeamMemberExclusion
 from app.models.user import User
 from app.models.user_session import UserSession
 from app.models.view_as import ViewAsSession
@@ -49,6 +50,7 @@ __all__ = [
     "Role",
     "RolePermission",
     "SyncRun",
+    "TeamMemberExclusion",
     "User",
     "UserClientAssignment",
     "UserPermissionGrant",

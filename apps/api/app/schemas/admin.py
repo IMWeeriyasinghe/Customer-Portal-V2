@@ -259,6 +259,45 @@ class ManagerEmployeeAssignmentOut(BaseModel):
     created_at: datetime | None = None
 
 
+class HideTeamMemberRequest(BaseModel):
+    employee_id: uuid.UUID
+    reason: str | None = None
+
+
+class RestoreTeamMemberRequest(BaseModel):
+    employee_id: uuid.UUID
+
+
+class EffectiveTeamMemberOut(BaseModel):
+    """
+    One row of a Team-scoped Client Manager's effective portal team
+    (BambooHR Team Defaults with Portal Add/Hide Overrides, v2.7.0).
+    `source_label` is the UI-facing summary; the individual booleans let a
+    future view render something more granular without another round trip.
+    """
+
+    employee_id: uuid.UUID
+    employee_display_name: str
+    in_bamboo: bool
+    portal_added: bool
+    portal_added_assignment_id: uuid.UUID | None = None
+    hidden: bool
+    exclusion_id: uuid.UUID | None = None
+    effective_visible: bool
+    source_label: str
+
+
+class TeamMemberExclusionOut(BaseModel):
+    id: uuid.UUID
+    user_client_assignment_id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_display_name: str | None = None
+    status: str
+    reason: str | None = None
+    created_at: datetime
+    restored_at: datetime | None = None
+
+
 class AuditEventOut(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID

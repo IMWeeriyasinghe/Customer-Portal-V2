@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
   type AdminEmployee,
   type AdminUser,
   type AuthHeaders,
+  type EffectiveTeamMember,
   type ManagerEmployeeAssignmentRow,
   type Relationship,
 } from "@/lib/api";
@@ -105,6 +106,33 @@ export function TeamAssignmentsSection({
   const activeOnPage = useMemo(() => table.rows.filter((row) => row.status === "ACTIVE").length, [table.rows]);
   const revokedOnPage = useMemo(() => table.rows.filter((row) => row.status === "REVOKED").length, [table.rows]);
 
+  // BambooHR Team Defaults with Portal Add/Hide Overrides (v2.7.0): the
+  // effective-team view for whichever Team-scoped relationship is
+  // selected in the form above, so an admin sees BambooHR-default,
+  // portal-added and hidden members together, with Hide/Restore actions.
+  const [effectiveTeam, setEffectiveTeam] = useState<EffectiveTeamMember[]>([]);
+  const [effectiveTeamLoading, setEffectiveTeamLoading] = useState(false);
+  const [effectiveTeamError, setEffectiveTeamError] = useState<string | null>(null);
+  const [overrideBusyId, setOverrideBusyId] = useState<string | null>(null);
+
+  const reloadEffectiveTeam = useCallback(() => {
+    if (!teamAssignmentId) {
+      setEffectiveTeam([]);
+      return;
+    }
+    setEffectiveTeamLoading(true);
+    setEffectiveTeamError(null);
+    api
+      .getEffectiveTeam(headers, teamAssignmentId)
+      .then((rows) => setEffectiveTeam(rows))
+      .catch(() => setEffectiveTeamError("Could not load the effective team. Please retry."))
+      .finally(() => setEffectiveTeamLoading(false));
+  }, [headers, teamAssignmentId]);
+
+  useEffect(() => {
+    reloadEffectiveTeam();
+  }, [reloadEffectiveTeam]);
+
   return (
     <section id="admin-team" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -150,6 +178,114 @@ export function TeamAssignmentsSection({
         ))}
       </div>
 
+      {selectedRelationship && (
+        <div
+          className="mt-5 rounded-xl border shadow-sm"
+          style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
+          aria-labelledby="effective-team-title"
+        >
+          <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <h3 id="effective-team-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+              Effective team — {selectedRelationship.client_name}
+            </h3>
+            <p className="mt-1 max-w-3xl text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              BambooHR provides the default team. Portal changes below affect Customer Portal visibility only and do
+              not update BambooHR.
+            </p>
+          </div>
+
+          <div className="p-4">
+            {effectiveTeamLoading ? (
+              spinner("Loading effective team…")
+            ) : effectiveTeamError ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm" style={{ borderColor: "#efb4ba", background: "#fff5f5", color: "#7a1f1f" }}>
+                <span>{effectiveTeamError}</span>
+                <button type="button" onClick={reloadEffectiveTeam} className={neutralOutlineBtnCls}>Retry</button>
+              </div>
+            ) : effectiveTeam.length === 0 ? (
+              <p className="py-6 text-center text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                No BambooHR-derived or portal-added members yet for this manager.
+              </p>
+            ) : (
+              <ul className="divide-y" style={{ borderColor: "var(--dt-border-base)" }}>
+                {effectiveTeam.map((m) => {
+                  const badgeStyle = m.hidden
+                    ? { background: "#f2f3f5", color: "#5f6673" }
+                    : m.source_label === "Portal added"
+                      ? { background: "#eef2ff", color: "#3730a3" }
+                      : m.source_label === "BambooHR + Portal added"
+                        ? { background: "#fef3c7", color: "#92400e" }
+                        : { background: "#e8f7ed", color: "#176b35" };
+                  const busy = overrideBusyId === m.employee_id;
+                  return (
+                    <li key={m.employee_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
+                        <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
+                          {m.source_label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {busy ? (
+                          spinner("Updating…")
+                        ) : m.hidden ? (
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null}
+                            onClick={async () => {
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.restoreTeamMember(headers, teamAssignmentId, m.employee_id),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className={neutralOutlineBtnCls}
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null}
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Hide ${m.employee_display_name} from this manager's portal view? This never changes BambooHR and can be reversed with Restore.`,
+                                )
+                              )
+                                return;
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.hideTeamMember(headers, teamAssignmentId, m.employee_id),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{ borderColor: "#efb4ba" }}
+                          >
+                            Hide
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]">
         <aside
           className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]"
@@ -180,6 +316,7 @@ export function TeamAssignmentsSection({
                 await runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId), teamKeys, {
                   apply: () => {
                     table.reload();
+                    reloadEffectiveTeam();
                     setTeamEmployeeId("");
                   },
                   bumpOverview: true,

@@ -777,6 +777,35 @@ export interface Relationship {
   source: "BAMBOO_HR" | "PORTAL" | "SYSTEM" | "LEGACY_MIGRATION";
 }
 
+/**
+ * One row of a Team-scoped Client Manager's effective portal team
+ * (GET /admin/manager-employee-assignments/{id}/effective-team) - BambooHR
+ * Team Defaults with Portal Add/Hide Overrides (v2.7.0). Includes currently
+ * hidden members so the UI can offer a Restore action.
+ */
+export interface EffectiveTeamMember {
+  employee_id: string;
+  employee_display_name: string;
+  in_bamboo: boolean;
+  portal_added: boolean;
+  portal_added_assignment_id: string | null;
+  hidden: boolean;
+  exclusion_id: string | null;
+  effective_visible: boolean;
+  source_label: string;
+}
+
+export interface TeamMemberExclusionRow {
+  id: string;
+  user_client_assignment_id: string;
+  employee_id: string;
+  employee_display_name: string | null;
+  status: string;
+  reason: string | null;
+  created_at: string;
+  restored_at: string | null;
+}
+
 /** One row of the Team Assignments roster (GET /admin/manager-employee-assignments). */
 export interface ManagerEmployeeAssignmentRow {
   id: string;
@@ -1439,6 +1468,27 @@ export const api = {
       method: "PATCH",
       body: { status: "REVOKED" },
     }),
+  // BambooHR Team Defaults with Portal Add/Hide Overrides (v2.7.0): the
+  // effective team view and the hide/restore overrides, both scoped to
+  // one Team-scoped Client Manager's user_client_assignment_id. Never
+  // touches BambooHR - every mutation here is portal-only.
+  getEffectiveTeam: (auth: AuthHeaders, userClientAssignmentId: string) =>
+    apiFetch<EffectiveTeamMember[]>(
+      `/api/v1/admin/manager-employee-assignments/${userClientAssignmentId}/effective-team`,
+      auth,
+    ),
+  hideTeamMember: (auth: AuthHeaders, userClientAssignmentId: string, employeeId: string, reason?: string) =>
+    apiFetch<TeamMemberExclusionRow>(
+      `/api/v1/admin/manager-employee-assignments/${userClientAssignmentId}/hide`,
+      auth,
+      { method: "POST", body: { employee_id: employeeId, reason: reason || undefined } },
+    ),
+  restoreTeamMember: (auth: AuthHeaders, userClientAssignmentId: string, employeeId: string) =>
+    apiFetch<TeamMemberExclusionRow>(
+      `/api/v1/admin/manager-employee-assignments/${userClientAssignmentId}/restore`,
+      auth,
+      { method: "POST", body: { employee_id: employeeId } },
+    ),
 
   listPreassignments: (auth: AuthHeaders) => apiFetch<Preassignment[]>("/api/v1/admin/preassignments", auth),
   createPreassignment: (
