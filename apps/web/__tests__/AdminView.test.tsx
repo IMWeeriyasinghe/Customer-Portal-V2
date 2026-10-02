@@ -1682,6 +1682,41 @@ describe("AdminView", () => {
       expect(await screen.findByRole("button", { name: "Create" })).toBeInTheDocument();
     });
 
+    it("a team_assignments.manage-only persona sees the relationships loader fire and the manager dropdown populate on opening Team Assignments directly (v2.7.1 fix)", async () => {
+      vi.mocked(api.listRelationships).mockResolvedValue([
+        {
+          id: "rel-team-1", user_id: "mgr-1", user_email: "manager@example.com",
+          client_id: "client-1", client_name: "Beta Logistics", assignment_type: "CLIENT_MANAGER",
+          manager_scope: "TEAM_SCOPED", status: "ACTIVE", revoked_at: null, source: "PORTAL",
+        },
+      ]);
+      mockMeState.current = {
+        me: {
+          user_id: "tara", email: "tara@example.com", display_name: "Tara", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["team_assignments.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Team Assignments/ })).toBeInTheDocument());
+      await selectCategory(user, "Team Assignments");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Assignments" })).toBeInTheDocument());
+
+      // The relationships loader must have actually fired for this
+      // persona (no access.manage / access_relationships.* held) - before
+      // the fix it was gated to access.manage alone and never ran.
+      await waitFor(() => expect(api.listRelationships).toHaveBeenCalled());
+      // And the Team-scoped manager relationship dropdown must show the
+      // one eligible relationship, not stay empty.
+      const combo = await screen.findByRole("combobox", { name: /team-scoped manager relationship/i });
+      await user.click(combo);
+      expect(await screen.findByText(/Beta Logistics/)).toBeInTheDocument();
+    });
+
     it("the users table keeps a horizontal-scroll wrapper so the extra column stays usable on narrow screens", async () => {
       await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
