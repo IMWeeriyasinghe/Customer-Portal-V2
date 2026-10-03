@@ -38,6 +38,26 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
+// v2.9.0: Effective Team rows now render EmployeeAvatar (reusing the
+// Assigned Team / Microsoft Graph photo mechanism), which reads
+// useAuthContext() for the fetch headers - stub it the same way
+// AdminView.test.tsx does, since this file renders TeamAssignmentsSection
+// outside of a real AuthContextProvider.
+vi.mock("@/lib/AuthContext", () => ({
+  useAuthContext: () => ({
+    headers: { Authorization: "Bearer test" },
+    loading: false,
+    mode: "msal",
+    error: null,
+    devAuthAvailable: false,
+    devEmail: null,
+    selectDevIdentity: vi.fn(),
+    entraConfigured: true,
+    viewAsKey: null,
+    setViewAsKey: vi.fn(),
+  }),
+}));
+
 const HEADERS = { Authorization: "Bearer x" };
 
 const RELATIONSHIP: Relationship = {
@@ -73,6 +93,7 @@ function member(over: Partial<EffectiveTeamMember>): EffectiveTeamMember {
     exclusion_id: null,
     effective_visible: true,
     source_label: "BambooHR default",
+    has_photo: false,
     ...over,
   };
 }

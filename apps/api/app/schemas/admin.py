@@ -285,6 +285,11 @@ class EffectiveTeamMemberOut(BaseModel):
     exclusion_id: uuid.UUID | None = None
     effective_visible: bool
     source_label: str
+    # Mirrors staff.py/leave.py's own has_photo derivation (bool(photo_url))
+    # so Effective Team's avatars (v2.9.0) reuse the exact same Assigned
+    # Team / Microsoft Graph photo-proxy mechanism (GET /staff/{id}/photo)
+    # rather than a second, inconsistent avatar system.
+    has_photo: bool = False
 
 
 class TeamMemberExclusionOut(BaseModel):

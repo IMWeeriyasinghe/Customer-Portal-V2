@@ -202,20 +202,36 @@ export function RelationshipsSection({
               </div>
             )}
           </Field>
-          <Field label="Type">
-            <select value={grantType} onChange={(e) => setGrantType(e.target.value)} className={selectCls}>
+          <div>
+            <div className="flex items-center gap-1">
+              <label htmlFor="relationship-type-select" className="dt-control-label">
+                Type
+              </label>
+              {ASSIGNMENT_TYPE_HELP[grantType] && (
+                <span
+                  title={ASSIGNMENT_TYPE_HELP[grantType]}
+                  aria-hidden="true"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold leading-none"
+                  style={{ background: "#fde7d9", color: "#9a4a1c" }}
+                >
+                  i
+                </span>
+              )}
+            </div>
+            <select
+              id="relationship-type-select"
+              value={grantType}
+              onChange={(e) => setGrantType(e.target.value)}
+              className={selectCls}
+              aria-describedby="relationship-type-help"
+            >
               {ASSIGNMENT_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>
               ))}
             </select>
-            {ASSIGNMENT_TYPE_HELP[grantType] && (
-              <p className="mt-1 max-w-sm text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                {ASSIGNMENT_TYPE_HELP[grantType]}
-              </p>
-            )}
-          </Field>
+          </div>
           {grantType === "CLIENT_MANAGER" && (
             <Field label="Manager scope">
               <select
@@ -238,6 +254,22 @@ export function RelationshipsSection({
           >
             {granting ? "Granting…" : "Grant"}
           </button>
+
+          {/* Shared helper region below the whole aligned row (v2.9.0 fix):
+              the role explanation no longer lives inside the "Type" field
+              itself, so it can no longer push that one field - and every
+              field after it - out of vertical alignment with the rest of
+              the row. Always present (not a popover) so it is reachable by
+              keyboard and screen readers without any extra interaction,
+              and tied to the Type select via aria-describedby above. */}
+          <div
+            id="relationship-type-help"
+            role="note"
+            className="w-full rounded-lg border px-3 py-2 text-xs"
+            style={{ borderColor: "var(--dt-border-base, #ead9c9)", background: "var(--dt-surface-50, #fdf6ef)", color: "var(--dt-text-muted)" }}
+          >
+            {ASSIGNMENT_TYPE_HELP[grantType] || " "}
+          </div>
         </form>
       )}
 

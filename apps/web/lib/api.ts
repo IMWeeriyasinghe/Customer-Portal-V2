@@ -800,6 +800,10 @@ export interface EffectiveTeamMember {
   exclusion_id: string | null;
   effective_visible: boolean;
   source_label: string;
+  // v2.9.0 - mirrors AdminEmployee/StaffMember's own has_photo, so
+  // Effective Team can reuse the existing EmployeeAvatar (Assigned Team /
+  // Microsoft Graph photo-proxy) mechanism instead of a new avatar system.
+  has_photo: boolean;
 }
 
 export interface TeamMemberExclusionRow {
@@ -1096,6 +1100,86 @@ export interface ViewAsCandidate {
   ineligible_reason: string | null;
   represented_employee_count: number;
   represented_client_count: number;
+}
+
+// Access Lookup (v2.9.0) - consolidated, read-only pre-login identity
+// inspection tool (Management -> Access & Relationships -> Access Lookup).
+export interface AccessLookupSummary {
+  email_normalized: string;
+  display_name: string | null;
+  provisioning_state: "not_signed_in" | "provisioned" | "inactive";
+  client_names: string[];
+  access_types: string[];
+  invitation_state: string | null;
+  preassignment_state: string | null;
+  effective_employee_count: number;
+  last_relevant_update_at: string | null;
+}
+
+export interface AccessLookupBambooRelationship {
+  client_id: string;
+  client_name: string;
+  relationship_type: "BUSINESS_PARTNER" | "CLIENT_MANAGER";
+  employee_count: number;
+  employee_names: string[];
+  source_label: string;
+  is_active: boolean;
+}
+
+export interface AccessLookupPreassignment {
+  intended_role: string;
+  client_hint_name: string | null;
+  manager_scope: string | null;
+  selected_team_member_names: string[];
+  status: string;
+  created_at: string;
+  conversion_state: string;
+}
+
+export interface AccessLookupClientRelationship {
+  client_id: string;
+  client_name: string;
+  assignment_type: string;
+  manager_scope: string | null;
+}
+
+export interface AccessLookupProvisionedAccess {
+  user_id: string;
+  user_status: "active" | "inactive";
+  is_portal_admin: boolean;
+  client_relationships: AccessLookupClientRelationship[];
+  direct_manager_employee_assignment_count: number;
+}
+
+export interface AccessLookupOverrides {
+  portal_added_employee_names: string[];
+  hidden_employee_names: string[];
+}
+
+export interface AccessLookupInvitation {
+  eligible: boolean;
+  status: string | null;
+  delivery_status: string | null;
+  sent_at: string | null;
+  first_login_at: string | null;
+}
+
+export interface AccessLookupEffectiveAccess {
+  employee_total: number;
+  employee_names: string[];
+  breakdown_by_source: Record<string, number>;
+}
+
+export interface AccessLookupDetail {
+  email_normalized: string;
+  display_name: string | null;
+  provisioning_state: "not_signed_in" | "provisioned" | "inactive";
+  bamboo_relationships: AccessLookupBambooRelationship[];
+  preassignment: AccessLookupPreassignment | null;
+  provisioned_access: AccessLookupProvisionedAccess | null;
+  overrides: AccessLookupOverrides;
+  invitation: AccessLookupInvitation | null;
+  effective_access: AccessLookupEffectiveAccess;
 }
 
 export interface PreassignmentTeamMember {
@@ -1683,6 +1767,19 @@ export const api = {
   // pattern already used for `users`/`relationships`/`derivedGrants`.
   listViewAsCandidates: (auth: AuthHeaders, q?: string) =>
     apiFetch<ViewAsCandidate[]>(`/api/v1/admin/view-as/candidates${q ? `?q=${encodeURIComponent(q)}` : ""}`, auth),
+
+  // Access Lookup (v2.9.0) - consolidated, read-only pre-login identity
+  // inspection tool. searchAccessLookup is bounded server-side (default 20,
+  // max 50); getAccessLookupDetail fetches the full evidence dossier for
+  // exactly one identity once the admin picks a search result. Read-only -
+  // never creates/sends/mutates anything.
+  searchAccessLookup: (auth: AuthHeaders, q: string, limit?: number) =>
+    apiFetch<AccessLookupSummary[]>(
+      `/api/v1/admin/access-lookup?q=${encodeURIComponent(q)}${limit ? `&limit=${limit}` : ""}`,
+      auth,
+    ),
+  getAccessLookupDetail: (auth: AuthHeaders, emailNormalized: string) =>
+    apiFetch<AccessLookupDetail>(`/api/v1/admin/access-lookup/${encodeURIComponent(emailNormalized)}`, auth),
 
   // --- Management Overview (permission-scoped summary; replaces deriving
   // counts client-side from the full lists) ---

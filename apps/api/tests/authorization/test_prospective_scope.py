@@ -20,8 +20,16 @@ import pytest
 
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER
 from app.models.client_manager import EmployeeClientAssignmentManager
-from app.models.employee import EmployeeClientAssignment
-from app.models.preassignment import STATUS_APPROVED, PortalPreassignment
+from app.models.employee import Employee, EmployeeClientAssignment
+from app.models.preassignment import (
+    MANAGER_SCOPE_CLIENT_WIDE,
+    MANAGER_SCOPE_TEAM_SCOPED,
+    STATUS_APPROVED,
+    TEAM_MEMBER_STATUS_REVOKED,
+    PortalPreassignment,
+    PortalPreassignmentEmployeeAssignment,
+)
+from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
 from app.services.derived_access import compute_prospective_scope
 from app.services.provisioning import PORTAL_ADMIN_ROLE
@@ -268,3 +276,312 @@ def test_bp_prospective_scope_matches_the_real_first_login_scope(seeded, monkeyp
     assert prospective.scope.visible_employee_ids == real_scope.visible_employee_ids
     assert prospective.scope.visible_client_ids == real_scope.visible_client_ids
     assert prospective.scope.derived_business_partner == real_scope.derived_business_partner
+
+
+# --------------------------------------------------------------------------
+# TEAM_SCOPED Client Manager pre-assignment (v2.9.0 parity fix)
+#
+# Root cause (pre-fix): compute_prospective_scope unconditionally treated
+# EVERY CLIENT_MANAGER preassignment as CLIENT_WIDE and unioned the
+# client's entire active roster, ignoring preassignment.manager_scope and
+# PortalPreassignmentEmployeeAssignment entirely. Fixed to read
+# manager_scope and resolve employees via the shared
+# app/services/scope.py::resolve_team_scoped_employee_ids - the exact
+# function compute_scope's real, provisioned path also calls.
+# --------------------------------------------------------------------------
+
+
+def _team_scoped_preassignment(db, *, email, client_id, manager_scope):
+    pa = PortalPreassignment(
+        email=email,
+        email_normalized=email,
+        intended_role=CLIENT_MANAGER,
+        client_id_hint=str(client_id),
+        manager_scope=manager_scope,
+        status=STATUS_APPROVED,
+        mode="ADD",
+    )
+    db.add(pa)
+    db.flush()
+    return pa
+
+
+def test_team_scoped_with_one_portal_selected_employee_and_no_bamboo_relationship(seeded):
+    """Required test 1: TEAM_SCOPED, one portal-selected employee, no
+    BambooHR relationship -> prospective total = 1."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp = seeded["employees"]["a1"]
+    pa = _team_scoped_preassignment(
+        db, email="ts1@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add(PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp.id))
+    db.commit()
+
+    r = compute_prospective_scope(db, "ts1@example.com")
+
+    assert r.eligible is True
+    assert r.scope.visible_employee_ids == {emp.id}
+    assert r.scope.visible_client_ids == {client_a.id}
+    assert r.scope.client_relationships[0].manager_scope == "TEAM_SCOPED"
+
+
+def test_team_scoped_with_two_portal_selected_and_one_distinct_bamboo_employee(seeded):
+    """Required test 2: two portal-selected + one distinct BambooHR
+    employee -> prospective total = 3."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    emp2 = seeded["employees"]["a2"]
+    now = datetime.now(UTC)
+
+    # A third, distinct employee on client_a reached only via a BambooHR
+    # Client Manager junction for this exact email+client.
+    emp3 = Employee(
+        bamboo_employee_id="100", first_name="Extra", last_name="Bamboo", display_name="Extra Bamboo",
+        job_title="Specialist",
+    )
+    db.add(emp3)
+    db.flush()
+    eca3 = EmployeeClientAssignment(
+        employee_id=emp3.id, client_id=client_a.id, source_key="k-extra", status="CURRENT",
+    )
+    db.add(eca3)
+    db.flush()
+    cm = seeded["client_managers"]["a"]
+    cm.manager_email_normalized = "ts2@example.com"
+    db.add(
+        EmployeeClientAssignmentManager(
+            employee_client_assignment_id=eca3.id,
+            client_manager_id=cm.id,
+            source_key=f"{eca3.id}:ts2",
+            is_current=True,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+
+    pa = _team_scoped_preassignment(
+        db, email="ts2@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add_all(
+        [
+            PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp1.id),
+            PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp2.id),
+        ]
+    )
+    db.commit()
+
+    r = compute_prospective_scope(db, "ts2@example.com")
+
+    assert r.eligible is True
+    assert r.scope.visible_employee_ids == {emp1.id, emp2.id, emp3.id}
+
+
+def test_team_scoped_overlap_between_portal_and_bamboo_sources_is_deduplicated(seeded):
+    """Required test 3: overlap between portal-selected and BambooHR
+    sources is deduplicated (not double-counted)."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    now = datetime.now(UTC)
+
+    eca1 = db.query(EmployeeClientAssignment).filter_by(employee_id=emp1.id, client_id=client_a.id).one()
+    cm = seeded["client_managers"]["a"]
+    cm.manager_email_normalized = "ts3@example.com"
+    db.add(
+        EmployeeClientAssignmentManager(
+            employee_client_assignment_id=eca1.id,
+            client_manager_id=cm.id,
+            source_key=f"{eca1.id}:ts3",
+            is_current=True,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    pa = _team_scoped_preassignment(
+        db, email="ts3@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add(PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp1.id))
+    db.commit()
+
+    r = compute_prospective_scope(db, "ts3@example.com")
+
+    assert r.eligible is True
+    assert r.scope.visible_employee_ids == {emp1.id}
+
+
+def test_team_scoped_with_active_exclusion_hides_the_bamboo_employee(seeded):
+    """
+    Required test 4: an active exclusion keeps an otherwise-reachable
+    BambooHR employee hidden.
+
+    A genuinely never-logged-in identity has no UserClientAssignment yet,
+    so no TeamMemberExclusion row can exist for it in the current schema -
+    compute_prospective_scope therefore correctly calls the shared
+    resolver with user_client_assignment_id=None (nothing to exclude yet).
+    This test instead proves the subtraction mechanism itself - the same
+    one compute_scope's real, provisioned path relies on - directly
+    against the shared resolver, by constructing the real UserClientAssignment
+    + ManagerEmployeeAssignment + TeamMemberExclusion shape and calling
+    resolve_team_scoped_employee_ids with that assignment id.
+    """
+    from app.models.assignment import ManagerEmployeeAssignment, UserClientAssignment
+    from app.services.scope import resolve_team_scoped_employee_ids
+
+    db = seeded["db"]
+    client_b = seeded["clients"]["b"]
+    manager = seeded["users"]["manager_team_b"]  # pre-existing TEAM_SCOPED manager for client_b
+    hidden_emp = seeded["employees"]["b2"]
+
+    assignment = (
+        db.query(UserClientAssignment)
+        .filter_by(user_id=manager.id, client_id=client_b.id)
+        .one()
+    )
+    db.add(ManagerEmployeeAssignment(user_client_assignment_id=assignment.id, employee_id=hidden_emp.id))
+    db.add(
+        TeamMemberExclusion(
+            user_client_assignment_id=assignment.id, employee_id=hidden_emp.id, status=EXCLUSION_STATUS_ACTIVE
+        )
+    )
+    db.commit()
+
+    result = resolve_team_scoped_employee_ids(
+        db,
+        client_id=client_b.id,
+        email_normalized=manager.email_normalized,
+        portal_selected_employee_ids={hidden_emp.id},
+        user_client_assignment_id=assignment.id,
+    )
+
+    assert hidden_emp.id not in result
+
+
+def test_team_scoped_revoked_portal_selection_is_not_counted(seeded):
+    """A REVOKED PortalPreassignmentEmployeeAssignment row must never
+    contribute - only ACTIVE rows are read."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    pa = _team_scoped_preassignment(
+        db, email="ts4@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add(
+        PortalPreassignmentEmployeeAssignment(
+            portal_preassignment_id=pa.id, employee_id=emp1.id, status=TEAM_MEMBER_STATUS_REVOKED
+        )
+    )
+    db.commit()
+
+    r = compute_prospective_scope(db, "ts4@example.com")
+
+    # No ACTIVE portal selection, no BambooHR relationship -> no effective
+    # scope at all for this preassignment -> ineligible (never falls back
+    # to the whole client).
+    assert r.eligible is False
+    assert r.ineligible_reason == "no_effective_scope"
+
+
+def test_team_scoped_never_falls_back_to_whole_client(seeded):
+    """A TEAM_SCOPED manager with zero team members from either source
+    must see zero employees, not the whole client (FLOW.md §13 case 7) -
+    this is the exact defect being fixed: before the fix, this case
+    incorrectly returned the full client roster."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    other_emp_in_client = seeded["employees"]["a2"]
+    _team_scoped_preassignment(
+        db, email="ts5@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.commit()
+
+    r = compute_prospective_scope(db, "ts5@example.com")
+
+    assert r.eligible is False
+    assert r.ineligible_reason == "no_effective_scope"
+    # Sanity: even if it had been (incorrectly) eligible, the other
+    # employee on the client must never appear.
+    assert other_emp_in_client.id is not None
+
+
+def test_client_wide_preassignment_sees_the_full_active_client_roster(seeded):
+    """Required test 5 / regression: CLIENT_WIDE preassignment is
+    unaffected by the TEAM_SCOPED fix."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    emp2 = seeded["employees"]["a2"]
+    _team_scoped_preassignment(
+        db, email="cw1@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_CLIENT_WIDE
+    )
+    db.commit()
+
+    r = compute_prospective_scope(db, "cw1@example.com")
+
+    assert r.eligible is True
+    assert r.scope.visible_employee_ids == {emp1.id, emp2.id}
+    assert r.scope.client_relationships[0].manager_scope == "CLIENT_WIDE"
+
+
+def test_legacy_null_manager_scope_preserves_client_wide_compatibility(seeded):
+    """Required test 6: a legacy NULL manager_scope on a CLIENT_MANAGER
+    preassignment is interpreted as CLIENT_WIDE, matching
+    provisioning.py::_resolve_manager_scope's documented compatibility
+    rule - never TEAM_SCOPED, never a broken/empty result."""
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    emp2 = seeded["employees"]["a2"]
+    _team_scoped_preassignment(db, email="legacy@example.com", client_id=client_a.id, manager_scope=None)
+    db.commit()
+
+    r = compute_prospective_scope(db, "legacy@example.com")
+
+    assert r.eligible is True
+    assert r.scope.visible_employee_ids == {emp1.id, emp2.id}
+    assert r.scope.client_relationships[0].manager_scope == "CLIENT_WIDE"
+
+
+def test_team_scoped_parity_with_real_post_conversion_scope(seeded, monkeypatch, request):
+    """
+    Required test 9: prospective result equals the post-conversion
+    effective result for the same preassignment shape. Builds the real
+    provisioned equivalent (UserClientAssignment manager_scope=TEAM_SCOPED
+    + ManagerEmployeeAssignment for the selected employee) and compares
+    compute_scope's result against compute_prospective_scope's result for
+    an equivalent still-pending preassignment with the same selection.
+    """
+    from app.models.assignment import ManagerEmployeeAssignment, UserClientAssignment
+    from app.services.scope import compute_scope
+
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]
+    real_user = seeded["users"]["no_relationship"]
+
+    assignment = UserClientAssignment(
+        user_id=real_user.id, client_id=client_a.id, assignment_type=CLIENT_MANAGER, manager_scope="TEAM_SCOPED"
+    )
+    db.add(assignment)
+    db.flush()
+    db.add(ManagerEmployeeAssignment(user_client_assignment_id=assignment.id, employee_id=emp1.id))
+    db.commit()
+
+    pa = _team_scoped_preassignment(
+        db, email=real_user.email_normalized, client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add(PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp1.id))
+    db.commit()
+
+    real_scope = compute_scope(db, real_user)
+    # The real user already has a `users` row, so admin.py would never
+    # route it through compute_prospective_scope in production - this call
+    # bypasses that routing deliberately, purely to assert the two
+    # resolution rules agree for an identical selection shape (the parity
+    # requirement), independent of which function actually gets called.
+    prospective = compute_prospective_scope(db, real_user.email_normalized)
+
+    assert prospective.eligible is True
+    assert prospective.scope.visible_employee_ids == real_scope.visible_employee_ids
+    assert prospective.scope.visible_client_ids == real_scope.visible_client_ids

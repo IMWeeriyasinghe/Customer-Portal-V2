@@ -54,6 +54,11 @@ from app.models.derived_access import (
     cm_source_key,
 )
 from app.models.employee import Employee, EmployeeClientAssignment
+from app.models.preassignment import (
+    MANAGER_SCOPE_TEAM_SCOPED,
+    TEAM_MEMBER_STATUS_ACTIVE,
+    PortalPreassignmentEmployeeAssignment,
+)
 from app.models.user import User
 from app.repositories.derived_access import (
     active_suppression_keys,
@@ -78,6 +83,8 @@ from app.services.scope import (
     Scope,
     _bamboo_client_manager_employee_ids,
     _current_employee_ids_for_client,
+    resolve_team_scoped_employee_ids,
+    team_member_employee_ids_valid_for_client,
 )
 
 # A narrow reconcile older than this is considered stale and re-run on the
@@ -795,17 +802,88 @@ def compute_prospective_scope(
         else:
             client = resolve_preassignment_client_hint(db, preassignment)
             if client is not None and client.id not in bench_client_ids:
-                manager_scope = CLIENT_WIDE if preassignment.intended_role == CLIENT_MANAGER else None
-                scope.client_relationships.append(
-                    ClientRelationship(
-                        client_id=client.id,
-                        assignment_type=preassignment.intended_role,
-                        manager_scope=manager_scope,
-                        source=RELATIONSHIP_SOURCE_PORTAL,
+                if preassignment.intended_role == CLIENT_MANAGER:
+                    # Same legacy-null-scope compatibility rule as the real
+                    # conversion path (provisioning.py::_resolve_manager_scope):
+                    # a NULL manager_scope is interpreted as CLIENT_WIDE.
+                    effective_manager_scope = preassignment.manager_scope or CLIENT_WIDE
+                else:
+                    effective_manager_scope = None
+
+                if effective_manager_scope == MANAGER_SCOPE_TEAM_SCOPED:
+                    # TEAM_SCOPED parity fix (v2.9.0): never fall back to
+                    # the whole client. Effective prospective employees =
+                    # active, still-valid portal-selected team members
+                    # UNION legitimate BambooHR-derived employees for this
+                    # manager+client, deduplicated, via the exact same
+                    # shared resolver compute_scope's real post-
+                    # provisioning path uses
+                    # (app/services/scope.py::resolve_team_scoped_employee_ids).
+                    # No UserClientAssignment exists yet for a genuinely
+                    # never-provisioned identity, so there is no
+                    # TeamMemberExclusion row to subtract either -
+                    # user_client_assignment_id=None is correct by
+                    # construction, not an omission.
+                    selected_rows = (
+                        db.query(PortalPreassignmentEmployeeAssignment)
+                        .filter(
+                            PortalPreassignmentEmployeeAssignment.portal_preassignment_id
+                            == preassignment.id,
+                            PortalPreassignmentEmployeeAssignment.status
+                            == TEAM_MEMBER_STATUS_ACTIVE,
+                        )
+                        .all()
                     )
-                )
-                scope.visible_client_ids.add(client.id)
-                scope.visible_employee_ids |= _current_employee_ids_for_client(db, client.id)
+                    # Mirrors provisioning.py's
+                    # _team_scope_conversion_blocked_reason exactly: zero
+                    # ACTIVE selections, or any selection that is no
+                    # longer a valid current employee of this client,
+                    # blocks the relationship outright at real conversion
+                    # time - the UserClientAssignment is never created.
+                    # The preview must therefore withhold this
+                    # relationship entirely too (never partially, never
+                    # falling back to BambooHR alone, never to the whole
+                    # client) rather than silently showing a different
+                    # access shape than conversion would actually produce.
+                    selected_employee_ids = {row.employee_id for row in selected_rows}
+                    valid_selected_ids = team_member_employee_ids_valid_for_client(
+                        db, selected_employee_ids, client.id
+                    )
+                    conversion_would_be_blocked = (
+                        not selected_rows or selected_employee_ids != valid_selected_ids
+                    )
+                    if not conversion_would_be_blocked:
+                        employee_ids = resolve_team_scoped_employee_ids(
+                            db,
+                            client_id=client.id,
+                            email_normalized=normalized,
+                            portal_selected_employee_ids=valid_selected_ids,
+                            user_client_assignment_id=None,
+                        )
+                        scope.client_relationships.append(
+                            ClientRelationship(
+                                client_id=client.id,
+                                assignment_type=CLIENT_MANAGER,
+                                manager_scope=MANAGER_SCOPE_TEAM_SCOPED,
+                                source=RELATIONSHIP_SOURCE_PORTAL,
+                            )
+                        )
+                        scope.visible_client_ids.add(client.id)
+                        scope.visible_employee_ids |= employee_ids
+                else:
+                    # CLIENT_WIDE (explicit, or legacy-null-scope
+                    # compatibility), and CLIENT_USER (manager_scope is
+                    # always None - unchanged from pre-fix behaviour).
+                    scope.client_relationships.append(
+                        ClientRelationship(
+                            client_id=client.id,
+                            assignment_type=preassignment.intended_role,
+                            manager_scope=effective_manager_scope,
+                            source=RELATIONSHIP_SOURCE_PORTAL,
+                        )
+                    )
+                    scope.visible_client_ids.add(client.id)
+                    scope.visible_employee_ids |= _current_employee_ids_for_client(db, client.id)
 
     has_effective_scope = bool(
         scope.visible_employee_ids or scope.visible_client_ids or scope.client_relationships

@@ -27,6 +27,7 @@ import {
   type ViewAsCandidate,
   type ViewAsSession,
 } from "@/lib/api";
+import { AccessLookupSection } from "./admin/AccessLookupSection";
 import { AnnouncementsSection } from "./admin/AnnouncementsSection";
 import { ImpersonationSection } from "./admin/ImpersonationSection";
 import { PreassignmentsSection } from "./admin/PreassignmentsSection";
@@ -215,6 +216,15 @@ const ACCESS_SUBTAB_PERMISSIONS = {
   ],
   effective: [PERMISSIONS.accessManage, PERMISSIONS.accessEffectiveView, PERMISSIONS.accessEffectiveManage],
   derived: [PERMISSIONS.derivedAccessView, PERMISSIONS.derivedAccessManage],
+  // Access Lookup (v2.9.0) - a consolidated READ-ONLY cross-reference over
+  // data several other sub-tabs already expose piecemeal. Deliberately
+  // reuses the SAME permission combination already gating Relationships'
+  // own read-only cross-referencing (the User picker there is "reachable
+  // by access_relationships.view/.manage alone") rather than a new key or
+  // a broader union of every section's permissions - see
+  // app/api/v1/admin.py's _ACCESS_LOOKUP_PERMS for the matching backend
+  // enforcement.
+  lookup: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage],
 } as const;
 
 // Which sub-tab(s) of the "team" category an individual permission holder
@@ -572,7 +582,7 @@ export function AdminView() {
     setStoredRibbonExpanded(next);
   }, []);
 
-  const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
+  const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived" | "lookup">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
   const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls" | "test">(() => {
     if (typeof window === "undefined") return "eligible";
@@ -1251,12 +1261,13 @@ export function AdminView() {
       </p>
 
       {activeCategory === "access" && (
-        <nav aria-label="Access and Relationships sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur md:grid-cols-4" style={{ borderColor: "#f4c7ad" }}>
+        <nav aria-label="Access and Relationships sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur md:grid-cols-5" style={{ borderColor: "#f4c7ad" }}>
           {[
             ["users", "Users", "People and roles"],
             ["relationships", "Relationships", "Client access scope"],
             ["effective", "Effective Access", "Individual capabilities"],
             ["derived", "Derived Access", "Automated access rules"],
+            ["lookup", "Access Lookup", "Pre-login identity search"],
           ]
             .filter(([id]) => permittedAccessSubtabs.includes(id as keyof typeof ACCESS_SUBTAB_PERMISSIONS))
             .map(([id, label, description]) => (
@@ -1432,6 +1443,12 @@ export function AdminView() {
           onStatusChange={setDerivedStatusOverview}
         />
       </section>
+
+      {/* ---------------- Access Lookup ---------------- */}
+      <AccessLookupSection
+        headers={headers}
+        hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "lookup"}
+      />
 
       {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
       <TeamAssignmentsSection

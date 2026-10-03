@@ -14,6 +14,7 @@ import {
 import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 
 import { Combobox } from "../ui/Combobox";
+import { EmployeeAvatar } from "../ui/EmployeeAvatar";
 import { Pagination } from "../ui/Pagination";
 import { Field, neutralOutlineBtnCls, primaryBtnCls, SortableTh } from "./adminShared";
 
@@ -497,11 +498,19 @@ export function TeamAssignmentsSection({
                       className="flex flex-col gap-3 px-1 py-3 transition-colors motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--dt-surface-50)]"
                       style={index > 0 ? { borderTop: "1px solid var(--dt-border-base)" } : undefined}
                     >
-                      <div className="min-w-0">
-                        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
-                        <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
-                          {m.source_label}
-                        </span>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <EmployeeAvatar
+                          employeeId={m.employee_id}
+                          hasPhoto={m.has_photo}
+                          name={m.employee_display_name}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
+                          <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
+                            {m.source_label}
+                          </span>
+                        </div>
                       </div>
                       {/* min-h/min-w reserve the action slot's footprint so
                           swapping button <-> spinner never shifts the row. */}

@@ -256,6 +256,7 @@ export function EffectiveAccessPanel({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Search by name or email"
             className="mb-3 h-10 w-full rounded-lg border px-3 text-sm"
+            style={{ borderColor: "#eadfd8" }}
           />
           <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
             <label className="grid gap-1">
@@ -264,6 +265,7 @@ export function EffectiveAccessPanel({
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
                 className="h-9 min-w-0 rounded-lg border px-2"
+                style={{ borderColor: "#eadfd8" }}
                 aria-label="Filter users by role"
               >
                 <option value="">Any</option>
@@ -280,6 +282,7 @@ export function EffectiveAccessPanel({
                 value={permFilter}
                 onChange={(e) => setPermFilter(e.target.value)}
                 className="h-9 min-w-0 rounded-lg border px-2"
+                style={{ borderColor: "#eadfd8" }}
                 aria-label="Filter users by effective permission"
               >
                 <option value="">Any</option>
@@ -306,7 +309,7 @@ export function EffectiveAccessPanel({
             Showing {shownUsers.length} of {filteredUsers.length}
             {filteredUsers.length > shownUsers.length ? " (refine the search to narrow this list)" : ""}
           </p>
-          <div className="max-h-[32rem] space-y-1 overflow-y-auto rounded-lg border bg-slate-50/60 p-1.5">
+          <div className="max-h-[32rem] space-y-1 overflow-y-auto rounded-lg border bg-slate-50/60 p-1.5" style={{ borderColor: "#eadfd8" }}>
             {shownUsers.length === 0 ? (
               <p className="p-2 text-xs text-[var(--dt-text-secondary)]">No matching active users.</p>
             ) : (
@@ -424,7 +427,10 @@ export function EffectiveAccessPanel({
                             )}
 
                             {showGrantForm && !isInherited && (
-                              <div className="mt-2 rounded border border-dashed p-2">
+                              <div
+                                className="mt-2 rounded border border-dashed p-2"
+                                style={{ borderColor: "var(--dt-border-base, #ead9c9)" }}
+                              >
                                 <p className="text-[11px] text-[var(--dt-text-secondary)]">
                                   After this change, {access.display_name} will be able to {areaFor(entry.key).unlocks}.
                                 </p>
@@ -436,6 +442,7 @@ export function EffectiveAccessPanel({
                                   placeholder="Reason (required)"
                                   aria-label={`Reason for granting ${entry.key}`}
                                   className="mt-1 h-8 w-full rounded border px-2 text-xs"
+                                  style={{ borderColor: "#eadfd8" }}
                                 />
                                 <div className="mt-1.5 flex gap-2">
                                   <button
@@ -453,6 +460,7 @@ export function EffectiveAccessPanel({
                                       setReasonDraft("");
                                     }}
                                     className="rounded border px-2 py-0.5 text-[11px]"
+                                    style={{ borderColor: "#eadfd8" }}
                                   >
                                     Cancel
                                   </button>
@@ -461,7 +469,10 @@ export function EffectiveAccessPanel({
                             )}
 
                             {showRevokeConfirm && directRow && (
-                              <div className="mt-2 rounded border border-dashed p-2 text-[11px]">
+                              <div
+                                className="mt-2 rounded border border-dashed p-2 text-[11px]"
+                                style={{ borderColor: "var(--dt-border-base, #ead9c9)" }}
+                              >
                                 <p className="text-[var(--dt-text-secondary)]">
                                   Remove this direct grant? {access.display_name} keeps any role-inherited access.
                                 </p>
@@ -478,6 +489,7 @@ export function EffectiveAccessPanel({
                                     type="button"
                                     onClick={() => setPendingRevokeKey(null)}
                                     className="rounded border px-2 py-0.5"
+                                    style={{ borderColor: "#eadfd8" }}
                                   >
                                     Keep it
                                   </button>
@@ -527,7 +539,10 @@ export function EffectiveAccessPanel({
             </div>
           )}
           {!access && !accessLoading && !accessError && (
-            <div className="grid min-h-64 place-items-center rounded-xl border border-dashed bg-slate-50/50 p-8 text-center">
+            <div
+              className="grid min-h-64 place-items-center rounded-xl border border-dashed bg-slate-50/50 p-8 text-center"
+              style={{ borderColor: "var(--dt-border-base, #ead9c9)" }}
+            >
               <div><div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-orange-100 text-lg text-orange-700" aria-hidden="true">✓</div><p className="text-sm font-semibold">Select a user to review access</p><p className="mt-1 max-w-sm text-xs text-[var(--dt-text-secondary)]">See assigned roles, inherited permissions, direct grants, and the final effective capability set in one workspace.</p></div>
             </div>
           )}
