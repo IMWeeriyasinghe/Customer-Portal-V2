@@ -143,6 +143,24 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
 
     bench_client_ids = _internal_bench_client_ids(db)
 
+    # Raw (pre-exclusion) employee ids for each TEAM_SCOPED Client Manager
+    # relationship this user holds, keyed by client_id (unique per user,
+    # since a user has at most one active UserClientAssignment per client).
+    # Deliberately NOT unioned into scope.visible_employee_ids yet, and
+    # deliberately NOT exclusion-filtered yet: a _apply_derived_grants
+    # CLIENT_MANAGER grant for this same client (see below - a BambooHR-
+    # reconciliation-materialized grant can coexist with a portal
+    # UserClientAssignment for the identical manager+client pairing) must
+    # get a chance to contribute its own BambooHR-derived ids into this
+    # SAME set first, so that the exclusion subtraction - applied exactly
+    # once, after every source for this client has contributed - can
+    # never be bypassed by a second union arriving after it ran. This is
+    # the fix for the Hide-reversal bug: previously the exclusion was
+    # subtracted here, mid-loop, and _apply_derived_grants's later
+    # unconditional union of the same BambooHR ids for a dual-coverage
+    # manager silently undid it.
+    team_manager_pending: dict[uuid.UUID, tuple[uuid.UUID, set[uuid.UUID]]] = {}
+
     for assignment in active_assignments:
         # Internal Bench is never ordinary-external-client visibility:
         # CLIENT_USER and CLIENT_MANAGER are the external, client-side
@@ -198,14 +216,17 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
                     db, email_normalized=user.email_normalized, client_id=assignment.client_id
                 )
                 # BambooHR Team Defaults with Portal Add/Hide Overrides
-                # (v2.7.0): a portal-hidden employee is subtracted LAST,
-                # after the bamboo UNION portal-added union, so a hide
-                # always wins regardless of which source(s) supplied the
-                # employee - and strictly for THIS manager's own
-                # user_client_assignment_id, never affecting any other
-                # manager who may independently see the same employee.
-                team_employee_ids -= _hidden_team_member_employee_ids(db, assignment.id)
-                scope.visible_employee_ids |= team_employee_ids
+                # (v2.7.0): a portal-hidden employee must be subtracted
+                # LAST, after EVERY source for this exact manager+client
+                # relationship has contributed - including a matching
+                # _apply_derived_grants CLIENT_MANAGER grant for the same
+                # client, which runs after this loop. So the exclusion
+                # subtraction itself is deferred to the single finalization
+                # pass below the _apply_derived_grants call, strictly for
+                # THIS manager's own user_client_assignment_id, never
+                # affecting any other manager who may independently see
+                # the same employee.
+                team_manager_pending[assignment.client_id] = (assignment.id, team_employee_ids)
 
     if ROLE_ORG_WIDE_VIEWER in active_role_keys:
         # Manager-equivalent read across every EXTERNAL client (architecture
@@ -227,13 +248,31 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
         for client_id in external_client_ids:
             scope.visible_employee_ids |= _current_employee_ids_for_client(db, client_id)
 
-    _apply_derived_grants(db, scope, user, bench_client_ids, settings)
+    _apply_derived_grants(db, scope, user, bench_client_ids, settings, team_manager_pending)
+
+    # Single, final exclusion pass for every TEAM_SCOPED Client Manager
+    # relationship this user holds, now that both possible sources - the
+    # main-loop portal UserClientAssignment union above AND any matching
+    # _apply_derived_grants CLIENT_MANAGER grant for the same client -
+    # have had their chance to contribute. This is what makes Hide
+    # authoritative regardless of how many independent sources would
+    # otherwise re-introduce the same employee (the proven dual-coverage
+    # failure mode: a portal relationship AND a reconciliation-derived
+    # grant for the identical manager+client).
+    for assignment_id, employee_ids in team_manager_pending.values():
+        employee_ids -= _hidden_team_member_employee_ids(db, assignment_id)
+        scope.visible_employee_ids |= employee_ids
 
     return scope
 
 
 def _apply_derived_grants(
-    db: Session, scope: Scope, user: User, bench_client_ids: set[uuid.UUID], settings: Settings
+    db: Session,
+    scope: Scope,
+    user: User,
+    bench_client_ids: set[uuid.UUID],
+    settings: Settings,
+    team_manager_pending: dict[uuid.UUID, tuple[uuid.UUID, set[uuid.UUID]]],
 ) -> None:
     """
     Additively folds in ACTIVE materialized derived grants
@@ -254,6 +293,22 @@ def _apply_derived_grants(
       client-manager junctions (_bamboo_client_manager_employee_ids -
       resolved live, so junction churn is reflected immediately). Never
       client-wide; never a whole-client fallback.
+
+      If this user also holds an active portal UserClientAssignment for
+      the SAME client (team_manager_pending already has an entry for
+      grant.client_id - populated by compute_scope's main loop above),
+      this is "dual coverage": the same manager+client relationship is
+      independently tracked both by a portal relationship row and by a
+      reconciliation-derived grant. The derived ids are folded into that
+      SAME pending set rather than unioned straight into
+      scope.visible_employee_ids, so the single exclusion pass compute_scope
+      runs after this function returns subtracts an active Hide from
+      BOTH sources at once - a Hide can never be silently reversed by
+      whichever source runs second. A grant with no matching portal
+      assignment (no team_manager_pending entry) has no
+      user_client_assignment_id to key an exclusion to, so it is unioned
+      directly - there is nothing to hide from the moment the portal
+      relationship itself doesn't exist.
     - BUSINESS_PARTNER -> employee ids ONLY. Never adds the employee's
       client, never their co-workers, never a hidden second-client
       relationship. A pure BP therefore contributes nothing to
@@ -290,9 +345,17 @@ def _apply_derived_grants(
                 )
             )
             scope.visible_client_ids.add(grant.client_id)
-            scope.visible_employee_ids |= _bamboo_client_manager_employee_ids(
+            derived_employee_ids = _bamboo_client_manager_employee_ids(
                 db, email_normalized=user.email_normalized, client_id=grant.client_id
             )
+            if grant.client_id in team_manager_pending:
+                # Dual coverage: fold into the SAME pending set the main
+                # loop built for this client's portal UserClientAssignment,
+                # so the deferred exclusion pass in compute_scope applies
+                # to the union of both sources, not just the first.
+                team_manager_pending[grant.client_id][1].update(derived_employee_ids)
+            else:
+                scope.visible_employee_ids |= derived_employee_ids
         elif grant.kind == KIND_BUSINESS_PARTNER and grant.employee_id is not None:
             scope.visible_employee_ids.add(grant.employee_id)
             scope.bp_derived_employee_ids.add(grant.employee_id)
