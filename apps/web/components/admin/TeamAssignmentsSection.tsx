@@ -207,25 +207,34 @@ export function TeamAssignmentsSection({
                 No BambooHR-derived or portal-added members yet for this manager.
               </p>
             ) : (
-              <ul className="divide-y" style={{ borderColor: "var(--dt-border-base)" }}>
-                {effectiveTeam.map((m) => {
+              <ul className="flex flex-col">
+                {effectiveTeam.map((m, index) => {
+                  // Tokens, not ad-hoc colours: each badge reuses the same
+                  // neutral/status palette as the rest of this admin console
+                  // (SyncStatusBadge, RoleBadges) rather than a one-off hue.
                   const badgeStyle = m.hidden
-                    ? { background: "#f2f3f5", color: "#5f6673" }
+                    ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
                     : m.source_label === "Portal added"
-                      ? { background: "#eef2ff", color: "#3730a3" }
+                      ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
                       : m.source_label === "BambooHR + Portal added"
-                        ? { background: "#fef3c7", color: "#92400e" }
-                        : { background: "#e8f7ed", color: "#176b35" };
+                        ? { background: "#fde9d9", color: "#9a3412" } // same warm accent as RoleBadges' admin chip
+                        : { background: "var(--dt-status-success-bg)", color: "var(--dt-status-success-text)" };
                   const busy = overrideBusyId === m.employee_id;
                   return (
-                    <li key={m.employee_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <li
+                      key={m.employee_id}
+                      className="flex flex-col gap-3 px-1 py-3 transition-colors motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--dt-surface-50)]"
+                      style={index > 0 ? { borderTop: "1px solid var(--dt-border-base)" } : undefined}
+                    >
                       <div className="min-w-0">
                         <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
                         <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
                           {m.source_label}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      {/* min-h/min-w reserve the action slot's footprint so
+                          swapping button <-> spinner never shifts the row. */}
+                      <div className="flex min-h-[2rem] items-center justify-end gap-2 sm:min-w-[6.5rem]">
                         {busy ? (
                           spinner("Updating…")
                         ) : m.hidden ? (
@@ -244,7 +253,8 @@ export function TeamAssignmentsSection({
                                 setOverrideBusyId(null);
                               }
                             }}
-                            className={neutralOutlineBtnCls}
+                            className={`${neutralOutlineBtnCls} w-full justify-center transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 sm:w-auto`}
+                            style={{ "--tw-ring-color": "var(--dt-brand-red, #c92a2a)" } as React.CSSProperties}
                             aria-label={`Restore ${m.employee_display_name}`}
                           >
                             Restore
@@ -254,6 +264,10 @@ export function TeamAssignmentsSection({
                           // added): Hide is allowed - it suppresses the
                           // COMPLETE effective relationship (both sources,
                           // if both are present), reversible via Restore.
+                          // Deliberately NOT the destructive-red treatment
+                          // Remove uses below: Hide only changes portal
+                          // visibility, it never deletes a relationship, so
+                          // it reads as a calmer, amber "visibility" action.
                           <button
                             type="button"
                             disabled={overrideBusyId !== null}
@@ -275,8 +289,8 @@ export function TeamAssignmentsSection({
                                 setOverrideBusyId(null);
                               }
                             }}
-                            className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                            style={{ borderColor: "#efb4ba" }}
+                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none hover:bg-[#fff3e0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                            style={{ borderColor: "#f0c36a", color: "#92400e", "--tw-ring-color": "#f0c36a" } as React.CSSProperties}
                             aria-label={`Hide ${m.employee_display_name}`}
                           >
                             Hide
@@ -285,7 +299,10 @@ export function TeamAssignmentsSection({
                           // Portal-only member: no BambooHR relationship
                           // exists for a hide/restore to act on - this must
                           // go through the existing portal-team-member
-                          // removal workflow instead (never Hide).
+                          // removal workflow instead (never Hide). Stays
+                          // visually destructive (red) - it permanently
+                          // deletes the portal relationship, not just its
+                          // portal visibility.
                           <button
                             type="button"
                             disabled={overrideBusyId !== null || !m.portal_added_assignment_id}
@@ -308,7 +325,7 @@ export function TeamAssignmentsSection({
                                 setOverrideBusyId(null);
                               }
                             }}
-                            className="rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors motion-reduce:transition-none hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                             style={{ borderColor: "#efb4ba" }}
                             aria-label={`Remove ${m.employee_display_name}`}
                           >
