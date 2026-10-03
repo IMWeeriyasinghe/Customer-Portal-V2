@@ -26,12 +26,13 @@ import {
   ACCESS_BASIS_LABELS,
   ASSIGNABLE_ROLE_KEYS,
   ByRoleView,
-  destructiveOutlineBtnCls,
   neutralOutlineBtnCls,
   RoleBadges,
   selectCls,
   SortableTh,
   USERS_PAGE_SIZE,
+  userRowActionBtnCls,
+  userRowActionsCls,
   UserRoleEditor,
 } from "./adminShared";
 
@@ -418,34 +419,40 @@ export function UsersSection({
                             <span className="text-xs text-slate-400">Access protected</span>
                           ) : (
                             <>
-                              {canManageFunctionRoles && (
-                                <button
-                                  type="button"
-                                  aria-expanded={editingRolesUserId === u.id}
-                                  onClick={() =>
-                                    setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
-                                  }
-                                  className="dt-btn-branded inline-flex items-center justify-center rounded-md px-3 py-1 text-xs font-medium"
-                                >
-                                  {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
-                                </button>
-                              )}
-                              {canManage && (
-                                <button
-                                  type="button"
-                                  disabled={userMut.isPendingId(u.id)}
-                                  onClick={() => toggleActive(u)}
-                                  className={u.is_active ? destructiveOutlineBtnCls : neutralOutlineBtnCls}
-                                >
-                                  {userMut.isPendingId(u.id)
-                                    ? u.is_active
-                                      ? "Deactivating…"
-                                      : "Activating…"
-                                    : u.is_active
-                                      ? "Deactivate"
-                                      : "Activate"}
-                                </button>
-                              )}
+                              <div className={userRowActionsCls}>
+                                {canManageFunctionRoles && (
+                                  <button
+                                    type="button"
+                                    aria-expanded={editingRolesUserId === u.id}
+                                    onClick={() =>
+                                      setEditingRolesUserId((cur) => (cur === u.id ? null : u.id))
+                                    }
+                                    className={`dt-btn-branded ${userRowActionBtnCls}`}
+                                  >
+                                    {editingRolesUserId === u.id ? "Close roles" : "Manage roles"}
+                                  </button>
+                                )}
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    disabled={userMut.isPendingId(u.id)}
+                                    onClick={() => toggleActive(u)}
+                                    className={`${userRowActionBtnCls} border ${
+                                      u.is_active
+                                        ? "border-red-300 text-red-700 hover:bg-red-50"
+                                        : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    {userMut.isPendingId(u.id)
+                                      ? u.is_active
+                                        ? "Deactivating…"
+                                        : "Activating…"
+                                      : u.is_active
+                                        ? "Deactivate"
+                                        : "Activate"}
+                                  </button>
+                                )}
+                              </div>
                               {userMut.error?.id === u.id && (
                                 <span
                                   className="text-xs"

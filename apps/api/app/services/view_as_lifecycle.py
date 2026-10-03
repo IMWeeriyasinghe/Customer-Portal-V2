@@ -74,3 +74,67 @@ def close_expired_view_as_sessions(
         )
         closed.append(session)
     return closed
+
+
+def reconcile_concurrent_view_as_sessions(
+    db: Session, *, actor_user_id: uuid.UUID
+) -> ViewAsSession | None:
+    """
+    App-level concurrency safety net for start_view_as (mgmt-ux-viewas,
+    2026-10). This codebase deliberately does not use a filtered/partial
+    unique index to enforce "one active session per actor" at the
+    database level - see the team_member_exclusions migration docstring
+    for the cross-dialect (SQLite vs Azure SQL filtered index) portability
+    concern that convention is working around. start_view_as's own
+    check-then-insert is therefore not fully atomic: two concurrent
+    requests for the same admin could both pass the "no existing active
+    session" check before either INSERT commits.
+
+    Call this immediately after committing a new ViewAsSession row. If
+    more than one `ended_at IS NULL` row now exists for the actor, the
+    earliest-started row wins (ties broken by id) and every other row -
+    including possibly the one the caller just created - is immediately
+    closed with ended_reason="superseded" and an audited
+    `view_as.superseded` event naming the winning session.
+
+    Returns the winning session (never None when the caller's own,
+    just-committed session is passed through intact), or None only if,
+    implausibly, no active row exists at all (defensive - should not
+    happen given the caller just created one).
+    """
+    active_rows = (
+        db.query(ViewAsSession)
+        .filter(ViewAsSession.actor_user_id == actor_user_id, ViewAsSession.ended_at.is_(None))
+        .order_by(ViewAsSession.started_at.asc(), ViewAsSession.id.asc())
+        .all()
+    )
+    if not active_rows:
+        return None
+    winner = active_rows[0]
+    if len(active_rows) == 1:
+        return winner
+
+    now = datetime.now(UTC)
+    for loser in active_rows[1:]:
+        loser.ended_at = now
+        loser.ended_reason = "superseded"
+        db.commit()
+        target_id = (
+            str(loser.target_user_id)
+            if loser.target_user_id is not None
+            else (loser.prospective_email_normalized or "")
+        )
+        record_audit_event(
+            db,
+            actor_user_id=actor_user_id,
+            action="view_as.superseded",
+            correlation_id=str(loser.id),
+            target_type="user" if loser.target_user_id is not None else "prospective_identity",
+            target_id=target_id,
+            details={
+                "end_reason": "superseded",
+                "cause": "concurrent_start_conflict",
+                "winner_session_id": str(winner.id),
+            },
+        )
+    return winner

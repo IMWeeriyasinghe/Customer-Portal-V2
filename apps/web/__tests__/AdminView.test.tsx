@@ -99,9 +99,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
   ApiError: class ApiError extends Error {
     status: number;
-    constructor(status: number, message: string) {
+    errorCode: string;
+    constructor(status: number, message: string, errorCode: string = "unknown") {
       super(message);
       this.status = status;
+      this.errorCode = errorCode;
     }
   },
   api: {
@@ -263,6 +265,11 @@ describe("AdminView", () => {
     // string; jsdom keeps one window across tests, so reset it or a search
     // term typed in one test leaks into the next table's initial state.
     window.history.replaceState(null, "", "/");
+    // Same leakage risk for the ribbon collapse preference (item 3) - a
+    // test that collapses the ribbon (or restores a stored "collapsed")
+    // would otherwise hide the whole tab grid for every test that runs
+    // after it in this file.
+    window.localStorage.clear();
     mockMeState.current = {
       me: {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
@@ -663,9 +670,9 @@ describe("AdminView", () => {
     expect(accessTab).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(accessTab, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Data Explorer" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit Log" }), { key: "Home" });
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
@@ -727,7 +734,8 @@ describe("AdminView", () => {
       expect(api.startViewAs).toHaveBeenCalledWith(
         fakeAuthHeaders,
         { email: "future.bp@example.com" },
-        "checking access"
+        "checking access",
+        false
       )
     );
     expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-xyz");
@@ -765,7 +773,7 @@ describe("AdminView", () => {
     await user.click(screen.getByRole("button", { name: "Start view-as" }));
 
     await waitFor(() =>
-      expect(api.startViewAs).toHaveBeenCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7")
+      expect(api.startViewAs).toHaveBeenCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7", false)
     );
     expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-prov");
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
@@ -795,6 +803,166 @@ describe("AdminView", () => {
     );
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(mockSetViewAsKey).not.toHaveBeenCalled();
+  });
+
+  describe("Collapsible/pinnable Management ribbon (mgmt-ux-viewas item 3)", () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it("renders expanded by default (desktop-width jsdom stub) with a Collapse control", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Collapse the Management ribbon" })).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
+    });
+
+    it("collapsing shows a compact bar with the current tab and an Expand control, keeping the selection", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Data Synchronization");
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+
+      expect(screen.queryByRole("tablist", { name: "Admin categories" })).not.toBeInTheDocument();
+      const expandBtn = screen.getByRole("button", { name: "Expand the Management ribbon" });
+      expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+      // The compact bar names the still-selected tab.
+      expect(screen.getByText("Data Synchronization")).toBeInTheDocument();
+    });
+
+    it("re-expanding restores the full tab grid without changing the selected tab", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Data Synchronization");
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+      await user.click(screen.getByRole("button", { name: "Expand the Management ribbon" }));
+
+      const tablist = screen.getByRole("tablist", { name: "Admin categories" });
+      expect(tablist).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Data Synchronization" })).toHaveAttribute("aria-selected", "true");
+      expect(document.getElementById("admin-sync")).not.toHaveAttribute("hidden");
+    });
+
+    it("persists the collapsed preference across remounts (localStorage)", async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+      expect(window.localStorage.getItem("dt-admin-ribbon-expanded")).toBe("false");
+      unmount();
+
+      render(<AdminView />);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Expand the Management ribbon" })).toBeInTheDocument()
+      );
+      expect(screen.queryByRole("tablist", { name: "Admin categories" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("View-As active-session conflict (mgmt-ux-viewas item 1)", () => {
+    function activeSessionConflictFixture() {
+      vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+        {
+          email_normalized: "cs@example.com", display_name: "CS Person", target_user_id: "u2",
+          has_logged_in: true, roles: ["CLIENT_MANAGER"], eligible: true, ineligible_reason: null,
+          represented_employee_count: 3, represented_client_count: 1,
+        },
+      ]);
+      vi.mocked(api.startViewAs).mockRejectedValueOnce(
+        new ApiError(409, "You already have an active View-As session.", "view_as_session_active")
+      );
+      vi.mocked(api.getActiveViewAs).mockResolvedValue({
+        id: "vs-existing", actor_user_id: "u1", target_user_id: "u9", target_kind: "PROVISIONED",
+        target_email: "already@example.com", target_display_name: "Already Viewing",
+        is_prospective: false, reason: "earlier ticket",
+        started_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        expires_at: new Date(Date.now() + 25 * 60 * 1000).toISOString(), ended_at: null,
+      });
+    }
+
+    async function triggerConflict(user: ReturnType<typeof userEvent.setup>) {
+      render(<AdminView />);
+      await selectCategory(user, "Impersonation");
+      await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+      await user.click(await screen.findByRole("option", { name: /CS Person/ }));
+      await user.type(screen.getByPlaceholderText(/support ticket/), "support #7");
+      await user.click(screen.getByRole("button", { name: "Start view-as" }));
+      await waitFor(() =>
+        expect(screen.getByRole("alertdialog")).toBeInTheDocument()
+      );
+    }
+
+    it("shows the current admin's own active-session detail, never implying another admin is blocking them", async () => {
+      activeSessionConflictFixture();
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      const dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByText("Already Viewing")).toBeInTheDocument();
+      expect(within(dialog).getByText("already@example.com")).toBeInTheDocument();
+      expect(within(dialog).getByText(/This is your own session/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/another admin/i)).not.toBeInTheDocument();
+    });
+
+    it("Continue current session closes the dialog and starts nothing new", async () => {
+      activeSessionConflictFixture();
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "Continue current session" }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(api.endViewAs).not.toHaveBeenCalled();
+      // Only the one rejected attempt - no override retry was made.
+      expect(api.startViewAs).toHaveBeenCalledTimes(1);
+    });
+
+    it("Exit current session ends it and closes the dialog without starting the new one", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.endViewAs).mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "Exit current session" }));
+      await waitFor(() => expect(api.endViewAs).toHaveBeenCalledWith(fakeAuthHeaders, "vs-existing"));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(api.startViewAs).toHaveBeenCalledTimes(1); // still just the original rejected attempt
+    });
+
+    it("End current session and start new one retries with override_active_session via the same startViewAs call", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.startViewAs).mockResolvedValueOnce({
+        id: "vs-new", actor_user_id: "u1", target_user_id: "u2", target_kind: "PROVISIONED",
+        target_email: "cs@example.com", target_display_name: "CS Person", is_prospective: false,
+        reason: "support #7", started_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(), ended_at: null,
+        session_key: "raw-key-override",
+      });
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "End current session and start new one" }));
+
+      await waitFor(() =>
+        expect(api.startViewAs).toHaveBeenLastCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7", true)
+      );
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-override");
+      await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
+    });
+
+    it("shows an inline error and keeps the dialog open if the override retry itself fails", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.startViewAs).mockRejectedValueOnce(new ApiError(500, "Server error, please retry."));
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "End current session and start new one" }));
+
+      await waitFor(() => expect(screen.getByRole("alertdialog")).toBeInTheDocument());
+      expect(within(screen.getByRole("alertdialog")).getByText("Server error, please retry.")).toBeInTheDocument();
+    });
   });
 
   it("shows the ineligible reason and disables submit for an ineligible candidate (Task 5)", async () => {
@@ -2416,11 +2584,24 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
       const tabs = within(tablist).getAllByRole("tab");
-      // Overview, Access & Relationships, Team Assignments, Dashboard
-      // Content, Data Synchronization, Portal Invitations, Impersonation,
-      // Audit Log, Data Explorer - all 9 categories for a full Portal
+      // Overview, Access & Relationships, Team Assignments, Portal
+      // Invitations, Impersonation, Dashboard Content, Data Synchronization,
+      // Data Explorer, Audit Log - all 9 categories for a full Portal
       // Administrator.
       expect(tabs).toHaveLength(9);
+      // Exact visual/DOM/keyboard/screen-reader order (mgmt-ux-viewas item
+      // 6) - this literal sequence is the contract, not just the count.
+      expect(tabs.map((t) => t.getAttribute("aria-label"))).toEqual([
+        "Overview",
+        "Access & Relationships",
+        "Team Assignments",
+        "Portal Invitations",
+        "Impersonation",
+        "Dashboard Content",
+        "Data Synchronization",
+        "Data Explorer",
+        "Audit Log",
+      ]);
       for (const tab of tabs) {
         expect(tab.tagName).toBe("BUTTON");
         expect(tab).toHaveAttribute("aria-selected");
@@ -2485,8 +2666,8 @@ describe("AdminView", () => {
       expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
 
       fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), { key: "End" });
-      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveFocus();
-      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveFocus();
+      expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
     });
 
     it("clicking a category tab shows its panel and hides the others (panels stay mounted, not unmounted)", async () => {

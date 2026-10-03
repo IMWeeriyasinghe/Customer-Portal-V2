@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
+import { getStoredRibbonExpanded, setStoredRibbonExpanded } from "@/lib/ribbonPreference";
 import {
   api,
   ApiError,
@@ -81,6 +82,15 @@ import { AuthErrorState } from "./AuthErrorState";
 // mobile grid below) - the full `label` remains the accessible name via
 // an explicit aria-label on every tab, so a screen reader always hears
 // the full category name regardless of viewport.
+// Order (mgmt-ux-viewas, 2026-10, item 6): Overview, Access & Relationships,
+// Team Assignments, Portal Invitations, Impersonation, Dashboard Content,
+// Data Synchronization, Data Explorer, Audit Log - this literal array order
+// IS the rendered tab order (see the `.filter(...).map(...)` over
+// ADMIN_CATEGORIES below), the keyboard/focus order (focusTab indexes into
+// the same filtered list), and the screen-reader order (DOM order). Routes,
+// permission gating (CATEGORY_PERMISSIONS, below) and section ids are keyed
+// by `id`, never by array position, so reordering this array changes
+// nothing else.
 const ADMIN_CATEGORIES = [
   { id: "overview", label: "Overview", description: "A quick status summary of this portal." },
   {
@@ -95,18 +105,6 @@ const ADMIN_CATEGORIES = [
     description: "Team-scoped manager assignments and portal preassignments.",
   },
   {
-    id: "content",
-    label: "Dashboard Content",
-    shortLabel: "Content",
-    description: "Manage the Dashboard hero carousel and news feed, including images and attachments.",
-  },
-  {
-    id: "sync",
-    label: "Data Synchronization",
-    shortLabel: "Data Sync",
-    description: "Trigger and review BambooHR synchronization runs.",
-  },
-  {
     id: "invitations",
     label: "Portal Invitations",
     shortLabel: "Invitations",
@@ -119,14 +117,26 @@ const ADMIN_CATEGORIES = [
       "See the portal exactly as another user would - Client User, Client Manager, Diji CS, Business Partner, or any other role. Read-only, time-limited, and fully audited.",
   },
   {
-    id: "audit",
-    label: "Audit Log",
-    description: "The portal's full audit event history.",
+    id: "content",
+    label: "Dashboard Content",
+    shortLabel: "Content",
+    description: "Manage the Dashboard hero carousel and news feed, including images and attachments.",
+  },
+  {
+    id: "sync",
+    label: "Data Synchronization",
+    shortLabel: "Data Sync",
+    description: "Trigger and review BambooHR synchronization runs.",
   },
   {
     id: "explorer",
     label: "Data Explorer",
     description: "Read-only browser for the platform's underlying tables - diagnostic use only, never editable here.",
+  },
+  {
+    id: "audit",
+    label: "Audit Log",
+    description: "The portal's full audit event history.",
   },
 ] as const;
 
@@ -533,6 +543,35 @@ export function AdminView() {
     const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
     return wanted && ids.includes(wanted) ? (wanted as AdminCategoryId) : "overview";
   });
+
+  // Collapsible/pinnable Management ribbon (item 3): an Office-style
+  // "Pin expanded" / "Unpin (collapse)" control on the sticky tab ribbon,
+  // so a normal/smaller laptop screen can reclaim the vertical space the
+  // always-expanded grid used to take. Mirrors lib/sidebarPreference.ts's
+  // exact pattern (see AppShell.tsx): server-rendered markup always starts
+  // expanded (so there is no hydration mismatch), then a mount-only effect
+  // resolves the real state - a stored preference wins outright; with none
+  // stored, it falls back to a responsive default (collapsed below the
+  // 1024px "normal laptop" boundary, expanded at/above it). Expanding or
+  // collapsing never touches `activeCategory` - the selected tab survives
+  // either way.
+  const [ribbonExpanded, setRibbonExpanded] = useState(true);
+  useEffect(() => {
+    const stored = getStoredRibbonExpanded();
+    // Matches useIsMobile's own max-width convention (lib/useIsMobile.ts),
+    // not min-width - deliberately, so jsdom's test stub (vitest.setup.ts,
+    // "never matches" i.e. matches:false meaning NOT narrow/desktop) gives
+    // the correct expanded-by-default result in every test that doesn't
+    // explicitly simulate a narrow viewport, with no change to that shared
+    // stub needed.
+    const isNormalLaptopOrNarrower = window.matchMedia("(max-width: 1023px)").matches;
+    setRibbonExpanded(stored ?? !isNormalLaptopOrNarrower);
+  }, []);
+  const setRibbonExpandedPersisted = useCallback((next: boolean) => {
+    setRibbonExpanded(next);
+    setStoredRibbonExpanded(next);
+  }, []);
+
   const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
   const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls" | "test">(() => {
@@ -1073,8 +1112,6 @@ export function AdminView() {
       </div>
 
       <div
-        role="tablist"
-        aria-label="Admin categories"
         className="sticky -mx-4 mt-4 border-b bg-[var(--dt-surface-50)] px-4 py-2 sm:-mx-6 sm:px-6"
         style={{
           top: "var(--dt-header-height)",
@@ -1082,8 +1119,18 @@ export function AdminView() {
           borderColor: "var(--dt-border-base)",
         }}
       >
-        <div className="admin-nav-grid">
-          {ADMIN_CATEGORIES.filter((c) => permittedCategories.includes(c.id)).map((c, index) => {
+        {/* Collapsed form (item 3): a compact bar naming only the current
+            tab, never the full grid - this is what actually reclaims
+            vertical space on a normal/smaller laptop screen. The
+            `role="tablist"` + individual `role="tab"` buttons stay on the
+            SAME elements regardless of expanded/collapsed state (the
+            buttons themselves are simply not rendered while collapsed,
+            same as a permission-hidden tab already not rendering - no
+            separate "fake tablist" markup to keep in sync). */}
+        {ribbonExpanded ? (
+          <div className="flex items-start gap-2">
+            <div role="tablist" aria-label="Admin categories" className="admin-nav-grid min-w-0 flex-1">
+              {ADMIN_CATEGORIES.filter((c) => permittedCategories.includes(c.id)).map((c, index) => {
             const active = activeCategory === c.id;
             const Icon = ADMIN_CATEGORY_ICONS[c.id];
             const shortLabel = "shortLabel" in c ? c.shortLabel : c.label;
@@ -1152,8 +1199,51 @@ export function AdminView() {
                 )}
               </button>
             );
-          })}
-        </div>
+              })}
+            </div>
+            <button
+              type="button"
+              aria-expanded={true}
+              aria-controls="admin-nav-grid"
+              aria-label="Collapse the Management ribbon"
+              title="Collapse ribbon (unpin) - reclaims vertical space"
+              onClick={() => setRibbonExpandedPersisted(false)}
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 motion-reduce:transition-none"
+              style={{ color: "var(--dt-text-secondary)" }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="transition-transform motion-reduce:transition-none" style={{ transform: "rotate(180deg)" }}>
+                <path d="M6 15l6-6 6 6" />
+              </svg>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2" id="admin-nav-grid">
+            {(() => {
+              const current = ADMIN_CATEGORIES.find((c) => c.id === activeCategory);
+              const CurrentIcon = current ? ADMIN_CATEGORY_ICONS[current.id] : null;
+              return (
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium" style={{ color: "var(--dt-pill-active-text)" }}>
+                  {CurrentIcon && <CurrentIcon />}
+                  <span className="truncate">{current?.label ?? "Management"}</span>
+                </div>
+              );
+            })()}
+            <button
+              type="button"
+              aria-expanded={false}
+              aria-controls="admin-nav-grid"
+              aria-label="Expand the Management ribbon"
+              title="Expand ribbon (pin expanded) - shows every Management tab"
+              onClick={() => setRibbonExpandedPersisted(true)}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 motion-reduce:transition-none"
+              style={{ color: "var(--dt-text-secondary)" }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
 
       <p className="mt-3 text-sm" style={{ color: "var(--dt-text-muted)" }}>

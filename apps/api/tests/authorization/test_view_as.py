@@ -175,6 +175,197 @@ def test_genuinely_active_session_still_blocks_and_is_audited(client_factory, se
     assert "view_as.blocked" in actions
 
 
+def test_active_session_conflict_includes_safe_metadata(client_factory, seeded):
+    """
+    mgmt-ux-viewas (2026-10): the 409 body must give the admin enough to
+    understand and act on the conflict - target display name/email,
+    start/expiry, and an explicit belongs_to_current_admin flag - without
+    ever leaking the session key/hash.
+    """
+    admin_client = client_factory("admin")
+    target_a = seeded["users"]["client_user_a"].id
+    target_b = seeded["users"]["manager_wide_a"].id
+
+    _start_view_as(admin_client, str(target_a), reason="first")
+    second = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target_b), "reason": "second attempt"}
+    )
+    assert second.status_code == 409
+    body = second.json()["detail"]
+    assert body["error_code"] == "view_as_session_active"
+    # Message names the current admin's own session, never "another admin".
+    assert "another" not in body["message"].lower()
+    info = body["active_session"]
+    assert info["target_display_name"] == seeded["users"]["client_user_a"].display_name
+    assert info["target_email"] == seeded["users"]["client_user_a"].email
+    assert info["belongs_to_current_admin"] is True
+    assert "started_at" in info and "expires_at" in info
+    assert "session_key" not in info
+    assert "session_key_hash" not in info
+
+
+def test_override_atomically_ends_existing_and_starts_new_session(client_factory, seeded):
+    admin_client = client_factory("admin")
+    target_a = seeded["users"]["client_user_a"].id
+    target_b = seeded["users"]["manager_wide_a"].id
+
+    first = _start_view_as(admin_client, str(target_a), reason="first")
+
+    override = admin_client.post(
+        "/api/v1/admin/view-as",
+        json={
+            "target_user_id": str(target_b),
+            "reason": "switching targets",
+            "override_active_session": True,
+        },
+    )
+    assert override.status_code == 201, override.text
+    new_session = override.json()
+    assert new_session["target_user_id"] == str(target_b)
+    assert new_session["session_key"]
+
+    db = seeded["db"]
+    old_row = db.query(ViewAsSession).filter(ViewAsSession.id == uuid.UUID(first["id"])).one()
+    assert old_row.ended_at is not None
+    assert old_row.ended_reason == "superseded"
+
+    # Exactly one active row remains for this admin.
+    active_rows = (
+        db.query(ViewAsSession)
+        .filter(ViewAsSession.actor_user_id == old_row.actor_user_id, ViewAsSession.ended_at.is_(None))
+        .all()
+    )
+    assert len(active_rows) == 1
+    assert str(active_rows[0].id) == new_session["id"]
+
+    from app.models.audit import AuditEvent
+
+    superseded_events = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.correlation_id == first["id"], AuditEvent.action == "view_as.superseded")
+        .all()
+    )
+    assert len(superseded_events) == 1
+
+    start_events = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.correlation_id == new_session["id"], AuditEvent.action == "view_as.start")
+        .all()
+    )
+    assert len(start_events) == 1
+    assert start_events[0].details.get("superseded_session_id") == first["id"]
+
+    # The old session's key no longer resolves to the target's scope.
+    old_key = first["session_key"]
+    resp = admin_client.get("/api/v1/staff", headers={"X-View-As-Session": old_key})
+    names = {row["display_name"] for row in resp.json()}
+    assert "Amaya Wickrama" in names  # back to the admin's own full scope, not Client User A's
+
+
+def test_override_without_existing_session_behaves_like_a_normal_start(client_factory, seeded):
+    admin_client = client_factory("admin")
+    target_a = seeded["users"]["client_user_a"].id
+    resp = admin_client.post(
+        "/api/v1/admin/view-as",
+        json={"target_user_id": str(target_a), "reason": "first ever", "override_active_session": True},
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_override_cannot_be_used_to_end_a_different_administrators_session(client_factory, seeded):
+    """
+    There is no cross-actor path in this model: start_view_as's
+    existing-session lookup (override or not) is always filtered on
+    actor_user_id == the calling admin's own id. Simulate "another
+    administrator's active session" directly at the DB level (reusing an
+    unrelated seeded user id purely as a distinct actor_user_id - no
+    separate admin fixture exists in this seed) and prove the calling
+    admin's own override never ends it.
+    """
+    admin_client = client_factory("admin")
+    other_actor_id = seeded["users"]["client_user_a"].id  # stand-in for "a different administrator"
+    target_for_other = seeded["users"]["manager_wide_a"].id
+    target_for_me = seeded["users"]["diji_cs_ab"].id if "diji_cs_ab" in seeded["users"] else None
+
+    db = seeded["db"]
+    now = datetime.now(UTC)
+    from app.services.view_as_security import generate_session_key, hash_session_key
+
+    other_admins_session = ViewAsSession(
+        actor_user_id=other_actor_id,
+        target_user_id=target_for_other,
+        reason="another administrator's own session",
+        started_at=now,
+        expires_at=now + timedelta(minutes=30),
+        session_key_hash=hash_session_key(generate_session_key()),
+    )
+    db.add(other_admins_session)
+    db.commit()
+
+    payload = {
+        "target_user_id": str(target_for_me or target_for_other),
+        "reason": "my own session",
+        "override_active_session": True,
+    }
+    resp = admin_client.post("/api/v1/admin/view-as", json=payload)
+    assert resp.status_code == 201, resp.text
+
+    db.refresh(other_admins_session)
+    assert other_admins_session.ended_at is None
+    assert other_admins_session.ended_reason == ""
+
+
+def test_concurrent_start_reconciliation_keeps_earliest_and_closes_the_rest(seeded):
+    """
+    Direct-at-the-service-level simulation of the race start_view_as's
+    check-then-insert cannot fully close on its own (see
+    reconcile_concurrent_view_as_sessions's docstring): two rows for the
+    same actor both end up active (as if two concurrent requests both
+    passed the "no existing session" check before either committed), and
+    reconciliation must leave exactly one survivor - the earliest-started.
+    """
+    from app.services.view_as_lifecycle import reconcile_concurrent_view_as_sessions
+    from app.services.view_as_security import generate_session_key, hash_session_key
+
+    db = seeded["db"]
+    admin = seeded["users"]["admin"]
+    target_a = seeded["users"]["client_user_a"]
+    target_b = seeded["users"]["manager_wide_a"]
+    now = datetime.now(UTC)
+
+    older = ViewAsSession(
+        actor_user_id=admin.id, target_user_id=target_a.id, reason="first",
+        started_at=now, expires_at=now + timedelta(minutes=30),
+        session_key_hash=hash_session_key(generate_session_key()),
+    )
+    newer = ViewAsSession(
+        actor_user_id=admin.id, target_user_id=target_b.id, reason="second",
+        started_at=now + timedelta(seconds=1), expires_at=now + timedelta(minutes=30),
+        session_key_hash=hash_session_key(generate_session_key()),
+    )
+    db.add_all([older, newer])
+    db.commit()
+
+    winner = reconcile_concurrent_view_as_sessions(db, actor_user_id=admin.id)
+    assert winner is not None
+    assert winner.id == older.id
+
+    db.refresh(older)
+    db.refresh(newer)
+    assert older.ended_at is None
+    assert newer.ended_at is not None
+    assert newer.ended_reason == "superseded"
+
+    from app.models.audit import AuditEvent
+
+    superseded = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.correlation_id == str(newer.id), AuditEvent.action == "view_as.superseded")
+        .all()
+    )
+    assert len(superseded) == 1
+
+
 def test_expired_session_sweep_closes_only_expired_rows_and_is_idempotent(seeded):
     """Built directly at the DB level (not via the HTTP endpoint) so the
     sweep's own behavior is isolated from start_view_as's inline

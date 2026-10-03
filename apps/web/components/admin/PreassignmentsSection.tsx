@@ -15,6 +15,7 @@ import { useServerTable, type ServerTableQuery } from "@/lib/useServerTable";
 import { Combobox } from "../ui/Combobox";
 import { Pagination } from "../ui/Pagination";
 import {
+  ASSIGNMENT_TYPE_HELP,
   Field,
   MANAGER_SCOPES,
   neutralOutlineBtnCls,
@@ -456,6 +457,11 @@ export function PreassignmentsSection({
                 >
                   {PREASSIGNMENT_ROLES.map((role) => <option key={role} value={role}>{displayLabel(role)}</option>)}
                 </select>
+                {ASSIGNMENT_TYPE_HELP[preRole] && (
+                  <p className="mt-1 max-w-sm text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                    {ASSIGNMENT_TYPE_HELP[preRole]}
+                  </p>
+                )}
               </Field>
               <Field label={clientMandatory ? "Client" : "Client (optional)"}>
                 <div className="relative" aria-busy={clientsLoading}>

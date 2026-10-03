@@ -228,7 +228,10 @@ from app.services.scope import Scope, compute_scope, internal_bench_client_ids
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
-from app.services.view_as_lifecycle import close_expired_view_as_sessions
+from app.services.view_as_lifecycle import (
+    close_expired_view_as_sessions,
+    reconcile_concurrent_view_as_sessions,
+)
 from app.services.view_as_security import generate_session_key, hash_session_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -250,6 +253,38 @@ class StartViewAsRequest(BaseModel):
     # previewable exactly as today.
     target_email: str | None = None
     reason: str
+    # Controlled override (mgmt-ux-viewas, 2026-10). When the admin already
+    # has an active session, start_view_as normally 409s (see
+    # ActiveViewAsSessionOut below). Setting this true on a *retry* of that
+    # same request atomically ends the admin's existing session
+    # (ended_reason="superseded") and starts the new one in its place, in
+    # one server-side call - never a frontend-only "pretend to exit, then
+    # start" sequence. Still scoped to the same actor_user_id-filtered
+    # query every other view-as operation uses, so this can never end a
+    # different administrator's session.
+    override_active_session: bool = False
+
+
+class ActiveViewAsSessionOut(BaseModel):
+    """
+    Safe, minimal metadata about an admin's own currently-active View-As
+    session - returned both by GET /view-as/active and inside the 409
+    conflict body below. Never includes the session key/hash or anything
+    not already listed in the spec (display name, email, start/expiry).
+    Sessions are strictly actor-scoped (every query filters on
+    actor_user_id == the calling admin's id - see start_view_as/end_view_as
+    below), so this is always the CALLING admin's own session; there is no
+    scenario in this codebase where it could belong to a different
+    administrator.
+    """
+
+    session_id: uuid.UUID
+    target_display_name: str
+    target_email: str
+    is_prospective: bool
+    started_at: datetime
+    expires_at: datetime
+    belongs_to_current_admin: bool = True
 
 
 class ViewAsSessionOut(BaseModel):
@@ -299,6 +334,26 @@ def _view_as_out(
         expires_at=session.expires_at,
         ended_at=session.ended_at,
         session_key=session_key,
+    )
+
+
+def _active_session_out(db: Session, session: ViewAsSession) -> ActiveViewAsSessionOut:
+    """Builds the safe metadata block shared by the 409 conflict body and GET /view-as/active."""
+    if session.target_kind == TARGET_KIND_PROSPECTIVE:
+        target_email = session.prospective_email_normalized or ""
+        target_display_name = session.prospective_display_name or target_email
+    else:
+        target = db.query(User).filter(User.id == session.target_user_id).first()
+        target_email = target.email if target is not None else ""
+        target_display_name = target.display_name if target is not None else ""
+    return ActiveViewAsSessionOut(
+        session_id=session.id,
+        target_display_name=target_display_name,
+        target_email=target_email,
+        is_prospective=session.target_kind == TARGET_KIND_PROSPECTIVE,
+        started_at=session.started_at,
+        expires_at=session.expires_at,
+        belongs_to_current_admin=True,
     )
 
 
@@ -457,23 +512,57 @@ def start_view_as(
         .filter(ViewAsSession.actor_user_id == admin.id, ViewAsSession.ended_at.is_(None))
         .first()
     )
+    existing_target_id = ""
     if existing is not None:
         existing_target_id = (
             str(existing.target_user_id)
             if existing.target_user_id is not None
             else (existing.prospective_email_normalized or "")
         )
+        if not payload.override_active_session:
+            record_audit_event(
+                db,
+                actor_user_id=admin.id,
+                action="view_as.blocked",
+                correlation_id=str(existing.id),
+                target_type="user" if existing.target_user_id is not None else "prospective_identity",
+                target_id=existing_target_id,
+            )
+            # Sessions are strictly actor-scoped (the query above is always
+            # filtered on actor_user_id == admin.id), so this can only ever
+            # be the calling admin's own session - the message says that
+            # explicitly rather than implying some other administrator is
+            # blocking them.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "view_as_session_active",
+                    "message": (
+                        "You already have an active View-As session. Continue it, exit it, "
+                        "or end it and start the new one."
+                    ),
+                    "active_session": _active_session_out(db, existing).model_dump(mode="json"),
+                },
+            )
+
+        # Controlled override: atomically end the admin's own existing
+        # session (never another admin's - same actor_user_id-scoped query
+        # as every other view-as operation) and fall through to start the
+        # new one below. require_permission("impersonation.use") above
+        # already revalidated the admin's impersonation permission for
+        # *this* request - overriding re-uses that same check, it is never
+        # skipped.
+        existing.ended_at = datetime.now(UTC)
+        existing.ended_reason = "superseded"
+        db.commit()
         record_audit_event(
             db,
             actor_user_id=admin.id,
-            action="view_as.blocked",
+            action="view_as.superseded",
             correlation_id=str(existing.id),
             target_type="user" if existing.target_user_id is not None else "prospective_identity",
             target_id=existing_target_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A View-As session is already active. Exit it before starting another.",
+            details={"end_reason": "superseded", "reason": payload.reason.strip()},
         )
 
     now = datetime.now(UTC)
@@ -496,6 +585,14 @@ def start_view_as(
 
     # The raw key itself is never included in the audit payload - only
     # the session id (which is not sufficient to authenticate a request).
+    start_details: dict[str, object] = {
+        "reason": session.reason,
+        "expires_at": session.expires_at.isoformat(),
+        "prospective": is_prospective,
+    }
+    if existing is not None and payload.override_active_session:
+        start_details["superseded_session_id"] = str(existing.id)
+        start_details["previous_target"] = existing_target_id
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -503,12 +600,25 @@ def start_view_as(
         correlation_id=str(session.id),
         target_type="user" if target is not None else "prospective_identity",
         target_id=str(target.id) if target is not None else (prospective_email_normalized or ""),
-        details={
-            "reason": session.reason,
-            "expires_at": session.expires_at.isoformat(),
-            "prospective": is_prospective,
-        },
+        details=start_details,
     )
+
+    # Concurrency safety net: two concurrent start_view_as requests for the
+    # same admin could both have passed the "no existing active session"
+    # check above before either INSERT committed. Reconcile now - at most
+    # one active session for this actor survives. If this request's own
+    # session loses that reconciliation (another concurrent request's
+    # session is older), do not hand back a session_key for a session that
+    # was just closed; ask the caller to retry instead.
+    winner = reconcile_concurrent_view_as_sessions(db, actor_user_id=admin.id)
+    if winner is not None and winner.id != session.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "view_as_session_conflict",
+                "message": "Another View-As session for your account was just started. Please try again.",
+            },
+        )
 
     return _view_as_out(session, target, session_key=raw_key)
 
