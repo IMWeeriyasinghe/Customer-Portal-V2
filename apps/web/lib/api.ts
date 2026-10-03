@@ -1650,10 +1650,14 @@ export const api = {
   // own "exactly one" validation.
   // `overrideActiveSession` (mgmt-ux-viewas item 1): set true only on a
   // user-confirmed retry of a request that just 409'd on the admin's own
-  // already-active session - the backend then atomically ends that
-  // session (ended_reason="superseded") and starts this one in its place.
-  // Omitted/false on an ordinary first attempt, so a normal start still
-  // 409s exactly as before when a session is already active.
+  // already-active session - the backend then ends that session
+  // (ended_reason="superseded") and starts this one in its place, within
+  // the same request (two sequential commits, not one DB transaction - see
+  // app/api/v1/admin.py::start_view_as's own comment for the precise
+  // consistency guarantee: no window where two sessions are both usable,
+  // though briefly neither is). Omitted/false on an ordinary first
+  // attempt, so a normal start still 409s exactly as before when a
+  // session is already active.
   startViewAs: (
     auth: AuthHeaders,
     target: { userId?: string; email?: string },

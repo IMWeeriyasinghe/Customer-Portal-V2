@@ -2704,6 +2704,35 @@ describe("AdminView", () => {
   });
 
   describe("Portal Invitations tab order / visibility (environment-aware)", () => {
+    // Root cause of the 3 stale failures here: a later feature
+    // (portal_invitations.test_delivery -> the "Delivery Test" sub-tab,
+    // see AdminView.tsx's canTestDelivery/invitationTabs) appends a 4th
+    // sub-tab whenever the caller holds that permission. The outer
+    // describe's beforeEach grants every Management permission
+    // (ALL_PERMISSION_KEYS) to its mocked admin, so these environment-
+    // order tests started seeing "Delivery Test" too, which they never
+    // asserted. That tab is a real, intentional, separately-permissioned
+    // feature - not a bug - so the fix is not to hide it, but to test the
+    // CORE environment-driven order (Eligible Recipients / Delivery
+    // Controls / Invitations & History) against a persona that does NOT
+    // hold test_delivery, matching what most real non-test_delivery-
+    // permissioned admins actually see, and to verify the Delivery Test
+    // tab's own appended-last behaviour in its own dedicated tests below -
+    // never corrupting the primary order assertion.
+    function setMeWithoutTestDelivery() {
+      mockMeState.current = {
+        me: {
+          user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+          roles: ["portal_administrator"],
+          permissions: ALL_PERMISSION_KEYS.filter((k) => k !== "portal_invitations.test_delivery"),
+        },
+        loading: false,
+        error: null,
+      };
+    }
+
     function invHealth(env: string, policy: string) {
       return {
         transport: env === "prod" ? "graph" : "null",
@@ -2720,6 +2749,7 @@ describe("AdminView", () => {
     }
 
     it("Dev: Eligible Recipients, Delivery Controls, Invitations & History, in that order", async () => {
+      setMeWithoutTestDelivery();
       vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
       const user = userEvent.setup();
       render(<AdminView />);
@@ -2734,6 +2764,7 @@ describe("AdminView", () => {
     });
 
     it("UAT: same non-production tab order as Dev", async () => {
+      setMeWithoutTestDelivery();
       vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("uat", "internal_allowlist"));
       const user = userEvent.setup();
       render(<AdminView />);
@@ -2748,6 +2779,7 @@ describe("AdminView", () => {
     });
 
     it("Production: only Eligible Recipients and Invitations & History - Delivery Controls is hidden", async () => {
+      setMeWithoutTestDelivery();
       vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
       const user = userEvent.setup();
       render(<AdminView />);
@@ -2761,6 +2793,52 @@ describe("AdminView", () => {
       expect(screen.queryByRole("tab", { name: "Delivery Controls" })).not.toBeInTheDocument();
       // the layout grid genuinely reflects two columns, not three with a gap
       expect(invNav()).toHaveAttribute("style", expect.stringContaining("repeat(2"));
+    });
+
+    it("Dev: a caller holding portal_invitations.test_delivery additionally sees Delivery Test, appended last", async () => {
+      // Deliberately uses the OUTER beforeEach's default me (which already
+      // holds every Management permission, including test_delivery) - this
+      // is the dedicated test for that 4th tab, kept separate from the
+      // three core-order tests above so neither corrupts the other.
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+          "Delivery Test",
+        ]),
+      );
+    });
+
+    it("Production: a caller holding portal_invitations.test_delivery sees Delivery Test appended after the two production-visible tabs", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Invitations & History",
+          "Delivery Test",
+        ]),
+      );
+      // Delivery Controls is still never shown in Production, test_delivery
+      // permission or not - that gate is purely environment-driven.
+      expect(screen.queryByRole("tab", { name: "Delivery Controls" })).not.toBeInTheDocument();
+    });
+
+    it("without portal_invitations.test_delivery, Delivery Test never appears in any environment", async () => {
+      setMeWithoutTestDelivery();
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() => expect(invNav()).toBeInTheDocument());
+      expect(screen.queryByRole("tab", { name: "Delivery Test" })).not.toBeInTheDocument();
     });
 
     it("Production direct navigation to ?invtab=controls safely redirects to Eligible Recipients", async () => {
