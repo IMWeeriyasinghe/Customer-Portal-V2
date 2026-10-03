@@ -178,170 +178,6 @@ export function TeamAssignmentsSection({
         ))}
       </div>
 
-      {selectedRelationship && (
-        <div
-          className="mt-5 rounded-xl border shadow-sm"
-          style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
-          aria-labelledby="effective-team-title"
-        >
-          <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
-            <h3 id="effective-team-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-              Effective team — {selectedRelationship.client_name}
-            </h3>
-            <p className="mt-1 max-w-3xl text-xs" style={{ color: "var(--dt-text-muted)" }}>
-              BambooHR provides the default team. Portal changes below affect Customer Portal visibility only and do
-              not update BambooHR.
-            </p>
-          </div>
-
-          <div className="p-4">
-            {effectiveTeamLoading ? (
-              spinner("Loading effective team…")
-            ) : effectiveTeamError ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm" style={{ borderColor: "#efb4ba", background: "#fff5f5", color: "#7a1f1f" }}>
-                <span>{effectiveTeamError}</span>
-                <button type="button" onClick={reloadEffectiveTeam} className={neutralOutlineBtnCls}>Retry</button>
-              </div>
-            ) : effectiveTeam.length === 0 ? (
-              <p className="py-6 text-center text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                No BambooHR-derived or portal-added members yet for this manager.
-              </p>
-            ) : (
-              <ul className="flex flex-col">
-                {effectiveTeam.map((m, index) => {
-                  // Tokens, not ad-hoc colours: each badge reuses the same
-                  // neutral/status palette as the rest of this admin console
-                  // (SyncStatusBadge, RoleBadges) rather than a one-off hue.
-                  const badgeStyle = m.hidden
-                    ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
-                    : m.source_label === "Portal added"
-                      ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
-                      : m.source_label === "BambooHR + Portal added"
-                        ? { background: "#fde9d9", color: "#9a3412" } // same warm accent as RoleBadges' admin chip
-                        : { background: "var(--dt-status-success-bg)", color: "var(--dt-status-success-text)" };
-                  const busy = overrideBusyId === m.employee_id;
-                  return (
-                    <li
-                      key={m.employee_id}
-                      className="flex flex-col gap-3 px-1 py-3 transition-colors motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--dt-surface-50)]"
-                      style={index > 0 ? { borderTop: "1px solid var(--dt-border-base)" } : undefined}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
-                        <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
-                          {m.source_label}
-                        </span>
-                      </div>
-                      {/* min-h/min-w reserve the action slot's footprint so
-                          swapping button <-> spinner never shifts the row. */}
-                      <div className="flex min-h-[2rem] items-center justify-end gap-2 sm:min-w-[6.5rem]">
-                        {busy ? (
-                          spinner("Updating…")
-                        ) : m.hidden ? (
-                          <button
-                            type="button"
-                            disabled={overrideBusyId !== null}
-                            onClick={async () => {
-                              setOverrideBusyId(m.employee_id);
-                              try {
-                                await runAction(
-                                  () => api.restoreTeamMember(headers, teamAssignmentId, m.employee_id),
-                                  teamKeys,
-                                  { apply: reloadEffectiveTeam, bumpOverview: true },
-                                );
-                              } finally {
-                                setOverrideBusyId(null);
-                              }
-                            }}
-                            className={`${neutralOutlineBtnCls} w-full justify-center transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 sm:w-auto`}
-                            style={{ "--tw-ring-color": "var(--dt-brand-red, #c92a2a)" } as React.CSSProperties}
-                            aria-label={`Restore ${m.employee_display_name}`}
-                          >
-                            Restore
-                          </button>
-                        ) : m.in_bamboo ? (
-                          // BambooHR-only or dual-source (BambooHR + Portal
-                          // added): Hide is allowed - it suppresses the
-                          // COMPLETE effective relationship (both sources,
-                          // if both are present), reversible via Restore.
-                          // Deliberately NOT the destructive-red treatment
-                          // Remove uses below: Hide only changes portal
-                          // visibility, it never deletes a relationship, so
-                          // it reads as a calmer, amber "visibility" action.
-                          <button
-                            type="button"
-                            disabled={overrideBusyId !== null}
-                            onClick={async () => {
-                              if (
-                                !window.confirm(
-                                  `Hide ${m.employee_display_name} from this manager's portal view? This hides the BambooHR-derived relationship from Customer Portal only - it never changes BambooHR, and can be reversed with Restore.`,
-                                )
-                              )
-                                return;
-                              setOverrideBusyId(m.employee_id);
-                              try {
-                                await runAction(
-                                  () => api.hideTeamMember(headers, teamAssignmentId, m.employee_id),
-                                  teamKeys,
-                                  { apply: reloadEffectiveTeam, bumpOverview: true },
-                                );
-                              } finally {
-                                setOverrideBusyId(null);
-                              }
-                            }}
-                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none hover:bg-[#fff3e0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-                            style={{ borderColor: "#f0c36a", color: "#92400e", "--tw-ring-color": "#f0c36a" } as React.CSSProperties}
-                            aria-label={`Hide ${m.employee_display_name}`}
-                          >
-                            Hide
-                          </button>
-                        ) : (
-                          // Portal-only member: no BambooHR relationship
-                          // exists for a hide/restore to act on - this must
-                          // go through the existing portal-team-member
-                          // removal workflow instead (never Hide). Stays
-                          // visually destructive (red) - it permanently
-                          // deletes the portal relationship, not just its
-                          // portal visibility.
-                          <button
-                            type="button"
-                            disabled={overrideBusyId !== null || !m.portal_added_assignment_id}
-                            onClick={async () => {
-                              if (!m.portal_added_assignment_id) return;
-                              if (
-                                !window.confirm(
-                                  `Remove ${m.employee_display_name} from this manager's portal-added team? This removes the portal-only relationship - it was never part of BambooHR.`,
-                                )
-                              )
-                                return;
-                              setOverrideBusyId(m.employee_id);
-                              try {
-                                await runAction(
-                                  () => api.revokeTeamMember(headers, m.portal_added_assignment_id as string),
-                                  teamKeys,
-                                  { apply: reloadEffectiveTeam, bumpOverview: true },
-                                );
-                              } finally {
-                                setOverrideBusyId(null);
-                              }
-                            }}
-                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors motion-reduce:transition-none hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-                            style={{ borderColor: "#efb4ba" }}
-                            aria-label={`Remove ${m.employee_display_name}`}
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.5fr)]">
         <aside
           className="overflow-hidden rounded-xl border shadow-sm xl:sticky xl:top-[calc(var(--dt-header-height)+5.5rem)]"
@@ -605,6 +441,177 @@ export function TeamAssignmentsSection({
           </div>
         </div>
       </div>
+
+      {/* Effective Team (item 4, mgmt-ux-viewas): intentionally placed BELOW
+          the assignment controls above, not above them - the admin picks
+          or reviews the manager/client relationship first, then sees its
+          calculated effective team underneath. Updates whenever
+          teamAssignmentId changes (reloadEffectiveTeam's effect, above),
+          exactly as before this reorder - no business logic, filtering,
+          or calculation changed here, only position in the DOM. */}
+      {selectedRelationship && (
+        <div
+          className="mt-5 rounded-xl border shadow-sm"
+          style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}
+          aria-labelledby="effective-team-title"
+        >
+          <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <h3 id="effective-team-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+              Effective team — {selectedRelationship.client_name}
+            </h3>
+            <p className="mt-1 max-w-3xl text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              BambooHR provides the default team. Portal changes below affect Customer Portal visibility only and do
+              not update BambooHR.
+            </p>
+          </div>
+
+          <div className="p-4">
+            {effectiveTeamLoading ? (
+              spinner("Loading effective team…")
+            ) : effectiveTeamError ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm" style={{ borderColor: "#efb4ba", background: "#fff5f5", color: "#7a1f1f" }}>
+                <span>{effectiveTeamError}</span>
+                <button type="button" onClick={reloadEffectiveTeam} className={neutralOutlineBtnCls}>Retry</button>
+              </div>
+            ) : effectiveTeam.length === 0 ? (
+              <p className="py-6 text-center text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                No BambooHR-derived or portal-added members yet for this manager.
+              </p>
+            ) : (
+              <ul className="flex flex-col">
+                {effectiveTeam.map((m, index) => {
+                  // Tokens, not ad-hoc colours: each badge reuses the same
+                  // neutral/status palette as the rest of this admin console
+                  // (SyncStatusBadge, RoleBadges) rather than a one-off hue.
+                  const badgeStyle = m.hidden
+                    ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
+                    : m.source_label === "Portal added"
+                      ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
+                      : m.source_label === "BambooHR + Portal added"
+                        ? { background: "#fde9d9", color: "#9a3412" } // same warm accent as RoleBadges' admin chip
+                        : { background: "var(--dt-status-success-bg)", color: "var(--dt-status-success-text)" };
+                  const busy = overrideBusyId === m.employee_id;
+                  return (
+                    <li
+                      key={m.employee_id}
+                      className="flex flex-col gap-3 px-1 py-3 transition-colors motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--dt-surface-50)]"
+                      style={index > 0 ? { borderTop: "1px solid var(--dt-border-base)" } : undefined}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
+                        <span className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" style={badgeStyle}>
+                          {m.source_label}
+                        </span>
+                      </div>
+                      {/* min-h/min-w reserve the action slot's footprint so
+                          swapping button <-> spinner never shifts the row. */}
+                      <div className="flex min-h-[2rem] items-center justify-end gap-2 sm:min-w-[6.5rem]">
+                        {busy ? (
+                          spinner("Updating…")
+                        ) : m.hidden ? (
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null}
+                            onClick={async () => {
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.restoreTeamMember(headers, teamAssignmentId, m.employee_id),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className={`${neutralOutlineBtnCls} w-full justify-center transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 sm:w-auto`}
+                            style={{ "--tw-ring-color": "var(--dt-brand-red, #c92a2a)" } as React.CSSProperties}
+                            aria-label={`Restore ${m.employee_display_name}`}
+                          >
+                            Restore
+                          </button>
+                        ) : m.in_bamboo ? (
+                          // BambooHR-only or dual-source (BambooHR + Portal
+                          // added): Hide is allowed - it suppresses the
+                          // COMPLETE effective relationship (both sources,
+                          // if both are present), reversible via Restore.
+                          // Deliberately NOT the destructive-red treatment
+                          // Remove uses below: Hide only changes portal
+                          // visibility, it never deletes a relationship, so
+                          // it reads as a calmer, amber "visibility" action.
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null}
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Hide ${m.employee_display_name} from this manager's portal view? This hides the BambooHR-derived relationship from Customer Portal only - it never changes BambooHR, and can be reversed with Restore.`,
+                                )
+                              )
+                                return;
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.hideTeamMember(headers, teamAssignmentId, m.employee_id),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none hover:bg-[#fff3e0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                            style={{ borderColor: "#f0c36a", color: "#92400e", "--tw-ring-color": "#f0c36a" } as React.CSSProperties}
+                            aria-label={`Hide ${m.employee_display_name}`}
+                          >
+                            Hide
+                          </button>
+                        ) : (
+                          // Portal-only member: no BambooHR relationship
+                          // exists for a hide/restore to act on - this must
+                          // go through the existing portal-team-member
+                          // removal workflow instead (never Hide). Stays
+                          // visually destructive (red) - it permanently
+                          // deletes the portal relationship, not just its
+                          // portal visibility.
+                          <button
+                            type="button"
+                            disabled={overrideBusyId !== null || !m.portal_added_assignment_id}
+                            onClick={async () => {
+                              if (!m.portal_added_assignment_id) return;
+                              if (
+                                !window.confirm(
+                                  `Remove ${m.employee_display_name} from this manager's portal-added team? This removes the portal-only relationship - it was never part of BambooHR.`,
+                                )
+                              )
+                                return;
+                              setOverrideBusyId(m.employee_id);
+                              try {
+                                await runAction(
+                                  () => api.revokeTeamMember(headers, m.portal_added_assignment_id as string),
+                                  teamKeys,
+                                  { apply: reloadEffectiveTeam, bumpOverview: true },
+                                );
+                              } finally {
+                                setOverrideBusyId(null);
+                              }
+                            }}
+                            className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors motion-reduce:transition-none hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                            style={{ borderColor: "#efb4ba" }}
+                            aria-label={`Remove ${m.employee_display_name}`}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

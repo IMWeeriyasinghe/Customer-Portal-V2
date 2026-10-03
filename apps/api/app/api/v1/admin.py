@@ -228,7 +228,11 @@ from app.services.scope import Scope, compute_scope, internal_bench_client_ids
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
-from app.services.view_as_lifecycle import close_expired_view_as_sessions
+from app.services.view_as_lifecycle import (
+    close_expired_view_as_sessions,
+    insert_view_as_session_if_none_active,
+    reconcile_concurrent_view_as_sessions,
+)
 from app.services.view_as_security import generate_session_key, hash_session_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -250,6 +254,41 @@ class StartViewAsRequest(BaseModel):
     # previewable exactly as today.
     target_email: str | None = None
     reason: str
+    # Controlled override (mgmt-ux-viewas, 2026-10). When the admin already
+    # has an active session, start_view_as normally 409s (see
+    # ActiveViewAsSessionOut below). Setting this true on a *retry* of that
+    # same request ends the admin's existing session (ended_reason=
+    # "superseded") and starts the new one in its place, in one server-side
+    # call - never a frontend-only "pretend to exit, then start" sequence.
+    # PRECISE, not "atomic": these are two sequential commits within this
+    # one request (end-old, then start-new), not a single DB transaction -
+    # see the comment at the override's implementation below for the exact
+    # consistency guarantee this does provide. Still scoped to the same
+    # actor_user_id-filtered query every other view-as operation uses, so
+    # this can never end a different administrator's session.
+    override_active_session: bool = False
+
+
+class ActiveViewAsSessionOut(BaseModel):
+    """
+    Safe, minimal metadata about an admin's own currently-active View-As
+    session - returned both by GET /view-as/active and inside the 409
+    conflict body below. Never includes the session key/hash or anything
+    not already listed in the spec (display name, email, start/expiry).
+    Sessions are strictly actor-scoped (every query filters on
+    actor_user_id == the calling admin's id - see start_view_as/end_view_as
+    below), so this is always the CALLING admin's own session; there is no
+    scenario in this codebase where it could belong to a different
+    administrator.
+    """
+
+    session_id: uuid.UUID
+    target_display_name: str
+    target_email: str
+    is_prospective: bool
+    started_at: datetime
+    expires_at: datetime
+    belongs_to_current_admin: bool = True
 
 
 class ViewAsSessionOut(BaseModel):
@@ -299,6 +338,26 @@ def _view_as_out(
         expires_at=session.expires_at,
         ended_at=session.ended_at,
         session_key=session_key,
+    )
+
+
+def _active_session_out(db: Session, session: ViewAsSession) -> ActiveViewAsSessionOut:
+    """Builds the safe metadata block shared by the 409 conflict body and GET /view-as/active."""
+    if session.target_kind == TARGET_KIND_PROSPECTIVE:
+        target_email = session.prospective_email_normalized or ""
+        target_display_name = session.prospective_display_name or target_email
+    else:
+        target = db.query(User).filter(User.id == session.target_user_id).first()
+        target_email = target.email if target is not None else ""
+        target_display_name = target.display_name if target is not None else ""
+    return ActiveViewAsSessionOut(
+        session_id=session.id,
+        target_display_name=target_display_name,
+        target_email=target_email,
+        is_prospective=session.target_kind == TARGET_KIND_PROSPECTIVE,
+        started_at=session.started_at,
+        expires_at=session.expires_at,
+        belongs_to_current_admin=True,
     )
 
 
@@ -452,29 +511,100 @@ def start_view_as(
     # exactly like the per-request lazy-expire already does, so it can
     # never wrongly block a genuinely new session.
     close_expired_view_as_sessions(db, actor_user_id=admin.id)
+    # Force a fresh read before this safety-critical check (mgmt-ux-viewas
+    # concurrency fix, found by a real multi-threaded test - see
+    # tests/authorization/test_view_as.py::
+    # test_concurrent_start_view_as_calls_never_both_leave_a_usable_active_session,
+    # which reproduced this intermittently, ~1 run in 10, before this fix).
+    # By this point `db` has already run several SELECTs earlier in this
+    # same request (compute_scope/eligibility checks above) without any
+    # intervening commit if close_expired_view_as_sessions above found
+    # nothing to close - so this session can still be holding the read
+    # transaction/snapshot it opened at the VERY FIRST of those SELECTs.
+    # Under SQLite's (and some other engines') default isolation, that
+    # snapshot does not see a write another connection committed after it
+    # was established - so the "existing active session?" query below
+    # could wrongly read "none" even though a concurrent request's INSERT
+    # has, in real wall-clock time, already landed. `commit()` with
+    # nothing pending still ends the current transaction, so the next
+    # statement starts a new one and genuinely re-reads the latest
+    # committed state - cheap, and the only way to make this check and
+    # the later reconcile step trustworthy under real concurrency.
+    db.commit()
     existing = (
         db.query(ViewAsSession)
         .filter(ViewAsSession.actor_user_id == admin.id, ViewAsSession.ended_at.is_(None))
         .first()
     )
+    existing_target_id = ""
     if existing is not None:
         existing_target_id = (
             str(existing.target_user_id)
             if existing.target_user_id is not None
             else (existing.prospective_email_normalized or "")
         )
-        record_audit_event(
-            db,
-            actor_user_id=admin.id,
-            action="view_as.blocked",
-            correlation_id=str(existing.id),
-            target_type="user" if existing.target_user_id is not None else "prospective_identity",
-            target_id=existing_target_id,
+        if not payload.override_active_session:
+            record_audit_event(
+                db,
+                actor_user_id=admin.id,
+                action="view_as.blocked",
+                correlation_id=str(existing.id),
+                target_type="user" if existing.target_user_id is not None else "prospective_identity",
+                target_id=existing_target_id,
+            )
+            # Sessions are strictly actor-scoped (the query above is always
+            # filtered on actor_user_id == admin.id), so this can only ever
+            # be the calling admin's own session - the message says that
+            # explicitly rather than implying some other administrator is
+            # blocking them.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "view_as_session_active",
+                    "message": (
+                        "You already have an active View-As session. Continue it, exit it, "
+                        "or end it and start the new one."
+                    ),
+                    "active_session": _active_session_out(db, existing).model_dump(mode="json"),
+                },
+            )
+
+        # Controlled override: end the admin's own existing session (never
+        # another admin's - same actor_user_id-scoped query as every other
+        # view-as operation) and fall through to start the new one below.
+        # require_permission("impersonation.use") above already revalidated
+        # the admin's impersonation permission for *this* request -
+        # overriding re-uses that same check, it is never skipped.
+        #
+        # PRECISE CONSISTENCY GUARANTEE (not "atomic" - two sequential
+        # commits, not one transaction): this closes the old session in its
+        # own commit, then creates the new one in a separate commit below.
+        # There is a brief window, within this single request, where
+        # NEITHER session is active/usable - never a window where both are.
+        # The conditional UPDATE (WHERE ... AND ended_at IS NULL) + rowcount
+        # check is a compare-and-swap: if a concurrent duplicate override
+        # request for this same admin's same existing session already
+        # closed it first, `affected` is 0 here and this call skips both
+        # the redundant write and the redundant audit event - without this
+        # guard, two such concurrent requests could each believe they were
+        # the one that ended it and each emit their own view_as.superseded
+        # event for the identical closure.
+        affected = (
+            db.query(ViewAsSession)
+            .filter(ViewAsSession.id == existing.id, ViewAsSession.ended_at.is_(None))
+            .update({"ended_at": datetime.now(UTC), "ended_reason": "superseded"}, synchronize_session=False)
         )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A View-As session is already active. Exit it before starting another.",
-        )
+        db.commit()
+        if affected:
+            record_audit_event(
+                db,
+                actor_user_id=admin.id,
+                action="view_as.superseded",
+                correlation_id=str(existing.id),
+                target_type="user" if existing.target_user_id is not None else "prospective_identity",
+                target_id=existing_target_id,
+                details={"end_reason": "superseded", "reason": payload.reason.strip()},
+            )
 
     now = datetime.now(UTC)
     raw_key = generate_session_key()
@@ -490,12 +620,33 @@ def start_view_as(
         expires_at=now + timedelta(minutes=VIEW_AS_SESSION_TTL_MINUTES),
         session_key_hash=hash_session_key(raw_key),
     )
-    db.add(session)
-    db.commit()
-    db.refresh(session)
+    # Atomic "insert only if still no active session for this actor" - a
+    # single INSERT...WHERE NOT EXISTS statement, not a separate SELECT-
+    # then-INSERT (see insert_view_as_session_if_none_active's docstring
+    # for why the plain `existing = db.query(...).first()` check far above
+    # is not sufficient on its own: it can genuinely pass for two
+    # concurrent callers before either INSERT lands). If this returns
+    # False, someone else's session now holds the one active slot for
+    # this actor - never silently proceed as if this one succeeded.
+    if not insert_view_as_session_if_none_active(db, session):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "view_as_session_conflict",
+                "message": "Another View-As session for your account was just started. Please try again.",
+            },
+        )
 
     # The raw key itself is never included in the audit payload - only
     # the session id (which is not sufficient to authenticate a request).
+    start_details: dict[str, object] = {
+        "reason": session.reason,
+        "expires_at": session.expires_at.isoformat(),
+        "prospective": is_prospective,
+    }
+    if existing is not None and payload.override_active_session:
+        start_details["superseded_session_id"] = str(existing.id)
+        start_details["previous_target"] = existing_target_id
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -503,12 +654,31 @@ def start_view_as(
         correlation_id=str(session.id),
         target_type="user" if target is not None else "prospective_identity",
         target_id=str(target.id) if target is not None else (prospective_email_normalized or ""),
-        details={
-            "reason": session.reason,
-            "expires_at": session.expires_at.isoformat(),
-            "prospective": is_prospective,
-        },
+        details=start_details,
     )
+
+    # Secondary, defensive safety net - the primary defense against two
+    # ordinary concurrent starts both succeeding is the atomic INSERT...
+    # WHERE NOT EXISTS above (insert_view_as_session_if_none_active),
+    # which already made that specific scenario impossible. This covers
+    # the one gap that atomic insert cannot, by itself, close: the
+    # override path above ends the old session and inserts the new one in
+    # two SEPARATE commits, so there is a brief window, within this one
+    # request, where this actor genuinely has zero active sessions - a
+    # third, concurrent, non-override request for the SAME actor could
+    # land in exactly that window and also succeed via the same atomic
+    # insert. Reconcile now; if this request's own session is not the
+    # winner, do not hand back a session_key for what is actually already
+    # a dead session - ask the caller to retry instead.
+    winner = reconcile_concurrent_view_as_sessions(db, actor_user_id=admin.id)
+    if winner is not None and winner.id != session.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "view_as_session_conflict",
+                "message": "Another View-As session for your account was just started. Please try again.",
+            },
+        )
 
     return _view_as_out(session, target, session_key=raw_key)
 

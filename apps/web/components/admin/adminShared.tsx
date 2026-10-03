@@ -43,6 +43,31 @@ export const neutralOutlineBtnCls = "rounded-md border border-slate-300 px-3 py-
 export const filterOutlineBtnCls = "dt-btn border border-slate-300 text-slate-700";
 export const destructiveOutlineBtnCls = "rounded-md border border-red-300 px-3 py-1 text-xs font-medium text-red-700";
 
+// Uniform action area for the paired "Manage roles" / "Deactivate" row
+// actions in Access & Relationships -> Users (mgmt-ux-viewas item 5). Fixes
+// the previously inconsistent widths/heights: "Manage roles" carried its own
+// one-off className (dt-btn-branded + ad hoc geometry) while
+// Deactivate/Activate used neutralOutlineBtnCls/destructiveOutlineBtnCls,
+// which have no explicit height and no shared min-width, so the two buttons
+// visually mismatched whenever their labels differed in length. Functionality
+// and permission checks (canManageFunctionRoles / canManage in
+// UsersSection.tsx) are completely untouched - only geometry/layout classes
+// live here.
+//
+// `userRowActionBtnCls` is composed onto each button alongside its own
+// color treatment (the branded gradient for Manage roles, the destructive/
+// neutral outline for Deactivate/Activate) so destructive styling for
+// Deactivate is fully preserved. `w-full sm:w-[8.75rem]` makes both buttons
+// equal width, stacked full-width on narrow screens and a fixed, matching
+// width side by side once there is room - the parent `userRowActionsCls`
+// below controls the side-by-side/stacked switch itself.
+export const userRowActionBtnCls =
+  "inline-flex h-8 w-full shrink-0 items-center justify-center whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed sm:w-[8.75rem]";
+// Wraps just the action buttons (not the loaders/retry/error text that sit
+// alongside them) - column + full width below the sm breakpoint (equal-width
+// stack, per spec), row + auto width at/above it (aligned side by side).
+export const userRowActionsCls = "flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center";
+
 /**
  * Derived display status (Scheduled/Live/Expired/Inactive) - never
  * stored, computed from is_active + start/end date vs today, so there's
@@ -97,6 +122,24 @@ export const ROLE_BADGE_LABELS: Record<string, string> = {
   CLIENT_USER: "Client User",
   DIJI_CS: "Diji CS",
   PORTAL_ADMIN: "Portal Admin",
+};
+
+// Short, role-picker help text distinguishing the two client-facing,
+// non-admin relationship types (mgmt-ux-viewas item 2 - investigated
+// whether Client User is redundant with a client-wide Client Manager:
+// both currently resolve to the identical client-wide data scope in
+// compute_scope(), by deliberate, documented design - see
+// docs/ROLE_RELATIONSHIP_ARCHITECTURE.md's role table - a Client User is
+// intentionally a client-wide, non-manager contact, not a narrower or
+// broader variant of Client Manager. This was preserved unchanged; only
+// the admin-facing copy was added so the distinction reads as intentional
+// rather than apparently redundant).
+export const ASSIGNMENT_TYPE_HELP: Record<string, string> = {
+  CLIENT_USER:
+    "A client-side contact with read access across the whole client - never a manager, and cannot be narrowed to a specific team.",
+  CLIENT_MANAGER:
+    "A client-side manager. Choose Client-wide for the whole client, or Team-scoped to limit them to specific employees.",
+  DIJI_CS: "An internal Dijital Team Customer Success contact, scoped to this client like Client User.",
 };
 
 export const INELIGIBLE_REASON_LABELS: Record<string, string> = {

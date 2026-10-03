@@ -15,6 +15,7 @@ import { SourceBadge } from "../ui/Badge";
 import { Combobox } from "../ui/Combobox";
 import { Pagination } from "../ui/Pagination";
 import {
+  ASSIGNMENT_TYPE_HELP,
   ASSIGNMENT_TYPES,
   Field,
   MANAGER_SCOPES,
@@ -209,6 +210,11 @@ export function RelationshipsSection({
                 </option>
               ))}
             </select>
+            {ASSIGNMENT_TYPE_HELP[grantType] && (
+              <p className="mt-1 max-w-sm text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                {ASSIGNMENT_TYPE_HELP[grantType]}
+              </p>
+            )}
           </Field>
           {grantType === "CLIENT_MANAGER" && (
             <Field label="Manager scope">
