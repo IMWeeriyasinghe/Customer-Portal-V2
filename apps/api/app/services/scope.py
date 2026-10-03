@@ -36,7 +36,7 @@ from app.models.derived_access import (
     KIND_CLIENT_MANAGER,
     DerivedAccessGrant,
 )
-from app.models.employee import EmployeeClientAssignment
+from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.rbac import ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR
 from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
@@ -211,9 +211,21 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
                 # correctly ends up with zero employees — never falls
                 # back to the whole client (FLOW.md §13 case 7).
                 scope.visible_client_ids.add(assignment.client_id)
-                team_employee_ids = _team_scoped_employee_ids(db, assignment.id)
-                team_employee_ids |= _bamboo_client_manager_employee_ids(
-                    db, email_normalized=user.email_normalized, client_id=assignment.client_id
+                # Raw (pre-exclusion) union via the shared TEAM_SCOPED
+                # resolver (see resolve_team_scoped_employee_ids below) -
+                # exclusion is intentionally NOT applied here
+                # (user_client_assignment_id=None): the deferred,
+                # single-pass exclusion subtraction after
+                # _apply_derived_grants (below) is what fixes the
+                # Hide-reversal/dual-coverage bug described above; this
+                # same shared assembly step is also used, WITH immediate
+                # exclusion, by derived_access.py::compute_prospective_scope.
+                team_employee_ids = resolve_team_scoped_employee_ids(
+                    db,
+                    client_id=assignment.client_id,
+                    email_normalized=user.email_normalized,
+                    portal_selected_employee_ids=_team_scoped_employee_ids(db, assignment.id),
+                    user_client_assignment_id=None,
                 )
                 # BambooHR Team Defaults with Portal Add/Hide Overrides
                 # (v2.7.0): a portal-hidden employee must be subtracted
@@ -415,6 +427,85 @@ def _hidden_team_member_employee_ids(db: Session, user_client_assignment_id: uui
         .filter(
             TeamMemberExclusion.user_client_assignment_id == user_client_assignment_id,
             TeamMemberExclusion.status == EXCLUSION_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def resolve_team_scoped_employee_ids(
+    db: Session,
+    *,
+    client_id: uuid.UUID,
+    email_normalized: str,
+    portal_selected_employee_ids: set[uuid.UUID],
+    user_client_assignment_id: uuid.UUID | None,
+) -> set[uuid.UUID]:
+    """
+    THE single shared TEAM_SCOPED Client Manager employee-visibility rule
+    (v2.9.0 parity fix):
+
+        portal_selected_employee_ids (portal-curated team members, already
+        validated by the caller - see team_member_employee_ids_valid_for_client)
+        UNION bamboo-derived employees for this exact manager+client
+        MINUS active exclusions for user_client_assignment_id, when one is
+        supplied.
+
+    Callers:
+    - compute_scope's real, provisioned TEAM_SCOPED path (above) - calls
+      this WITHOUT an exclusion id (user_client_assignment_id=None) and
+      defers the actual exclusion subtraction to its own single
+      finalization pass, because a matching _apply_derived_grants
+      CLIENT_MANAGER grant for the same client must get a chance to
+      contribute first (the Hide-reversal / dual-coverage fix - see the
+      comments above compute_scope). Exclusion is applied once, after this
+      function's result has been merged with any derived-grant ids.
+    - app/services/derived_access.py::compute_prospective_scope's
+      TEAM_SCOPED preview - a never-logged-in identity holds no
+      UserClientAssignment yet, so there is no dual-coverage case and no
+      exclusion row could possibly exist for it; it therefore also passes
+      user_client_assignment_id=None, and the omission is correct by
+      construction rather than a gap. The exclusion-id parameter is still
+      exercised directly by this module's own unit tests, to prove the
+      subtraction mechanism itself matches the real path's.
+
+    A manager with zero ids from either source correctly yields the empty
+    set - never a whole-client fallback (FLOW.md §13 case 7).
+    """
+    employee_ids = set(portal_selected_employee_ids)
+    employee_ids |= _bamboo_client_manager_employee_ids(
+        db, email_normalized=email_normalized, client_id=client_id
+    )
+    if user_client_assignment_id is not None:
+        employee_ids -= _hidden_team_member_employee_ids(db, user_client_assignment_id)
+    return employee_ids
+
+
+def team_member_employee_ids_valid_for_client(
+    db: Session, employee_ids: set[uuid.UUID], client_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """
+    Of `employee_ids` (portal-curated TEAM_SCOPED selections, from either
+    ManagerEmployeeAssignment post-conversion or
+    PortalPreassignmentEmployeeAssignment pre-conversion), the subset that
+    are CURRENTLY a real, active employee of `client_id`. Shared by
+    provisioning.py's conversion-time re-validation
+    (_team_scope_conversion_blocked_reason) and
+    derived_access.py::compute_prospective_scope's preview, so both reject
+    a stale/moved/deactivated selection identically - the roster can
+    change between pre-assignment time and either first login or a
+    pre-login preview.
+    """
+    if not employee_ids:
+        return set()
+    rows = (
+        db.query(Employee.id)
+        .join(EmployeeClientAssignment, EmployeeClientAssignment.employee_id == Employee.id)
+        .filter(
+            Employee.id.in_(employee_ids),
+            Employee.status == "Active",
+            EmployeeClientAssignment.client_id == client_id,
+            EmployeeClientAssignment.status == "CURRENT",
         )
         .all()
     )

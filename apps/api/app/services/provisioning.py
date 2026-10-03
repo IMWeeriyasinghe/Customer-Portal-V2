@@ -45,7 +45,6 @@ from app.models.assignment import (
 )
 from app.models.audit import AuditEvent
 from app.models.client import Client
-from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.preassignment import (
     MANAGER_SCOPE_CLIENT_WIDE,
     MANAGER_SCOPE_TEAM_SCOPED,
@@ -58,6 +57,7 @@ from app.models.preassignment import (
     PortalPreassignmentEmployeeAssignment,
 )
 from app.models.user import User
+from app.services.scope import team_member_employee_ids_valid_for_client
 
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
@@ -229,20 +229,7 @@ def _team_scope_conversion_blocked_reason(
         return "no_team_members_selected", {"selected_count": 0}
 
     employee_ids = {row.employee_id for row in team_rows}
-    valid_ids = {
-        row[0]
-        for row in (
-            db.query(Employee.id)
-            .join(EmployeeClientAssignment, EmployeeClientAssignment.employee_id == Employee.id)
-            .filter(
-                Employee.id.in_(employee_ids),
-                Employee.status == "Active",
-                EmployeeClientAssignment.client_id == client.id,
-                EmployeeClientAssignment.status == "CURRENT",
-            )
-            .all()
-        )
-    }
+    valid_ids = team_member_employee_ids_valid_for_client(db, employee_ids, client.id)
     invalid_ids = employee_ids - valid_ids
     if invalid_ids:
         return "invalid_team_members", {

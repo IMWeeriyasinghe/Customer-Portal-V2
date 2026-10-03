@@ -46,7 +46,7 @@ from app.models.assignment import (
 from app.models.audit import AuditEvent
 from app.models.audit_hold import HOLD_SCOPE_KINDS, AuditHold
 from app.models.client import Client
-from app.models.client_manager import ClientManager
+from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.derived_access import (
     GRANT_ACTIVE,
     KIND_BUSINESS_PARTNER,
@@ -56,11 +56,15 @@ from app.models.derived_access import (
 )
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.preassignment import (
+    MANAGER_SCOPE_CLIENT_WIDE,
+    MANAGER_SCOPE_TEAM_SCOPED,
     STATUS_APPROVED,
     STATUS_PENDING,
     STATUS_REJECTED,
     SUPPORTED_MODES,
+    TEAM_MEMBER_STATUS_ACTIVE,
     PortalPreassignment,
+    PortalPreassignmentEmployeeAssignment,
 )
 from app.models.rbac import (
     FIXED_GRANTABLE_ROLES,
@@ -223,8 +227,17 @@ from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.html_sanitize import rich_text_to_plain
 from app.services.impersonation import can_impersonate
 from app.services.permissions import compute_permissions
-from app.services.provisioning import PORTAL_ADMIN_ROLE, normalize_email
-from app.services.scope import Scope, compute_scope, internal_bench_client_ids
+from app.services.provisioning import (
+    PORTAL_ADMIN_ROLE,
+    normalize_email,
+    resolve_preassignment_client_hint,
+)
+from app.services.scope import (
+    Scope,
+    compute_scope,
+    internal_bench_client_ids,
+    team_member_employee_ids_valid_for_client,
+)
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
@@ -916,6 +929,576 @@ def list_view_as_candidates(
         )
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Access Lookup (v2.9.0) - consolidated, read-only pre-login identity
+# inspection tool. Management -> Access & Relationships -> Access Lookup.
+#
+# Permission: deliberately reuses the SAME permission combination already
+# gating the Relationships tab's own read-only cross-referencing (see the
+# user picker a few hundred lines above, "reachable by
+# access_relationships.view/.manage alone") rather than inventing a new
+# key or broadening to every Management section's union. This is a
+# consolidated READ surface over data several other sections already
+# expose piecemeal (Users, Relationships, Derived Access, Preassignments,
+# Invitations) - access_relationships.view/.manage is the narrowest
+# existing permission that already implies "this admin may cross-
+# reference portal identities", and access.manage is kept as the same
+# still-valid legacy alternative every other endpoint in this transition
+# accepts.
+#
+# Never writes anything, never triggers a BambooHR sync, never sends an
+# invitation - this module only ever SELECTs.
+# ---------------------------------------------------------------------------
+
+_ACCESS_LOOKUP_PERMS = ("access.manage", "access_relationships.view", "access_relationships.manage")
+
+
+class AccessLookupSummaryOut(BaseModel):
+    """One row of a bounded Access Lookup search result."""
+
+    email_normalized: str
+    display_name: str | None
+    provisioning_state: str  # "not_signed_in" | "provisioned" | "inactive"
+    client_names: list[str]
+    access_types: list[str]
+    invitation_state: str | None
+    preassignment_state: str | None
+    effective_employee_count: int
+    last_relevant_update_at: datetime | None
+
+
+class AccessLookupBambooRelationshipOut(BaseModel):
+    client_id: uuid.UUID
+    client_name: str
+    relationship_type: str  # "BUSINESS_PARTNER" | "CLIENT_MANAGER"
+    employee_count: int
+    employee_names: list[str]
+    source_label: str
+    is_active: bool
+
+
+class AccessLookupPreassignmentOut(BaseModel):
+    intended_role: str
+    client_hint_name: str | None
+    manager_scope: str | None
+    selected_team_member_names: list[str]
+    status: str
+    created_at: datetime
+    conversion_state: str
+
+
+class AccessLookupClientRelationshipOut(BaseModel):
+    client_id: uuid.UUID
+    client_name: str
+    assignment_type: str
+    manager_scope: str | None
+
+
+class AccessLookupProvisionedAccessOut(BaseModel):
+    user_id: uuid.UUID
+    user_status: str  # "active" | "inactive"
+    is_portal_admin: bool
+    client_relationships: list[AccessLookupClientRelationshipOut]
+    direct_manager_employee_assignment_count: int
+
+
+class AccessLookupOverridesOut(BaseModel):
+    portal_added_employee_names: list[str]
+    hidden_employee_names: list[str]
+
+
+class AccessLookupInvitationOut(BaseModel):
+    eligible: bool
+    status: str | None
+    delivery_status: str | None
+    sent_at: datetime | None
+    first_login_at: datetime | None
+
+
+class AccessLookupEffectiveAccessOut(BaseModel):
+    employee_total: int
+    employee_names: list[str]
+    breakdown_by_source: dict[str, int]
+
+
+class AccessLookupDetailOut(BaseModel):
+    email_normalized: str
+    display_name: str | None
+    provisioning_state: str
+    bamboo_relationships: list[AccessLookupBambooRelationshipOut]
+    preassignment: AccessLookupPreassignmentOut | None
+    provisioned_access: AccessLookupProvisionedAccessOut | None
+    overrides: AccessLookupOverridesOut
+    invitation: AccessLookupInvitationOut | None
+    effective_access: AccessLookupEffectiveAccessOut
+
+
+def _access_lookup_employee_names(db: Session, employee_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    if not employee_ids:
+        return {}
+    rows = db.query(Employee.id, Employee.display_name).filter(Employee.id.in_(employee_ids)).all()
+    return {row[0]: (row[1] or "") for row in rows}
+
+
+def _access_lookup_client_names(db: Session, client_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    if not client_ids:
+        return {}
+    rows = db.query(Client.id, Client.name).filter(Client.id.in_(client_ids)).all()
+    return {row[0]: (row[1] or "") for row in rows}
+
+
+def _access_lookup_bamboo_relationships(
+    db: Session, *, email_normalized: str, bench_client_ids: set[uuid.UUID]
+) -> list[AccessLookupBambooRelationshipOut]:
+    """
+    BambooHR-sourced evidence - independent of any portal preassignment or
+    provisioned relationship: Employee.manager_email (Business Partner,
+    "Reports To") and active client_managers rows (Client Manager, Client
+    Details), exactly the same two authoritative sources
+    app/services/derived_access.py reconciles from.
+    """
+    out: list[AccessLookupBambooRelationshipOut] = []
+    if not email_normalized:
+        return out
+
+    bp_rows = (
+        db.query(Employee.id, Employee.display_name, EmployeeClientAssignment.client_id)
+        .join(EmployeeClientAssignment, EmployeeClientAssignment.employee_id == Employee.id)
+        .filter(
+            func.lower(Employee.manager_email) == email_normalized,
+            Employee.manager_email != "",
+            EmployeeClientAssignment.status == "CURRENT",
+        )
+        .all()
+    )
+    bp_by_client: dict[uuid.UUID, list[str]] = {}
+    for _emp_id, display_name, client_id in bp_rows:
+        if client_id in bench_client_ids:
+            continue
+        bp_by_client.setdefault(client_id, []).append(display_name or "")
+    if bp_by_client:
+        client_names = _access_lookup_client_names(db, set(bp_by_client))
+        for client_id, names in bp_by_client.items():
+            out.append(
+                AccessLookupBambooRelationshipOut(
+                    client_id=client_id,
+                    client_name=client_names.get(client_id, ""),
+                    relationship_type="BUSINESS_PARTNER",
+                    employee_count=len(names),
+                    employee_names=sorted(names),
+                    source_label="BambooHR",
+                    is_active=True,
+                )
+            )
+
+    cm_rows = (
+        db.query(ClientManager.id, ClientManager.client_id, ClientManager.is_active)
+        .filter(ClientManager.manager_email_normalized == email_normalized)
+        .all()
+    )
+    if cm_rows:
+        client_names = _access_lookup_client_names(db, {row[1] for row in cm_rows})
+        for cm_id, client_id, is_active in cm_rows:
+            if client_id in bench_client_ids:
+                continue
+            emp_ids = {
+                row[0]
+                for row in (
+                    db.query(EmployeeClientAssignment.employee_id)
+                    .join(
+                        EmployeeClientAssignmentManager,
+                        EmployeeClientAssignmentManager.employee_client_assignment_id
+                        == EmployeeClientAssignment.id,
+                    )
+                    .filter(
+                        EmployeeClientAssignmentManager.client_manager_id == cm_id,
+                        EmployeeClientAssignmentManager.is_current == true(),
+                        EmployeeClientAssignment.status == "CURRENT",
+                    )
+                    .all()
+                )
+            }
+            names = sorted(_access_lookup_employee_names(db, emp_ids).values())
+            out.append(
+                AccessLookupBambooRelationshipOut(
+                    client_id=client_id,
+                    client_name=client_names.get(client_id, ""),
+                    relationship_type="CLIENT_MANAGER",
+                    employee_count=len(names),
+                    employee_names=names,
+                    source_label="BambooHR",
+                    is_active=bool(is_active),
+                )
+            )
+    return out
+
+
+def _access_lookup_preassignment_detail(
+    db: Session, preassignment: PortalPreassignment
+) -> AccessLookupPreassignmentOut:
+    client = resolve_preassignment_client_hint(db, preassignment)
+    client_name = client.name if client else None
+
+    selected_names: list[str] = []
+    conversion_state = "pending"
+    if preassignment.status == "CONVERTED":
+        conversion_state = "converted"
+    elif preassignment.intended_role == CLIENT_MANAGER and client is not None:
+        effective_scope = preassignment.manager_scope or MANAGER_SCOPE_CLIENT_WIDE
+        if effective_scope == MANAGER_SCOPE_TEAM_SCOPED:
+            rows = (
+                db.query(PortalPreassignmentEmployeeAssignment)
+                .filter(
+                    PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+                    PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+                )
+                .all()
+            )
+            selected_ids = {row.employee_id for row in rows}
+            valid_ids = team_member_employee_ids_valid_for_client(db, selected_ids, client.id)
+            selected_names = sorted(_access_lookup_employee_names(db, valid_ids).values())
+            if not rows or selected_ids != valid_ids:
+                conversion_state = "would_be_blocked"
+
+    return AccessLookupPreassignmentOut(
+        intended_role=preassignment.intended_role,
+        client_hint_name=client_name,
+        manager_scope=preassignment.manager_scope,
+        selected_team_member_names=selected_names,
+        status=preassignment.status,
+        created_at=preassignment.created_at,
+        conversion_state=conversion_state,
+    )
+
+
+def _access_lookup_provisioned_access(db: Session, user: User) -> AccessLookupProvisionedAccessOut:
+    assignments = (
+        db.query(UserClientAssignment)
+        .filter(UserClientAssignment.user_id == user.id, UserClientAssignment.status == STATUS_ACTIVE)
+        .all()
+    )
+    client_names = _access_lookup_client_names(db, {a.client_id for a in assignments})
+    rels = [
+        AccessLookupClientRelationshipOut(
+            client_id=a.client_id,
+            client_name=client_names.get(a.client_id, ""),
+            assignment_type=a.assignment_type,
+            manager_scope=a.manager_scope,
+        )
+        for a in assignments
+    ]
+    direct_count = (
+        db.query(func.count(ManagerEmployeeAssignment.id))
+        .filter(
+            ManagerEmployeeAssignment.user_client_assignment_id.in_([a.id for a in assignments]),
+            ManagerEmployeeAssignment.status == STATUS_ACTIVE,
+        )
+        .scalar()
+        if assignments
+        else 0
+    )
+    return AccessLookupProvisionedAccessOut(
+        user_id=user.id,
+        user_status="active" if user.is_active else "inactive",
+        is_portal_admin=user.is_portal_admin,
+        client_relationships=rels,
+        direct_manager_employee_assignment_count=int(direct_count or 0),
+    )
+
+
+def _access_lookup_overrides(db: Session, user: User | None) -> AccessLookupOverridesOut:
+    if user is None:
+        return AccessLookupOverridesOut(portal_added_employee_names=[], hidden_employee_names=[])
+    assignment_ids = [
+        row[0]
+        for row in (
+            db.query(UserClientAssignment.id)
+            .filter(UserClientAssignment.user_id == user.id, UserClientAssignment.status == STATUS_ACTIVE)
+            .all()
+        )
+    ]
+    if not assignment_ids:
+        return AccessLookupOverridesOut(portal_added_employee_names=[], hidden_employee_names=[])
+
+    added_ids = {
+        row[0]
+        for row in (
+            db.query(ManagerEmployeeAssignment.employee_id)
+            .filter(
+                ManagerEmployeeAssignment.user_client_assignment_id.in_(assignment_ids),
+                ManagerEmployeeAssignment.status == STATUS_ACTIVE,
+            )
+            .all()
+        )
+    }
+    hidden_ids = {
+        row[0]
+        for row in (
+            db.query(TeamMemberExclusion.employee_id)
+            .filter(
+                TeamMemberExclusion.user_client_assignment_id.in_(assignment_ids),
+                TeamMemberExclusion.status == EXCLUSION_STATUS_ACTIVE,
+            )
+            .all()
+        )
+    }
+    return AccessLookupOverridesOut(
+        portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids).values()),
+        hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids).values()),
+    )
+
+
+def _access_lookup_invitation(db: Session, email_normalized: str) -> AccessLookupInvitationOut | None:
+    from app.models.invitation import PortalInvitation
+
+    inv = (
+        db.query(PortalInvitation).filter(PortalInvitation.email_normalized == email_normalized).first()
+    )
+    if inv is None:
+        return None
+    return AccessLookupInvitationOut(
+        eligible=True,
+        status=inv.status,
+        delivery_status=inv.delivery_status,
+        sent_at=inv.sent_at,
+        first_login_at=inv.first_login_at,
+    )
+
+
+def _access_lookup_effective_access(
+    db: Session, *, scope: Scope | None, bamboo: list[AccessLookupBambooRelationshipOut]
+) -> AccessLookupEffectiveAccessOut:
+    employee_ids: set[uuid.UUID] = set(scope.visible_employee_ids) if scope is not None else set()
+    names = sorted(_access_lookup_employee_names(db, employee_ids).values())
+    breakdown: dict[str, int] = {}
+    if scope is not None and scope.bp_derived_employee_ids:
+        breakdown["business_partner"] = len(scope.bp_derived_employee_ids & employee_ids)
+    for rel in bamboo:
+        if rel.relationship_type == "CLIENT_MANAGER" and rel.is_active:
+            breakdown["bamboo_client_manager"] = breakdown.get("bamboo_client_manager", 0) + rel.employee_count
+    non_bp = len(employee_ids) - sum(breakdown.values())
+    if non_bp > 0:
+        breakdown["portal_or_other"] = non_bp
+    return AccessLookupEffectiveAccessOut(
+        employee_total=len(employee_ids), employee_names=names, breakdown_by_source=breakdown
+    )
+
+
+@router.get("/access-lookup", response_model=list[AccessLookupSummaryOut])
+def search_access_lookup(
+    q: str = Query(..., min_length=1, max_length=320),
+    limit: int = Query(default=20, ge=1, le=50),
+    admin: User = Depends(require_any_permission(*_ACCESS_LOOKUP_PERMS)),
+    db: Session = Depends(get_db),
+) -> list[AccessLookupSummaryOut]:
+    """
+    Read-only, consolidated identity search (v2.9.0). Never writes, never
+    triggers a BambooHR sync, never sends an invitation. Normalized-email
+    union of every supported source (same discovery sources as
+    /view-as/candidates, PLUS invitation-only contacts), filtered by q
+    against email / display name / connected client name, then narrowed
+    by the SAME impersonation-containment check /view-as/candidates uses
+    so a scoped (non-unrestricted) admin can never discover a contact
+    outside their own authorized visibility. Bounded to `limit` results
+    (default 20, max 50) - never an unbounded dump.
+    """
+    from app.models.invitation import PortalInvitation
+
+    q_lower = q.strip().lower()
+    if not q_lower:
+        return []
+
+    roles_by_email: dict[str, set[str]] = {}
+
+    def _add_role(email: str | None, role: str) -> None:
+        normalized = normalize_email(email or "")
+        if normalized:
+            roles_by_email.setdefault(normalized, set()).add(role)
+
+    for (email,) in (
+        db.query(Employee.manager_email)
+        .filter(Employee.manager_email.isnot(None), Employee.manager_email != "")
+        .distinct()
+        .all()
+    ):
+        _add_role(email, "BUSINESS_PARTNER")
+
+    for (email,) in (
+        db.query(ClientManager.manager_email_normalized)
+        .filter(ClientManager.manager_email_normalized != "")
+        .distinct()
+        .all()
+    ):
+        _add_role(email, "CLIENT_MANAGER")
+
+    for email, role in (
+        db.query(PortalPreassignment.email_normalized, PortalPreassignment.intended_role).distinct().all()
+    ):
+        _add_role(email, role)
+
+    for (email,) in db.query(PortalInvitation.email_normalized).distinct().all():
+        _add_role(email, "INVITATION")
+
+    for u in db.query(User).filter(User.email_normalized != "").all():
+        roles_by_email.setdefault(u.email_normalized, set())
+
+    operator_scope = compute_scope(db, admin)
+    bench_ids = internal_bench_client_ids(db)
+
+    results: list[AccessLookupSummaryOut] = []
+    for email in sorted(roles_by_email):
+        if len(results) >= limit:
+            break
+
+        existing_user = (
+            db.query(User).filter(User.email_normalized == email).order_by(User.created_at).first()
+        )
+        target_scope: Scope | None = None
+        target_holds_function_role = False
+        display_name: str | None = None
+        provisioning_state: str
+
+        if existing_user is not None:
+            display_name = existing_user.display_name or None
+            provisioning_state = "provisioned" if existing_user.is_active else "inactive"
+            target_scope = compute_scope(db, existing_user)
+            target_holds_function_role = bool(active_role_keys_for_user(db, existing_user.id))
+        else:
+            provisioning_state = "not_signed_in"
+            prospective = compute_prospective_scope(db, email)
+            display_name = prospective.display_name
+            target_scope = prospective.scope
+
+        if target_scope is not None and not can_impersonate(
+            operator_scope=operator_scope,
+            target_scope=target_scope,
+            target_holds_function_role=target_holds_function_role,
+            bench_client_ids=bench_ids,
+        ):
+            continue
+
+        client_names: list[str] = []
+        if target_scope is not None and target_scope.visible_client_ids:
+            client_names = sorted(_access_lookup_client_names(db, target_scope.visible_client_ids).values())
+
+        haystack = f"{email} {display_name or ''} {' '.join(client_names)}".lower()
+        if q_lower not in haystack:
+            continue
+
+        inv = (
+            db.query(PortalInvitation.status)
+            .filter(PortalInvitation.email_normalized == email)
+            .first()
+        )
+        pa = (
+            db.query(PortalPreassignment.status)
+            .filter(PortalPreassignment.email_normalized == email)
+            .order_by(PortalPreassignment.created_at.desc())
+            .first()
+        )
+
+        results.append(
+            AccessLookupSummaryOut(
+                email_normalized=email,
+                display_name=display_name,
+                provisioning_state=provisioning_state,
+                client_names=client_names,
+                access_types=sorted(roles_by_email[email]),
+                invitation_state=inv[0] if inv else None,
+                preassignment_state=pa[0] if pa else None,
+                effective_employee_count=len(target_scope.visible_employee_ids) if target_scope else 0,
+                last_relevant_update_at=existing_user.updated_at if existing_user is not None else None,
+            )
+        )
+
+    return results
+
+
+@router.get("/access-lookup/{email_normalized}", response_model=AccessLookupDetailOut)
+def get_access_lookup_detail(
+    email_normalized: str,
+    admin: User = Depends(require_any_permission(*_ACCESS_LOOKUP_PERMS)),
+    db: Session = Depends(get_db),
+) -> AccessLookupDetailOut:
+    """
+    Full read-only dossier for one identity (v2.9.0) - the consolidated
+    "what does the portal/BambooHR already know about this person" view.
+    Never writes. Containment-checked exactly like the search endpoint:
+    an out-of-visibility identity 404s rather than leaking even a summary.
+    """
+    normalized = normalize_email(email_normalized)
+    if not normalized:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+    bench_ids = internal_bench_client_ids(db)
+    operator_scope = compute_scope(db, admin)
+
+    existing_user = db.query(User).filter(User.email_normalized == normalized).first()
+    target_scope: Scope | None
+    target_holds_function_role = False
+    display_name: str | None
+    provisioning_state: str
+    provisioned_access: AccessLookupProvisionedAccessOut | None = None
+
+    if existing_user is not None:
+        display_name = existing_user.display_name or None
+        provisioning_state = "provisioned" if existing_user.is_active else "inactive"
+        target_scope = compute_scope(db, existing_user)
+        target_holds_function_role = bool(active_role_keys_for_user(db, existing_user.id))
+        provisioned_access = _access_lookup_provisioned_access(db, existing_user)
+    else:
+        provisioning_state = "not_signed_in"
+        prospective = compute_prospective_scope(db, normalized)
+        display_name = prospective.display_name
+        target_scope = prospective.scope
+
+    if target_scope is not None and not can_impersonate(
+        operator_scope=operator_scope,
+        target_scope=target_scope,
+        target_holds_function_role=target_holds_function_role,
+        bench_client_ids=bench_ids,
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+    bamboo = _access_lookup_bamboo_relationships(db, email_normalized=normalized, bench_client_ids=bench_ids)
+
+    preassignment_row = (
+        db.query(PortalPreassignment)
+        .filter(PortalPreassignment.email_normalized == normalized)
+        .order_by(PortalPreassignment.created_at.desc())
+        .first()
+    )
+    preassignment_detail = (
+        _access_lookup_preassignment_detail(db, preassignment_row) if preassignment_row is not None else None
+    )
+
+    overrides = _access_lookup_overrides(db, existing_user)
+    invitation = _access_lookup_invitation(db, normalized)
+    effective_access = _access_lookup_effective_access(db, scope=target_scope, bamboo=bamboo)
+
+    nothing_found = (
+        existing_user is None
+        and target_scope is None
+        and preassignment_row is None
+        and not bamboo
+        and invitation is None
+    )
+    if nothing_found:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+    return AccessLookupDetailOut(
+        email_normalized=normalized,
+        display_name=display_name,
+        provisioning_state=provisioning_state,
+        bamboo_relationships=bamboo,
+        preassignment=preassignment_detail,
+        provisioned_access=provisioned_access,
+        overrides=overrides,
+        invitation=invitation,
+        effective_access=effective_access,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3141,9 +3724,13 @@ def get_effective_team(
 
     if not members:
         return []
-    names = {
-        row.id: resolve_display_name(row.preferred_name, row.display_name, row.first_name, row.last_name)
+    employee_rows = {
+        row.id: row
         for row in db.query(Employee).filter(Employee.id.in_([m.employee_id for m in members])).all()
+    }
+    names = {
+        eid: resolve_display_name(row.preferred_name, row.display_name, row.first_name, row.last_name)
+        for eid, row in employee_rows.items()
     }
     return [
         EffectiveTeamMemberOut(
@@ -3156,6 +3743,11 @@ def get_effective_team(
             exclusion_id=m.exclusion_id,
             effective_visible=m.effective_visible,
             source_label=m.source_label,
+            # Same has_photo derivation as staff.py/leave.py (v2.9.0) - lets
+            # Effective Team reuse the existing Assigned Team/Microsoft
+            # Graph photo-proxy avatar mechanism without a second,
+            # inconsistent avatar system.
+            has_photo=bool(employee_rows[m.employee_id].photo_url) if m.employee_id in employee_rows else False,
         )
         for m in members
     ]
