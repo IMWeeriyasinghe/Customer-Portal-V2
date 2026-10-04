@@ -303,6 +303,19 @@ class TeamMemberExclusionOut(BaseModel):
     restored_at: datetime | None = None
 
 
+class PreassignmentTeamExclusionOut(BaseModel):
+    """Pre-login mirror of TeamMemberExclusionOut, keyed to a PortalPreassignment (v2.10.0)."""
+
+    id: uuid.UUID
+    portal_preassignment_id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_display_name: str | None = None
+    status: str
+    reason: str | None = None
+    created_at: datetime
+    restored_at: datetime | None = None
+
+
 class AuditEventOut(BaseModel):
     id: uuid.UUID
     actor_user_id: uuid.UUID

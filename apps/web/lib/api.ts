@@ -289,6 +289,12 @@ export const PERMISSIONS = {
   preassignmentsView: "preassignments.view",
   preassignmentsManage: "preassignments.manage",
   teamAssignmentsManage: "team_assignments.manage",
+  // Granular Team Visibility successors (v2.10.0) - team_assignments.manage
+  // stays valid on every endpoint during the transition; these are additive.
+  accessLookupView: "access_lookup.view",
+  teamAssignmentsView: "team_assignments.view",
+  teamAssignmentsManageAssignments: "team_assignments.manage_assignments",
+  teamAssignmentsManageExclusions: "team_assignments.manage_exclusions",
   derivedAccessView: "derived_access.view",
   derivedAccessManage: "derived_access.manage",
   dataExplorerView: "data_explorer.view",
@@ -317,6 +323,10 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.preassignmentsView,
   PERMISSIONS.preassignmentsManage,
   PERMISSIONS.teamAssignmentsManage,
+  PERMISSIONS.accessLookupView,
+  PERMISSIONS.teamAssignmentsView,
+  PERMISSIONS.teamAssignmentsManageAssignments,
+  PERMISSIONS.teamAssignmentsManageExclusions,
   PERMISSIONS.derivedAccessView,
   PERMISSIONS.derivedAccessManage,
   PERMISSIONS.dataExplorerView,
@@ -1127,6 +1137,11 @@ export interface AccessLookupBambooRelationship {
 }
 
 export interface AccessLookupPreassignment {
+  // Safe identifiers for contextual navigation into Team Assignments'
+  // prospective mode (v2.10.0) - re-resolved server-side on arrival there;
+  // never trusted as authorization on their own.
+  id: string;
+  client_id: string | null;
   intended_role: string;
   client_hint_name: string | null;
   manager_scope: string | null;
@@ -1577,6 +1592,27 @@ export const api = {
   restoreTeamMember: (auth: AuthHeaders, userClientAssignmentId: string, employeeId: string) =>
     apiFetch<TeamMemberExclusionRow>(
       `/api/v1/admin/manager-employee-assignments/${userClientAssignmentId}/restore`,
+      auth,
+      { method: "POST", body: { employee_id: employeeId } },
+    ),
+  // Pre-login ("prospective") Team Visibility (v2.10.0) - the pre-login
+  // mirror of the three calls above, keyed to a portal_preassignment_id
+  // instead of a user_client_assignment_id. Never requires sign-in, never
+  // writes to BambooHR.
+  getPreassignmentEffectiveTeam: (auth: AuthHeaders, preassignmentId: string) =>
+    apiFetch<EffectiveTeamMember[]>(
+      `/api/v1/admin/preassignments/${preassignmentId}/effective-team`,
+      auth,
+    ),
+  hidePreassignmentTeamMember: (auth: AuthHeaders, preassignmentId: string, employeeId: string, reason?: string) =>
+    apiFetch<TeamMemberExclusionRow>(
+      `/api/v1/admin/preassignments/${preassignmentId}/hide`,
+      auth,
+      { method: "POST", body: { employee_id: employeeId, reason: reason || undefined } },
+    ),
+  restorePreassignmentTeamMember: (auth: AuthHeaders, preassignmentId: string, employeeId: string) =>
+    apiFetch<TeamMemberExclusionRow>(
+      `/api/v1/admin/preassignments/${preassignmentId}/restore`,
       auth,
       { method: "POST", body: { employee_id: employeeId } },
     ),

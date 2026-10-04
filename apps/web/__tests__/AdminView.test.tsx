@@ -1822,7 +1822,16 @@ describe("AdminView", () => {
       );
       await selectCategory(user, "Access & Relationships");
       await waitFor(() => expect(screen.getByRole("tab", { name: "Relationships" })).toBeInTheDocument());
-      expect(screen.getByRole("tab", { name: "Relationships" })).toHaveAttribute("aria-selected", "true");
+      // v2.10.0: Access Lookup deliberately also accepts
+      // access_relationships.view/.manage as alternatives (unchanged since
+      // v2.9.0 - this persona could already reach it), and Access Lookup
+      // now sorts FIRST in both the permitted-subtab list and the default-
+      // landing-tab order (the approved plan's tab reorder, Part 6 §1) -
+      // so this persona now lands on Access Lookup by default, with
+      // Relationships still present and one click away, not auto-selected.
+      expect(screen.getByRole("tab", { name: "Access Lookup" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Access Lookup" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Relationships" })).toHaveAttribute("aria-selected", "false");
       expect(screen.queryByRole("tab", { name: "Users" })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: "Effective Access" })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: "Derived Access" })).not.toBeInTheDocument();

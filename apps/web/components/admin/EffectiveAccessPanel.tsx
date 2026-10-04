@@ -37,8 +37,16 @@ type UserOption = {
 
 // Management area a permission key belongs to + what that area unlocks.
 const AREA_META: { prefixes: string[]; label: string; unlocks: string }[] = [
-  { prefixes: ["access.", "derived_access."], label: "Access & Relationships", unlocks: "manage portal users, client relationships and derived access" },
-  { prefixes: ["team_assignments."], label: "Team Assignments", unlocks: "curate team-scoped manager rosters" },
+  {
+    prefixes: ["access.", "access_lookup.", "derived_access."],
+    label: "Access & Relationships",
+    unlocks: "manage portal users, client relationships, derived access and pre-login identity search",
+  },
+  {
+    prefixes: ["team_assignments."],
+    label: "Team Assignments",
+    unlocks: "view effective teams, curate team-scoped manager rosters and manage BambooHR exclusions",
+  },
   { prefixes: ["dashboard_content."], label: "Dashboard Content", unlocks: "edit the Dashboard hero carousel and news feed" },
   { prefixes: ["sync."], label: "Data Synchronization", unlocks: "trigger and review BambooHR synchronization runs" },
   { prefixes: ["impersonation."], label: "Impersonation", unlocks: "view the portal as another user (read-only, audited)" },
@@ -56,6 +64,31 @@ function fmtDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString();
 }
+
+// v2.10.0 (Part 2 item 1/6 of the approved plan): access.manage and
+// team_assignments.manage moved into the backend's non-grantable set -
+// retired from NEW direct grants only. Mirrors
+// app/models/rbac.py::LEGACY_NON_GRANTABLE_REPLACEMENTS exactly, so the
+// frontend's "which legacy key covers which granular key" knowledge never
+// drifts from the backend's own OR-gate enforcement.
+const LEGACY_KEYS = ["access.manage", "team_assignments.manage"] as const;
+const LEGACY_COVERAGE: Record<string, readonly string[]> = {
+  "team_assignments.manage": [
+    "team_assignments.view",
+    "team_assignments.manage_assignments",
+    "team_assignments.manage_exclusions",
+  ],
+  "access.manage": [
+    "access_users.view",
+    "access_users.manage",
+    "access_relationships.view",
+    "access_relationships.manage",
+    "access_effective.view",
+    "preassignments.view",
+    "preassignments.manage",
+    "access_lookup.view",
+  ],
+};
 
 export function EffectiveAccessPanel({
   headers,
@@ -157,9 +190,27 @@ export function EffectiveAccessPanel({
 
   const shownUsers = filteredUsers.slice(0, 50);
 
+  // v2.10.0 (Part 2 item 1): built from directly_grantable OR currently
+  // held by the selected user - not directly_grantable alone. Without
+  // this, an existing legacy holder's card (and its Revoke control) would
+  // silently disappear from the grid the moment a key is marked
+  // non-grantable, even though the underlying API still works fine
+  // (revoke_user_permission has no non-grantable check at all).
+  const heldDirectKeys = useMemo(
+    () => new Set((access?.direct_grants ?? []).filter((g) => g.revoked_at == null).map((g) => g.permission_key)),
+    [access],
+  );
   const grantable = useMemo(
-    () => (catalogue ? catalogue.permissions.filter((p) => p.directly_grantable) : []),
-    [catalogue],
+    () => (catalogue ? catalogue.permissions.filter((p) => p.directly_grantable || heldDirectKeys.has(p.key)) : []),
+    [catalogue, heldDirectKeys],
+  );
+
+  // Legacy keys the selected user currently holds as an ACTIVE direct
+  // grant - used for the inline "revoking this won't actually remove
+  // access" warning (Part 2 item 6) below.
+  const heldLegacyKeys = useMemo(
+    () => LEGACY_KEYS.filter((k) => heldDirectKeys.has(k)),
+    [heldDirectKeys],
   );
 
   // Group grantable capabilities by Management area for the card layout.
@@ -411,6 +462,14 @@ export function EffectiveAccessPanel({
                                   Direct grant
                                 </span>
                               )}
+                              {(LEGACY_KEYS as readonly string[]).includes(entry.key) && (
+                                <span
+                                  className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-700"
+                                  title="Retired from new direct grants (v2.10.0) - existing holders keep this grant and can still be revoked; grant the specific replacement permission(s) instead for anyone new."
+                                >
+                                  Legacy · no longer independently grantable
+                                </span>
+                              )}
                             </div>
 
                             {directRow && (
@@ -476,6 +535,26 @@ export function EffectiveAccessPanel({
                                 <p className="text-[var(--dt-text-secondary)]">
                                   Remove this direct grant? {access.display_name} keeps any role-inherited access.
                                 </p>
+                                {(() => {
+                                  // v2.10.0 Part 2 item 6: awareness, not a
+                                  // backend block (endpoints keep accepting
+                                  // the legacy key indefinitely by design).
+                                  const coveringLegacy = heldLegacyKeys.find((lk) =>
+                                    LEGACY_COVERAGE[lk]?.includes(entry.key),
+                                  );
+                                  if (!coveringLegacy) return null;
+                                  return (
+                                    <p
+                                      className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-800"
+                                      style={{ border: "1px solid #f0c36a" }}
+                                    >
+                                      {access.display_name} also holds the legacy <code>{coveringLegacy}</code>{" "}
+                                      grant directly, which already covers this capability - removing this
+                                      narrower grant alone will have no effective result until the legacy grant
+                                      is also reviewed.
+                                    </p>
+                                  );
+                                })()}
                                 <div className="mt-1.5 flex gap-2">
                                   <button
                                     type="button"

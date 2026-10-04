@@ -66,9 +66,16 @@ from app.models.preassignment import (
     PortalPreassignment,
     PortalPreassignmentEmployeeAssignment,
 )
+from app.models.preassignment_team_exclusion import (
+    EXCLUSION_STATUS_ACTIVE as PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+)
+from app.models.preassignment_team_exclusion import (
+    PortalPreassignmentTeamExclusion,
+)
 from app.models.rbac import (
     FIXED_GRANTABLE_ROLES,
     GRANTABLE_DIRECT_PERMISSIONS,
+    LEGACY_NON_GRANTABLE_REPLACEMENTS,
     MANAGEMENT_PERMISSIONS,
     NON_GRANTABLE_PERMISSIONS,
     PERMISSION_CATALOGUE,
@@ -97,6 +104,19 @@ from app.repositories.manager_employee_assignments import (
     SameClientValidationError,
     add_team_member,
     revoke_team_member,
+)
+from app.repositories.preassignment_team_exclusions import (
+    InactiveEmployeeError as PreassignmentExclusionInactiveEmployeeError,
+)
+from app.repositories.preassignment_team_exclusions import (
+    NotProspectiveBambooDerivedError,
+    PreassignmentClientUnresolvedError,
+    hide_preassignment_team_member,
+    list_preassignment_effective_team,
+    restore_preassignment_team_member,
+)
+from app.repositories.preassignment_team_exclusions import (
+    PreassignmentNotEditableError as PreassignmentExclusionNotEditableError,
 )
 from app.repositories.preassignments import (
     PreassignmentAlreadyConvertedError,
@@ -186,6 +206,7 @@ from app.schemas.admin import (
     PermissionCatalogueEntryOut,
     PermissionCatalogueOut,
     PreassignmentOut,
+    PreassignmentTeamExclusionOut,
     PreassignmentTeamMemberOut,
     ReconcileUserResultOut,
     RelationshipOut,
@@ -952,7 +973,12 @@ def list_view_as_candidates(
 # invitation - this module only ever SELECTs.
 # ---------------------------------------------------------------------------
 
-_ACCESS_LOOKUP_PERMS = ("access.manage", "access_relationships.view", "access_relationships.manage")
+_ACCESS_LOOKUP_PERMS = (
+    "access.manage",
+    "access_relationships.view",
+    "access_relationships.manage",
+    "access_lookup.view",
+)
 
 
 class AccessLookupSummaryOut(BaseModel):
@@ -980,6 +1006,12 @@ class AccessLookupBambooRelationshipOut(BaseModel):
 
 
 class AccessLookupPreassignmentOut(BaseModel):
+    # Safe identifiers for contextual navigation into Team Assignments'
+    # prospective mode (v2.10.0, Part 1 Proposal C) - the preassignment is
+    # re-resolved server-side on arrival there regardless; these are never
+    # trusted as authorization on their own.
+    id: uuid.UUID
+    client_id: uuid.UUID | None
     intended_role: str
     client_hint_name: str | None
     manager_scope: str | None
@@ -1163,6 +1195,8 @@ def _access_lookup_preassignment_detail(
                 conversion_state = "would_be_blocked"
 
     return AccessLookupPreassignmentOut(
+        id=preassignment.id,
+        client_id=client.id if client else None,
         intended_role=preassignment.intended_role,
         client_hint_name=client_name,
         manager_scope=preassignment.manager_scope,
@@ -1208,9 +1242,44 @@ def _access_lookup_provisioned_access(db: Session, user: User) -> AccessLookupPr
     )
 
 
-def _access_lookup_overrides(db: Session, user: User | None) -> AccessLookupOverridesOut:
+def _access_lookup_overrides(
+    db: Session, user: User | None, preassignment: PortalPreassignment | None = None
+) -> AccessLookupOverridesOut:
     if user is None:
-        return AccessLookupOverridesOut(portal_added_employee_names=[], hidden_employee_names=[])
+        # Pre-login (v2.10.0): a never-signed-in identity has no
+        # UserClientAssignment, so no real ManagerEmployeeAssignment/
+        # TeamMemberExclusion rows exist yet - surface the pre-login
+        # mirrors instead (PortalPreassignmentEmployeeAssignment /
+        # PortalPreassignmentTeamExclusion), when a preassignment was
+        # resolved for this identity. Read-only; never creates anything.
+        if preassignment is None:
+            return AccessLookupOverridesOut(portal_added_employee_names=[], hidden_employee_names=[])
+        added_ids = {
+            row[0]
+            for row in (
+                db.query(PortalPreassignmentEmployeeAssignment.employee_id)
+                .filter(
+                    PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+                    PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+                )
+                .all()
+            )
+        }
+        hidden_ids = {
+            row[0]
+            for row in (
+                db.query(PortalPreassignmentTeamExclusion.employee_id)
+                .filter(
+                    PortalPreassignmentTeamExclusion.portal_preassignment_id == preassignment.id,
+                    PortalPreassignmentTeamExclusion.status == PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+                )
+                .all()
+            )
+        }
+        return AccessLookupOverridesOut(
+            portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids).values()),
+            hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids).values()),
+        )
     assignment_ids = [
         row[0]
         for row in (
@@ -1474,7 +1543,7 @@ def get_access_lookup_detail(
         _access_lookup_preassignment_detail(db, preassignment_row) if preassignment_row is not None else None
     )
 
-    overrides = _access_lookup_overrides(db, existing_user)
+    overrides = _access_lookup_overrides(db, existing_user, preassignment_row)
     invitation = _access_lookup_invitation(db, normalized)
     effective_access = _access_lookup_effective_access(db, scope=target_scope, bamboo=bamboo)
 
@@ -2442,6 +2511,33 @@ def patch_user_active(
             detail="This Portal Administrator is protected and cannot be deactivated.",
         )
 
+    target_is_full_admin = user.is_portal_admin or ROLE_PORTAL_ADMINISTRATOR in active_role_keys_for_user(
+        db, user.id
+    )
+    if not payload.is_active and target_is_full_admin:
+        # v2.10.0 (approved plan Part 4/§12) - newly-discovered gap: this
+        # endpoint is reachable by access_users.manage alone (not
+        # Portal-Administrator-gated), unlike demotion/role-removal, which
+        # already count_other_active_full_admins-guard themselves. Without
+        # this check, a non-admin holding only access_users.manage could
+        # deactivate the last active Portal Administrator and reach the
+        # identical zero-admin state through a different door. The OUTER
+        # gate here must itself be union-aware (checked via
+        # target_is_full_admin above, not user.is_portal_admin alone) -
+        # a role-only admin (granted the portal_administrator role without
+        # ever having the legacy boolean set) is just as much a "full
+        # admin" as a boolean-only one, and checking the boolean alone
+        # would silently skip this guard for them. The inner
+        # count_other_active_full_admins call is independently
+        # union-aware too (counts the OTHER remaining admins by either
+        # signal), so deactivating the boolean can't leave zero admins
+        # while a role-only admin exists, or vice versa.
+        if count_other_active_full_admins(db, exclude_user_id=user.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="At least one active Portal Administrator must remain.",
+            )
+
     if user.is_active != payload.is_active:
         user.is_active = payload.is_active
         # Atomic: the state change and its audit row land (or roll back)
@@ -2938,6 +3034,22 @@ def grant_user_permission(
         )
     _require_actor_is_portal_administrator(db, admin)
     if payload.permission_key in NON_GRANTABLE_PERMISSIONS:
+        replacements = LEGACY_NON_GRANTABLE_REPLACEMENTS.get(payload.permission_key)
+        if replacements:
+            # v2.10.0: access.manage / team_assignments.manage - retired
+            # from NEW direct grants only (existing holders are unaffected;
+            # see migration q3a4b5c6d7e8 and app/models/rbac.py). Name the
+            # specific replacement key(s) so the caller knows what to grant
+            # instead, rather than the access_effective.manage-specific
+            # rationale below, which would be the wrong reason here.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"'{payload.permission_key}' is retired from new direct grants - "
+                    f"grant the specific permission(s) this user needs instead "
+                    f"(one or more of {sorted(replacements)})."
+                ),
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Effective Access management is Portal-Administrator-only and cannot be granted directly.",
@@ -3295,6 +3407,7 @@ def list_client_lookup(
             "access.manage", "team_assignments.manage",
             "preassignments.view", "preassignments.manage",
             "access_relationships.view", "access_relationships.manage",
+            "team_assignments.view",
         )
     ),
     db: Session = Depends(get_db),
@@ -3320,7 +3433,9 @@ def list_employees(
     q: str | None = Query(default=None, description="Case-insensitive substring of name / employee number"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
-    admin: User = Depends(require_any_permission("access.manage", "team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("access.manage", "team_assignments.manage", "team_assignments.view")
+    ),
     db: Session = Depends(get_db),
 ) -> list[AdminEmployeeOut]:
     """
@@ -3421,7 +3536,11 @@ def list_relationships(
         # granted team_assignments.manage read access to the narrower
         # /admin/clients/lookup endpoint above.
         require_any_permission(
-            "access.manage", "access_relationships.view", "access_relationships.manage", "team_assignments.manage"
+            "access.manage",
+            "access_relationships.view",
+            "access_relationships.manage",
+            "team_assignments.manage",
+            "team_assignments.view",
         )
     ),
     db: Session = Depends(get_db),
@@ -3572,7 +3691,9 @@ def list_manager_employee_assignments(
     dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
-    admin: User = Depends(require_any_permission("team_assignments.manage", "access.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "access.manage", "team_assignments.view")
+    ),
     db: Session = Depends(get_db),
 ) -> list[ManagerEmployeeAssignmentOut]:
     """
@@ -3638,7 +3759,9 @@ def list_manager_employee_assignments(
 )
 def create_manager_employee_assignment(
     payload: AddTeamMemberRequest,
-    admin: User = Depends(require_permission("team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_assignments")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
@@ -3659,6 +3782,12 @@ def create_manager_employee_assignment(
             correlation_id=str(row.id),
             target_type="manager_employee_assignment",
             target_id=str(row.id),
+            details={
+                "user_client_assignment_id": str(row.user_client_assignment_id),
+                "employee_id": str(row.employee_id),
+                "previous_state": "absent",
+                "resulting_state": "active",
+            },
         )
     return ManagerEmployeeAssignmentOut(
         id=row.id, user_client_assignment_id=row.user_client_assignment_id,
@@ -3670,7 +3799,9 @@ def create_manager_employee_assignment(
 def patch_manager_employee_assignment(
     assignment_id: uuid.UUID,
     payload: PatchUserClientAssignmentRequest,
-    admin: User = Depends(require_permission("team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_assignments")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
@@ -3690,6 +3821,12 @@ def patch_manager_employee_assignment(
         correlation_id=str(row.id),
         target_type="manager_employee_assignment",
         target_id=str(row.id),
+        details={
+            "user_client_assignment_id": str(row.user_client_assignment_id),
+            "employee_id": str(row.employee_id),
+            "previous_state": "active",
+            "resulting_state": "removed",
+        },
     )
     return ManagerEmployeeAssignmentOut(
         id=row.id, user_client_assignment_id=row.user_client_assignment_id,
@@ -3703,7 +3840,9 @@ def patch_manager_employee_assignment(
 )
 def get_effective_team(
     user_client_assignment_id: uuid.UUID,
-    admin: User = Depends(require_any_permission("team_assignments.manage", "access.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "access.manage", "team_assignments.view")
+    ),
     db: Session = Depends(get_db),
 ) -> list[EffectiveTeamMemberOut]:
     """
@@ -3761,7 +3900,9 @@ def get_effective_team(
 def hide_effective_team_member(
     user_client_assignment_id: uuid.UUID,
     payload: HideTeamMemberRequest,
-    admin: User = Depends(require_permission("team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_exclusions")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> TeamMemberExclusionOut:
@@ -3831,7 +3972,9 @@ def hide_effective_team_member(
 def restore_effective_team_member(
     user_client_assignment_id: uuid.UUID,
     payload: RestoreTeamMemberRequest,
-    admin: User = Depends(require_permission("team_assignments.manage")),
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_exclusions")
+    ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> TeamMemberExclusionOut:
@@ -4405,6 +4548,34 @@ def list_audit_timeline(
 # ---------------------------------------------------------------------------
 
 
+def _audit_exclusion_invalidation(db: Session, *, admin_id: uuid.UUID, row) -> None:
+    """
+    Emits preassignment_team_exclusion.invalidated_by_scope_change for
+    every exclusion the repository layer just system-revoked as a side
+    effect of a client/role/scope change (see
+    app/repositories/preassignments.py's `_exclusion_invalidation`
+    transient attribute - never persisted, read-once-then-ignored). A
+    no-op when nothing was invalidated.
+    """
+    info = getattr(row, "_exclusion_invalidation", None)
+    if not info:
+        return
+    for employee_id in info["employee_ids"]:
+        record_audit_event(
+            db,
+            actor_user_id=admin_id,
+            action="preassignment_team_exclusion.invalidated_by_scope_change",
+            correlation_id=str(row.id),
+            target_type="preassignment_team_exclusion",
+            target_id=str(row.id),
+            details={
+                "portal_preassignment_id": str(row.id),
+                "employee_id": str(employee_id),
+                "trigger": info["trigger"],
+            },
+        )
+
+
 def _preassignment_out(db: Session, row) -> PreassignmentOut:
     client_name = None
     if row.client_id_hint:
@@ -4572,6 +4743,7 @@ def create_preassignment_endpoint(
             "team_member_count": len(payload.employee_ids),
         },
     )
+    _audit_exclusion_invalidation(db, admin_id=admin.id, row=row)
     return _preassignment_out(db, row)
 
 
@@ -4618,7 +4790,12 @@ def list_preassignment_eligible_employees(
     q: str | None = Query(default=None, description="Case-insensitive substring of name / employee number"),
     admin: User = Depends(
         require_any_permission(
-            "access.manage", "team_assignments.manage", "preassignments.view", "preassignments.manage"
+            "access.manage",
+            "team_assignments.manage",
+            "preassignments.view",
+            "preassignments.manage",
+            "team_assignments.view",
+            "team_assignments.manage_assignments",
         )
     ),
     db: Session = Depends(get_db),
@@ -4678,7 +4855,12 @@ def patch_preassignment_team_endpoint(
     preassignment_id: uuid.UUID,
     payload: PatchPreassignmentTeamRequest,
     admin: User = Depends(
-        require_any_permission("access.manage", "team_assignments.manage", "preassignments.manage")
+        require_any_permission(
+            "access.manage",
+            "team_assignments.manage",
+            "preassignments.manage",
+            "team_assignments.manage_assignments",
+        )
     ),
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
@@ -4717,6 +4899,8 @@ def patch_preassignment_team_endpoint(
         ) from exc
 
     after_team_ids = sorted(str(eid) for eid in payload.employee_ids)
+    added_employee_ids = sorted(set(after_team_ids) - set(before_team_ids))
+    removed_employee_ids = sorted(set(before_team_ids) - set(after_team_ids))
     record_audit_event(
         db,
         actor_user_id=admin.id,
@@ -4729,9 +4913,205 @@ def patch_preassignment_team_endpoint(
             "scope_after": row.manager_scope,
             "team_count_before": len(before_team_ids),
             "team_count_after": len(after_team_ids),
+            "added_employee_ids": added_employee_ids,
+            "removed_employee_ids": removed_employee_ids,
         },
     )
+    _audit_exclusion_invalidation(db, admin_id=admin.id, row=row)
     return _preassignment_out(db, row)
+
+
+# ---------------------------------------------------------------------------
+# Pre-login ("prospective") Team Visibility - hide/restore/effective-team
+# (v2.10.0). Pre-login mirror of the manager-employee-assignments hide/
+# restore/effective-team endpoints above, keyed to a portal_preassignment_id
+# instead of a user_client_assignment_id - see
+# app/repositories/preassignment_team_exclusions.py and the approved plan's
+# Part 1a/§8 for the full API contract. Never requires sign-in, never
+# fabricates a permanent relationship, never writes to BambooHR.
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/preassignments/{preassignment_id}/effective-team",
+    response_model=list[EffectiveTeamMemberOut],
+)
+def get_preassignment_effective_team(
+    preassignment_id: uuid.UUID,
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "access.manage", "team_assignments.view")
+    ),
+    db: Session = Depends(get_db),
+) -> list[EffectiveTeamMemberOut]:
+    """
+    The prospective full roster - BambooHR default UNION portal-selected,
+    including currently hidden members - for exactly one pending
+    TEAM_SCOPED CLIENT_MANAGER pre-assignment. Re-resolves the
+    preassignment and its client server-side on every call; never trusts
+    a frontend-supplied client/scope.
+    """
+    try:
+        members = list_preassignment_effective_team(db, portal_preassignment_id=preassignment_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (PreassignmentExclusionNotEditableError, PreassignmentClientUnresolvedError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not members:
+        return []
+    employee_rows = {
+        row.id: row
+        for row in db.query(Employee).filter(Employee.id.in_([m.employee_id for m in members])).all()
+    }
+    names = {
+        eid: resolve_display_name(row.preferred_name, row.display_name, row.first_name, row.last_name)
+        for eid, row in employee_rows.items()
+    }
+    return [
+        EffectiveTeamMemberOut(
+            employee_id=m.employee_id,
+            employee_display_name=names.get(m.employee_id, ""),
+            in_bamboo=m.in_bamboo,
+            portal_added=m.portal_added,
+            portal_added_assignment_id=m.portal_added_assignment_id,
+            hidden=m.hidden,
+            exclusion_id=m.exclusion_id,
+            effective_visible=m.effective_visible,
+            source_label=m.source_label,
+            has_photo=bool(employee_rows[m.employee_id].photo_url) if m.employee_id in employee_rows else False,
+        )
+        for m in members
+    ]
+
+
+@router.post(
+    "/preassignments/{preassignment_id}/hide",
+    response_model=PreassignmentTeamExclusionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def hide_preassignment_effective_team_member(
+    preassignment_id: uuid.UUID,
+    payload: HideTeamMemberRequest,
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_exclusions")
+    ),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> PreassignmentTeamExclusionOut:
+    """
+    Hides a BambooHR-derived employee from exactly one pending TEAM_SCOPED
+    CLIENT_MANAGER pre-assignment's prospective preview - the pre-login
+    mirror of POST /manager-employee-assignments/{id}/hide. Never writes
+    to BambooHR, never affects any other preassignment/relationship, fully
+    reversible via the restore endpoint below. Rejected (400) for a
+    preassignment that is not editable, has no resolvable client, or
+    isn't TEAM_SCOPED CLIENT_MANAGER; rejected (400) for an employee who
+    is not currently BambooHR-derived for this manager+client.
+    """
+    try:
+        row, created = hide_preassignment_team_member(
+            db,
+            portal_preassignment_id=preassignment_id,
+            employee_id=payload.employee_id,
+            actor_user_id=admin.id,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (
+        PreassignmentExclusionNotEditableError,
+        PreassignmentClientUnresolvedError,
+        PreassignmentExclusionInactiveEmployeeError,
+        NotProspectiveBambooDerivedError,
+    ) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if created:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="preassignment_team_exclusion.hide",
+            correlation_id=str(row.id),
+            target_type="preassignment_team_exclusion",
+            target_id=str(row.id),
+            details={
+                "portal_preassignment_id": str(preassignment_id),
+                "employee_id": str(payload.employee_id),
+                "previous_state": "visible",
+                "resulting_state": "hidden",
+                "reason": payload.reason,
+            },
+        )
+    return PreassignmentTeamExclusionOut(
+        id=row.id,
+        portal_preassignment_id=row.portal_preassignment_id,
+        employee_id=row.employee_id,
+        status=row.status,
+        reason=row.reason,
+        created_at=row.created_at,
+        restored_at=row.restored_at,
+    )
+
+
+@router.post(
+    "/preassignments/{preassignment_id}/restore",
+    response_model=PreassignmentTeamExclusionOut,
+)
+def restore_preassignment_effective_team_member(
+    preassignment_id: uuid.UUID,
+    payload: RestoreTeamMemberRequest,
+    admin: User = Depends(
+        require_any_permission("team_assignments.manage", "team_assignments.manage_exclusions")
+    ),
+    db: Session = Depends(get_db),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+) -> PreassignmentTeamExclusionOut:
+    """
+    Restores a previously pre-login-hidden employee - the pre-login mirror
+    of POST /manager-employee-assignments/{id}/restore. Idempotent;
+    restoring an already-restored (or never-hidden) pair is a 404 only
+    when no row exists at all, otherwise a no-op success.
+    """
+    existing = (
+        db.query(PortalPreassignmentTeamExclusion)
+        .filter(
+            PortalPreassignmentTeamExclusion.portal_preassignment_id == preassignment_id,
+            PortalPreassignmentTeamExclusion.employee_id == payload.employee_id,
+        )
+        .first()
+    )
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No hide override found for this employee"
+        )
+
+    was_active = existing.status == PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE
+    row = restore_preassignment_team_member(db, exclusion_id=existing.id, actor_user_id=admin.id)
+
+    if was_active:
+        record_audit_event(
+            db,
+            actor_user_id=admin.id,
+            action="preassignment_team_exclusion.restore",
+            correlation_id=str(row.id),
+            target_type="preassignment_team_exclusion",
+            target_id=str(row.id),
+            details={
+                "portal_preassignment_id": str(preassignment_id),
+                "employee_id": str(payload.employee_id),
+                "previous_state": "hidden",
+                "resulting_state": "visible",
+            },
+        )
+    return PreassignmentTeamExclusionOut(
+        id=row.id,
+        portal_preassignment_id=row.portal_preassignment_id,
+        employee_id=row.employee_id,
+        status=row.status,
+        reason=row.reason,
+        created_at=row.created_at,
+        restored_at=row.restored_at,
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  ApiError,
+  type AccessLookupDetail,
   type AdminEmployee,
   type AdminUser,
   type AuthHeaders,
@@ -50,6 +52,8 @@ export function TeamAssignmentsSection({
   relationships,
   runAction,
   teamKeys,
+  prospectiveTarget,
+  onClearProspectiveTarget,
 }: {
   hidden: boolean;
   headers: AuthHeaders;
@@ -58,6 +62,17 @@ export function TeamAssignmentsSection({
   relationships: Relationship[];
   runAction: RunAction;
   teamKeys: readonly string[];
+  /**
+   * v2.10.0 (approved plan §3/§4): "Manage team visibility", a contextual
+   * navigation action from Access Lookup. Lifted state on AdminView, never
+   * a URL param (keeps a normalized personal email out of browser
+   * history/logs). Re-resolved server-side here via the SAME
+   * GET /admin/access-lookup/{email} call Access Lookup itself uses - no
+   * third identity-resolution implementation, and navigation state is
+   * NEVER trusted as authorization on its own.
+   */
+  prospectiveTarget?: { email_normalized: string; client_id: string } | null;
+  onClearProspectiveTarget?: () => void;
 }) {
   const [teamAssignmentId, setTeamAssignmentId] = useState("");
   const [teamEmployeeId, setTeamEmployeeId] = useState("");
@@ -134,6 +149,114 @@ export function TeamAssignmentsSection({
     reloadEffectiveTeam();
   }, [reloadEffectiveTeam]);
 
+  // Prospective (pre-login) mode (v2.10.0 §3/§4): resolve the identity
+  // Access Lookup handed off, branch on what it actually is, and never
+  // silently no-op on an unsupported case.
+  const [prospectiveDetail, setProspectiveDetail] = useState<AccessLookupDetail | null>(null);
+  const [prospectiveResolving, setProspectiveResolving] = useState(false);
+  const [prospectiveResolveError, setProspectiveResolveError] = useState<string | null>(null);
+  const [prospectiveEffectiveTeam, setProspectiveEffectiveTeam] = useState<EffectiveTeamMember[]>([]);
+  const [prospectiveTeamLoading, setProspectiveTeamLoading] = useState(false);
+  const [prospectiveTeamError, setProspectiveTeamError] = useState<string | null>(null);
+  const [prospectiveBusyId, setProspectiveBusyId] = useState<string | null>(null);
+  const [prospectiveEligible, setProspectiveEligible] = useState<AdminEmployee[]>([]);
+  const [prospectiveNewEmployeeId, setProspectiveNewEmployeeId] = useState("");
+  const [prospectiveAdding, setProspectiveAdding] = useState(false);
+
+  const resolvedPreassignment =
+    prospectiveDetail?.preassignment &&
+    prospectiveDetail.preassignment.id &&
+    prospectiveDetail.preassignment.client_id &&
+    prospectiveDetail.preassignment.intended_role === "CLIENT_MANAGER" &&
+    prospectiveDetail.preassignment.manager_scope === "TEAM_SCOPED" &&
+    (prospectiveDetail.preassignment.status === "PENDING" || prospectiveDetail.preassignment.status === "APPROVED")
+      ? prospectiveDetail.preassignment
+      : null;
+
+  const reloadProspectiveTeam = useCallback(
+    (preassignmentId: string) => {
+      setProspectiveTeamLoading(true);
+      setProspectiveTeamError(null);
+      api
+        .getPreassignmentEffectiveTeam(headers, preassignmentId)
+        .then((rows) => setProspectiveEffectiveTeam(rows))
+        .catch(() => setProspectiveTeamError("Could not load the prospective team. Please retry."))
+        .finally(() => setProspectiveTeamLoading(false));
+    },
+    [headers],
+  );
+
+  useEffect(() => {
+    if (!prospectiveTarget) {
+      setProspectiveDetail(null);
+      setProspectiveResolveError(null);
+      setProspectiveEffectiveTeam([]);
+      return;
+    }
+    setProspectiveResolving(true);
+    setProspectiveResolveError(null);
+    setProspectiveDetail(null);
+    api
+      .getAccessLookupDetail(headers, prospectiveTarget.email_normalized)
+      .then((detail) => {
+        // Already provisioned: fall straight into the normal picker at
+        // that relationship rather than a redundant "prospective" view.
+        if (detail.provisioned_access) {
+          const match = relationships.find(
+            (r) =>
+              r.client_id === prospectiveTarget.client_id &&
+              r.assignment_type === "CLIENT_MANAGER" &&
+              r.manager_scope === "TEAM_SCOPED" &&
+              r.status === "ACTIVE",
+          );
+          if (match) setTeamAssignmentId(match.id);
+          onClearProspectiveTarget?.();
+          return;
+        }
+        setProspectiveDetail(detail);
+      })
+      .catch((err) => {
+        setProspectiveResolveError(
+          err instanceof ApiError ? err.message : "Could not resolve this identity.",
+        );
+      })
+      .finally(() => setProspectiveResolving(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prospectiveTarget, headers]);
+
+  useEffect(() => {
+    if (!resolvedPreassignment) return;
+    reloadProspectiveTeam(resolvedPreassignment.id);
+    if (resolvedPreassignment.client_id) {
+      api
+        .listPreassignmentEligibleEmployees(headers, resolvedPreassignment.client_id)
+        .then(setProspectiveEligible)
+        .catch(() => setProspectiveEligible([]));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedPreassignment?.id]);
+
+  const currentPortalSelectedIds = useMemo(
+    () =>
+      prospectiveEffectiveTeam
+        .filter((m) => m.portal_added_assignment_id)
+        .map((m) => m.employee_id),
+    [prospectiveEffectiveTeam],
+  );
+
+  async function prospectiveReplaceTeam(employeeIds: string[]) {
+    if (!resolvedPreassignment) return;
+    await runAction(
+      () =>
+        api.patchPreassignmentTeam(headers, resolvedPreassignment.id, {
+          manager_scope: "TEAM_SCOPED",
+          employee_ids: employeeIds,
+        }),
+      teamKeys,
+      { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
+    );
+  }
+
   return (
     <section id="admin-team" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -161,6 +284,216 @@ export function TeamAssignmentsSection({
         </span>
       </div>
 
+      {prospectiveTarget && (
+        <div
+          className="mt-5 rounded-xl border p-4"
+          style={{ borderColor: "#f5b800", background: "#fffaf0" }}
+          aria-labelledby="prospective-team-title"
+        >
+          {prospectiveResolving && spinner("Resolving identity…")}
+          {!prospectiveResolving && prospectiveResolveError && (
+            <div className="flex items-center justify-between gap-3 text-sm" style={{ color: "#7a1f1f" }}>
+              <span>{prospectiveResolveError}</span>
+              <button type="button" onClick={onClearProspectiveTarget} className={neutralOutlineBtnCls}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {!prospectiveResolving && !prospectiveResolveError && prospectiveDetail && !resolvedPreassignment && (
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span style={{ color: "var(--dt-text-secondary)" }}>
+                Team visibility doesn&apos;t apply to this identity — it has no pending, Team-scoped Client Manager
+                pre-assignment to manage.
+              </span>
+              <button type="button" onClick={onClearProspectiveTarget} className={neutralOutlineBtnCls}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {!prospectiveResolving && resolvedPreassignment && (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 id="prospective-team-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                    {prospectiveDetail?.display_name || prospectiveDetail?.email_normalized}
+                  </h3>
+                  <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                    {prospectiveDetail?.email_normalized} · {resolvedPreassignment.client_hint_name ?? "—"} ·{" "}
+                    <span className="font-semibold">Pending — not yet signed in</span>
+                  </p>
+                </div>
+                <button type="button" onClick={onClearProspectiveTarget} className={neutralOutlineBtnCls}>
+                  Switch relationship
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <div className="min-w-[220px] flex-1">
+                  <Field label="Add a portal team member">
+                    <Combobox
+                      label="Prospective team: employee"
+                      value={prospectiveNewEmployeeId}
+                      onChange={setProspectiveNewEmployeeId}
+                      options={[
+                        { value: "", label: "Select employee…" },
+                        ...prospectiveEligible
+                          .filter((emp) => !currentPortalSelectedIds.includes(emp.id))
+                          .map((emp) => ({
+                            value: emp.id,
+                            label: emp.display_name,
+                            sublabel: emp.client_name ?? undefined,
+                          })),
+                      ]}
+                      placeholder="Select employee…"
+                    />
+                  </Field>
+                </div>
+                <button
+                  type="button"
+                  disabled={!prospectiveNewEmployeeId || prospectiveAdding}
+                  onClick={async () => {
+                    setProspectiveAdding(true);
+                    try {
+                      await prospectiveReplaceTeam([...currentPortalSelectedIds, prospectiveNewEmployeeId]);
+                      setProspectiveNewEmployeeId("");
+                    } finally {
+                      setProspectiveAdding(false);
+                    }
+                  }}
+                  className={primaryBtnCls}
+                >
+                  {prospectiveAdding ? spinner("Adding…") : "Add to pending team"}
+                </button>
+              </div>
+
+              <div className="mt-4">
+                {prospectiveTeamLoading ? (
+                  spinner("Loading prospective team…")
+                ) : prospectiveTeamError ? (
+                  <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm" style={{ borderColor: "#efb4ba", background: "#fff5f5", color: "#7a1f1f" }}>
+                    <span>{prospectiveTeamError}</span>
+                    <button type="button" onClick={() => reloadProspectiveTeam(resolvedPreassignment.id)} className={neutralOutlineBtnCls}>
+                      Retry
+                    </button>
+                  </div>
+                ) : prospectiveEffectiveTeam.length === 0 ? (
+                  <p className="py-4 text-center text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                    No BambooHR-derived or portal-selected members yet for this pending pre-assignment.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col">
+                    {prospectiveEffectiveTeam.map((m, index) => {
+                      const busy = prospectiveBusyId === m.employee_id;
+                      return (
+                        <li
+                          key={m.employee_id}
+                          className="flex flex-col gap-3 px-1 py-3 sm:flex-row sm:items-center sm:justify-between"
+                          style={index > 0 ? { borderTop: "1px solid var(--dt-border-base)" } : undefined}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <EmployeeAvatar employeeId={m.employee_id} hasPhoto={m.has_photo} name={m.employee_display_name} size="sm" />
+                            <div className="min-w-0">
+                              <p className="truncate font-medium" style={{ color: "var(--dt-text-primary)" }}>{m.employee_display_name}</p>
+                              <span
+                                className="mt-1 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                                style={
+                                  m.hidden
+                                    ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
+                                    : m.source_label === "Portal added"
+                                      ? { background: "var(--dt-surface-100)", color: "var(--dt-text-secondary)" }
+                                      : { background: "var(--dt-status-success-bg)", color: "var(--dt-status-success-text)" }
+                                }
+                              >
+                                {m.source_label}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex min-h-[2rem] items-center justify-end gap-2 sm:min-w-[6.5rem]">
+                            {busy ? (
+                              spinner("Updating…")
+                            ) : m.hidden ? (
+                              <button
+                                type="button"
+                                disabled={prospectiveBusyId !== null}
+                                onClick={async () => {
+                                  setProspectiveBusyId(m.employee_id);
+                                  try {
+                                    await runAction(
+                                      () => api.restorePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
+                                      teamKeys,
+                                      { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
+                                    );
+                                  } finally {
+                                    setProspectiveBusyId(null);
+                                  }
+                                }}
+                                className={`${neutralOutlineBtnCls} w-full justify-center sm:w-auto`}
+                                aria-label={`Restore ${m.employee_display_name}`}
+                              >
+                                Restore
+                              </button>
+                            ) : m.in_bamboo ? (
+                              <button
+                                type="button"
+                                disabled={prospectiveBusyId !== null}
+                                onClick={async () => {
+                                  if (
+                                    !window.confirm(
+                                      `Hide ${m.employee_display_name} from this pending pre-assignment's portal preview? This never changes BambooHR, and can be reversed with Restore.`,
+                                    )
+                                  )
+                                    return;
+                                  setProspectiveBusyId(m.employee_id);
+                                  try {
+                                    await runAction(
+                                      () => api.hidePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
+                                      teamKeys,
+                                      { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
+                                    );
+                                  } finally {
+                                    setProspectiveBusyId(null);
+                                  }
+                                }}
+                                className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold sm:w-auto"
+                                style={{ borderColor: "#f0c36a", color: "#92400e" }}
+                                aria-label={`Hide ${m.employee_display_name}`}
+                              >
+                                Hide
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={prospectiveBusyId !== null}
+                                onClick={async () => {
+                                  if (!window.confirm(`Remove ${m.employee_display_name} from this pending pre-assignment's portal-selected team?`)) return;
+                                  setProspectiveBusyId(m.employee_id);
+                                  try {
+                                    await prospectiveReplaceTeam(currentPortalSelectedIds.filter((id) => id !== m.employee_id));
+                                  } finally {
+                                    setProspectiveBusyId(null);
+                                  }
+                                }}
+                                className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold text-red-700 sm:w-auto"
+                                style={{ borderColor: "#efb4ba" }}
+                                aria-label={`Remove ${m.employee_display_name}`}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {!prospectiveTarget && (
+      <>
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
         {[
           { label: "Eligible manager relationships", value: teamScopedRelationships.length, colour: "#f05a28" },
@@ -620,6 +953,8 @@ export function TeamAssignmentsSection({
             )}
           </div>
         </div>
+      )}
+      </>
       )}
     </section>
   );

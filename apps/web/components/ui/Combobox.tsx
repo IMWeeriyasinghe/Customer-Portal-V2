@@ -55,6 +55,11 @@ export function Combobox({
   className,
   menuWidth,
   disabled = false,
+  onQueryChange,
+  loading = false,
+  filterMode = "client",
+  allowFreeText = false,
+  onFreeTextSubmit,
 }: {
   label: string;
   value: string;
@@ -66,6 +71,30 @@ export function Combobox({
   disabled?: boolean;
   /** Minimum popup width in pixels (defaults to the input's own width) - use for pickers whose options carry long text (e.g. email addresses). */
   menuWidth?: number;
+  /**
+   * v2.10.0 (Access Lookup async combobox, Proposal B). Fires on every
+   * raw keystroke with the current query text - the caller owns its own
+   * debounce/stale-request guard and decides when to actually fetch (and
+   * when to update `options`). Optional; existing callers that never pass
+   * it are completely unaffected.
+   */
+  onQueryChange?: (query: string) => void;
+  /** Shows a non-blocking loading row in the dropdown while the caller's async search is in flight. No effect unless onQueryChange is also used. */
+  loading?: boolean;
+  /**
+   * "client" (default, unchanged behaviour): this component re-filters
+   * `options` against `query` itself. "server": `options` is already the
+   * caller's authoritative, already-filtered result set (e.g. a backend
+   * search that also matches fields - like client_names - this
+   * component has no visibility into) - rendered as-is, never re-filtered
+   * client-side, which would otherwise incorrectly drop a server match
+   * whose matching field isn't in `label`/`sublabel`/`searchText`.
+   */
+  filterMode?: "client" | "server";
+  /** Lets a query that matches no suggestion still be submitted (e.g. a manually-typed, valid email absent from the suggestion list). No effect unless onFreeTextSubmit is also provided. */
+  allowFreeText?: boolean;
+  /** Called on Enter when allowFreeText is true, nothing is highlighted, and the query is non-empty. Receives the raw trimmed query text. */
+  onFreeTextSubmit?: (query: string) => void;
 }) {
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
@@ -92,10 +121,14 @@ export function Combobox({
   }, [selectedOption, open]);
 
   const filtered = useMemo(() => {
+    // filterMode="server": `options` is already the caller's authoritative
+    // result set for the current query - never re-filtered here (see the
+    // prop doc above for why a client-side re-filter would be lossy).
+    if (filterMode === "server") return options;
     const q = query.trim().toLowerCase();
     if (!q || (selectedOption && q === selectedOption.label.toLowerCase())) return options;
     return options.filter((o) => (o.searchText ?? `${o.label} ${o.sublabel ?? ""}`).toLowerCase().includes(q));
-  }, [options, query, selectedOption]);
+  }, [options, query, selectedOption, filterMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -174,6 +207,15 @@ export function Combobox({
       if (open && activeIndex >= 0 && filtered[activeIndex]) {
         e.preventDefault();
         selectOption(filtered[activeIndex]);
+      } else if (allowFreeText && onFreeTextSubmit && query.trim()) {
+        // No suggestion highlighted (none matched, or the caller's async
+        // search hasn't resolved yet) - let a manually-typed value through
+        // rather than silently discarding the keystroke. The caller
+        // decides what "valid" means (e.g. an email shape check) before
+        // acting on it.
+        e.preventDefault();
+        onFreeTextSubmit(query.trim());
+        setOpen(false);
       }
     } else if (e.key === "Escape") {
       if (open) {
@@ -206,7 +248,11 @@ export function Combobox({
               zIndex: "var(--dt-z-dropdown)",
             }}
           >
-            {filtered.length === 0 ? (
+            {loading ? (
+              <li className="px-2 py-1.5 text-sm" style={{ color: "var(--dt-text-muted)" }} aria-live="polite">
+                Searching…
+              </li>
+            ) : filtered.length === 0 ? (
               <li className="px-2 py-1.5 text-sm" style={{ color: "var(--dt-text-muted)" }}>
                 {emptyMessage}
               </li>
@@ -281,9 +327,11 @@ export function Combobox({
         placeholder={placeholder}
         value={query}
         onChange={(e) => {
-          setQuery(e.target.value);
+          const next = e.target.value;
+          setQuery(next);
           setOpen(true);
           setActiveIndex(0);
+          onQueryChange?.(next);
         }}
         onFocus={() => {
           if (disabled) return;

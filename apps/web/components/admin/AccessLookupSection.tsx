@@ -10,8 +10,9 @@ import {
   type AuthHeaders,
 } from "@/lib/api";
 
+import { Combobox } from "../ui/Combobox";
 import { InlineLoader } from "./InlineLoader";
-import { selectCls } from "./adminShared";
+import { neutralOutlineBtnCls } from "./adminShared";
 
 /**
  * Access Lookup (v2.9.0) - Management -> Access & Relationships -> Access
@@ -77,7 +78,19 @@ function SectionCard({ title, children }: { title: string; children: React.React
   );
 }
 
-export function AccessLookupSection({ headers, hidden }: { headers: AuthHeaders; hidden: boolean }) {
+export function AccessLookupSection({
+  headers,
+  hidden,
+  canManageTeamVisibility,
+  onManageTeamVisibility,
+}: {
+  headers: AuthHeaders;
+  hidden: boolean;
+  /** Whether the current admin holds at least one applicable Team Assignments management permission (v2.10.0 §3) - gates whether "Manage team visibility" ever renders. */
+  canManageTeamVisibility: boolean;
+  /** Navigates into Team Assignments' prospective mode for this identity+client (v2.10.0 §3). */
+  onManageTeamVisibility: (target: { email_normalized: string; client_id: string }) => void;
+}) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AccessLookupSummary[] | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -142,6 +155,34 @@ export function AccessLookupSection({ headers, hidden }: { headers: AuthHeaders;
       .finally(() => setDetailLoading(false));
   }
 
+  // Clear (v2.10.0 §2): resets query text, suggestions, selected identity,
+  // detail result, errors and empty states in one action - everything a
+  // fresh search needs reset, nothing left stale.
+  function clearAll() {
+    requestIdRef.current += 1; // discard any in-flight search response
+    setQuery("");
+    setResults(null);
+    setSearchError(null);
+    setSearchLoading(false);
+    setSelected(null);
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+  }
+
+  // "Manage team visibility" (v2.10.0 §3): shown only when the identity
+  // resolved, the admin holds an applicable permission, and a relevant
+  // TEAM_SCOPED CLIENT_MANAGER preassignment or provisioned relationship
+  // exists. A provisioned TEAM_SCOPED relationship surfaces its client via
+  // provisioned_access.client_relationships; an unconverted one via the
+  // preassignment's own id/client_id (both added to the API contract in
+  // v2.10.0 specifically so this action has something safe to navigate
+  // with - never raw, untrusted frontend state).
+  const teamVisibilityClientId =
+    detail?.provisioned_access?.client_relationships.find((r) => r.manager_scope === "TEAM_SCOPED")?.client_id ??
+    (detail?.preassignment?.manager_scope === "TEAM_SCOPED" ? detail.preassignment.client_id : null) ??
+    null;
+
   return (
     <section
       id="admin-access-lookup"
@@ -161,94 +202,60 @@ export function AccessLookupSection({ headers, hidden }: { headers: AuthHeaders;
       </p>
 
       <div className="mt-4 max-w-md">
-        <label htmlFor="access-lookup-query" className="dt-control-label">
-          Search by email, name or client
-        </label>
-        <input
-          id="access-lookup-query"
-          type="search"
-          className={`${selectCls} w-full`}
-          placeholder="e.g. jane.doe@client.com"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-describedby="access-lookup-query-hint"
-        />
-        <p id="access-lookup-query-hint" className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Matches provisioned users, pre-assignments, invitations and BambooHR-sourced contacts alike.
-        </p>
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,320px)_1fr]">
-        <div>
-          {searchLoading && <InlineLoader label="Searching…" size="xs" />}
-          {!searchLoading && searchError && (
-            <div className="rounded-lg border p-3 text-sm" style={{ borderColor: "#fca5a5", color: "#991b1b" }}>
-              {searchError}{" "}
-              <button
-                type="button"
-                className="font-semibold underline"
-                onClick={() => runSearch(query)}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-          {!searchLoading && !searchError && results !== null && results.length === 0 && (
-            <div
-              className="rounded-lg border border-dashed p-4 text-sm"
-              style={{ borderColor: "var(--dt-border-muted, #e7d9c8)", color: "var(--dt-text-muted)" }}
+        <div className="flex items-end gap-2">
+          <div className="min-w-0 flex-1">
+            <Combobox
+              label="Search by email, name or client"
+              value={selected ?? ""}
+              onChange={(email) => {
+                if (email) openDetail(email);
+              }}
+              onQueryChange={setQuery}
+              loading={searchLoading}
+              filterMode="server"
+              allowFreeText
+              onFreeTextSubmit={(text) => openDetail(text)}
+              options={(results ?? []).map((r) => ({
+                value: r.email_normalized,
+                label: r.display_name || r.email_normalized,
+                sublabel: r.email_normalized,
+              }))}
+              placeholder="e.g. jane.doe@client.com"
+              emptyMessage={
+                searchError
+                  ? searchError
+                  : query.trim()
+                    ? `No matches found for “${query.trim()}”.`
+                    : "Start typing to search."
+              }
+            />
+          </div>
+          {(query || selected) && (
+            <button
+              type="button"
+              onClick={clearAll}
+              className={neutralOutlineBtnCls}
+              aria-label="Clear Access Lookup search"
             >
-              No matches found for &ldquo;{query.trim()}&rdquo;.
-            </div>
-          )}
-          {!searchLoading && results === null && (
-            <div
-              className="rounded-lg border border-dashed p-4 text-sm"
-              style={{ borderColor: "var(--dt-border-muted, #e7d9c8)", color: "var(--dt-text-muted)" }}
-            >
-              Start typing to search.
-            </div>
-          )}
-          {!searchLoading && results && results.length > 0 && (
-            <ul className="space-y-1.5" aria-label="Access Lookup search results">
-              {results.map((r) => (
-                <li key={r.email_normalized}>
-                  <button
-                    type="button"
-                    onClick={() => openDetail(r.email_normalized)}
-                    aria-current={selected === r.email_normalized}
-                    className="w-full rounded-lg border px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2"
-                    style={
-                      selected === r.email_normalized
-                        ? { borderColor: "var(--dt-brand-red, #c2410c)", background: "#fff3e6" }
-                        : { borderColor: "var(--dt-border-base, #ead9c9)", background: "#fff" }
-                    }
-                  >
-                    <span className="block text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                      {r.display_name || r.email_normalized}
-                    </span>
-                    <span className="block text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                      {r.email_normalized}
-                    </span>
-                    <span className="mt-1 flex flex-wrap gap-1">
-                      <Badge>
-                        {r.provisioning_state === "provisioned"
-                          ? "Provisioned"
-                          : r.provisioning_state === "inactive"
-                            ? "Inactive"
-                            : "Not yet signed in"}
-                      </Badge>
-                      {r.access_types.map((t) => (
-                        <Badge key={t}>{t}</Badge>
-                      ))}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+              Clear
+            </button>
           )}
         </div>
+        <p id="access-lookup-query-hint" className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          Matches provisioned users, pre-assignments, invitations and BambooHR-sourced contacts alike. Press Enter
+          to look up a typed email directly, even if it isn&apos;t in the suggestions.
+        </p>
+        {searchError && (
+          <p className="mt-1 text-xs" style={{ color: "#991b1b" }}>
+            {searchError}{" "}
+            <button type="button" className="font-semibold underline" onClick={() => runSearch(query)}>
+              Retry
+            </button>
+          </p>
+        )}
+      </div>
 
+      <div className="mt-4 max-w-2xl">
         <div>
           {!selected && (
             <div
@@ -270,12 +277,36 @@ export function AccessLookupSection({ headers, hidden }: { headers: AuthHeaders;
           {selected && !detailLoading && !detailError && detail && (
             <div className="space-y-3">
               <div className="rounded-xl border p-4" style={{ borderColor: "var(--dt-border-base, #ead9c9)" }}>
-                <h4 className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-                  {detail.display_name || detail.email_normalized}
-                </h4>
-                <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                  {detail.email_normalized}
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                      {detail.display_name || detail.email_normalized}
+                    </h4>
+                    <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                      {detail.email_normalized}
+                    </p>
+                  </div>
+                  {/* "Manage team visibility" (v2.10.0 §3) - Access Lookup
+                      stays principally read-only; this is the one
+                      contextual exception, and only navigates (it never
+                      mutates anything itself). Shown only when there's a
+                      TEAM_SCOPED relationship to manage AND the admin
+                      holds an applicable permission. */}
+                  {canManageTeamVisibility && teamVisibilityClientId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onManageTeamVisibility({
+                          email_normalized: detail.email_normalized,
+                          client_id: teamVisibilityClientId,
+                        })
+                      }
+                      className={neutralOutlineBtnCls}
+                    >
+                      Manage team visibility
+                    </button>
+                  )}
+                </div>
                 <p className="mt-1 text-sm">
                   Effective employees visible: <strong>{detail.effective_access.employee_total}</strong>
                 </p>

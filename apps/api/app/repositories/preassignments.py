@@ -19,6 +19,15 @@ from app.models.preassignment import (
     PortalPreassignment,
     PortalPreassignmentEmployeeAssignment,
 )
+from app.models.preassignment_team_exclusion import (
+    EXCLUSION_STATUS_ACTIVE as PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+)
+from app.models.preassignment_team_exclusion import (
+    EXCLUSION_STATUS_RESTORED as PREASSIGNMENT_EXCLUSION_STATUS_RESTORED,
+)
+from app.models.preassignment_team_exclusion import (
+    PortalPreassignmentTeamExclusion,
+)
 
 _CLIENT_MANDATORY_ROLES = (CLIENT_MANAGER, CLIENT_USER)
 
@@ -139,6 +148,37 @@ def validate_scope_and_team(
         )
 
 
+def _revoke_active_preassignment_exclusions(
+    db: Session, preassignment_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """
+    Flips every ACTIVE PortalPreassignmentTeamExclusion for this
+    preassignment to RESTORED - never deleted, same house convention as
+    _replace_team's soft-revoke. restored_by_user_id is left NULL to mark
+    this as a system-triggered invalidation (a client/role/scope change),
+    never a deliberate admin Restore click - the same two-signal
+    convention created_by_user_id already carries. Returns the affected
+    employee_ids so the caller can audit
+    preassignment_team_exclusion.invalidated_by_scope_change.
+    """
+    now = datetime.now(UTC)
+    rows = (
+        db.query(PortalPreassignmentTeamExclusion)
+        .filter(
+            PortalPreassignmentTeamExclusion.portal_preassignment_id == preassignment_id,
+            PortalPreassignmentTeamExclusion.status == PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    employee_ids: list[uuid.UUID] = []
+    for row in rows:
+        row.status = PREASSIGNMENT_EXCLUSION_STATUS_RESTORED
+        row.restored_at = now
+        row.restored_by_user_id = None
+        employee_ids.append(row.employee_id)
+    return employee_ids
+
+
 def create_preassignment(
     db: Session,
     *,
@@ -170,17 +210,52 @@ def create_preassignment(
             raise PreassignmentAlreadyConvertedError(
                 "A converted pre-assignment already exists for this email; reopen it explicitly to reissue."
             )
+        old_role = existing.intended_role
+        old_client_hint = existing.client_id_hint
+        old_scope = existing.manager_scope
+        new_client_hint = str(client_id_hint) if client_id_hint else None
+
         existing.intended_role = intended_role
-        existing.client_id_hint = str(client_id_hint) if client_id_hint else None
+        existing.client_id_hint = new_client_hint
         existing.status = STATUS_PENDING
         existing.mode = mode
         existing.source = source
         existing.manager_scope = manager_scope
         existing.converted_at = None
         existing.converted_user_id = None
+
+        # Preassignment-lifecycle matrix (v2.10.0): a client change, a
+        # role change away from CLIENT_MANAGER, or a scope change away
+        # from TEAM_SCOPED each invalidate every ACTIVE pre-login
+        # exclusion for this row - an exclusion naming a BambooHR
+        # relationship under the OLD client/role/scope would otherwise be
+        # meaningless (CLIENT_WIDE shows everyone) or structurally unsafe
+        # to carry forward to a different client. CLIENT_WIDE -> TEAM_SCOPED
+        # deliberately does NOT restore anything (no code path here either
+        # - by design, matching the "admin reselects from scratch" rule).
+        invalidation_trigger = None
+        if old_client_hint != new_client_hint:
+            invalidation_trigger = "client_changed"
+        elif old_role == CLIENT_MANAGER and intended_role != CLIENT_MANAGER:
+            invalidation_trigger = "role_changed"
+        elif old_scope == MANAGER_SCOPE_TEAM_SCOPED and manager_scope != MANAGER_SCOPE_TEAM_SCOPED:
+            invalidation_trigger = "scope_changed_to_client_wide"
+
+        invalidated_employee_ids: list[uuid.UUID] = []
+        if invalidation_trigger:
+            invalidated_employee_ids = _revoke_active_preassignment_exclusions(db, existing.id)
+
         _replace_team(db, existing, employee_ids=employee_ids, actor_user_id=actor_user_id)
         db.commit()
         db.refresh(existing)
+        # Transient, non-persisted - read by the router to emit
+        # preassignment_team_exclusion.invalidated_by_scope_change without
+        # widening this function's return type for every other caller.
+        existing._exclusion_invalidation = (  # type: ignore[attr-defined]
+            {"trigger": invalidation_trigger, "employee_ids": invalidated_employee_ids}
+            if invalidation_trigger and invalidated_employee_ids
+            else None
+        )
         return existing
 
     row = PortalPreassignment(
@@ -198,6 +273,10 @@ def create_preassignment(
     _replace_team(db, row, employee_ids=employee_ids, actor_user_id=actor_user_id)
     db.commit()
     db.refresh(row)
+    # A brand-new row always starts with zero inherited exclusions (new PK
+    # - old exclusion rows, if any existed under a prior row for this same
+    # email, are FK'd to the OLD PK and automatically unreachable here).
+    row._exclusion_invalidation = None  # type: ignore[attr-defined]
     return row
 
 
@@ -263,6 +342,7 @@ def update_pending_team(
             "Only a PENDING or APPROVED pre-assignment's team can be edited."
         )
 
+    old_scope = preassignment.manager_scope
     effective_scope = manager_scope if manager_scope is not None else preassignment.manager_scope
     client = resolve_active_client(
         db, uuid.UUID(preassignment.client_id_hint) if preassignment.client_id_hint else None
@@ -276,9 +356,25 @@ def update_pending_team(
     )
 
     preassignment.manager_scope = effective_scope
+
+    # TEAM_SCOPED -> CLIENT_WIDE invalidates every ACTIVE exclusion
+    # (CLIENT_WIDE shows the whole roster - an exclusion has no meaning).
+    # CLIENT_WIDE -> TEAM_SCOPED deliberately restores nothing (same rule
+    # as create_preassignment's upsert path; the admin reselects/re-hides
+    # from scratch). A plain team-replace with no scope change (the common
+    # case) leaves exclusions completely untouched.
+    invalidated_employee_ids: list[uuid.UUID] = []
+    if old_scope == MANAGER_SCOPE_TEAM_SCOPED and effective_scope != MANAGER_SCOPE_TEAM_SCOPED:
+        invalidated_employee_ids = _revoke_active_preassignment_exclusions(db, preassignment.id)
+
     _replace_team(db, preassignment, employee_ids=employee_ids, actor_user_id=actor_user_id)
     db.commit()
     db.refresh(preassignment)
+    preassignment._exclusion_invalidation = (  # type: ignore[attr-defined]
+        {"trigger": "scope_changed_to_client_wide", "employee_ids": invalidated_employee_ids}
+        if invalidated_employee_ids
+        else None
+    )
     return preassignment
 
 

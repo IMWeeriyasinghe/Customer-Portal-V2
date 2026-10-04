@@ -85,6 +85,16 @@ PERM_ACCESS_EFFECTIVE_VIEW = "access_effective.view"
 PERM_ACCESS_EFFECTIVE_MANAGE = "access_effective.manage"
 PERM_PREASSIGNMENTS_VIEW = "preassignments.view"
 PERM_PREASSIGNMENTS_MANAGE = "preassignments.manage"
+# Granular Team Visibility successors (v2.10.0) - team_assignments.manage
+# itself is kept as a still-valid alternative on every endpoint below during
+# the transition (require_any_permission call sites in api/v1/admin.py);
+# it is not granted by any ROLE_PERMISSIONS row today (only
+# portal_administrator, via ALL_PERMISSIONS), so splitting it needed no
+# role-mapping migration - same shape as the access.manage split (v2.5.0).
+PERM_ACCESS_LOOKUP_VIEW = "access_lookup.view"
+PERM_TEAM_ASSIGNMENTS_VIEW = "team_assignments.view"
+PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS = "team_assignments.manage_assignments"
+PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS = "team_assignments.manage_exclusions"
 PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
 PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
@@ -136,6 +146,19 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     PERM_PREASSIGNMENTS_VIEW: "View Portal Preassignments (approved access intent before first Entra login).",
     PERM_PREASSIGNMENTS_MANAGE: "Create, update and revoke Portal Preassignments.",
     PERM_TEAM_ASSIGNMENTS_MANAGE: "Manage team-scoped manager/employee assignments.",
+    PERM_ACCESS_LOOKUP_VIEW: (
+        "View Access Lookup's consolidated, read-only pre-login identity search and detail."
+    ),
+    PERM_TEAM_ASSIGNMENTS_VIEW: (
+        "View team-scoped manager/employee assignments, effective team composition, "
+        "and prospective (pre-login) team previews."
+    ),
+    PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS: (
+        "Add or remove a portal-curated team member, provisioned or pending pre-login."
+    ),
+    PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS: (
+        "Hide or restore a BambooHR-derived team member, provisioned or pending pre-login."
+    ),
     PERM_DERIVED_ACCESS_VIEW: "View derived-access grants, status, orphans and dry-run results.",
     PERM_DERIVED_ACCESS_MANAGE: "Manage derived-access suppressions, per-user reconcile and phase transitions.",
     PERM_DATA_EXPLORER_VIEW: "Browse the platform's underlying tables in the read-only Data Explorer.",
@@ -171,7 +194,48 @@ MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k 
 # would be inert (the mutation endpoints separately hard-require the
 # portal_administrator ROLE, see _require_actor_is_portal_administrator in
 # api/v1/admin.py) - offering it as a grantable checkbox would be misleading.
-NON_GRANTABLE_PERMISSIONS: frozenset[str] = frozenset({PERM_ACCESS_EFFECTIVE_MANAGE})
+#
+# v2.10.0: access.manage and team_assignments.manage join this set too -
+# retired from NEW direct grants only (see app/models/rbac.py module-level
+# docs and the migration q3a4b5c6d7e8 docstring for the full transition
+# policy). This is purely additive/forward-looking:
+# - existing direct holders are additively backfilled with the narrower
+#   keys they already, functionally, held (q3a4b5c6d7e8) - never revoked.
+# - revoke_user_permission has no non-grantable check at all (see that
+#   function below) - an existing holder can always be revoked.
+# - endpoint gates keep accepting both legacy keys indefinitely via the
+#   existing require_any_permission(legacy, new_key, ...) OR-pattern - no
+#   forced sunset date, consistent with access_effective.manage's own
+#   precedent and access.manage's own still-undated v2.5.0 transition.
+# - role-derived access (portal_administrator -> ALL_PERMISSIONS) is
+#   entirely unaffected - NON_GRANTABLE_PERMISSIONS is never consulted by
+#   compute_permissions.
+NON_GRANTABLE_PERMISSIONS: frozenset[str] = frozenset(
+    {PERM_ACCESS_EFFECTIVE_MANAGE, PERM_ACCESS_MANAGE, PERM_TEAM_ASSIGNMENTS_MANAGE}
+)
+
+# Legacy broad keys retired from new direct grants (v2.10.0) -> the specific
+# replacement key(s) to name in grant_user_permission's 400 message. Keeps
+# that message informative (rather than access_effective.manage's "Portal-
+# Administrator-only" rationale, which is wrong for a legacy-retirement
+# reason) without hardcoding per-key text at the call site.
+LEGACY_NON_GRANTABLE_REPLACEMENTS: dict[str, tuple[str, ...]] = {
+    PERM_TEAM_ASSIGNMENTS_MANAGE: (
+        PERM_TEAM_ASSIGNMENTS_VIEW,
+        PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS,
+        PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS,
+    ),
+    PERM_ACCESS_MANAGE: (
+        PERM_ACCESS_USERS_VIEW,
+        PERM_ACCESS_USERS_MANAGE,
+        PERM_ACCESS_RELATIONSHIPS_VIEW,
+        PERM_ACCESS_RELATIONSHIPS_MANAGE,
+        PERM_ACCESS_EFFECTIVE_VIEW,
+        PERM_PREASSIGNMENTS_VIEW,
+        PERM_PREASSIGNMENTS_MANAGE,
+        PERM_ACCESS_LOOKUP_VIEW,
+    ),
+}
 
 GRANTABLE_DIRECT_PERMISSIONS: tuple[str, ...] = tuple(
     k for k in MANAGEMENT_PERMISSIONS if k not in NON_GRANTABLE_PERMISSIONS
