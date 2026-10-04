@@ -348,6 +348,115 @@ describe("AccessLookupSection", () => {
     });
   });
 
+  describe("loading indicator and chevron (v2.11.1)", () => {
+    it("shows the shared inline spinner (not the chevron) while the initial options list is loading", async () => {
+      renderSection({ initialOptions: [], initialOptionsLoading: true });
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+      // Never both at once: the chevron is swapped out entirely while loading.
+      const root = screen.getByRole("combobox", { name: "Search by email, name or client" }).parentElement!;
+      expect(root.querySelector('button[aria-hidden="true"]')).toBeNull();
+    });
+
+    it("spinner disappears and the chevron returns once the initial options finish loading", async () => {
+      const { rerender } = renderSection({ initialOptions: [], initialOptionsLoading: true });
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+
+      rerender(
+        <AccessLookupSection
+          headers={HEADERS}
+          hidden={false}
+          initialOptions={[SUMMARY]}
+          initialOptionsLoading={false}
+          canManageTeamVisibility={false}
+          onManageTeamVisibility={() => {}}
+        />,
+      );
+
+      expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument();
+      const root = screen.getByRole("combobox", { name: "Search by email, name or client" }).parentElement!;
+      expect(root.querySelector('button[aria-hidden="true"]')).not.toBeNull();
+    });
+
+    it("shows the spinner while a typed search is in flight, and the typed value stays visible and editable", async () => {
+      let resolveSearch!: (rows: AccessLookupSummary[]) => void;
+      vi.mocked(api.searchAccessLookup).mockImplementation(
+        () => new Promise((res) => { resolveSearch = res; }),
+      );
+      const user = userEvent.setup();
+      renderSection();
+
+      await typeQuery(user, "bp.manager");
+      await waitFor(() => expect(api.searchAccessLookup).toHaveBeenCalled());
+
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+      const input = screen.getByRole("combobox", { name: "Search by email, name or client" }) as HTMLInputElement;
+      expect(input.value).toBe("bp.manager");
+      expect(input).not.toBeDisabled();
+
+      resolveSearch([SUMMARY]);
+      await waitFor(() =>
+        expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("spinner disappears after an empty search response", async () => {
+      let resolveSearch!: (rows: AccessLookupSummary[]) => void;
+      vi.mocked(api.searchAccessLookup).mockImplementation(
+        () => new Promise((res) => { resolveSearch = res; }),
+      );
+      const user = userEvent.setup();
+      renderSection();
+
+      await typeQuery(user, "nobody");
+      await waitFor(() => expect(api.searchAccessLookup).toHaveBeenCalled());
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+
+      resolveSearch([]);
+      await waitFor(() =>
+        expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("spinner disappears after a failed search response", async () => {
+      let rejectSearch!: (err: Error) => void;
+      vi.mocked(api.searchAccessLookup).mockImplementation(
+        () => new Promise((_res, rej) => { rejectSearch = rej; }),
+      );
+      const user = userEvent.setup();
+      renderSection();
+
+      await typeQuery(user, "bp.manager");
+      await waitFor(() => expect(api.searchAccessLookup).toHaveBeenCalled());
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+
+      rejectSearch(new Error("network down"));
+      await waitFor(() =>
+        expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument(),
+      );
+      // The error text legitimately appears twice (the field's own error
+      // paragraph, and the dropdown's emptyMessage) - assert via the
+      // unambiguous Retry affordance instead, same as the existing retry
+      // test in this file.
+      expect(await screen.findByText("Retry")).toBeInTheDocument();
+    });
+
+    it("Clear resets the loading/open presentation along with everything else, even mid-search", async () => {
+      vi.mocked(api.searchAccessLookup).mockImplementation(() => new Promise(() => {})); // never resolves
+      const user = userEvent.setup();
+      renderSection();
+
+      await typeQuery(user, "bp.manager");
+      await waitFor(() => expect(api.searchAccessLookup).toHaveBeenCalled());
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clear Access Lookup search" }));
+
+      expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument();
+      const input = screen.getByRole("combobox", { name: "Search by email, name or client" }) as HTMLInputElement;
+      expect(input.value).toBe("");
+    });
+  });
+
   it("is reachable by keyboard: the search combobox is a focusable control with correct ARIA attributes", async () => {
     vi.mocked(api.searchAccessLookup).mockResolvedValue([SUMMARY]);
     const user = userEvent.setup();

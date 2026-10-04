@@ -75,26 +75,43 @@ describe("VersionFooter", () => {
       expect(container?.getAttribute("aria-label")).toContain("released 02 Oct 2026");
     });
 
-    it("renders no third row at all when releaseDate is empty - not a blank/broken row", async () => {
+    it("renders no third row at all when neither a release date nor any other build metadata is present (genuinely empty/local run)", async () => {
+      mockBuildInfo.releaseDate = "";
+      mockBuildInfo.appVersion = "";
+      render(<VersionFooter collapsed={false} />);
+      expect(screen.queryByText(/^Released/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Release date unavailable")).not.toBeInTheDocument();
+      mockBuildInfo.appVersion = "2.1.0";
+    });
+
+    it("v2.11.1: shows a 'Release date unavailable' fallback row when this is a real deployed build (appVersion set) but releaseDate is empty - never a blank/broken row, and never silently omitted", async () => {
       mockBuildInfo.releaseDate = "";
       render(<VersionFooter collapsed={false} />);
       expect(screen.queryByText(/^Released/)).not.toBeInTheDocument();
+      expect(screen.getByText("Release date unavailable")).toBeInTheDocument();
     });
 
-    it("falls back to no release-date row on an unparseable value, rather than a broken string", async () => {
+    it("falls back to 'Release date unavailable' on an unparseable value too, rather than a broken string", async () => {
       mockBuildInfo.releaseDate = "not-a-date";
       render(<VersionFooter collapsed={false} />);
-      expect(screen.queryByText(/^Released/)).not.toBeInTheDocument();
       expect(screen.queryByText(/not-a-date/)).not.toBeInTheDocument();
+      expect(screen.getByText("Release date unavailable")).toBeInTheDocument();
     });
 
-    it("collapsed mode never shows the release-date row, but it is still reachable via the tooltip", async () => {
+    it("collapsed mode never shows the release-date row (real date or fallback), but the real date is still reachable via the tooltip", async () => {
       mockBuildInfo.releaseDate = "2026-10-02";
       render(<VersionFooter collapsed={true} />);
       expect(screen.queryByText(/^Released/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Release date unavailable")).not.toBeInTheDocument();
       const collapsedLabel = screen.getByText("v2.1.0");
       const container = collapsedLabel.closest("[title]");
       expect(container?.getAttribute("title")).toContain("released 02 Oct 2026");
+    });
+
+    it("collapsed mode with no release date at all does not show the fallback row either", async () => {
+      mockBuildInfo.releaseDate = "";
+      render(<VersionFooter collapsed={true} />);
+      expect(screen.queryByText("Release date unavailable")).not.toBeInTheDocument();
     });
   });
 });

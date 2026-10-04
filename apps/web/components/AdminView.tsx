@@ -1504,6 +1504,12 @@ export function AdminView() {
         headers={headers}
         hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "lookup"}
         initialOptions={accessLookupInitialOptions}
+        initialOptionsLoading={
+          activeCategory === SECTION_CATEGORY["admin-relationships"] &&
+          accessSubsection === "lookup" &&
+          refreshing &&
+          accessLookupInitialOptions.length === 0
+        }
         canManageTeamVisibility={hasAnyPermission(me, [
           PERMISSIONS.accessManage,
           PERMISSIONS.teamAssignmentsManage,

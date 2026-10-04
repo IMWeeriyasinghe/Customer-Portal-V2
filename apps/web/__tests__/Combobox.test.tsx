@@ -110,4 +110,61 @@ describe("Combobox", () => {
 
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
   });
+
+  describe("showDropdownIndicator + loading (v2.11.1)", () => {
+    it("the chevron and the wrapping control share identical declared width, so an absolutely-positioned chevron anchors to the input's own edge regardless of a wider surrounding layout", () => {
+      render(
+        <div style={{ width: 600 }}>
+          <Combobox label="Filter by client" value="" onChange={vi.fn()} options={OPTIONS} showDropdownIndicator />
+        </div>,
+      );
+      const input = screen.getByRole("combobox");
+      const root = input.parentElement!;
+      // Both the wrapper and the input declare the exact same sm:w-56
+      // (plus matching w-full/min-w-0/max-w-full) - this is what keeps
+      // the chevron glued to the input's actual right edge even when an
+      // ancestor (like a flex-1 container) is far wider than 224px. See
+      // the regression this fixes: the chevron used to render visibly
+      // detached from the field in Access Lookup specifically, because
+      // the wrapper used to stretch to fill that wider ancestor while the
+      // input itself stayed fixed-width.
+      expect(root.className).toContain("sm:w-56");
+      expect(input.className).toContain("sm:w-56");
+    });
+
+    it("renders the chevron (not a spinner) when showDropdownIndicator is set and not loading", () => {
+      render(<Combobox label="Filter by client" value="" onChange={vi.fn()} options={OPTIONS} showDropdownIndicator />);
+      const root = screen.getByRole("combobox").parentElement!;
+      expect(root.querySelector('button[aria-hidden="true"]')).not.toBeNull();
+      // The combobox's own sr-only result-count live region also carries
+      // role="status" - scope by accessible name to target only the
+      // loading spinner specifically.
+      expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument();
+    });
+
+    it("renders the shared inline spinner instead of the chevron when showDropdownIndicator and loading are both set - never both at once", () => {
+      render(
+        <Combobox label="Filter by client" value="" onChange={vi.fn()} options={OPTIONS} showDropdownIndicator loading />,
+      );
+      const root = screen.getByRole("combobox").parentElement!;
+      expect(root.querySelector('button[aria-hidden="true"]')).toBeNull();
+      expect(screen.getByRole("status", { name: "Loading suggestions…" })).toBeInTheDocument();
+    });
+
+    it("loading alone (no showDropdownIndicator) renders neither chevron nor the in-field spinner - unaffected, opt-in only", () => {
+      render(<Combobox label="Filter by client" value="" onChange={vi.fn()} options={OPTIONS} loading />);
+      const root = screen.getByRole("combobox").parentElement!;
+      expect(root.querySelector('button[aria-hidden="true"]')).toBeNull();
+      expect(screen.queryByRole("status", { name: "Loading suggestions…" })).not.toBeInTheDocument();
+    });
+
+    it("clicking the chevron still opens the popup when not loading", async () => {
+      const user = userEvent.setup();
+      render(<Combobox label="Filter by client" value="" onChange={vi.fn()} options={OPTIONS} showDropdownIndicator />);
+      const root = screen.getByRole("combobox").parentElement!;
+      const chevron = root.querySelector('button[aria-hidden="true"]') as HTMLButtonElement;
+      await user.click(chevron);
+      expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    });
+  });
 });
