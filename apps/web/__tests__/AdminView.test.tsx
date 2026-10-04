@@ -118,6 +118,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listAdminClients: vi.fn(),
     listClientLookup: vi.fn(),
     listUserLookup: vi.fn(),
+    getAccessLookupInitialOptions: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
     listPreassignments: vi.fn(),
@@ -347,6 +348,7 @@ describe("AdminView", () => {
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
     vi.mocked(api.listClientLookup).mockResolvedValue([]);
     vi.mocked(api.listUserLookup).mockResolvedValue([]);
+    vi.mocked(api.getAccessLookupInitialOptions).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);
     vi.mocked(api.listPreassignments).mockResolvedValue([]);

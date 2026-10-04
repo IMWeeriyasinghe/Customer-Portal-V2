@@ -60,6 +60,8 @@ export function Combobox({
   filterMode = "client",
   allowFreeText = false,
   onFreeTextSubmit,
+  showDropdownIndicator = false,
+  leadingIcon,
 }: {
   label: string;
   value: string;
@@ -95,6 +97,24 @@ export function Combobox({
   allowFreeText?: boolean;
   /** Called on Enter when allowFreeText is true, nothing is highlighted, and the query is non-empty. Receives the raw trimmed query text. */
   onFreeTextSubmit?: (query: string) => void;
+  /**
+   * v2.11.0 - opt-in only, every existing caller defaults to `false` and
+   * is visually unchanged. Renders a visible chevron on the right edge of
+   * the input, purely decorative (`aria-hidden`) since the input's own
+   * `role="combobox"`/`aria-expanded` already carries the real semantics
+   * for assistive tech - clicking it opens the popup exactly like
+   * focusing the input does, it does not add a second way to "know"
+   * state.
+   */
+  showDropdownIndicator?: boolean;
+  /**
+   * v2.11.0 - opt-in only. An icon (e.g. a search glyph) rendered on the
+   * left edge of the input, purely decorative (caller must mark it
+   * `aria-hidden="true"` itself, or pass a plain `<svg aria-hidden>`).
+   * `undefined` (every existing caller) renders nothing and leaves the
+   * input's padding unchanged.
+   */
+  leadingIcon?: React.ReactNode;
 }) {
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
@@ -307,6 +327,15 @@ export function Combobox({
       <label htmlFor={`${baseId}-input`} className="sr-only">
         {label}
       </label>
+      {leadingIcon && (
+        <span
+          className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5"
+          style={{ color: "var(--dt-text-muted)" }}
+          aria-hidden="true"
+        >
+          {leadingIcon}
+        </span>
+      )}
       <input
         id={`${baseId}-input`}
         ref={inputRef}
@@ -322,7 +351,7 @@ export function Combobox({
         // h-10.5 to centre the text, and would fight the token-driven
         // height the moment --dt-control-height changed. A single-line
         // input centres its own text within an explicit height.
-        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border px-3 text-sm sm:w-56`}
+        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border text-sm sm:w-56 ${leadingIcon ? "pl-8" : "pl-3"} ${showDropdownIndicator ? "pr-8" : "pr-3"}`}
         style={{ borderColor: "var(--dt-border-medium)" }}
         placeholder={placeholder}
         value={query}
@@ -352,6 +381,30 @@ export function Combobox({
         }}
         onKeyDown={onKeyDown}
       />
+
+      {showDropdownIndicator && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          disabled={disabled}
+          className="absolute inset-y-0 right-0 flex items-center pr-2.5 disabled:cursor-not-allowed"
+          style={{ color: "var(--dt-text-muted)" }}
+          // mousedown+preventDefault, same reasoning as option selection
+          // above: avoids the input blurring (and the popup closing)
+          // before the click is handled.
+          onMouseDown={(e) => {
+            e.preventDefault();
+            if (disabled) return;
+            setOpen(true);
+            inputRef.current?.focus();
+          }}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
 
       {/* Screen-reader-only result count announcement on filter change. */}
       <span className="sr-only" role="status" aria-live="polite">

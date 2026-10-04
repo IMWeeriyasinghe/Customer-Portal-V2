@@ -113,6 +113,11 @@ function renderSection(over: Partial<ComponentProps<typeof TeamAssignmentsSectio
       await action();
     }),
     teamKeys: ["team"],
+    // Full-capability defaults - this file tests the action matrix itself
+    // (which button appears for which row), not permission gating, which
+    // is covered separately in TeamAssignmentsSection.permissions.test.tsx.
+    canManageAssignments: true,
+    canManageExclusions: true,
     ...over,
   };
   return render(<TeamAssignmentsSection {...props} />);

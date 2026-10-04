@@ -1814,6 +1814,12 @@ export const api = {
       `/api/v1/admin/access-lookup?q=${encodeURIComponent(q)}${limit ? `&limit=${limit}` : ""}`,
       auth,
     ),
+  // Bounded (max 20), provisioned-users-only starting point for the combobox
+  // before the admin types anything (v2.11.0) - deliberately NOT a smaller
+  // version of searchAccessLookup's full BambooHR/preassignment/invitation
+  // union; same permission gate and containment as the full search.
+  getAccessLookupInitialOptions: (auth: AuthHeaders) =>
+    apiFetch<AccessLookupSummary[]>(`/api/v1/admin/access-lookup/initial-options`, auth),
   getAccessLookupDetail: (auth: AuthHeaders, emailNormalized: string) =>
     apiFetch<AccessLookupDetail>(`/api/v1/admin/access-lookup/${encodeURIComponent(emailNormalized)}`, auth),
 

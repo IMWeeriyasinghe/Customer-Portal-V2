@@ -1485,6 +1485,72 @@ def search_access_lookup(
     return results
 
 
+# Registered BEFORE /access-lookup/{email_normalized} so the literal
+# "initial-options" segment is never swallowed as a path parameter value
+# (same precedent as /admin/users/lookup vs /admin/users/{user_id}).
+@router.get("/access-lookup/initial-options", response_model=list[AccessLookupSummaryOut])
+def access_lookup_initial_options(
+    admin: User = Depends(require_any_permission(*_ACCESS_LOOKUP_PERMS)),
+    db: Session = Depends(get_db),
+) -> list[AccessLookupSummaryOut]:
+    """
+    Bounded, cheap starting point for Access Lookup's combobox before the
+    admin has typed anything (v2.11.0) - deliberately NOT a smaller version
+    of search_access_lookup's full union. Queries ONLY the `users` table
+    (active, provisioned users), never BambooHR/preassignment/invitation
+    sources - those remain typed-search-only via GET /access-lookup. Capped
+    at 20 rows, deterministic order (display_name, then email as a
+    tiebreaker). Reuses the exact same permission gate and the exact same
+    can_impersonate containment check as the full search, so a scoped
+    (non-unrestricted) admin never sees a user outside their own authorized
+    visibility here either - this endpoint does not relax containment just
+    because it's an "initial" list.
+    """
+    operator_scope = compute_scope(db, admin)
+    bench_ids = internal_bench_client_ids(db)
+
+    candidates = (
+        db.query(User)
+        .filter(User.is_active == true(), User.email_normalized != "")
+        .order_by(User.display_name.asc(), User.email_normalized.asc())
+        .all()
+    )
+
+    results: list[AccessLookupSummaryOut] = []
+    for u in candidates:
+        if len(results) >= 20:
+            break
+        target_scope = compute_scope(db, u)
+        target_holds_function_role = bool(active_role_keys_for_user(db, u.id))
+        if not can_impersonate(
+            operator_scope=operator_scope,
+            target_scope=target_scope,
+            target_holds_function_role=target_holds_function_role,
+            bench_client_ids=bench_ids,
+        ):
+            continue
+
+        client_names: list[str] = []
+        if target_scope.visible_client_ids:
+            client_names = sorted(_access_lookup_client_names(db, target_scope.visible_client_ids).values())
+
+        results.append(
+            AccessLookupSummaryOut(
+                email_normalized=u.email_normalized,
+                display_name=u.display_name or None,
+                provisioning_state="provisioned",
+                client_names=client_names,
+                access_types=["PROVISIONED"],
+                invitation_state=None,
+                preassignment_state=None,
+                effective_employee_count=len(target_scope.visible_employee_ids),
+                last_relevant_update_at=u.updated_at,
+            )
+        )
+
+    return results
+
+
 @router.get("/access-lookup/{email_normalized}", response_model=AccessLookupDetailOut)
 def get_access_lookup_detail(
     email_normalized: str,

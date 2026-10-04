@@ -12,6 +12,7 @@ import {
   hasAnyPermission,
   hasPermission,
   PERMISSIONS,
+  type AccessLookupSummary,
   type AdminClient,
   type AdminEmployee,
   type AdminUser,
@@ -496,6 +497,7 @@ export function AdminView() {
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [clientLookup, setClientLookup] = useState<ClientLookupOption[]>([]);
   const [userLookup, setUserLookup] = useState<UserLookupOption[]>([]);
+  const [accessLookupInitialOptions, setAccessLookupInitialOptions] = useState<AccessLookupSummary[]>([]);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   // Task 5 - searchable union of already-provisioned users and never-
@@ -918,6 +920,13 @@ export function AdminView() {
       // been visited first in this session (that was the original bug).
       { key: "clientLookup", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage, PERMISSIONS.preassignmentsView, PERMISSIONS.preassignmentsManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access", "team"], run: () => api.listClientLookup(headers), apply: (v) => setClientLookup(v as ClientLookupOption[]) },
       { key: "userLookup", label: "users", needs: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access"], run: () => api.listUserLookup(headers), apply: (v) => setUserLookup(v as UserLookupOption[]) },
+      // Access Lookup's bounded initial-options list (v2.11.0) - fetched
+      // once per Access & Relationships visit, same preload-registry
+      // pattern Impersonation's candidate list already uses, so the
+      // combobox has real content to show on first focus with zero added
+      // per-field-open cost. Uses the SAME permission set Access Lookup
+      // itself is gated by.
+      { key: "accessLookupInitialOptions", label: "access lookup starting list", needs: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage, PERMISSIONS.accessLookupView], categories: ["access"], run: () => api.getAccessLookupInitialOptions(headers), apply: (v) => setAccessLookupInitialOptions(v as AccessLookupSummary[]) },
       { key: "employees", label: "employees", needs: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage], categories: ["access", "team"], run: () => api.listAdminEmployees(headers), apply: (v) => setEmployees(v as AdminEmployee[]) },
       // Same class of bug the clientLookup comment above describes, missed
       // when that fix was made: relationships (the Team-scoped manager
@@ -1494,6 +1503,7 @@ export function AdminView() {
       <AccessLookupSection
         headers={headers}
         hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "lookup"}
+        initialOptions={accessLookupInitialOptions}
         canManageTeamVisibility={hasAnyPermission(me, [
           PERMISSIONS.accessManage,
           PERMISSIONS.teamAssignmentsManage,
@@ -1518,6 +1528,16 @@ export function AdminView() {
         onClearProspectiveTarget={() => setProspectiveTarget(null)}
         runAction={runAction}
         teamKeys={MUTATION_KEYS.team}
+        canManageAssignments={hasAnyPermission(me, [
+          PERMISSIONS.accessManage,
+          PERMISSIONS.teamAssignmentsManage,
+          PERMISSIONS.teamAssignmentsManageAssignments,
+        ])}
+        canManageExclusions={hasAnyPermission(me, [
+          PERMISSIONS.accessManage,
+          PERMISSIONS.teamAssignmentsManage,
+          PERMISSIONS.teamAssignmentsManageExclusions,
+        ])}
       />
 
       {/* ---------------- Portal preassignments ---------------- */}

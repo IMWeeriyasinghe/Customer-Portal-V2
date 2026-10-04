@@ -54,6 +54,8 @@ export function TeamAssignmentsSection({
   teamKeys,
   prospectiveTarget,
   onClearProspectiveTarget,
+  canManageAssignments,
+  canManageExclusions,
 }: {
   hidden: boolean;
   headers: AuthHeaders;
@@ -73,6 +75,21 @@ export function TeamAssignmentsSection({
    */
   prospectiveTarget?: { email_normalized: string; client_id: string } | null;
   onClearProspectiveTarget?: () => void;
+  /**
+   * v2.11.0 - granular frontend enforcement, matching the backend's own
+   * `team_assignments.manage_assignments` / `.manage_exclusions` split
+   * (plus each one's legacy `team_assignments.manage`/`access.manage`
+   * equivalent, folded in by the caller). Backend enforcement is
+   * authoritative and unchanged; this only controls which action controls
+   * render here, consistent with the pattern already used in
+   * AccessLookupSection.tsx/PreassignmentsSection.tsx - hidden, not
+   * merely disabled, for a holder who lacks the capability. Applies in
+   * BOTH prospective (pre-login) and post-login modes below. A
+   * view-only holder (neither flag true) sees the roster with no
+   * mutation controls at all.
+   */
+  canManageAssignments: boolean;
+  canManageExclusions: boolean;
 }) {
   const [teamAssignmentId, setTeamAssignmentId] = useState("");
   const [teamEmployeeId, setTeamEmployeeId] = useState("");
@@ -327,44 +344,46 @@ export function TeamAssignmentsSection({
                 </button>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-end gap-3">
-                <div className="min-w-[220px] flex-1">
-                  <Field label="Add a portal team member">
-                    <Combobox
-                      label="Prospective team: employee"
-                      value={prospectiveNewEmployeeId}
-                      onChange={setProspectiveNewEmployeeId}
-                      options={[
-                        { value: "", label: "Select employee…" },
-                        ...prospectiveEligible
-                          .filter((emp) => !currentPortalSelectedIds.includes(emp.id))
-                          .map((emp) => ({
-                            value: emp.id,
-                            label: emp.display_name,
-                            sublabel: emp.client_name ?? undefined,
-                          })),
-                      ]}
-                      placeholder="Select employee…"
-                    />
-                  </Field>
+              {canManageAssignments && (
+                <div className="mt-4 flex flex-wrap items-end gap-3">
+                  <div className="min-w-[220px] flex-1">
+                    <Field label="Add a portal team member">
+                      <Combobox
+                        label="Prospective team: employee"
+                        value={prospectiveNewEmployeeId}
+                        onChange={setProspectiveNewEmployeeId}
+                        options={[
+                          { value: "", label: "Select employee…" },
+                          ...prospectiveEligible
+                            .filter((emp) => !currentPortalSelectedIds.includes(emp.id))
+                            .map((emp) => ({
+                              value: emp.id,
+                              label: emp.display_name,
+                              sublabel: emp.client_name ?? undefined,
+                            })),
+                        ]}
+                        placeholder="Select employee…"
+                      />
+                    </Field>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!prospectiveNewEmployeeId || prospectiveAdding}
+                    onClick={async () => {
+                      setProspectiveAdding(true);
+                      try {
+                        await prospectiveReplaceTeam([...currentPortalSelectedIds, prospectiveNewEmployeeId]);
+                        setProspectiveNewEmployeeId("");
+                      } finally {
+                        setProspectiveAdding(false);
+                      }
+                    }}
+                    className={primaryBtnCls}
+                  >
+                    {prospectiveAdding ? spinner("Adding…") : "Add to pending team"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={!prospectiveNewEmployeeId || prospectiveAdding}
-                  onClick={async () => {
-                    setProspectiveAdding(true);
-                    try {
-                      await prospectiveReplaceTeam([...currentPortalSelectedIds, prospectiveNewEmployeeId]);
-                      setProspectiveNewEmployeeId("");
-                    } finally {
-                      setProspectiveAdding(false);
-                    }
-                  }}
-                  className={primaryBtnCls}
-                >
-                  {prospectiveAdding ? spinner("Adding…") : "Add to pending team"}
-                </button>
-              </div>
+              )}
 
               <div className="mt-4">
                 {prospectiveTeamLoading ? (
@@ -412,55 +431,63 @@ export function TeamAssignmentsSection({
                             {busy ? (
                               spinner("Updating…")
                             ) : m.hidden ? (
-                              <button
-                                type="button"
-                                disabled={prospectiveBusyId !== null}
-                                onClick={async () => {
-                                  setProspectiveBusyId(m.employee_id);
-                                  try {
-                                    await runAction(
-                                      () => api.restorePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
-                                      teamKeys,
-                                      { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
-                                    );
-                                  } finally {
-                                    setProspectiveBusyId(null);
-                                  }
-                                }}
-                                className={`${neutralOutlineBtnCls} w-full justify-center sm:w-auto`}
-                                aria-label={`Restore ${m.employee_display_name}`}
-                              >
-                                Restore
-                              </button>
+                              canManageExclusions ? (
+                                <button
+                                  type="button"
+                                  disabled={prospectiveBusyId !== null}
+                                  onClick={async () => {
+                                    setProspectiveBusyId(m.employee_id);
+                                    try {
+                                      await runAction(
+                                        () => api.restorePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
+                                        teamKeys,
+                                        { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
+                                      );
+                                    } finally {
+                                      setProspectiveBusyId(null);
+                                    }
+                                  }}
+                                  className={`${neutralOutlineBtnCls} w-full justify-center sm:w-auto`}
+                                  aria-label={`Restore ${m.employee_display_name}`}
+                                >
+                                  Restore
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">No action</span>
+                              )
                             ) : m.in_bamboo ? (
-                              <button
-                                type="button"
-                                disabled={prospectiveBusyId !== null}
-                                onClick={async () => {
-                                  if (
-                                    !window.confirm(
-                                      `Hide ${m.employee_display_name} from this pending pre-assignment's portal preview? This never changes BambooHR, and can be reversed with Restore.`,
+                              canManageExclusions ? (
+                                <button
+                                  type="button"
+                                  disabled={prospectiveBusyId !== null}
+                                  onClick={async () => {
+                                    if (
+                                      !window.confirm(
+                                        `Hide ${m.employee_display_name} from this pending pre-assignment's portal preview? This never changes BambooHR, and can be reversed with Restore.`,
+                                      )
                                     )
-                                  )
-                                    return;
-                                  setProspectiveBusyId(m.employee_id);
-                                  try {
-                                    await runAction(
-                                      () => api.hidePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
-                                      teamKeys,
-                                      { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
-                                    );
-                                  } finally {
-                                    setProspectiveBusyId(null);
-                                  }
-                                }}
-                                className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold sm:w-auto"
-                                style={{ borderColor: "#f0c36a", color: "#92400e" }}
-                                aria-label={`Hide ${m.employee_display_name}`}
-                              >
-                                Hide
-                              </button>
-                            ) : (
+                                      return;
+                                    setProspectiveBusyId(m.employee_id);
+                                    try {
+                                      await runAction(
+                                        () => api.hidePreassignmentTeamMember(headers, resolvedPreassignment.id, m.employee_id),
+                                        teamKeys,
+                                        { apply: () => reloadProspectiveTeam(resolvedPreassignment.id), bumpOverview: true },
+                                      );
+                                    } finally {
+                                      setProspectiveBusyId(null);
+                                    }
+                                  }}
+                                  className="w-full rounded-md border px-3 py-1.5 text-xs font-semibold sm:w-auto"
+                                  style={{ borderColor: "#f0c36a", color: "#92400e" }}
+                                  aria-label={`Hide ${m.employee_display_name}`}
+                                >
+                                  Hide
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">No action</span>
+                              )
+                            ) : canManageAssignments ? (
                               <button
                                 type="button"
                                 disabled={prospectiveBusyId !== null}
@@ -479,6 +506,8 @@ export function TeamAssignmentsSection({
                               >
                                 Remove
                               </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">No action</span>
                             )}
                           </div>
                         </li>
@@ -526,17 +555,24 @@ export function TeamAssignmentsSection({
             }}
           >
             <h3 id="team-assignment-form-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-              Add a team member
+              {canManageAssignments ? "Add a team member" : "Choose a relationship"}
             </h3>
             <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-              Choose the manager relationship first, then select an employee.
+              {canManageAssignments
+                ? "Choose the manager relationship first, then select an employee."
+                : "Choose a manager relationship to view its effective team below."}
             </p>
           </div>
 
+          {/* The relationship picker itself is a view mechanism, not a
+              mutation - always shown (an exclusions-only or view-only
+              holder still needs it to reach the Effective Team panel
+              below). Only the employee field and submit button, which
+              actually add a member, are gated on canManageAssignments. */}
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!teamAssignmentId || !teamEmployeeId || addingMember) return;
+              if (!canManageAssignments || !teamAssignmentId || !teamEmployeeId || addingMember) return;
               setAddingMember(true);
               try {
                 await runAction(() => api.addTeamMember(headers, teamAssignmentId, teamEmployeeId), teamKeys, {
@@ -584,6 +620,8 @@ export function TeamAssignmentsSection({
               </div>
             )}
 
+            {canManageAssignments && (
+            <>
             <Field label="Employee">
               <Combobox
                 label="Team assignment: employee"
@@ -620,6 +658,8 @@ export function TeamAssignmentsSection({
             >
               {addingMember ? spinner("Adding member…") : "Add to team"}
             </button>
+            </>
+            )}
           </form>
         </aside>
 
@@ -699,7 +739,7 @@ export function TeamAssignmentsSection({
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" ? (
+                        {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" && canManageAssignments ? (
                           <button
                             type="button"
                             disabled={busyRowId !== null}
@@ -745,7 +785,7 @@ export function TeamAssignmentsSection({
                 </div>
                 <p className="mt-3 break-all text-xs" style={{ color: "var(--dt-text-secondary)" }}><span className="font-semibold">Manager:</span> {m.manager_email ?? "—"}</p>
                 <div className="mt-3 flex justify-end">
-                  {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" ? (
+                  {busyRowId === m.id ? spinner("Removing…") : m.status === "ACTIVE" && canManageAssignments ? (
                     <button
                       type="button"
                       disabled={busyRowId !== null}
@@ -851,6 +891,7 @@ export function TeamAssignmentsSection({
                         {busy ? (
                           spinner("Updating…")
                         ) : m.hidden ? (
+                          canManageExclusions ? (
                           <button
                             type="button"
                             disabled={overrideBusyId !== null}
@@ -872,7 +913,11 @@ export function TeamAssignmentsSection({
                           >
                             Restore
                           </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">No action</span>
+                          )
                         ) : m.in_bamboo ? (
+                          canManageExclusions ? (
                           // BambooHR-only or dual-source (BambooHR + Portal
                           // added): Hide is allowed - it suppresses the
                           // COMPLETE effective relationship (both sources,
@@ -908,7 +953,10 @@ export function TeamAssignmentsSection({
                           >
                             Hide
                           </button>
-                        ) : (
+                          ) : (
+                            <span className="text-xs text-slate-400">No action</span>
+                          )
+                        ) : canManageAssignments ? (
                           // Portal-only member: no BambooHR relationship
                           // exists for a hide/restore to act on - this must
                           // go through the existing portal-team-member
@@ -944,6 +992,8 @@ export function TeamAssignmentsSection({
                           >
                             Remove
                           </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">No action</span>
                         )}
                       </div>
                     </li>

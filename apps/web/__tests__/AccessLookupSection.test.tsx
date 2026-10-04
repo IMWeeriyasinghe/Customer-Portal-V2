@@ -87,6 +87,7 @@ function renderSection(overrides: Partial<React.ComponentProps<typeof AccessLook
     <AccessLookupSection
       headers={HEADERS}
       hidden={false}
+      initialOptions={[]}
       canManageTeamVisibility={false}
       onManageTeamVisibility={() => {}}
       {...overrides}
@@ -100,16 +101,75 @@ async function typeQuery(user: ReturnType<typeof userEvent.setup>, text: string)
 }
 
 describe("AccessLookupSection", () => {
-  it("shows a prompt before any query is typed", async () => {
+  it("shows a bounded, real initial list of portal users on focus, before any query is typed (v2.11.0)", async () => {
     const user = userEvent.setup();
-    renderSection();
+    const initial: AccessLookupSummary[] = [
+      { ...SUMMARY, email_normalized: "alice@example.com", display_name: "Alice Admin", provisioning_state: "provisioned" },
+      { ...SUMMARY, email_normalized: "bob@example.com", display_name: "Bob Builder", provisioning_state: "provisioned" },
+    ];
+    renderSection({ initialOptions: initial });
     const input = screen.getByRole("combobox", { name: "Search by email, name or client" });
-    expect(input).toBeInTheDocument();
-    // The combobox's popup (and therefore its empty-state message) only
-    // renders once open - focusing it is what a real user does before
-    // seeing this prompt, same as any native search affordance.
+    // The combobox's popup only renders once open - focusing it is what a
+    // real user does first; it must show real, selectable rows, not just
+    // instructional text (the exact gap this release closes).
     await user.click(input);
-    expect(await screen.findByText("Start typing to search.")).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: /Alice Admin/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Bob Builder/ })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Showing available portal users. Start typing to also search BambooHR contacts, preassignments, invitations or another email address.",
+      ),
+    ).toBeInTheDocument();
+    // Typing a search never calls searchAccessLookup for the pristine list -
+    // confirms the initial list is rendered purely from the already-fetched
+    // prop, never a fresh network call on open.
+    expect(api.searchAccessLookup).not.toHaveBeenCalled();
+  });
+
+  it("shows a distinct empty message when there are no initial options and nothing has been typed", async () => {
+    const user = userEvent.setup();
+    renderSection({ initialOptions: [] });
+    const input = screen.getByRole("combobox", { name: "Search by email, name or client" });
+    await user.click(input);
+    expect(
+      await screen.findByText(
+        "No portal users available yet. Start typing to search BambooHR contacts, preassignments and invitations.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("the dropdown chevron opens the popup (showing the initial list) without typing", async () => {
+    const user = userEvent.setup();
+    const initial: AccessLookupSummary[] = [SUMMARY];
+    renderSection({ initialOptions: initial });
+    // The chevron is aria-hidden (decorative), so it's located structurally
+    // rather than by accessible name - the input itself carries the real
+    // combobox semantics, per Combobox's own contract.
+    const root = screen.getByRole("combobox", { name: "Search by email, name or client" }).parentElement!;
+    const chevron = root.querySelector('button[aria-hidden="true"]');
+    expect(chevron).not.toBeNull();
+    await user.click(chevron as HTMLButtonElement);
+    expect(await screen.findByRole("option", { name: /BP Manager/ })).toBeInTheDocument();
+  });
+
+  it("typing replaces the initial list with full server-side search results", async () => {
+    vi.mocked(api.searchAccessLookup).mockResolvedValue([
+      { ...SUMMARY, email_normalized: "nadia@example.com", display_name: "Nadia Silva" },
+    ]);
+    const user = userEvent.setup();
+    const initial: AccessLookupSummary[] = [
+      { ...SUMMARY, email_normalized: "alice@example.com", display_name: "Alice Admin" },
+    ];
+    renderSection({ initialOptions: initial });
+
+    const input = screen.getByRole("combobox", { name: "Search by email, name or client" });
+    await user.click(input);
+    expect(await screen.findByRole("option", { name: /Alice Admin/ })).toBeInTheDocument();
+
+    await typeQuery(user, "nadia");
+    await waitFor(() => expect(api.searchAccessLookup).toHaveBeenCalledWith(HEADERS, "nadia", 25));
+    expect(await screen.findByRole("option", { name: /Nadia Silva/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Alice Admin/ })).not.toBeInTheDocument();
   });
 
   it("searches and renders a suggestion with correct ARIA combobox semantics", async () => {
@@ -209,9 +269,35 @@ describe("AccessLookupSection", () => {
     expect(screen.getByText("Select a search result to see its full access detail.")).toBeInTheDocument();
     expect(screen.queryByText("BambooHR")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear Access Lookup search" })).not.toBeInTheDocument();
-    // Reopen the (now-empty) popup to confirm the pristine prompt is back.
+    // Reopen the (now-empty, no initialOptions here) popup to confirm the
+    // pristine empty state is back, not a stale search result.
     await user.click(input);
-    expect(await screen.findByText("Start typing to search.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "No portal users available yet. Start typing to search BambooHR contacts, preassignments and invitations.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("Clear also restores the bounded initial list (not an empty popup) when one is available", async () => {
+    vi.mocked(api.searchAccessLookup).mockResolvedValue([SUMMARY]);
+    vi.mocked(api.getAccessLookupDetail).mockResolvedValue(DETAIL);
+    const user = userEvent.setup();
+    const initial: AccessLookupSummary[] = [
+      { ...SUMMARY, email_normalized: "alice@example.com", display_name: "Alice Admin" },
+    ];
+    renderSection({ initialOptions: initial });
+
+    await typeQuery(user, "bp.manager");
+    await screen.findByRole("option", { name: /BP Manager/ });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await screen.findByText("BambooHR");
+
+    await user.click(screen.getByRole("button", { name: "Clear Access Lookup search" }));
+
+    const input = screen.getByRole("combobox", { name: "Search by email, name or client" });
+    await user.click(input);
+    expect(await screen.findByRole("option", { name: /Alice Admin/ })).toBeInTheDocument();
   });
 
   it('"Manage team visibility" is hidden without the permission, even for an applicable TEAM_SCOPED preassignment', async () => {

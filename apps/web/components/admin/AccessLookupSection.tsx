@@ -78,14 +78,35 @@ function SectionCard({ title, children }: { title: string; children: React.React
   );
 }
 
+// Decorative only (aria-hidden, per Combobox's leadingIcon contract) - a
+// plain magnifying-glass glyph, no icon library dependency.
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M9.5 9.5L12.5 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function AccessLookupSection({
   headers,
   hidden,
+  initialOptions,
   canManageTeamVisibility,
   onManageTeamVisibility,
 }: {
   headers: AuthHeaders;
   hidden: boolean;
+  /**
+   * Bounded (max 20), provisioned-users-only starting list shown on focus
+   * before the admin types anything (v2.11.0) - fetched once by
+   * AdminView's preload registry, the same architecture Impersonation's
+   * candidate list already uses, so opening the field costs nothing extra
+   * per-focus. Never includes BambooHR/preassignment/invitation-only
+   * identities - those remain typed-search-only.
+   */
+  initialOptions: AccessLookupSummary[];
   /** Whether the current admin holds at least one applicable Team Assignments management permission (v2.10.0 §3) - gates whether "Manage team visibility" ever renders. */
   canManageTeamVisibility: boolean;
   /** Navigates into Team Assignments' prospective mode for this identity+client (v2.10.0 §3). */
@@ -215,18 +236,24 @@ export function AccessLookupSection({
               filterMode="server"
               allowFreeText
               onFreeTextSubmit={(text) => openDetail(text)}
-              options={(results ?? []).map((r) => ({
+              showDropdownIndicator
+              leadingIcon={<SearchIcon />}
+              // Before typing: the bounded, pre-loaded initial list
+              // (v2.11.0) - a real, selectable, non-empty starting point,
+              // not just instructional text. After typing: the full
+              // server-side search result set, exactly as before.
+              options={(query.trim() ? (results ?? []) : initialOptions).map((r) => ({
                 value: r.email_normalized,
                 label: r.display_name || r.email_normalized,
                 sublabel: r.email_normalized,
               }))}
-              placeholder="e.g. jane.doe@client.com"
+              placeholder="Search or enter an email address"
               emptyMessage={
                 searchError
                   ? searchError
                   : query.trim()
                     ? `No matches found for “${query.trim()}”.`
-                    : "Start typing to search."
+                    : "No portal users available yet. Start typing to search BambooHR contacts, preassignments and invitations."
               }
             />
           </div>
@@ -242,8 +269,9 @@ export function AccessLookupSection({
           )}
         </div>
         <p id="access-lookup-query-hint" className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Matches provisioned users, pre-assignments, invitations and BambooHR-sourced contacts alike. Press Enter
-          to look up a typed email directly, even if it isn&apos;t in the suggestions.
+          {query.trim()
+            ? "Matches provisioned users, pre-assignments, invitations and BambooHR-sourced contacts alike. Press Enter to look up a typed email directly, even if it isn’t in the suggestions."
+            : "Showing available portal users. Start typing to also search BambooHR contacts, preassignments, invitations or another email address."}
         </p>
         {searchError && (
           <p className="mt-1 text-xs" style={{ color: "#991b1b" }}>
