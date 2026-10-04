@@ -180,6 +180,7 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   // which of the four sub-tabs an individual holder actually sees.
   access: [
     PERMISSIONS.accessManage,
+    PERMISSIONS.accessLookupView,
     PERMISSIONS.accessUsersView,
     PERMISSIONS.accessUsersManage,
     PERMISSIONS.accessRelationshipsView,
@@ -196,6 +197,9 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
     PERMISSIONS.teamAssignmentsManage,
     PERMISSIONS.preassignmentsView,
     PERMISSIONS.preassignmentsManage,
+    PERMISSIONS.teamAssignmentsView,
+    PERMISSIONS.teamAssignmentsManageAssignments,
+    PERMISSIONS.teamAssignmentsManageExclusions,
   ],
   content: [PERMISSIONS.dashboardContentView, PERMISSIONS.dashboardContentManage],
   sync: [PERMISSIONS.syncView, PERMISSIONS.syncRun],
@@ -209,23 +213,41 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
 // may see (v2.5.0 - genuine per-sub-tab frontend gating; previously none of
 // the four sub-tabs had any real permission check, only this category-level
 // list above). access.manage remains a valid alternative on every one.
-const ACCESS_SUBTAB_PERMISSIONS = {
+// v2.10.0 (approved plan §1): Access Lookup moves to FIRST position in both
+// this object's key order and the JSX tab array below (ACCESS_SUBTAB_ORDER)
+// - the two independent orderings that must change together. A permanent
+// equality test (apps/web/__tests__/adminAccessTabOrder.test.ts) asserts
+// they never drift apart again.
+export const ACCESS_SUBTAB_PERMISSIONS = {
+  // Access Lookup (v2.9.0, dedicated permission v2.10.0) - a consolidated
+  // READ-ONLY cross-reference over data several other sub-tabs already
+  // expose piecemeal. access_lookup.view (new) joins the legacy
+  // access.manage/access_relationships.* combination that gated it before
+  // this key existed - see app/api/v1/admin.py's _ACCESS_LOOKUP_PERMS for
+  // the matching backend enforcement.
+  lookup: [
+    PERMISSIONS.accessLookupView,
+    PERMISSIONS.accessManage,
+    PERMISSIONS.accessRelationshipsView,
+    PERMISSIONS.accessRelationshipsManage,
+  ],
   users: [PERMISSIONS.accessManage, PERMISSIONS.accessUsersView, PERMISSIONS.accessUsersManage],
   relationships: [
     PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage,
   ],
   effective: [PERMISSIONS.accessManage, PERMISSIONS.accessEffectiveView, PERMISSIONS.accessEffectiveManage],
   derived: [PERMISSIONS.derivedAccessView, PERMISSIONS.derivedAccessManage],
-  // Access Lookup (v2.9.0) - a consolidated READ-ONLY cross-reference over
-  // data several other sub-tabs already expose piecemeal. Deliberately
-  // reuses the SAME permission combination already gating Relationships'
-  // own read-only cross-referencing (the User picker there is "reachable
-  // by access_relationships.view/.manage alone") rather than a new key or
-  // a broader union of every section's permissions - see
-  // app/api/v1/admin.py's _ACCESS_LOOKUP_PERMS for the matching backend
-  // enforcement.
-  lookup: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage],
 } as const;
+
+// The JSX tab array's order, extracted as data so a test can assert it
+// matches ACCESS_SUBTAB_PERMISSIONS's key order exactly (v2.10.0 §1).
+export const ACCESS_SUBTAB_ORDER: readonly (keyof typeof ACCESS_SUBTAB_PERMISSIONS)[] = [
+  "lookup",
+  "users",
+  "relationships",
+  "effective",
+  "derived",
+];
 
 // Which sub-tab(s) of the "team" category an individual permission holder
 // may see - "assignments" (team-scoped manager/employee rosters) and
@@ -233,10 +255,17 @@ const ACCESS_SUBTAB_PERMISSIONS = {
 // preassignments.*-only holder must not also see the unrelated
 // manager/employee assignments sub-tab, and vice versa.
 const TEAM_SUBTAB_PERMISSIONS = {
-  assignments: [PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage],
+  assignments: [
+    PERMISSIONS.accessManage,
+    PERMISSIONS.teamAssignmentsManage,
+    PERMISSIONS.teamAssignmentsView,
+    PERMISSIONS.teamAssignmentsManageAssignments,
+    PERMISSIONS.teamAssignmentsManageExclusions,
+  ],
   preassignments: [
     PERMISSIONS.accessManage, PERMISSIONS.teamAssignmentsManage,
     PERMISSIONS.preassignmentsView, PERMISSIONS.preassignmentsManage,
+    PERMISSIONS.teamAssignmentsView, PERMISSIONS.teamAssignmentsManageAssignments,
   ],
 } as const;
 
@@ -584,6 +613,14 @@ export function AdminView() {
 
   const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived" | "lookup">("users");
   const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
+  // "Manage team visibility" (v2.10.0 §3): lifted navigation state from
+  // Access Lookup into Team Assignments' prospective mode - deliberately
+  // plain component state, never a URL query param, so a normalized
+  // personal email never lands in browser history (approved plan, Part 1
+  // Proposal C / Part 6 §3).
+  const [prospectiveTarget, setProspectiveTarget] = useState<{ email_normalized: string; client_id: string } | null>(
+    null,
+  );
   const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls" | "test">(() => {
     if (typeof window === "undefined") return "eligible";
     const wanted = new URLSearchParams(window.location.search).get("invtab");
@@ -1262,13 +1299,22 @@ export function AdminView() {
 
       {activeCategory === "access" && (
         <nav aria-label="Access and Relationships sections" className="sticky top-2 z-20 mt-3 grid grid-cols-2 gap-1.5 rounded-xl border bg-white/95 p-1.5 shadow-sm backdrop-blur md:grid-cols-5" style={{ borderColor: "#f4c7ad" }}>
-          {[
-            ["users", "Users", "People and roles"],
-            ["relationships", "Relationships", "Client access scope"],
-            ["effective", "Effective Access", "Individual capabilities"],
-            ["derived", "Derived Access", "Automated access rules"],
-            ["lookup", "Access Lookup", "Pre-login identity search"],
-          ]
+          {ACCESS_SUBTAB_ORDER
+            // Reorder (v2.10.0 §1): Access Lookup, Users, Relationships,
+            // Effective Access, Derived Access - sourced from the SAME
+            // ACCESS_SUBTAB_ORDER array ACCESS_SUBTAB_PERMISSIONS's key
+            // order mirrors, so the two can never silently drift apart.
+            .map((id) => {
+              const labels: Record<keyof typeof ACCESS_SUBTAB_PERMISSIONS, [string, string]> = {
+                lookup: ["Access Lookup", "Pre-login identity search"],
+                users: ["Users", "People and roles"],
+                relationships: ["Relationships", "Client access scope"],
+                effective: ["Effective Access", "Individual capabilities"],
+                derived: ["Derived Access", "Automated access rules"],
+              };
+              const [label, description] = labels[id];
+              return [id, label, description] as const;
+            })
             .filter(([id]) => permittedAccessSubtabs.includes(id as keyof typeof ACCESS_SUBTAB_PERMISSIONS))
             .map(([id, label, description]) => (
             <button key={id} type="button" role="tab" aria-label={label} aria-selected={accessSubsection === id} onClick={() => setAccessSubsection(id as typeof accessSubsection)} className={`cursor-pointer rounded-lg px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 ${accessSubsection === id ? "shadow-sm" : "hover:bg-orange-50"}`} style={accessSubsection === id ? { background: "linear-gradient(110deg, #fff0e8, #fff9e8)", color: "#b9341b" } : { color: "var(--dt-text-primary)" }}>
@@ -1448,6 +1494,17 @@ export function AdminView() {
       <AccessLookupSection
         headers={headers}
         hidden={activeCategory !== SECTION_CATEGORY["admin-relationships"] || accessSubsection !== "lookup"}
+        canManageTeamVisibility={hasAnyPermission(me, [
+          PERMISSIONS.accessManage,
+          PERMISSIONS.teamAssignmentsManage,
+          PERMISSIONS.teamAssignmentsManageAssignments,
+          PERMISSIONS.teamAssignmentsManageExclusions,
+        ])}
+        onManageTeamVisibility={(target) => {
+          setProspectiveTarget(target);
+          setActiveCategory(SECTION_CATEGORY["admin-team"]);
+          setTeamSubsection("assignments");
+        }}
       />
 
       {/* ---------------- Team members (TEAM_SCOPED managers) ---------------- */}
@@ -1457,6 +1514,8 @@ export function AdminView() {
         users={users}
         employees={employees}
         relationships={relationships}
+        prospectiveTarget={prospectiveTarget}
+        onClearProspectiveTarget={() => setProspectiveTarget(null)}
         runAction={runAction}
         teamKeys={MUTATION_KEYS.team}
       />

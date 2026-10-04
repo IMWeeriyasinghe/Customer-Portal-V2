@@ -11,6 +11,7 @@ Canonical scenario: five Organisation-wide Viewers, exactly one also directly
 granted impersonation.use -> only that one gains the capability; the other
 four are unchanged.
 """
+
 from datetime import UTC, datetime
 
 import pytest
@@ -20,6 +21,7 @@ from app.models.rbac import ROLE_ORG_WIDE_VIEWER, UserRole
 from app.repositories.rbac import (
     active_permission_keys_for_user,
     get_role_by_key,
+    grant_permission,
     seed_rbac_catalogue,
 )
 from app.services.permissions import compute_permissions
@@ -32,9 +34,7 @@ def rbac_seeded(seeded):
 
     def _grant_role(user_key: str, role_key: str) -> None:
         role = get_role_by_key(db, role_key)
-        db.add(
-            UserRole(user_id=seeded["users"][user_key].id, role_id=role.id, granted_at=datetime.now(UTC))
-        )
+        db.add(UserRole(user_id=seeded["users"][user_key].id, role_id=role.id, granted_at=datetime.now(UTC)))
         db.commit()
 
     seeded["grant_role"] = _grant_role
@@ -132,15 +132,29 @@ def test_no_self_escalation(rbac_seeded, client_factory):
 
 def test_non_portal_administrator_cannot_grant_even_with_access_manage(rbac_seeded, client_factory):
     """A user given access.manage *directly* (not the role) still cannot
-    grant permissions - the endpoint checks the actor's real role."""
+    grant permissions - the endpoint checks the actor's real role.
+
+    v2.10.0: access.manage moved into the non-grantable set, so a FRESH
+    grant through the API (POST /users/{id}/permissions) is now itself
+    rejected (400) - that policy has its own dedicated test elsewhere
+    (test_legacy_permission_transition.py). This test's actual subject is
+    unrelated to grantability - whether an existing direct access.manage
+    holder is still blocked by the portal_administrator-role check - so it
+    simulates a pre-existing legacy holder via the repository layer
+    directly (grant_permission), exactly how such a holder would already
+    exist from before this release, rather than through the now-rejecting
+    endpoint.
+    """
     db = rbac_seeded["db"]
     delegate = rbac_seeded["users"]["client_user_a"]
-    # Portal Admin gives the delegate access.manage directly.
-    r = client_factory("admin").post(
-        f"/api/v1/admin/users/{delegate.id}/permissions",
-        json={"permission_key": "access.manage", "reason": "User admin helper"},
+    grant_permission(
+        db,
+        user_id=delegate.id,
+        permission_key="access.manage",
+        granted_by_user_id=None,
+        reason="Pre-existing legacy grant",
     )
-    assert r.status_code == 201, r.text
+    db.commit()
     assert "access.manage" in compute_permissions(db, delegate).permissions
 
     # The delegate can now READ the user list...
@@ -182,9 +196,7 @@ def test_protected_owner_direct_grant_cannot_be_revoked(rbac_seeded, client_fact
 
     # A direct grant to the protected owner is a harmless no-op capability-wise,
     # but revoke must be refused for clarity.
-    r = client_factory("admin").delete(
-        f"/api/v1/admin/users/{owner.id}/permissions/impersonation.use"
-    )
+    r = client_factory("admin").delete(f"/api/v1/admin/users/{owner.id}/permissions/impersonation.use")
     assert r.status_code == 403
     assert "protected" in r.json()["detail"].lower()
 

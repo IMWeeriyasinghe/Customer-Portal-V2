@@ -14,6 +14,7 @@ Uses the shared authorization fixtures (seeded / client_factory) - the same
 BP/CM source data already seeded there (emp_a1.manager_email,
 client_managers["a"]) rather than duplicating fixture setup.
 """
+
 from datetime import UTC, datetime
 
 import pytest
@@ -262,9 +263,15 @@ def test_bp_prospective_scope_matches_the_real_first_login_scope(seeded, monkeyp
     now = dt(2026, 8, 28, tzinfo=UTC)
     db.add(
         DerivedAccessGrant(
-            user_id=real_user.id, entra_object_id=real_user.entra_object_id or "", kind=KIND_BUSINESS_PARTNER,
-            employee_id=report.id, status=GRANT_ACTIVE, source=SOURCE_REPORTS_TO,
-            source_key=f"derived:bp:{real_user.id}:{report.id}", first_derived_at=now, last_verified_at=now,
+            user_id=real_user.id,
+            entra_object_id=real_user.entra_object_id or "",
+            kind=KIND_BUSINESS_PARTNER,
+            employee_id=report.id,
+            status=GRANT_ACTIVE,
+            source=SOURCE_REPORTS_TO,
+            source_key=f"derived:bp:{real_user.id}:{report.id}",
+            first_derived_at=now,
+            last_verified_at=now,
         )
     )
     db.commit()
@@ -338,13 +345,19 @@ def test_team_scoped_with_two_portal_selected_and_one_distinct_bamboo_employee(s
     # A third, distinct employee on client_a reached only via a BambooHR
     # Client Manager junction for this exact email+client.
     emp3 = Employee(
-        bamboo_employee_id="100", first_name="Extra", last_name="Bamboo", display_name="Extra Bamboo",
+        bamboo_employee_id="100",
+        first_name="Extra",
+        last_name="Bamboo",
+        display_name="Extra Bamboo",
         job_title="Specialist",
     )
     db.add(emp3)
     db.flush()
     eca3 = EmployeeClientAssignment(
-        employee_id=emp3.id, client_id=client_a.id, source_key="k-extra", status="CURRENT",
+        employee_id=emp3.id,
+        client_id=client_a.id,
+        source_key="k-extra",
+        status="CURRENT",
     )
     db.add(eca3)
     db.flush()
@@ -434,11 +447,7 @@ def test_team_scoped_with_active_exclusion_hides_the_bamboo_employee(seeded):
     manager = seeded["users"]["manager_team_b"]  # pre-existing TEAM_SCOPED manager for client_b
     hidden_emp = seeded["employees"]["b2"]
 
-    assignment = (
-        db.query(UserClientAssignment)
-        .filter_by(user_id=manager.id, client_id=client_b.id)
-        .one()
-    )
+    assignment = db.query(UserClientAssignment).filter_by(user_id=manager.id, client_id=client_b.id).one()
     db.add(ManagerEmployeeAssignment(user_client_assignment_id=assignment.id, employee_id=hidden_emp.id))
     db.add(
         TeamMemberExclusion(
@@ -541,6 +550,78 @@ def test_legacy_null_manager_scope_preserves_client_wide_compatibility(seeded):
     assert r.eligible is True
     assert r.scope.visible_employee_ids == {emp1.id, emp2.id}
     assert r.scope.client_relationships[0].manager_scope == "CLIENT_WIDE"
+
+
+def test_dual_coverage_exclusion_hides_employee_covered_by_both_sources(seeded):
+    """
+    v2.10.0 highest-risk regression test (Part 1a / Part 6 §6 of the
+    approved plan - the "Asha" scenario).
+
+    An email can simultaneously be (a) BambooHR-CM-derived for a client
+    via client_managers/employee_client_assignment_managers, AND (b) have
+    a separate, pending TEAM_SCOPED CLIENT_MANAGER PortalPreassignment for
+    the SAME client. Before the fix, compute_prospective_scope's
+    cm_client_ids loop unconditionally unions the BambooHR-derived
+    employee into scope.visible_employee_ids *before* the TEAM_SCOPED
+    preassignment branch runs - so even if that second branch tried to
+    subtract an active PortalPreassignmentTeamExclusion for the same
+    employee, the employee is already irreversibly present from the first
+    union. A correct fix must defer BOTH sources' contributions for this
+    client into one pending set and subtract the exclusion exactly once,
+    mirroring compute_scope()'s own dual-coverage fix.
+
+    This test hides the dual-covered employee via an ACTIVE
+    PortalPreassignmentTeamExclusion and asserts they are absent from the
+    prospective preview. It must fail against the naive/pre-fix
+    implementation (confirmed by running it before the fix landed).
+    """
+    from app.models.preassignment_team_exclusion import PortalPreassignmentTeamExclusion
+
+    db = seeded["db"]
+    client_a = seeded["clients"]["a"]
+    emp1 = seeded["employees"]["a1"]  # the dual-covered employee - must end up hidden
+    emp2 = seeded["employees"]["a2"]  # portal-selected, must remain visible
+    now = datetime.now(UTC)
+
+    # Source (a): BambooHR Client Manager junction for emp1 on client_a.
+    eca1 = db.query(EmployeeClientAssignment).filter_by(employee_id=emp1.id, client_id=client_a.id).one()
+    cm = seeded["client_managers"]["a"]
+    cm.manager_email_normalized = "dual@example.com"
+    db.add(
+        EmployeeClientAssignmentManager(
+            employee_client_assignment_id=eca1.id,
+            client_manager_id=cm.id,
+            source_key=f"{eca1.id}:dual",
+            is_current=True,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+
+    # Source (b): a separate, pending TEAM_SCOPED preassignment for the
+    # SAME client + SAME email, portal-selecting emp2 (not emp1).
+    pa = _team_scoped_preassignment(
+        db, email="dual@example.com", client_id=client_a.id, manager_scope=MANAGER_SCOPE_TEAM_SCOPED
+    )
+    db.add(PortalPreassignmentEmployeeAssignment(portal_preassignment_id=pa.id, employee_id=emp2.id))
+    db.flush()
+
+    # The admin hides the dual-covered BambooHR employee pre-login.
+    db.add(
+        PortalPreassignmentTeamExclusion(
+            portal_preassignment_id=pa.id, employee_id=emp1.id, status=EXCLUSION_STATUS_ACTIVE
+        )
+    )
+    db.commit()
+
+    r = compute_prospective_scope(db, "dual@example.com")
+
+    assert r.eligible is True
+    assert emp1.id not in r.scope.visible_employee_ids, (
+        "dual-coverage hazard: BambooHR-CM union pre-empted the exclusion subtraction"
+    )
+    assert emp2.id in r.scope.visible_employee_ids
+    assert r.scope.visible_client_ids == {client_a.id}
 
 
 def test_team_scoped_parity_with_real_post_conversion_scope(seeded, monkeypatch, request):

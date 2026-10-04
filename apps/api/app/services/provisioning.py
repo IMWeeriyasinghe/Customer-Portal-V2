@@ -56,8 +56,15 @@ from app.models.preassignment import (
     PortalPreassignment,
     PortalPreassignmentEmployeeAssignment,
 )
+from app.models.preassignment_team_exclusion import (
+    EXCLUSION_STATUS_ACTIVE as PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+)
+from app.models.preassignment_team_exclusion import (
+    PortalPreassignmentTeamExclusion,
+)
+from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
-from app.services.scope import team_member_employee_ids_valid_for_client
+from app.services.scope import _bamboo_client_manager_employee_ids, team_member_employee_ids_valid_for_client
 
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
@@ -342,6 +349,13 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
             target_id=str(assignment.id),
             details={"client_id": str(client.id), "team_member_count": len(team_rows)},
         )
+        _carry_forward_preassignment_exclusions(
+            db,
+            user=user,
+            preassignment=preassignment,
+            assignment=assignment,
+            client=client,
+        )
         return True
 
     # CLIENT_WIDE (explicit choice, or a legacy NULL-scope row interpreted
@@ -356,6 +370,93 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
         )
     )
     return True
+
+
+def _carry_forward_preassignment_exclusions(
+    db: Session,
+    *,
+    user: User,
+    preassignment: PortalPreassignment,
+    assignment: UserClientAssignment,
+    client: Client,
+) -> None:
+    """
+    At real TEAM_SCOPED conversion (immediately after the real
+    UserClientAssignment + ManagerEmployeeAssignment rows above are
+    created, same uncommitted transaction), carries forward every
+    surviving ACTIVE PortalPreassignmentTeamExclusion on this
+    preassignment into a real TeamMemberExclusion row - but only after
+    re-validating the excluded employee is STILL BambooHR-derived for
+    this exact email+client at the moment of conversion (the same
+    current-validity source app/services/scope.py's resolver itself
+    uses). A stale exclusion (the named employee drifted off this client,
+    or was never otherwise valid) is skipped, never blocks conversion,
+    and is audited rather than silently dropped. Both outcomes stay
+    inside the same uncommitted transaction as the rest of conversion -
+    atomic, no partially-converted state ever observable.
+    """
+    exclusions = (
+        db.query(PortalPreassignmentTeamExclusion)
+        .filter(
+            PortalPreassignmentTeamExclusion.portal_preassignment_id == preassignment.id,
+            PortalPreassignmentTeamExclusion.status == PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    if not exclusions:
+        return
+
+    currently_valid_ids = _bamboo_client_manager_employee_ids(
+        db, email_normalized=user.email_normalized, client_id=client.id
+    )
+    for exclusion in exclusions:
+        if exclusion.employee_id in currently_valid_ids:
+            db.add(
+                TeamMemberExclusion(
+                    user_client_assignment_id=assignment.id,
+                    employee_id=exclusion.employee_id,
+                    status=EXCLUSION_STATUS_ACTIVE,
+                    reason=exclusion.reason,
+                    created_by_user_id=exclusion.created_by_user_id,
+                )
+            )
+            db.flush()
+            new_exclusion = (
+                db.query(TeamMemberExclusion)
+                .filter(
+                    TeamMemberExclusion.user_client_assignment_id == assignment.id,
+                    TeamMemberExclusion.employee_id == exclusion.employee_id,
+                )
+                .order_by(TeamMemberExclusion.created_at.desc())
+                .first()
+            )
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="team_member_exclusion.carried_forward",
+                target_type="team_member_exclusion",
+                target_id=str(new_exclusion.id) if new_exclusion else str(exclusion.id),
+                details={
+                    "user_client_assignment_id": str(assignment.id),
+                    "employee_id": str(exclusion.employee_id),
+                    "source_portal_preassignment_team_exclusion_id": str(exclusion.id),
+                    "originally_created_by_user_id": (
+                        str(exclusion.created_by_user_id) if exclusion.created_by_user_id else None
+                    ),
+                },
+            )
+        else:
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="preassignment_team_exclusion.carry_forward_skipped_stale",
+                target_type="preassignment_team_exclusion",
+                target_id=str(exclusion.id),
+                details={
+                    "employee_id": str(exclusion.employee_id),
+                    "reason": "no_longer_bamboo_derived_for_client",
+                },
+            )
 
 
 def find_matching_preassignment(db: Session, email_normalized: str) -> PortalPreassignment | None:
