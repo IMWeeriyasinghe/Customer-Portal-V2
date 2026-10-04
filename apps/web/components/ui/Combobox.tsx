@@ -3,6 +3,8 @@
 import { createPortal } from "react-dom";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { InlineLoader } from "../admin/InlineLoader";
+
 export interface ComboboxOption {
   value: string;
   label: string;
@@ -81,7 +83,14 @@ export function Combobox({
    * it are completely unaffected.
    */
   onQueryChange?: (query: string) => void;
-  /** Shows a non-blocking loading row in the dropdown while the caller's async search is in flight. No effect unless onQueryChange is also used. */
+  /**
+   * Shows a non-blocking loading row in the dropdown while the caller's
+   * async search is in flight (no effect unless `onQueryChange` is also
+   * used). v2.11.1: when `showDropdownIndicator` is also set, this
+   * additionally swaps the chevron for an inline spinner inside the field
+   * itself for the same duration - both signals share one `loading` flag,
+   * never diverge.
+   */
   loading?: boolean;
   /**
    * "client" (default, unchanged behaviour): this component re-filters
@@ -323,7 +332,18 @@ export function Combobox({
       : null;
 
   return (
-    <div ref={rootRef} className={`relative w-full min-w-0 max-w-full sm:w-auto ${className ?? ""}`}>
+    // v2.11.1 fix: this wrapper's own width classes now exactly mirror the
+    // <input>'s own width classes below (`w-full ... sm:w-56`), instead of
+    // the previous `sm:w-auto` (which, as a plain block element, stretches
+    // to fill whatever width its caller's layout gives it - e.g. a flex-1
+    // container). When this wrapper was wider than the fixed-width input
+    // nested inside it, the chevron/spinner (both `absolute right-0`,
+    // anchored to THIS wrapper's own right edge) rendered visibly detached
+    // from the input's actual right edge, reading as an unrelated floating
+    // arrow rather than part of one combobox. Matching the two widths
+    // exactly guarantees the anchor always coincides with the input's real
+    // edge, regardless of the caller's surrounding layout.
+    <div ref={rootRef} className={`relative w-full min-w-0 max-w-full sm:w-56 ${className ?? ""}`}>
       <label htmlFor={`${baseId}-input`} className="sr-only">
         {label}
       </label>
@@ -382,28 +402,41 @@ export function Combobox({
         onKeyDown={onKeyDown}
       />
 
-      {showDropdownIndicator && (
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-hidden="true"
-          disabled={disabled}
-          className="absolute inset-y-0 right-0 flex items-center pr-2.5 disabled:cursor-not-allowed"
-          style={{ color: "var(--dt-text-muted)" }}
-          // mousedown+preventDefault, same reasoning as option selection
-          // above: avoids the input blurring (and the popup closing)
-          // before the click is handled.
-          onMouseDown={(e) => {
-            e.preventDefault();
-            if (disabled) return;
-            setOpen(true);
-            inputRef.current?.focus();
-          }}
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
+      {showDropdownIndicator && loading ? (
+        // v2.11.1: while a caller's async search (or initial-options
+        // fetch) is genuinely in flight, the chevron is temporarily
+        // replaced by the same shared spinner already used beside the
+        // Impersonation target-person combobox (InlineLoader), in the
+        // exact spot the chevron occupies - never both at once, so
+        // nothing overlaps. The chevron reappears the instant `loading`
+        // goes false (success, empty result, or error alike).
+        <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2.5">
+          <InlineLoader label="Loading suggestions…" size="xs" visuallyHiddenLabel />
+        </span>
+      ) : (
+        showDropdownIndicator && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            disabled={disabled}
+            className="absolute inset-y-0 right-0 flex items-center pr-2.5 disabled:cursor-not-allowed"
+            style={{ color: "var(--dt-text-muted)" }}
+            // mousedown+preventDefault, same reasoning as option selection
+            // above: avoids the input blurring (and the popup closing)
+            // before the click is handled.
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (disabled) return;
+              setOpen(true);
+              inputRef.current?.focus();
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )
       )}
 
       {/* Screen-reader-only result count announcement on filter change. */}

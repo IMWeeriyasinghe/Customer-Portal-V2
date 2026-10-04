@@ -93,6 +93,7 @@ export function AccessLookupSection({
   headers,
   hidden,
   initialOptions,
+  initialOptionsLoading = false,
   canManageTeamVisibility,
   onManageTeamVisibility,
 }: {
@@ -107,6 +108,14 @@ export function AccessLookupSection({
    * identities - those remain typed-search-only.
    */
   initialOptions: AccessLookupSummary[];
+  /**
+   * v2.11.1: true while AdminView's preload registry is still fetching
+   * `initialOptions` for the first time (same pattern as Relationships'
+   * `usersLoading`/`clientsLoading`). Drives the combobox's in-field
+   * spinner before the admin has typed anything; once typing starts,
+   * `searchLoading` (below) takes over instead.
+   */
+  initialOptionsLoading?: boolean;
   /** Whether the current admin holds at least one applicable Team Assignments management permission (v2.10.0 §3) - gates whether "Manage team visibility" ever renders. */
   canManageTeamVisibility: boolean;
   /** Navigates into Team Assignments' prospective mode for this identity+client (v2.10.0 §3). */
@@ -232,7 +241,11 @@ export function AccessLookupSection({
                 if (email) openDetail(email);
               }}
               onQueryChange={setQuery}
-              loading={searchLoading}
+              // v2.11.1: whichever list is actually relevant right now
+              // drives the spinner - the initial (pre-typing) preload
+              // while the query is empty, the debounced server search
+              // once the admin starts typing. Never both at once.
+              loading={query.trim() ? searchLoading : initialOptionsLoading}
               filterMode="server"
               allowFreeText
               onFreeTextSubmit={(text) => openDetail(text)}

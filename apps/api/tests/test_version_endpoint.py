@@ -23,6 +23,11 @@ def test_version_shape_and_defaults():
     assert isinstance(body["git_sha"], str)
     assert isinstance(body["build_id"], str)
     assert isinstance(body["build_time"], str)
+    # v2.11.1: release_date is always present as a string field (possibly
+    # empty on a plain local/CI run with no RELEASE_DATE env var) - never
+    # absent from the payload shape, so the frontend footer can rely on
+    # the key existing.
+    assert isinstance(body["release_date"], str)
     assert body["environment"]
     # Test env uses a SQLite DB with no alembic_version table populated by
     # this test run, so migration may legitimately be None - the endpoint
@@ -45,6 +50,7 @@ def test_version_reflects_env_overrides(monkeypatch):
     monkeypatch.setenv("GIT_SHA", "deadbeef1234")
     monkeypatch.setenv("BUILD_ID", "42")
     monkeypatch.setenv("BUILD_TIME", "2026-09-03T00:00:00Z")
+    monkeypatch.setenv("RELEASE_DATE", "2026-10-04")
     get_settings.cache_clear()
     try:
         client = TestClient(app)
@@ -53,6 +59,7 @@ def test_version_reflects_env_overrides(monkeypatch):
         assert body["git_sha"] == "deadbeef1234"
         assert body["build_id"] == "42"
         assert body["build_time"] == "2026-09-03T00:00:00Z"
+        assert body["release_date"] == "2026-10-04"
     finally:
         get_settings.cache_clear()
 

@@ -15,6 +15,18 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
   // Display-formatted ("02 Oct 2026"); "" (never a half-broken string)
   // when releaseDate is empty or unparseable - see formatReleaseDate.
   const releaseDateDisplay = formatReleaseDate(buildInfo.releaseDate);
+  // v2.11.1: once we know this is a genuine deployed build (appVersion is
+  // set), always show a third row for the release date - a real date when
+  // we have one, "Release date unavailable" when the metadata is genuinely
+  // missing/unparseable, rather than silently omitting the row (which
+  // reads as "there is no release date concept", not "it's missing"). A
+  // totally empty local/dev run (no appVersion at all) still shows
+  // nothing extra, same as before.
+  const releaseDateRow = releaseDateDisplay
+    ? `Released ${releaseDateDisplay}`
+    : buildInfo.appVersion
+      ? "Release date unavailable"
+      : null;
 
   const full = [
     "Customer Portal V2",
@@ -23,7 +35,11 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
     buildInfo.gitSha ? `commit ${buildInfo.gitSha.slice(0, 12)}` : null,
     buildInfo.buildId ? `build ${buildInfo.buildId}` : null,
     buildInfo.buildTime ? buildInfo.buildTime : null,
-    releaseDateDisplay ? `released ${releaseDateDisplay}` : null,
+    releaseDateDisplay
+      ? `released ${releaseDateDisplay}`
+      : releaseDateRow
+        ? releaseDateRow.toLowerCase()
+        : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -43,7 +59,7 @@ export function VersionFooter({ collapsed }: { collapsed: boolean }) {
             Customer Portal V2
           </span>
           <span className="block">{label}</span>
-          {releaseDateDisplay && <span className="block">Released {releaseDateDisplay}</span>}
+          {releaseDateRow && <span className="block">{releaseDateRow}</span>}
         </>
       )}
     </div>
