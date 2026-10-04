@@ -181,19 +181,18 @@ def test_hide_on_client_wide_preassignment_is_400(client_factory, seeded):
 
 
 def test_restore_unknown_pair_is_404(client_factory, seeded):
-    pa, _emp = _bamboo_pa(seeded, email="perm.restore404@example.com")
-    db = pa.__class__  # noop, just to avoid unused import flags
-    from app.models.preassignment import PortalPreassignment  # local import, matches module convention
+    """Restoring a (preassignment, employee) pair with no exclusion row at
+    all - never hidden in the first place - is a 404, not a silent no-op
+    success. A known preassignment but an employee who was never hidden is
+    exactly the "no row exists at all" case the endpoint's own docstring
+    describes."""
+    db = seeded["db"]
+    pa, emp = _bamboo_pa(seeded, email="perm.restore404@example.com")
+    _grant(db, seeded["users"]["no_relationship"], "team_assignments.manage_exclusions")
+    c = client_factory("no_relationship")
 
-    _ = db
-    import app.repositories.rbac as _rbac  # noqa: F401 - ensure module import ordering, defensive only
-
-    client_factory("no_relationship")
-    # no permission granted on purpose here isn't the point - grant it:
-    sess = PortalPreassignment  # placeholder to keep imports tidy; unused
-    _ = sess
-    raise_ = False
-    _ = raise_
+    r = c.post(f"/api/v1/admin/preassignments/{pa.id}/restore", json={"employee_id": str(emp.id)})
+    assert r.status_code == 404, r.text
 
 
 # --------------------------------------------------------------------------- #
