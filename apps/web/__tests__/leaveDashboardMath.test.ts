@@ -33,6 +33,7 @@ function makeRequest(overrides: Partial<RecentRequestRow>): RecentRequestRow {
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -57,6 +58,7 @@ function makeTeamRow(overrides: Partial<TeamBalanceRow>): TeamBalanceRow {
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -195,6 +197,30 @@ describe("CSV export", () => {
     const csv = teamBalancesToCsv([makeTeamRow({})]);
     expect(csv.split("\r\n")[0]).toBe('"Team Member","Client","TotalBalanceHours","UnitSuffix"');
     expect(csv).toContain('"h"');
+  });
+
+  it("teamBalancesToCsv exports every current client for a multi-client employee, comma-joined, never blank (Scenario 9)", () => {
+    const csv = teamBalancesToCsv([
+      makeTeamRow({
+        employee_name: "Dual Client Employee",
+        clients: [{ id: "c1", name: "Acme Corp" }, { id: "c2", name: "Beta Logistics" }],
+        client_id: null,
+        client_name: "Acme Corp, Beta Logistics",
+      }),
+    ]);
+    expect(csv).toContain('"Acme Corp, Beta Logistics"');
+  });
+
+  it("requestsToCsv exports every current client for a multi-client employee, comma-joined, never blank (Scenario 9)", () => {
+    const csv = requestsToCsv([
+      makeRequest({
+        employee_name: "Dual Client Employee",
+        clients: [{ id: "c1", name: "Acme Corp" }, { id: "c2", name: "Beta Logistics" }],
+        client_id: null,
+        client_name: "Acme Corp, Beta Logistics",
+      }),
+    ]);
+    expect(csv).toContain('"Acme Corp, Beta Logistics"');
   });
 });
 

@@ -542,6 +542,15 @@ export interface TeamLeaveTypeBalance {
   units: string;
 }
 
+// One of an employee's CURRENT client relationships, resolved the same
+// authoritative way Assigned Team is - never the denormalized,
+// independently-resolved client_id a leave balance/request snapshot can
+// carry, which can go stale/null after a transient BambooHR sync failure.
+export interface ClientRef {
+  id: string;
+  name: string;
+}
+
 export interface TeamBalanceRow {
   employee_id: string;
   employee_number: string;
@@ -552,6 +561,13 @@ export interface TeamBalanceRow {
   last_name: string;
   preferred_name: string;
   has_photo: boolean;
+  // Every one of this employee's CURRENT client assignments. Empty when
+  // the employee has none (e.g. a future starter) - never a guessed value.
+  clients: ClientRef[];
+  // --- Compatibility fields, derived from `clients` above - never a
+  // silent "first client wins". client_name is every current client's
+  // name, comma-joined; client_id is populated only when there is
+  // EXACTLY one current client (null for zero or more than one).
   client_id: string | null;
   client_name: string | null;
   is_internal_bench: boolean;
@@ -567,6 +583,8 @@ export interface RecentRequestRow {
   last_name: string;
   preferred_name: string;
   has_photo: boolean;
+  // See TeamBalanceRow above for the exact same clients/compat-field contract.
+  clients: ClientRef[];
   client_id: string | null;
   client_name: string | null;
   is_internal_bench: boolean;

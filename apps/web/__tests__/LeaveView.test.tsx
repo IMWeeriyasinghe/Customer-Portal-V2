@@ -24,6 +24,7 @@ const mockTeamBalances = [
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -40,6 +41,7 @@ const mockTeamBalances = [
     last_name: "Perera",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -56,6 +58,7 @@ const mockRequests = [
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -76,6 +79,7 @@ const mockRequests = [
     last_name: "Perera",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -187,6 +191,45 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     // Only Tharindu's "requested" row should remain in the Recent Requests table.
     expect(within(recentSection).queryAllByText("Nadia Silva")).toHaveLength(0);
     expect(within(recentSection).getByText("Tharindu Perera")).toBeInTheDocument();
+  });
+
+  it("filtering team balances by client matches an employee assigned to ANY of their current clients (Scenario 8)", async () => {
+    vi.mocked(api.getTeamBalances).mockResolvedValue([
+      ...mockTeamBalances,
+      {
+        employee_id: "3",
+        employee_number: "241",
+        employee_name: "Dual Client Employee",
+        first_name: "Dual",
+        last_name: "Client",
+        preferred_name: "",
+        has_photo: false,
+        clients: [
+          { id: "c1", name: "Acme Corp" },
+          { id: "c2", name: "Beta Logistics" },
+        ],
+        client_id: null,
+        client_name: "Acme Corp, Beta Logistics",
+        is_internal_bench: false,
+        classification: "external" as const,
+        balances: [{ leave_type_name: "Leave", balance: 80, used_year_to_date: 0, units: "hours" }],
+      },
+    ]);
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("Dual Client Employee").length).toBeGreaterThan(0));
+
+    const balancesSection = screen.getByRole("region", { name: "Leave balances by team member" });
+    const user = userEvent.setup();
+
+    // Filtering by the SECOND of the dual employee's two current clients
+    // (one neither single-client employee belongs to) must still keep them
+    // visible - a multi-client employee matches on ANY current client, not
+    // just a "primary" one.
+    await user.click(within(balancesSection).getByLabelText("Filter team balances by client"));
+    await user.click(await screen.findByRole("option", { name: "Beta Logistics" }));
+    expect(within(balancesSection).getByText("Dual Client Employee")).toBeInTheDocument();
+    // Nadia/Tharindu (Acme Corp only) are correctly excluded by the Beta Logistics filter.
+    expect(within(balancesSection).queryByText("Nadia Silva")).not.toBeInTheDocument();
   });
 
   // LeaveView/AnalyticsSection read `me` via lib/MeContext's useMe(), which
