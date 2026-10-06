@@ -603,7 +603,15 @@ function TeamBalancesSection({
                         </div>
                       </td>
                       {showClientContext && <td className="px-3 py-2">{row.client_name || "—"}</td>}
-                      <td className="px-3 py-2 font-medium">{totalBalanceHours(row).toFixed(2)}h</td>
+                      <td className="px-3 py-2 font-medium">
+                        {row.balances.length === 0 ? (
+                          <span className="font-normal italic" style={{ color: "var(--dt-text-muted)" }}>
+                            No leave balance available
+                          </span>
+                        ) : (
+                          `${totalBalanceHours(row).toFixed(2)}h`
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -744,7 +752,13 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
           </p>
         </div>
         <p className="ml-auto text-lg font-bold" style={{ color: "var(--dt-text-primary)" }}>
-          {total.toFixed(2)}h
+          {row.balances.length === 0 ? (
+            <span className="text-sm font-normal italic" style={{ color: "var(--dt-text-muted)" }}>
+              No leave balance available
+            </span>
+          ) : (
+            `${total.toFixed(2)}h`
+          )}
         </p>
       </div>
 

@@ -166,7 +166,14 @@ export function requestsToCsv(requests: RecentRequestRow[]): string {
 export function teamBalancesToCsv(rows: TeamBalanceRow[]): string {
   return buildCsv(
     ["Team Member", "Client", "TotalBalanceHours", "UnitSuffix"],
-    rows.map((r) => [r.employee_name, r.client_name ?? "", totalBalanceHours(r).toFixed(2), "h"])
+    rows.map((r) => [
+      r.employee_name,
+      r.client_name ?? "",
+      // An employee with no LeaveBalanceSnapshot at all gets an explicit
+      // marker here too - never a "0.00" that reads as a real zero balance.
+      r.balances.length === 0 ? "No leave balance available" : totalBalanceHours(r).toFixed(2),
+      r.balances.length === 0 ? "" : "h",
+    ])
   );
 }
 
