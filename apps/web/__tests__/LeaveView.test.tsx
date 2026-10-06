@@ -297,6 +297,34 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
+  it("shows 'No leave balance available' for an in-scope employee with no balance data, never a fabricated 0.00h (v2.12.1)", async () => {
+    vi.mocked(api.getTeamBalances).mockResolvedValue([
+      ...mockTeamBalances,
+      {
+        employee_id: "4",
+        employee_number: "242",
+        employee_name: "No Balance Employee",
+        first_name: "No",
+        last_name: "Balance",
+        preferred_name: "",
+        has_photo: false,
+        clients: [{ id: "c1", name: "Acme Corp" }],
+        client_id: "c1",
+        client_name: "Acme Corp",
+        is_internal_bench: false,
+        classification: "external" as const,
+        balances: [],
+      },
+    ]);
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("No Balance Employee").length).toBeGreaterThan(0));
+
+    const balancesSection = screen.getByRole("region", { name: "Leave balances by team member" });
+    // Exactly the one no-data employee gets the explicit marker - the two
+    // employees with real balances keep showing their real totals, unaffected.
+    expect(within(balancesSection).getAllByText("No leave balance available")).toHaveLength(1);
+  });
+
   it("Export Report and Export Leave Balances buttons are present and enabled once data loads", async () => {
     render(<LeaveView />);
     await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));

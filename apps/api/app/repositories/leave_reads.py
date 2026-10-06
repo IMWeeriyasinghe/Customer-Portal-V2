@@ -67,12 +67,27 @@ def list_current_team_balances(
     db: Session, scope: Scope
 ) -> list[
     tuple[
-        uuid.UUID, str, str, str, str, str, str, bool, str, float, float, str,
+        uuid.UUID, str, str, str, str, str, str, bool, str | None, float | None, float | None, str | None,
     ]
 ]:
     """
+    Employee-driven (not snapshot-driven, v2.12.1): every in-scope ACTIVE
+    employee gets at least one row, even when they have no
+    LeaveBalanceSnapshot at all - mirroring list_visible_employees()
+    (Assigned Team), which never requires leave data to show an employee.
+    A snapshot-driven INNER JOIN previously made an otherwise-visible
+    employee vanish from this dashboard whenever BambooHR's "Portal Leave
+    Balance Sync" custom report (keyed by Employee Number) couldn't resolve
+    them - confirmed live for two real, in-scope, multi-current-client
+    employees who both have a blank Employee Number but DO have real
+    LeaveRequest history, so they were never actually "no data", just
+    invisible to this one query's INNER JOIN. leave_type_name/balance/
+    used_year_to_date/units are None (never a fabricated 0) for an
+    employee with no snapshot - the caller renders this as "No leave
+    balance available", never as a real zero balance.
+
     One row per (employee, leave_type) at each employee's LATEST as_of_date
-    only (docs/CORE_UI_PARITY.md "Leave Management Dashboard" - the Team
+    (docs/CORE_UI_PARITY.md "Leave Management Dashboard" - the Team
     Balances table shows current balances, not the full historical
     snapshot series that per-employee leave-requests/-balances keeps).
 
@@ -124,20 +139,25 @@ def list_current_team_balances(
             LeaveBalanceSnapshot.used_year_to_date,
             LeaveBalanceSnapshot.units,
         )
-        .join(
+        .outerjoin(
             latest_dates,
+            latest_dates.c.employee_id == Employee.id,
+        )
+        .outerjoin(
+            LeaveBalanceSnapshot,
             (LeaveBalanceSnapshot.employee_id == latest_dates.c.employee_id)
             & (LeaveBalanceSnapshot.leave_type_id == latest_dates.c.leave_type_id)
             & (LeaveBalanceSnapshot.as_of_date == latest_dates.c.as_of_date),
         )
-        .join(Employee, Employee.id == LeaveBalanceSnapshot.employee_id)
-        .join(LeaveType, LeaveType.id == LeaveBalanceSnapshot.leave_type_id)
+        .outerjoin(LeaveType, LeaveType.id == LeaveBalanceSnapshot.leave_type_id)
         # Team-facing operational view: an inactive team member's historical
         # balance rows still exist (never deleted), but they don't appear
         # in this bulk dashboard listing - same "active only" rule as
         # Assigned Team.
         .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
     )
+    if employee_ids is not None:
+        query = query.filter(Employee.id.in_(employee_ids))
 
     return query.order_by(Employee.display_name).all()
 

@@ -211,6 +211,12 @@ describe("CSV export", () => {
     expect(csv).toContain('"Acme Corp, Beta Logistics"');
   });
 
+  it("teamBalancesToCsv marks a no-balance-data employee explicitly, never as a fabricated 0.00 (v2.12.1)", () => {
+    const csv = teamBalancesToCsv([makeTeamRow({ employee_name: "No Balance Employee", balances: [] })]);
+    expect(csv).toContain('"No leave balance available"');
+    expect(csv).not.toContain('"0.00","h"');
+  });
+
   it("requestsToCsv exports every current client for a multi-client employee, comma-joined, never blank (Scenario 9)", () => {
     const csv = requestsToCsv([
       makeRequest({

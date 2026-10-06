@@ -77,14 +77,20 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
                 balances=[],
             )
             order.append(emp_id)
-        grouped[emp_id].balances.append(
-            TeamLeaveTypeBalance(
-                leave_type_name=type_name,
-                balance=float(balance),
-                used_year_to_date=float(used_ytd),
-                units=units,
+        # type_name is None for an employee with no LeaveBalanceSnapshot at
+        # all (the LEFT JOIN's empty side) - never fabricate a zero-balance
+        # entry for them; TeamBalanceRow.balances simply stays [], which the
+        # frontend renders as "No leave balance available", never as a real
+        # zero (see list_current_team_balances' docstring).
+        if type_name is not None:
+            grouped[emp_id].balances.append(
+                TeamLeaveTypeBalance(
+                    leave_type_name=type_name,
+                    balance=float(balance),
+                    used_year_to_date=float(used_ytd),
+                    units=units,
+                )
             )
-        )
 
     # Resolve every employee's CURRENT client relationship(s) in one batched
     # call - the same authoritative, scope-correct source Assigned Team uses
