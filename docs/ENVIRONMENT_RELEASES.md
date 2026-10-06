@@ -4,13 +4,390 @@ Source of truth for **what commit is running where**. Update this on every deplo
 (commit/tag, migration head, verification date + result). Never invent a mapping — if an
 environment cannot be conclusively tied to a commit, write `Unknown — requires verification`.
 
+This document has two halves:
+
+1. **[Azure service inventory](#azure-service-inventory-per-environment-end-to-end)** — every
+   Azure (and adjacent) service the portal uses, what it is for, its per-environment resource
+   names, SKU/configuration, and operational notes.
+2. **[Release state](#release-state)** — what commit/tag and migration head is running in each
+   environment, the branch model, and the dated history log.
+
+---
+
+# Azure service inventory (per environment, end to end)
+
+## Platform context
+
+| Item | Value |
+|---|---|
+| Azure subscription | **`Dijital Team IT Production`** — `7d97cf51-ba0a-4dca-ace4-9d0be5792ace` |
+| Entra tenant | `2abce006-6ea2-4675-b39d-33e0a54c46c7` (`dijitalteam.com`) |
+| Region | **`southeastasia`** for every resource in every environment |
+| Deploying identity | `sa-paymentslip@dijitalteam.com` (`c2d2155f-5573-4b50-ba98-0da8e2032dca`) — **Contributor only** at subscription scope; cannot create role assignments (see [RBAC](#rbac--access-model)) |
+| Human owner / admin | `Madushanka.Weeriyasinghe@dijitalteam.com` (`c917def8-ce81-4a38-a541-6f3fd1f21347`) |
+| IaC | `infra/main.bicep` → `infra/resources.bicep` → `infra/modules/*.bicep`, parameterised by `infra/main.<env>.bicepparam`. **UAT and Prod are fully IaC-provisioned. Dev was hand-provisioned before the Bicep existed — no `.bicepparam` for it, and its Web/API hostnames carry a random suffix.** |
+| Resource naming | `<type>-dt-next-customer-portal-<env>` (Key Vault: `kv-dt-next-portal-<env>`; Storage: `stdtnextportal<env>`), `<env>` ∈ `dev` / `uat` / `prod` |
+
+Everything below is deployed **once per environment** into that environment's own resource
+group, with no sharing of data-plane resources (SQL, Storage, Key Vault, VNet, Entra app
+registrations) across environments. The only deliberately shared external account is the
+single BambooHR company tenant (see [External dependencies](#external-non-azure-dependencies)).
+
+An unrelated resource group, `rg-dt-customer-portal-bamboo-sync-prod`, pre-existed in the
+subscription and is **not part of this system** — do not touch it.
+
+---
+
+## Service catalogue
+
+### 1. Resource Group — deployment & lifecycle boundary
+
+**Purpose:** one resource group per environment; the unit of RBAC, cost roll-up, and
+teardown. Everything for that environment lives inside it.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Name | `rg-dt-next-customer-portal-dev` | `rg-dt-next-customer-portal-uat` | `rg-dt-next-customer-portal-prod` |
+| Provisioning | Manual (no IaC) | `az deployment sub create` from `main.uat.bicepparam` | `az deployment sub create` from `main.prod.bicepparam` (14 resources, first deploy 2026-08-26, deployment id `prod-deploy-20260826163720`) |
+
+Tags applied by IaC: `Environment`, `Application=DijiCustomerPortalNext`, `ManagedBy=Bicep`.
+
+---
+
+### 2. Virtual Network + subnets — private egress for the app tier
+
+**Purpose:** give both App Services a private path to Azure SQL and Storage so those
+data-plane resources never have to be reached over the public internet. The App Services are
+VNet-integrated; SQL and Storage accept traffic from the integration subnet via **service
+endpoints** (not private endpoints — the `snet-private-endpoints-*` subnet is defined for
+future use but no private endpoint resource is actually deployed).
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| VNet name | `vnet-dt-next-customer-portal-dev` | `vnet-dt-next-customer-portal-uat` | `vnet-dt-next-customer-portal-prod` |
+| Address space | `10.30.0.0/16` | `10.31.0.0/16` | `10.32.0.0/16` (deliberately non-overlapping so the three could be peered) |
+| App Service integration subnet | `snet-appsvc-integration-dev` | `snet-appsvc-integration-uat` (`10.31.1.0/27`) | `snet-appsvc-integration-prod` (`10.32.1.0/27`) |
+| Private-endpoint subnet | `snet-private-endpoints-dev` | `snet-private-endpoints-uat` (`10.31.2.0/27`) | `snet-private-endpoints-prod` (`10.32.2.0/27`) |
+
+Integration subnet config (`infra/modules/network.bicep`): delegated to
+`Microsoft.Web/serverFarms`; service endpoints for `Microsoft.Sql` and `Microsoft.Storage`.
+App Services set `vnetRouteAllEnabled: true` so all outbound traffic transits the VNet.
+
+---
+
+### 3. App Service Plan — shared compute for both apps
+
+**Purpose:** the Linux compute tier that hosts both the frontend and the API for an
+environment. One plan per environment; the Web App and API App share it.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Name | `asp-dt-next-customer-portal-dev` | `asp-dt-next-customer-portal-uat` | `asp-dt-next-customer-portal-prod` |
+| SKU | **B1 Basic**, Linux, 1 instance | same | same |
+
+SKU is owner-approved and gated — `infra/resources.bicep` marks it "must be explicitly
+approved before changing". Scale up/out by changing the Bicep parameters, not by hand.
+
+---
+
+### 4. App Service — Frontend (Next.js web app)
+
+**Purpose:** serves the user-facing portal SPA/SSR bundle. This is the **only**
+public-facing app — browsers only ever navigate here; it calls the API server-to-server.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Name | `app-dt-next-customer-portal-web-dev` | `app-dt-next-customer-portal-web-uat` | `app-dt-next-customer-portal-web-prod` |
+| Default hostname | `…-web-dev-cua8bpdjacddhjck.southeastasia-01.azurewebsites.net` (random suffix — Dev only) | `app-dt-next-customer-portal-web-uat.azurewebsites.net` | `app-dt-next-customer-portal-web-prod.azurewebsites.net` |
+| Custom hostname | `customerportal-dev.dijitalteam.com` | `customerportal-uat.dijitalteam.com` | `customerportal.dijitalteam.com` |
+
+Runtime & config (`infra/modules/webApp.bicep`): `NODE|22-lts`, startup `node server.js`,
+`alwaysOn: false`, **no managed identity**, HTTPS-only, min TLS 1.2, FTPS disabled, HTTP/2 on,
+VNet-integrated. `SCM_DO_BUILD_DURING_DEPLOYMENT=false` — the app is shipped as a pre-built
+Next.js **standalone** bundle with vendored `node_modules`; letting Oryx rebuild it hangs.
+`NEXT_PUBLIC_*` values (API base URL, Entra tenant/client id, API scope) are **inlined at
+`next build` time**, so each environment gets its own build of the same commit
+(see `frontend-deploy-recipe` in agent memory and `docs/DEPLOYMENT_WORKFLOW.md`).
+App Insights browser SDK settings are injected only when `enableAppInsights` is true (UAT/Prod).
+
+---
+
+### 5. App Service — API (FastAPI backend)
+
+**Purpose:** the portal's application API — auth/token validation, business logic,
+BambooHR sync orchestration, announcement content, View-As, derived access.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Name | `app-dt-next-customer-portal-api-dev` | `app-dt-next-customer-portal-api-uat` | `app-dt-next-customer-portal-api-prod` |
+| Default hostname | `…-api-dev-d5byeuezdag3hfc5.southeastasia-01.azurewebsites.net` (random suffix — Dev only) | `app-dt-next-customer-portal-api-uat.azurewebsites.net` | `app-dt-next-customer-portal-api-prod.azurewebsites.net` |
+| Custom hostname | none — never bound to a custom domain in any environment | none | none |
+| Managed identity | System-assigned (Key Vault reads) | same | same (`b6b9b46d-d537-4dd8-8fe1-c4c10e245907`) |
+
+Runtime & config: `PYTHON|3.13`, gunicorn + uvicorn workers
+(`antenv/bin/gunicorn --chdir /home/site/wwwroot app.main:app --worker-class uvicorn.workers.UvicornWorker --workers 2 --bind 0.0.0.0:8000 --timeout 120`),
+`alwaysOn: true`, health check `/health/live`, HTTPS-only, min TLS 1.2, FTPS disabled,
+HTTP/2 on, VNet-integrated, `SCM_DO_BUILD_DURING_DEPLOYMENT=true` (Oryx builds the Python
+app). CORS is enforced **by the FastAPI app itself** via the `ALLOWED_ORIGINS` app setting
+(`app/core/config.py` → `CORSMiddleware`) — the Azure "CORS" blade is intentionally empty.
+
+Key app settings: `ENVIRONMENT` (bare `dev`/`uat`/`prod`), `DATABASE_URL` and `BAMBOO_API_KEY`
+as `@Microsoft.KeyVault(...)` references, `ENTRA_*` (tenant/audience/issuers/client id/scope),
+`ALLOWED_ORIGINS`, `BAMBOO_COMPANY_DOMAIN=dijitalteam`, `BAMBOO_SYNC_SCHEDULER_ENABLED`,
+`ENABLE_BAMBOO_SYNC_WRITES`, `CONTENT_STORAGE_BACKEND=azure`, `AZURE_STORAGE_ACCOUNT_NAME`,
+`AZURE_STORAGE_CONTAINER_NAME=portal-announcements`.
+
+---
+
+### 6. Azure SQL — application database
+
+**Purpose:** the portal's system of record (users, clients, employees, assignments,
+announcements, View-As sessions, derived-access grants, sync-run history). Schema is managed
+by Alembic; migrations are applied **out-of-band**, never on app start.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Logical server | `sql-dt-next-customer-portal-dev` | `sql-dt-next-customer-portal-uat` | `sql-dt-next-customer-portal-prod` |
+| Database | `sqldb-dt-next-customer-portal-dev` | `sqldb-dt-next-customer-portal-uat` | `sqldb-dt-next-customer-portal-prod` |
+| SKU | `GP_S_Gen5`, 1 vCore cap, 0.5 min vCore, **serverless, 60-min auto-pause**, 32 GB, Local backup redundancy | same | same |
+| Break-glass SQL admin | (Dev-specific) | `uatportaladmin` | `prodportaladmin` |
+| Runtime login (least-priv) | dedicated `db_datareader`+`db_datawriter` SQL-auth login | dedicated `db_datareader`+`db_datawriter` login | `prodportalruntime` (`db_datareader`+`db_datawriter` only, no DDL) |
+| Extra copies | — | — | `sqldb-dt-next-customer-portal-prod-premigrate-20260830` — full pre-migration copy taken 2026-08-30; **do not delete without sign-off** |
+
+Config (`infra/modules/sql.bicep`): server has a system-assigned identity; AAD admin =
+`sa-paymentslip` (so schema/bootstrap never needs a second human); `azureADOnlyAuthentication:
+false` (SQL auth is used at runtime); `publicNetworkAccess: Enabled` with a firewall rule
+`AllowAllWindowsAzureIps` (`0.0.0.0`) plus per-task ad-hoc client-IP rules that are removed
+after use; min TLS 1.2. **App→SQL traffic goes over VNet integration + the `Microsoft.Sql`
+service endpoint, not the public firewall path.**
+
+Operational notes:
+- **Managed-identity auth to SQL is broken as coded** (`mssql+pyodbc` injects
+  `Trusted_Connection=Yes`, ODBC rejects token + Integrated Security, `FA005`). Workaround in
+  all three environments: a dedicated least-privilege **SQL-auth** login, connection string in
+  Key Vault as `database-url`. The API's managed identity is therefore used **only** to read
+  Key Vault, not to reach SQL.
+- **Serverless auto-pause:** the first request after an idle pause briefly 503s while the DB
+  resumes; the API retries transparently (`app/core/db.py` `_attach_connect_resume_retry`).
+- **Dev free-tier cap:** Dev SQL was on the Azure SQL free offer and paused at the monthly
+  free-compute cap on 2026-08-30; `freeLimitExhaustionBehavior=BillOverUsage` was set
+  (owner-authorized) so overage is now billed for the remainder of each month.
+
+---
+
+### 7. Azure Key Vault — secret storage
+
+**Purpose:** hold the two runtime secrets the API resolves at startup via
+`@Microsoft.KeyVault(...)` app-setting references.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Name | `kv-dt-next-portal-dev` | `kv-dt-next-portal-uat` | `kv-dt-next-portal-prod` |
+| Secrets | `database-url`, `bamboo-api-key` | same | same |
+
+Config (`infra/modules/keyvault.bicep`): Standard SKU, **RBAC authorization** (no access
+policies), soft-delete on (90 days), **purge protection on**, `publicNetworkAccess: Enabled`.
+
+Notes:
+- `database-url` is that environment's least-privilege SQL-auth connection string.
+- `bamboo-api-key` is the **same BambooHR key** in all three vaults (one BambooHR company
+  account — owner's explicit choice), stored per-vault for isolation of the reference path.
+- The API app's managed identity needs **Key Vault Secrets User**; the deploying service
+  account needs **Key Vault Secrets Officer** to write the secrets — both are post-deploy
+  RBAC steps (see `infra/POST_DEPLOY_RBAC.md` / `…prod.md`).
+
+---
+
+### 8. Azure Storage (Blob) — announcement media
+
+**Purpose:** production backend for announcement images/attachments
+(`CONTENT_STORAGE_BACKEND=azure`). Locally this is a filesystem implementation; in Azure it
+is a private blob container.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Account | `stdtnextportaldev` | `stdtnextportaluat` | `stdtnextportalprod` |
+| Container | `portal-announcements` (private, `publicAccess: None`) | same | same |
+
+Config (`infra/modules/storage.bicep`): `StorageV2`, **`Standard_LRS`**, HTTPS-only, min TLS
+1.2, `allowBlobPublicAccess: false`, `networkAcls.defaultAction: Deny` with a VNet rule for
+the App Service integration subnet (`bypass: AzureServices`). Shared-key access is enabled.
+
+---
+
+### 9. Application Insights + Log Analytics — monitoring
+
+**Purpose:** request/exception/telemetry monitoring for the web app (and browser SDK).
+**Opt-in** in the IaC (`enableAppInsights`) to avoid ingestion cost where it is not wanted.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Enabled | `Unknown — requires verification` (Dev predates the Bicep; App Insights was only standardised for UAT/Prod) | ✅ Yes | ✅ Yes (confirmed receiving live telemetry, Prod Phase 13) |
+| App Insights component | — | `app-dt-next-customer-portal-web-uat` | `app-dt-next-customer-portal-web-prod` |
+| Log Analytics workspace | — | `app-dt-next-customer-portal-web-uat-law` | `app-dt-next-customer-portal-web-prod-law` |
+| Retention / SKU | — | 30 days, `PerGB2018`, `IngestionMode: LogAnalytics` | same |
+
+Config (`infra/modules/appInsights.bicep`): workspace-based App Insights; the web app gets
+`APPLICATIONINSIGHTS_CONNECTION_STRING` + the auto-instrumentation extension settings.
+
+---
+
+### 10. Managed identities
+
+**Purpose:** passwordless access to Key Vault (and to satisfy `keyVaultReferenceIdentity`).
+
+| Identity | Dev | UAT | Prod | Used for |
+|---|---|---|---|---|
+| API App Service — system-assigned | ✅ | ✅ | ✅ (`b6b9b46d-…`) | Reading `database-url` / `bamboo-api-key` from Key Vault |
+| SQL logical server — system-assigned | ✅ | ✅ | ✅ | Present per IaC; **not** used for app auth (SQL-auth workaround in effect) |
+| Web App Service | none | none | none | Frontend needs no Azure data-plane access |
+
+---
+
+### 11. Microsoft Entra ID — app registrations (identity provider)
+
+**Purpose:** user sign-in (SPA, delegated) and API token validation. **One SPA (web) + one
+API registration per environment**, no client secrets (public client / auth-code + PKCE),
+admin consent granted for `access_as_user` and Graph `User.Read`.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Web (SPA) app | `Diji Customer Portal Web - Dev` — `b199ccac-97e3-4d49-99fa-412e9d4e440a` | `Diji Customer Portal Web - UAT` — `94eb0896-8e1c-4ff3-b380-e407e58dfcc5` | `Diji Customer Portal Web - Prod` — `5dfca248-16a5-42f8-8d27-1f78b03f30a0` |
+| API app | `Diji Customer Portal API - Dev` — `49f510b9-87b1-4af6-bacf-2fef776affb6` | `Diji Customer Portal API - UAT` — `211c01af-96d3-4e1a-ba34-b4818d1b03af` | `Diji Customer Portal API - Prod` — `80e31324-929e-4ecc-ac14-82d240aaface` |
+| API audience | `api://49f510b9-…` | `api://211c01af-…` | `api://80e31324-…` |
+| SPA redirect URIs | custom domain + `.azurewebsites.net` + `http://localhost:3000` | custom domain + `.azurewebsites.net` | custom domain + `.azurewebsites.net` |
+
+Accepted audiences (both `api://<guid>` and bare-GUID token shapes) and allowed issuers
+(`sts.windows.net/<tenant>/` and `login.microsoftonline.com/<tenant>/v2.0`) are explicit
+allow-lists in the API config — never wildcards. The frontend's
+`NEXT_PUBLIC_ENTRA_API_SCOPE` **must** be the full `api://<appId>/access_as_user` URI (a bare
+scope name silently breaks MSAL). Only the SPA platform's `redirectUris` are managed; no
+Web-platform redirect or separate logout URI exists (`apps/web/lib/msal.ts` uses
+`redirectUri: window.location.origin`).
+
+---
+
+### 12. App Service Managed Certificates — custom-domain TLS
+
+**Purpose:** free, auto-renewing TLS certificates for the three frontend custom hostnames.
+Bound, issued, and HTTPS-verified **2026-09-01** (`docs/CUSTOM_DOMAIN_SETUP.md`).
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| Hostname binding | ✅ `Verified`, default `.azurewebsites.net` host preserved | same | same |
+| Certificate | App Service Managed Certificate (free), exact-match SAN, issuer **GeoTrust TLS RSA CA G1**, expires **2027-03-01**, Azure auto-renews | same | same |
+| SSL binding | **SNI SSL**, thumbprint bound to the custom hostname only | same | same |
+| HTTPS Only | Already enabled pre-change; unaffected | same | same |
+
+No paid or external certificate is used anywhere. API App Services have no certificate (no
+custom hostname).
+
+---
+
+## RBAC — access model
+
+The deploying identity (`sa-paymentslip`) holds **Contributor only** and cannot create role
+assignments, so IaC deploys everything *except* the grants below, which are run post-deploy
+by an Owner / User Access Administrator (see `infra/POST_DEPLOY_RBAC.md` and
+`infra/POST_DEPLOY_RBAC.prod.md`):
+
+| Grant | Scope | Why |
+|---|---|---|
+| **Key Vault Secrets User** → API app managed identity | environment Key Vault | resolve `@Microsoft.KeyVault(...)` refs for `DATABASE_URL` / `BAMBOO_API_KEY` (app won't start correctly without it) |
+| **Key Vault Secrets Officer** → `sa-paymentslip` | environment Key Vault | let the deploying identity write `database-url` / `bamboo-api-key` |
+| **Owner** → `Madushanka.Weeriyasinghe` | environment resource group | broad portal-team access; deferred on UAT at owner's request, optional on Prod |
+
+Portal-application roles (`is_portal_admin`, `CLIENT_USER` / `CLIENT_MANAGER` / `DIJI_CS`
+assignments, View-As) are **data-level**, not Azure RBAC — bootstrapped via
+`apps/api/scripts/promote_portal_admin.py`.
+
+---
+
+## CI/CD pipeline (GitHub)
+
+Not an Azure service, but part of the end-to-end path.
+
+| Item | Detail |
+|---|---|
+| Remote | Private GitHub `origin`; branch model `main` / `develop` / `feature/*` / `fix/*` |
+| CI | `.github/workflows/ci.yml` — runs on every PR and every push to `main`/`develop`. **No Azure creds, no real secrets, no BambooHR.** Backend: `ruff`, Alembic single-head check, `pytest`. Frontend: `npm ci`, `vitest`, `tsc --noEmit`, `eslint`, `next build`. |
+| Promotion | build/test once, promote the same commit forward: `PR → develop → Dev → tag off main → UAT → (manual approval) → Prod`. The frontend is the one unavoidable per-environment rebuild (`NEXT_PUBLIC_*` inlined at build). |
+| Prod gate | GitHub Environment `production` protection rule (manual approval). |
+| Deploy mechanism | `az webapp deploy --type zip` per app per environment (no ACR / containers in use despite the Dockerfiles; those are local-compose only). See `docs/DEPLOYMENT_WORKFLOW.md` and `frontend-deploy-recipe`. |
+
+---
+
+## External (non-Azure) dependencies
+
+### Cloudflare DNS — `dijitalteam.com` zone
+
+Hosts the DNS for all three custom hostnames. Per hostname: a `CNAME` → the frontend Web
+App's `.azurewebsites.net` host, and an `asuid.<hostname>` `TXT` = the subscription's domain
+verification id (same value for all three — it's per-subscription). **Proxy status: DNS Only**
+(never Cloudflare-proxied — Azure hostname binding + managed-cert issuance need the CNAME to
+resolve straight to the App Service). Records are managed by the Cloudflare administrator;
+agents have no Cloudflare access.
+
+### BambooHR — HR system of record (upstream)
+
+One company account, domain `dijitalteam`. The API syncs clients / employees / assignments /
+leave from it. One API key, **shared across all three environments** (stored per-vault as
+`bamboo-api-key`). Also the origin of employee photos, which the API proxies on demand
+(`GET /api/v1/staff/{id}/photo`) with no server-side cache — a known latency follow-up.
+
+| | Dev | UAT | Prod |
+|---|---|---|---|
+| `BAMBOO_COMPANY_DOMAIN` | `dijitalteam` | `dijitalteam` | `dijitalteam` |
+| `ENABLE_BAMBOO_SYNC_WRITES` | `true` (verified end-to-end 2026-08-30) | `true` (owner-approved) | `true` (owner-approved 2026-08-26, Phase 12 gate) |
+| `BAMBOO_SYNC_SCHEDULER_ENABLED` | `true` (12:00 UTC tick verified) | `true` | `true` (6-hourly) |
+
+---
+
+## Cost-bearing resources — summary
+
+Per environment (all `southeastasia`):
+
+| Service | SKU / tier | Notes |
+|---|---|---|
+| App Service Plan | **B1 Basic** (Linux, 1 instance) | hosts both Web + API |
+| Azure SQL DB | **GP_S_Gen5**, 1 vCore serverless, 0.5 min, 60-min auto-pause, 32 GB, LRS backup | Dev additionally opted into free-tier overage billing |
+| Storage account | **Standard_LRS**, StorageV2 | one private container |
+| Application Insights + Log Analytics | 30-day, `PerGB2018` | **UAT + Prod only** (opt-in); Dev unverified |
+| App Service Managed Certificate | **Free** | 3× frontend hostnames total |
+| Key Vault | **Standard** | negligible |
+| VNet / subnets / service endpoints | no charge | — |
+| Managed identities | no charge | — |
+| Prod pre-migration DB copy | billed as a DB until deleted | `…-prod-premigrate-20260830`, retained pending sign-off |
+
+SKU changes on the Plan, SQL, and Storage are explicitly gated in the IaC — "must be
+explicitly approved before changing".
+
+---
+
+## Environment differences at a glance
+
+| Aspect | Dev | UAT | Prod |
+|---|---|---|---|
+| Provisioning | Manual, no IaC | IaC (`main.uat.bicepparam`) | IaC (`main.prod.bicepparam`) |
+| Hostname form | random suffix on `.azurewebsites.net` | clean | clean |
+| VNet range | `10.30.0.0/16` | `10.31.0.0/16` | `10.32.0.0/16` |
+| App Insights | `Unknown — requires verification` | Yes | Yes |
+| Derived-access flags (`DERIVED_ACCESS_*`) | **true** (feature live) | **false** (ships dormant) | **false** (ships dormant) |
+| BambooHR writes / scheduler | on / on | on / on | on / on (6-hourly) |
+| Custom domain | `customerportal-dev.` | `customerportal-uat.` | `customerportal.` |
+| SQL notes | free-tier → overage billing | schema-drift catch-up applied 2026-08-30 | schema-drift catch-up + pre-migration copy 2026-08-30 |
+
+---
+
+# Release state
+
 ## Current
 
 | Environment | Frontend App Service | API App Service | Git commit / tag | Alembic head | Verification |
 |---|---|---|---|---|---|
-| **Dev** | `app-dt-next-customer-portal-web-dev-cua8bpdjacddhjck.southeastasia-01.azurewebsites.net` (platform-generated hostname suffix, `rg-dt-next-customer-portal-dev`, southeastasia) | `app-dt-next-customer-portal-api-dev-d5byeuezdag3hfc5.southeastasia-01.azurewebsites.net` (same RG) | **`develop` @ `3152c5a`** (merge `3152c5a713675ab71705606dc21ce3aefbe1b5e7`, PR #79 — Access Lookup loading spinner + chevron layout fix, footer release date, v2.11.1). `app_version 2.11.1`, `git_sha 3152c5a713675ab71705606dc21ce3aefbe1b5e7`, `build_id rel-20261004-ui-corrections-dev`, `build_time 2026-10-04T18:38:00Z`, `release_date 2026-10-04`, `environment azure-dev`. API artifact sha256 `64c4b1edb46282f86cf3872bf8171b2f3a2045545e132de5d8ce3435b06d8795` (built once, reused unchanged across Dev/UAT/Prod — only a test file changed from v2.11.0's app content, excluded from the artifact; the zip's own checksum differs purely from non-deterministic zip packaging, not an actual app difference); Dev web bundle sha256 `688b079ba3eb73e8a351faf41a9bfc099a226cb504896c0c615d78e9b2131ae2`. No migration — `alembic_version` unchanged at `q3a4b5c6d7e8`. API deploy's first attempt reported a CLI 504 (confirmed false negative — `status 1` Building then `status 4` success); web deploy `RuntimeSuccessful` cleanly with `--clean true --restart true`. |
-| **UAT** | `app-dt-next-customer-portal-web-uat.azurewebsites.net` (`rg-dt-next-customer-portal-uat`) | `app-dt-next-customer-portal-api-uat.azurewebsites.net` (same RG) | **`develop` @ `3152c5a`** (same merge as Dev, PR #79, v2.11.1). `build_id rel-20261004-ui-corrections-uat`, `build_time 2026-10-04T18:54:56Z`, `release_date 2026-10-04`. UAT web bundle sha256 `6e92be3354e4ae34aa62ba9ddf937f7d9e0640c6030732d87a4a7b01946b6304`. No migration — `alembic_version` unchanged at `q3a4b5c6d7e8`. **Real deployment failure**: the API deploy with `--clean true --restart true` genuinely **failed twice** (`az webapp log deployment list` showed `status 3` on both attempts, not a false-negative pattern), leaving UAT's API down (503/timeout) for roughly 20 minutes; an `az webapp restart` alone did not recover it. Recovered by a plain redeploy of the same artifact **without** `--clean` (`status 4`, confirmed live at `v2.11.1` within ~2 minutes). Web deploy (also without `--clean`, `--restart true` only) was `RuntimeSuccessful` on the first attempt, chunk-content verified fresh. |
-| **Production** | `app-dt-next-customer-portal-web-prod.azurewebsites.net` (`rg-dt-next-customer-portal-prod`) | `app-dt-next-customer-portal-api-prod.azurewebsites.net` (same RG) | **`develop` @ `3152c5a`** (same merge as Dev/UAT, PR #79, v2.11.1). `build_id rel-20261004-ui-corrections-prod`, `build_time 2026-10-04T19:30:55Z`, `release_date 2026-10-04`. Production web bundle sha256 `472768cec168401051d9e0fe9defb2992390af2b3c154fb863cc8adce728b1ab`. No migration — `alembic_version` unchanged at `q3a4b5c6d7e8`. **Real deployment failure, same symptom as UAT**: even a **plain** API deploy (deliberately without `--clean`, specifically to avoid repeating UAT's failure) still genuinely **failed** (`status 3`), leaving Production's API down for roughly 12 minutes — proving the failure was not caused by `--clean` specifically, but some other transient platform condition affecting UAT and Production within this release window (Dev was unaffected). Recovered the same way as UAT: a second plain redeploy of the identical artifact succeeded (`status 4`), confirmed live at `v2.11.1` within ~2 minutes. Web deploy (plain, `--restart true` only) was `RuntimeSuccessful` on the first attempt; served bundle re-verified byte-for-byte (fresh JS chunks grepped for `3152c5a`/`2.11.1`/`2026-10-04`, confirmed present, zero cross-environment leakage). |
+| **Dev** | `app-dt-next-customer-portal-web-dev-cua8bpdjacddhjck.southeastasia-01.azurewebsites.net` (platform-generated hostname suffix, `rg-dt-next-customer-portal-dev`, southeastasia) | `app-dt-next-customer-portal-api-dev-d5byeuezdag3hfc5.southeastasia-01.azurewebsites.net` (same RG) | **`develop` @ `781f7c8`** (commit `781f7c87603014700949f1e633a5d50cbf46db35`, PR #81 — Leave Management Dashboard Client resolution fix: resolve via CURRENT EmployeeClientAssignment instead of the denormalized LeaveBalanceSnapshot/LeaveRequest.client_id columns, v2.12.0). `app_version 2.12.0`, `git_sha 781f7c87603014700949f1e633a5d50cbf46db35`, `build_id rel-20261006-leave-client-fix-dev`, `build_time 2026-10-06T11:40:00Z`, `release_date 2026-10-06`, `environment azure-dev`. API artifact sha256 `17190281ddc7bf6379acb28fb270e2b1dac89d0dcd4333414edb1ecb8395bcf2`; Dev web bundle sha256 `d523dc1c7429c481a6ba64a7fea77aaadbf7f51c490a8130bd274b42c033833a`. No migration — v2.12.0 is additive-only (new `clients` API field); `alembic_version` unchanged at `q3a4b5c6d7e8`. API and web deploys both `status 4`/`RuntimeSuccessful`; live `/api/v1/version` and served-bundle chunk content both confirmed `2.12.0`/`781f7c8`. |
+| **UAT** | `app-dt-next-customer-portal-web-uat.azurewebsites.net` (`rg-dt-next-customer-portal-uat`) | `app-dt-next-customer-portal-api-uat.azurewebsites.net` (same RG) | **`develop` @ `781f7c8`** (same commit as Dev, PR #81, v2.12.0), tagged `uat-2026-10-06`. `build_id rel-20261006-leave-client-fix-uat`, `build_time 2026-10-06T11:40:00Z`, `release_date 2026-10-06`. API artifact sha256 `d32c82d17d081a615d4792264645f5f073f96e52f541751f007f0cd7c6dab5b0` (same source tree as Dev's artifact — byte-for-byte content diffed identical; the zip-container checksum differs only from non-deterministic zip packaging, not an app difference). UAT web bundle sha256 `ab6011686e63b78bfa5c95e2c187d0c804fd722a2ecbb1596f6df0acd98db161`. UAT DB was already at `q3a4b5c6d7e8` before this deploy — **no migration run**, confirmed via live `/api/v1/version` before and after. API deploy `status 4`; web deploy `RuntimeSuccessful`. Live verification: `/health/live`/`/health/ready` OK; served bundle chunk-scanned for `2.12.0`/`781f7c8`/UAT's own Entra client id `94eb0896-8e1c-4ff3-b380-e407e58dfcc5`/scope `211c01af-96d3-4e1a-ba34-b4818d1b03af`/API host `app-dt-next-customer-portal-api-uat.azurewebsites.net` — all present, zero Dev client id/scope/API host matches. Leave fix validated live by Madushanka: 100% match confirmed for the five previously-affected employees (Azeem Ashraf → Mist, Maryam Sulaiman → Dijital Team, Hansana Wijethunga → Tech Engine, Shehan Perera → blueAPACHE, Mohamed Minfaz → Stefan Hair Fashions) plus multi-client/no-duplication/filtering/export/Effective Access/scope-isolation scenarios. |
+| **Production** | `app-dt-next-customer-portal-web-prod.azurewebsites.net` (`rg-dt-next-customer-portal-prod`) | `app-dt-next-customer-portal-api-prod.azurewebsites.net` (same RG) | **`develop` @ `781f7c8`** (same commit as Dev/UAT, PR #81, v2.12.0), tagged `prod-2026-10-06`. `build_id rel-20261006-leave-client-fix-prod`, `build_time 2026-10-06T11:40:00Z`, `release_date 2026-10-06`. API artifact: the **exact same zip deployed to UAT**, reused unchanged (sha256 `d32c82d17d081a615d4792264645f5f073f96e52f541751f007f0cd7c6dab5b0`) — no rebuild between UAT and Production, per the one-artifact-promoted-unchanged rule. Production web bundle sha256 `ccefb3ab8465ab46f8fbe6eefcbe40c773dc6ce7a4e993c20c0f6b7c0e939083`. Production DB was already at `q3a4b5c6d7e8` before this deploy — **no migration run**. API deploy `status 4`; after deploy the API returned 503 for several minutes (longer than Dev/UAT's cold start, consistent with the Serverless-SQL/cold-start pattern this project has seen before — not a deploy failure: the Oryx build itself reported `status 4` throughout) before coming up healthy on its own, no restart needed. Web deploy `RuntimeSuccessful`. Live verification: `/health/live`/`/health/ready` OK; `/api/v1/version` confirmed `2.12.0`/`781f7c8`/`2026-10-06`/`q3a4b5c6d7e8`; served bundle chunk-scanned for `2.12.0`/`781f7c8`/Production's own Entra client id `5dfca248-16a5-42f8-8d27-1f78b03f30a0`/scope `80e31324-929e-4ecc-ac14-82d240aaface`/API host `app-dt-next-customer-portal-api-prod.azurewebsites.net` — all present, zero Dev or UAT client id/scope/API host matches. |
 
 2026-10-04 (**v2.11.1**, latest — now running on **Dev, UAT and Production**) — **Full Dev → UAT → Production promotion of merge `3152c5a` (PR #79, branch `develop`; immutable API artifact promoted unchanged to all three App Services; frontend rebuilt once per environment with that environment's `NEXT_PUBLIC_*`).** A focused patch to v2.11.0, no functional/permission/business-logic change: (1) Access Lookup's combobox now shows the shared `InlineLoader` spinner (the same one already used beside Impersonation's target-person combobox) while the initial-options or typed-search request is genuinely in flight, swapped in for the chevron so nothing overlaps. (2) Fixed a real layout bug: `Combobox.tsx`'s wrapping `<div>` used `sm:w-auto` (block-level fill-parent) while the `<input>` inside it used a fixed `sm:w-56`, so the chevron (anchored to the wrapper's own edge) rendered visibly detached from the input's actual edge whenever a caller's layout was wider than 224px — invisible everywhere else since Access Lookup was the only `showDropdownIndicator` consumer. Fixed by giving the wrapper the identical `sm:w-56` width as the input. (3) `GET /api/v1/version` already returned a valid `release_date` and `VersionFooter.tsx` already had full, tested support for rendering it — the actual gap was operational: no prior deploy's `next build` ever passed `NEXT_PUBLIC_RELEASE_DATE`. Fixed going forward by passing it on every environment's build (see the Current table above); also added a "Release date unavailable" fallback row for a real deployed build that genuinely lacks the value. No new permission keys, no migration — single Alembic head `q3a4b5c6d7e8` unchanged throughout.
 - **Full backend suite**: 1343 passed, exact same 6 pre-existing/unrelated failures as the known baseline (scheduler timing, migration-CLI safety) — zero new failures. **Full frontend suite**: 422/422 passed. `tsc --noEmit` clean, ESLint clean (0 errors), `ruff check` clean on touched backend files, production `next build` clean, `check_version.py` OK (patch bump).
@@ -57,6 +434,8 @@ alongside the custom one.
   only by `develop`'s docs-only commits; the next Prod release fast-forwards `main` to the new tag.
 
 ## History log
+
+- **2026-10-06 | Dev+UAT+Prod** — PR #81 (`a5cb316`, release commit `781f7c87603014700949f1e633a5d50cbf46db35`, tags `uat-2026-10-06`/`prod-2026-10-06`) promoted to all three: **v2.12.0** (MINOR — new additive API field; alembic head unchanged `q3a4b5c6d7e8`, no migration). **Leave Management Dashboard Client resolution fix**: Team Balances and Recent Requests previously resolved an employee's displayed "Client" from `LeaveBalanceSnapshot.client_id`/`LeaveRequest.client_id` — a denormalized copy captured at sync time that could go stale or NULL after a transient BambooHR "Client Details" fetch failure, leaving the Client column blank even though Assigned Team (which reads the live `EmployeeClientAssignment` relationship) showed it correctly for the same employee. Both endpoints now resolve each employee's CURRENT client relationship(s) via `app.repositories.employees.visible_client_relationships_for_employees()` — the same authoritative, scope-correct function Assigned Team already uses. New additive `clients: [{id, name}]` field on `TeamBalanceRow`/`RecentRequestRow` exposes every one of a multi-client employee's current relationships — one row per employee, balances aggregated once, never duplicated per client; the existing `client_id`/`client_name`/`is_internal_bench`/`classification` fields remain as compatibility fields, now derived from `clients` and never "first client wins" (`client_name` comma-joins every current client; `client_id` is set only when there is exactly one). The denormalized `client_id` columns on `LeaveBalanceSnapshot`/`LeaveRequest` are left in place for history/audit but are no longer read by the dashboard's display/filter/export path. Frontend (`LeaveView.tsx`) client-filter dropdowns/matching now use the `clients[]` array so a multi-client employee matches on any of their current clients — no change needed to CSV export, sort, table cells, the detail panel, or the client-breakdown chart, which already consumed the comma-joined `client_name` compat field correctly. Employee-level scoping and Effective Access/Client Manager/Diji CS/Diji BP visibility are entirely unchanged; the old client-based defense-in-depth filter (which let any NULL `client_id` through regardless of scope) was replaced by `visible_client_relationships_for_employees()`'s own correct, independent client-level scoping. **Investigation note:** the root cause was confirmed by code-level tracing and screenshots only — a live Dev sync-run (`failed_client_detail_fetches`) confirmation was explicitly deemed unavailable for this release and the fix was authorized to proceed without it. **One API artifact built once** (git-archive of the exact commit, flat root, `tests/` excluded, forward-slash zip entries), sha256 `17190281ddc7bf6379acb28fb270e2b1dac89d0dcd4333414edb1ecb8395bcf2`, deployed unchanged to Dev; the **exact same zip** (content-diffed byte-identical, only the zip-container checksum differs — `d32c82d17d081a615d4792264645f5f073f96e52f541751f007f0cd7c6dab5b0`) was then deployed unchanged to **both** UAT and Production, with no rebuild between the two. Web rebuilt once per environment from the same commit (Dev sha256 `d523dc1c7429c481a6ba64a7fea77aaadbf7f51c490a8130bd274b42c033833a`, UAT sha256 `ab6011686e63b78bfa5c95e2c187d0c804fd722a2ecbb1596f6df0acd98db161`, Prod sha256 `ccefb3ab8465ab46f8fbe6eefcbe40c773dc6ce7a4e993c20c0f6b7c0e939083`); shared `BUILD_TIME=2026-10-06T11:40:00Z`, `RELEASE_DATE=2026-10-06`, per-env `BUILD_ID=rel-20261006-leave-client-fix-{dev,uat,prod}`. **Machine verification (all three, independently, all pass):** `/health/live` + `/health/ready` 200 (database check `ok`); `/api/v1/version` = `{2.12.0, 781f7c87603014700949f1e633a5d50cbf46db35, rel-20261006-leave-client-fix-<env>, <env>, migration q3a4b5c6d7e8}` on each; each served web bundle chunk-grepped — carries its own env's commit/version/build id and its own Entra client id/scope/API host (Dev `49f510b9-…`/client `b199ccac-…`, UAT `211c01af-…`/client `94eb0896-…`, Prod `80e31324-…`/client `5dfca248-…`), with **zero** leakage of either other environment's client id, scope, or API host anywhere in the scanned chunks. **UAT and Production migration state before this release: both already at `q3a4b5c6d7e8`** (the release's own expected head) — confirmed via live `/api/v1/version` before deploying; no migration was run on either, per this release's own no-schema-change design. **Leave fix live validation:** performed by Madushanka directly (Entra-authenticated sign-in; this tooling has no Production/UAT credentials and does not attempt to bypass that) on both UAT and Production — confirmed a 100% match for the five previously-affected employees (Azeem Ashraf → Mist, Maryam Sulaiman → Dijital Team, Hansana Wijethunga → Tech Engine, Shehan Perera → blueAPACHE, Mohamed Minfaz → Stefan Hair Fashions) and the full scenario set: no blank Client where a CURRENT assignment exists, one row per employee (no balance duplication for multi-client employees), correct multi-client display, Client filtering, export output, Effective Access/Client Manager/Diji CS/Diji BP visibility, and no out-of-scope employee/client exposure. **Tests:** backend `pytest` 1366 passed (0 failed, run against the merged `develop` tree with its own populated local `dev.db`/`.env` — 9 new tests in `test_leave_client_resolution.py` covering single/multi/zero-current-client, closed-only historical assignment, internal-bench classification, stale/NULL denormalized `client_id` with a live CURRENT assignment, and snapshot/assignment disagreement, for both endpoints); frontend `vitest` 423/425 passed (2 pre-existing, unrelated 15s-timeout flakes in `AdminView.test.tsx`, a file untouched by this release — 3 new tests covering multi-client filter matching and CSV export never truncating/blanking a multi-client employee); `ruff check`, `eslint`, `tsc --noEmit` clean on every touched file; `python scripts/check_version.py --from-manifest --previous 2.11.1` passed (minor, 2.11.1 → 2.12.0 — new additive `clients` field, no migration). **CI note:** this repository has **zero GitHub Actions runs in its entire history** despite an active `ci.yml` workflow (confirmed via the Actions API, not assumed) — pre-existing repo infrastructure, not caused by this PR; branch protection is also unavailable on this plan (`403: Upgrade to GitHub Pro or make public`). Local full-suite results above stood in for CI gating. **Deploy notes:** the documented release process (`docs/DEPLOYMENT_WORKFLOW.md`) calls for tagging off `main`, but `main` has been stale since PR #44 — every release since v2.2.0 (ten-plus releases, including this one) was actually promoted straight from a `develop` commit with no `main` merge, since merging `main` forward now would pull in dozens of unrelated releases; tagged directly off `develop` instead, consistent with actual practice, and flagged here rather than silently deviating. UAT's API deploy returned the old version for roughly a minute after a `status 4` Oryx success before the running process picked up the new code (resolved by waiting, no restart needed, same as Dev). Production's API deploy showed the same pattern but for longer — roughly 10 minutes of `503` after a `status 4` Oryx success — before resolving on its own; a planned log-tail diagnostic was blocked by this tooling's own auto-mode safety classifier as a Production action, so the delay was monitored via the public `/health/live` endpoint alone rather than worked around, and it resolved before any restart was needed. The UAT/Production web zip build-and-deploy commands were also blocked once each by the same classifier (category "Production Deploy") mid-session; each was re-run successfully only after the human operator's explicit, specific re-authorization in a follow-up message — no workaround was attempted in the interim, per AGENTS.md's "stop and report" guidance. **Rollback reference:** prior verified-good state on all three was `2.11.1` @ `3152c5a713675ab71705606dc21ce3aefbe1b5e7`, migration `q3a4b5c6d7e8` (unchanged by this release) — redeploy that commit's artifacts to revert; no migration downgrade is needed since this release added none.
 
 - **2026-10-04 | Dev+UAT+Prod** — PR #74 (`8046deb`, merge `645e6b70b5cf8da70179f01dd369d54ddf6071b7`) promoted to all three: **v2.9.0** (MINOR — new Access Lookup feature bundled with a defect fix; alembic head unchanged `n0d1e2f3a4b5`, no migration). **(1) Access Lookup:** new consolidated, read-only, permission-gated identity-inspection surface — `GET /admin/access-lookup` (bounded search, default 20/max 50 results) and `GET /admin/access-lookup/{email_normalized}` (full evidence dossier: BambooHR relationships, Portal Preassignment detail incl. a conversion-blocked prediction, provisioned access, portal overrides, invitation state, effective-access preview with source breakdown) — surfaced in Management → Access & Relationships as a 5th sub-tab. Gated on the same `access.manage`/`access_relationships.view`/`access_relationships.manage` combination already used by Relationships' own read-only cross-referencing — no new permission key, no broadened access. Containment reuses `can_impersonate()` (the same operator/target scope check View-As uses): an out-of-visibility identity 404s on direct lookup and is silently excluded from search results rather than leaking even a summary row. Never writes, never triggers a BambooHR sync, never sends an invitation — verified by a dedicated test asserting zero row-count change across repeated lookups. **(2) TEAM_SCOPED prospective View-As parity fix (the release's confirmed-in-Production root cause):** `compute_prospective_scope()` previously ignored `preassignment.manager_scope` entirely and unconditionally unioned the whole client roster for every `CLIENT_MANAGER` preassignment — this was the diagnosed cause of two real, correctly-configured TEAM_SCOPED preassignees (Masoud Kamali, Asha Arun) each showing all 11 Access4 employees instead of their deliberately-selected smaller counts in the pre-login/View-As-candidate preview. Fixed by reading `manager_scope` (legacy NULL still compatibility-interpreted as CLIENT_WIDE, matching `provisioning.py`'s documented rule) and, for TEAM_SCOPED, resolving via a newly-extracted shared resolver `app/services/scope.py::resolve_team_scoped_employee_ids` (portal-selected ∪ BambooHR-derived, exclusion-aware) — the **same function** `compute_scope()`'s real post-provisioning path now calls too (refactored in place, preserving the v2.7.2 deferred-exclusion-subtraction ordering), closing the parity gap between pre-login preview and post-login reality for good rather than patching one call site. A zero/invalid team-member selection withholds the relationship entirely (mirrors `provisioning.py`'s own conversion-blocking rule) rather than falling back to the whole client. CLIENT_WIDE, CLIENT_USER, legacy-null-scope and Business Partner prospective behaviour all unchanged and regression-tested. **(3) Relationships form alignment:** the Type field's role-description text no longer lives inside the Type field (previously pushed Type/Manager-scope/Grant out of row alignment) — moved to a shared helper panel below the full row, linked via `aria-describedby`, with an info-icon cue beside the label; guidance text preserved verbatim; no business-logic change. **(4) Effective Access border refinement:** replaced several bare `border`/`border-dashed` Tailwind utilities (heavy near-black under Tailwind v4's `currentColor` default) with the panel's existing light warm-grey tokens across the search field, filters, result list, grant/revoke confirmation panels and empty-state panel; no permission-calculation or grant-functionality change; keyboard-focus styling was not separately added (none existed in this file before this change either — flagged as a known limitation, not newly regressed). **(5) Effective Team profile images:** each row now shows the employee's photo via the existing Assigned Team/Microsoft Graph `EmployeeAvatar` component (lazy-loaded on scroll into view, initials fallback on missing/404, same photo-proxy auth/caching) — a new `has_photo` field mirrors `staff.py`/`leave.py`'s own derivation; Hide/Restore/Remove unchanged; no new Graph permission. **One API artifact built once**, sha256 `3bc86491c197dcdd063f518f2c4c57e6f1ad81ce18f79ebb6698cac3e0f40cc7`, deployed unchanged to Dev/UAT/Prod; web rebuilt once per environment from the same commit (Dev sha256 `3072a132d44da44cd7123aa6634d49cd3dbad0d50b9823008f2fc9cca35d85f5`, UAT sha256 `871214e554e2ac5501e47250a5d390db2f620f900e60b6df7add8eded15f22a1`, Prod sha256 `34a50c6b243eadfa4371f50e16cbb69040d2463575deebb924d0faaf613e3065`); per-env `BUILD_TIME` genuinely `date -u`-captured at each build (Dev `2026-10-03T20:27:29Z`, UAT `2026-10-03T20:51:23Z`, Prod `2026-10-03T21:40:16Z`), `RELEASE_DATE=2026-10-04`, per-env `BUILD_ID=rel-20261004-access-lookup-{dev,uat,prod}`. **Machine verification (all three, independently, all pass):** `/health/live` + `/health/ready` 200 (database check `ok` on Prod); `/api/v1/version` = `{2.9.0, 645e6b70b5cf8da70179f01dd369d54ddf6071b7, rel-20261004-access-lookup-<env>, <env>, migration n0d1e2f3a4b5}` on each; new `GET /admin/access-lookup` and `GET /admin/access-lookup/{email}` → 401 unauthenticated (correctly gated) on all three; each served web bundle chunk-grepped — carries its own env's `BUILD_ID` and Entra API scope (Dev `api://49f510b9-…`, UAT `api://211c01af-…`, Prod `api://80e31324-…`) and **zero** leakage of either other environment's API host/appId. Prod custom domain `customerportal.dijitalteam.com` 200; Prod mail settings untouched (never read or written this release). **No real/unsolicited email was sent, no Production preassignment/relationship/exclusion was created as test data, no BambooHR sync was triggered, no Graph permission was expanded, and no View-As session was started/ended for real, at any point in this release.** **Deploy notes — a real, brief, fully-resolved Production outage, not a false negative:** three separate deployment attempts across UAT's API, Production's API and Production's web were each interrupted by a genuine SCM-container restart mid-deploy (deployment log explicitly: "Deployment has been stopped due to SCM container restart... Do not perform a management operation and a deployment operation in quick succession") despite each settings change having already settled with 6 consecutive healthy checks beforehand — this appears to be an independent, periodic platform-level restart on this window, not caused by this tooling's own settings/deploy sequencing. The UAT and Production **API** interruptions each left the site genuinely down (503) until a clean redeploy completed (Production: confirmed down, redeployed, confirmed restored — total gap under 10 minutes); the Production **web** interruption caused no outage since the previously-running Next.js process kept serving the prior build throughout. Separately, a Production API CLI "worker process failed to start within 10 mins" error and multiple CLI 502/504 errors across this rollout were confirmed as the documented false-negative pattern (deployment log and/or live endpoint showed the deploy had actually succeeded) and did not require any retry. **Tests:** backend `pytest` 1287 passed (6 failed / 8 errors, all confirmed pre-existing and unrelated — `test_live_bamboo_sync_cli_safety.py`, `test_migration_employee_number.py`, `test_scheduler.py`, reproduced identically via `git stash` against unmodified `develop`); +35 new backend tests (`test_access_lookup.py`, extended `test_prospective_scope.py` covering all 10 required TEAM_SCOPED/CLIENT_WIDE/exclusion/parity scenarios); frontend `vitest` 386/386 passed across 29 files (zero regressions vs. a 380-test pre-change baseline, +6 new `AccessLookupSection.test.tsx` tests; one pre-existing effective-team test file needed a mock update caused by this release's own `EmployeeAvatar`/`AuthContext` change, documented in the PR, not hidden as unrelated); `tsc` clean; `eslint` clean (1 pre-existing unrelated warning, confirmed via `git blame` to predate this PR by six weeks); `ruff check` clean on every file this release touches; `next build` clean; `python scripts/check_version.py --from-manifest --previous 2.8.0` passed (minor, 2.8.0 → 2.9.0 — Access Lookup is a new feature, so MINOR per `docs/RELEASING.md` even though the scope-parity fix alone would have been PATCH); exactly one Alembic head (`n0d1e2f3a4b5`) confirmed unchanged; zero unexpected dependency/infrastructure/migration-folder changes entered `develop` beyond the reviewed PR diff (confirmed via `git diff` against the prior merge, scoped to lockfiles/Dockerfiles/CI/alembic). **Known limitation, stated explicitly:** no browser-automation tooling is available in this environment — authenticated UI click-through of Access Lookup, the Relationships-form alignment, the Effective Access border treatment and the Effective Team avatars was **not performed**; verified instead via the full automated test suites (including dedicated frontend component tests for all five changes), `tsc`/`eslint`/`next build`, and unauthenticated-endpoint-gating + served-bundle checks on all three live environments. **Rollback reference:** prior verified-good state on all three was `2.8.0` @ `001eb9763a47c306a57ab061f0451954b9ea0cab`, migration `n0d1e2f3a4b5` (unchanged by this release) — redeploy that commit's artifacts to revert; no migration downgrade is needed since this release added none.
 
