@@ -4,7 +4,6 @@ from datetime import date
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.client import Client
 from app.models.employee import Employee
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
@@ -68,8 +67,7 @@ def list_current_team_balances(
     db: Session, scope: Scope
 ) -> list[
     tuple[
-        uuid.UUID, str, str, str, str, str, str, bool, uuid.UUID | None, str | None,
-        bool, str, str, float, float, str,
+        uuid.UUID, str, str, str, str, str, str, bool, str, float, float, str,
     ]
 ]:
     """
@@ -79,8 +77,7 @@ def list_current_team_balances(
     snapshot series that per-employee leave-requests/-balances keeps).
 
     Returns (employee_id, employee_number, display_name, first_name,
-    last_name, preferred_name, work_email, has_photo, client_id,
-    client_name, is_internal_bench, classification, leave_type_name,
+    last_name, preferred_name, work_email, has_photo, leave_type_name,
     balance, used_year_to_date, units) - employee_number is the business Employee
     Number (BambooHR "employeeNumber") - the user-facing "Employee ID" -
     never confused with employee_id (the platform UUID, used for routing
@@ -90,8 +87,14 @@ def list_current_team_balances(
     (app/services/display_name.py's resolve_display_name), the same one
     staff.py and Admin pickers use. has_photo mirrors staff.py's own
     has_photo derivation (bool(photo_url)) so Leave's team-member avatars
-    go through the exact same authenticated photo proxy. classification
-    is the single source of truth (app/services/client_classification.py).
+    go through the exact same authenticated photo proxy.
+
+    Client is deliberately NOT resolved here - LeaveBalanceSnapshot.client_id
+    is a denormalized copy captured at sync time and can go stale/null after
+    a transient BambooHR fetch failure. The caller resolves each employee's
+    CURRENT client relationship(s) via
+    app.repositories.employees.visible_client_relationships_for_employees,
+    the same authoritative, scope-correct source Assigned Team uses.
     """
     employee_ids = _scoped_employee_ids(scope, db)
     if employee_ids is not None and not employee_ids:
@@ -116,10 +119,6 @@ def list_current_team_balances(
             Employee.preferred_name,
             Employee.work_email,
             Employee.photo_url,
-            Client.id,
-            Client.name,
-            Client.is_internal_bench,
-            Client.classification,
             LeaveType.name,
             LeaveBalanceSnapshot.balance,
             LeaveBalanceSnapshot.used_year_to_date,
@@ -133,28 +132,12 @@ def list_current_team_balances(
         )
         .join(Employee, Employee.id == LeaveBalanceSnapshot.employee_id)
         .join(LeaveType, LeaveType.id == LeaveBalanceSnapshot.leave_type_id)
-        .outerjoin(Client, Client.id == LeaveBalanceSnapshot.client_id)
         # Team-facing operational view: an inactive team member's historical
         # balance rows still exist (never deleted), but they don't appear
         # in this bulk dashboard listing - same "active only" rule as
         # Assigned Team.
         .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
     )
-    if not scope.is_portal_admin:
-        # Defense in depth: a snapshot's own client_id (when set) must also
-        # be one the caller can see, even though employee-level scoping
-        # already implies this in practice. A derived Business Partner has
-        # zero visible_client_ids by design (scope.py's _apply_derived_grants)
-        # - their authorization is entirely employee-level, so this
-        # client-based check must not apply to their own scoped employees'
-        # rows (it would otherwise blank out all of their leave data even
-        # though the employee-level filter above already authorized it).
-        visible_clients = scope.visible_client_ids
-        query = query.filter(
-            (LeaveBalanceSnapshot.client_id.is_(None))
-            | (LeaveBalanceSnapshot.client_id.in_(visible_clients))
-            | (LeaveBalanceSnapshot.employee_id.in_(scope.bp_derived_employee_ids))
-        )
 
     return query.order_by(Employee.display_name).all()
 
@@ -163,8 +146,7 @@ def list_scoped_leave_requests(
     db: Session, scope: Scope, *, since: date | None = None
 ) -> list[
     tuple[
-        uuid.UUID, str, str, str, str, str, str, bool, uuid.UUID | None, str | None,
-        bool, str, str, LeaveRequest,
+        uuid.UUID, str, str, str, str, str, str, bool, str, LeaveRequest,
     ]
 ]:
     """
@@ -181,10 +163,12 @@ def list_scoped_leave_requests(
     seconds) with no way to shrink it back down.
 
     Returns (employee_id, employee_number, display_name, first_name,
-    last_name, preferred_name, work_email, has_photo, client_id,
-    client_name, is_internal_bench, classification, leave_type_name,
+    last_name, preferred_name, work_email, has_photo, leave_type_name,
     request) - see list_current_team_balances() for why the
-    name/photo/number/email fields are separate.
+    name/photo/number/email fields are separate, and for why client
+    resolution is deliberately not part of this query (the caller joins
+    in each employee's CURRENT client relationship(s) separately, via
+    app.repositories.employees.visible_client_relationships_for_employees).
     """
     employee_ids = _scoped_employee_ids(scope, db)
     if employee_ids is not None and not employee_ids:
@@ -200,30 +184,15 @@ def list_scoped_leave_requests(
             Employee.preferred_name,
             Employee.work_email,
             Employee.photo_url,
-            Client.id,
-            Client.name,
-            Client.is_internal_bench,
-            Client.classification,
             LeaveType.name,
             LeaveRequest,
         )
         .join(Employee, Employee.id == LeaveRequest.employee_id)
         .join(LeaveType, LeaveType.id == LeaveRequest.leave_type_id)
-        .outerjoin(Client, Client.id == LeaveRequest.client_id)
         .filter(Employee.status == ACTIVE_STATUS_CANONICAL)
     )
     if employee_ids is not None:
         query = query.filter(LeaveRequest.employee_id.in_(employee_ids))
-    if not scope.is_portal_admin:
-        # See list_current_team_balances' identical comment: a derived
-        # Business Partner has no visible_client_ids, so this client-based
-        # defense-in-depth must not blank out their own scoped employees'
-        # requests.
-        query = query.filter(
-            (LeaveRequest.client_id.is_(None))
-            | (LeaveRequest.client_id.in_(scope.visible_client_ids))
-            | (LeaveRequest.employee_id.in_(scope.bp_derived_employee_ids))
-        )
     if since is not None:
         query = query.filter(LeaveRequest.start_date >= since)
 

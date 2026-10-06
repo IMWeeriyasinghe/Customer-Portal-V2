@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -5,12 +6,35 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_scope
 from app.core.db import get_db
+from app.repositories.employees import visible_client_relationships_for_employees
 from app.repositories.leave_reads import list_current_team_balances, list_scoped_leave_requests
-from app.schemas.leave import RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
+from app.schemas.leave import ClientRef, RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
 from app.services.display_name import resolve_display_name
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/leave", tags=["leave"])
+
+
+def _compat_client_fields(
+    clients: list[tuple[uuid.UUID, str, bool, str, uuid.UUID]],
+) -> tuple[uuid.UUID | None, str | None, bool, str]:
+    """
+    Derives the legacy singular client_id/client_name/is_internal_bench/
+    classification fields from an employee's full current-client list -
+    deliberately never "first client wins": client_name is every current
+    client's name, comma-joined (so a multi-client employee's full
+    relationship stays visible); client_id is a single id only when the
+    employee has EXACTLY one current client (None for zero or more than
+    one, rather than arbitrarily picking one of several).
+    """
+    if not clients:
+        return None, None, False, "external"
+    names = ", ".join(c[1] for c in clients)
+    client_id = clients[0][0] if len(clients) == 1 else None
+    is_bench = any(c[2] for c in clients)
+    classification = next((c[3] for c in clients if c[3] != "external"), clients[0][3])
+    return client_id, names, is_bench, classification
+
 
 # Default recent-requests window: enough for typical use (recent activity,
 # not the full ever-growing history) while keeping the payload/latency
@@ -38,7 +62,7 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     for row in rows:
         (emp_id, employee_number, display_name, first_name, last_name,
          preferred_name, work_email, photo_url) = row[0:8]
-        client_id, client_name, is_bench, classification, type_name, balance, used_ytd, units = row[8:]
+        type_name, balance, used_ytd, units = row[8:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
@@ -50,10 +74,6 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
                 last_name=last_name,
                 preferred_name=preferred_name,
                 has_photo=bool(photo_url),
-                client_id=client_id,
-                client_name=client_name,
-                is_internal_bench=bool(is_bench),
-                classification=classification or "external",
                 balances=[],
             )
             order.append(emp_id)
@@ -65,6 +85,20 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
                 units=units,
             )
         )
+
+    # Resolve every employee's CURRENT client relationship(s) in one batched
+    # call - the same authoritative, scope-correct source Assigned Team uses
+    # - rather than the denormalized LeaveBalanceSnapshot.client_id column.
+    client_rels = visible_client_relationships_for_employees(db, scope, set(order))
+    for emp_id in order:
+        rel = client_rels.get(emp_id, [])
+        grouped[emp_id].clients = [ClientRef(id=c[0], name=c[1]) for c in rel]
+        (
+            grouped[emp_id].client_id,
+            grouped[emp_id].client_name,
+            grouped[emp_id].is_internal_bench,
+            grouped[emp_id].classification,
+        ) = _compat_client_fields(rel)
 
     return [grouped[emp_id] for emp_id in order]
 
@@ -94,44 +128,52 @@ def get_recent_requests(
     """
     since = datetime.now(UTC).date() - timedelta(days=days) if days > 0 else None
     rows = list_scoped_leave_requests(db, scope, since=since)
-    return [
-        RecentRequestRow(
-            employee_id=emp_id,
-            employee_number=employee_number,
-            employee_name=resolve_display_name(
-                preferred_name, display_name, first_name, last_name, work_email
-            ),
-            first_name=first_name,
-            last_name=last_name,
-            preferred_name=preferred_name,
-            has_photo=bool(photo_url),
-            client_id=client_id,
-            client_name=client_name,
-            is_internal_bench=bool(is_bench),
-            classification=classification or "external",
-            leave_type_name=type_name,
-            bamboo_request_id=req.bamboo_request_id,
-            status=req.status,
-            start_date=req.start_date,
-            end_date=req.end_date,
-            amount=float(req.amount),
-            units=req.units,
-            duration_days=_duration_days(req.start_date, req.end_date),
+
+    # One batched client-relationship resolution across every distinct
+    # employee in this result set, instead of one call per row - the same
+    # authoritative, scope-correct source Assigned Team uses.
+    employee_ids = {row[0] for row in rows}
+    client_rels = visible_client_relationships_for_employees(db, scope, employee_ids)
+
+    result = []
+    for (
+        emp_id,
+        employee_number,
+        display_name,
+        first_name,
+        last_name,
+        preferred_name,
+        work_email,
+        photo_url,
+        type_name,
+        req,
+    ) in rows:
+        rel = client_rels.get(emp_id, [])
+        client_id, client_name, is_bench, classification = _compat_client_fields(rel)
+        result.append(
+            RecentRequestRow(
+                employee_id=emp_id,
+                employee_number=employee_number,
+                employee_name=resolve_display_name(
+                    preferred_name, display_name, first_name, last_name, work_email
+                ),
+                first_name=first_name,
+                last_name=last_name,
+                preferred_name=preferred_name,
+                has_photo=bool(photo_url),
+                clients=[ClientRef(id=c[0], name=c[1]) for c in rel],
+                client_id=client_id,
+                client_name=client_name,
+                is_internal_bench=is_bench,
+                classification=classification,
+                leave_type_name=type_name,
+                bamboo_request_id=req.bamboo_request_id,
+                status=req.status,
+                start_date=req.start_date,
+                end_date=req.end_date,
+                amount=float(req.amount),
+                units=req.units,
+                duration_days=_duration_days(req.start_date, req.end_date),
+            )
         )
-        for (
-            emp_id,
-            employee_number,
-            display_name,
-            first_name,
-            last_name,
-            preferred_name,
-            work_email,
-            photo_url,
-            client_id,
-            client_name,
-            is_bench,
-            classification,
-            type_name,
-            req,
-        ) in rows
-    ]
+    return result

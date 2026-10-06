@@ -448,12 +448,12 @@ function TeamBalancesSection({
   const [pageSize, setPageSize] = useState(10);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name).filter((c): c is string => !!c))).sort(), [rows]);
+  const clients = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.clients.map((c) => c.name)))).sort(), [rows]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (clientFilter && r.client_name !== clientFilter) return false;
+      if (clientFilter && !r.clients.some((c) => c.name === clientFilter)) return false;
       if (q) {
         // Match the rendered name plus the raw legal + preferred names, so
         // a person shown by their Preferred Name is still found by their
@@ -833,7 +833,7 @@ function RecentRequestsSection({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name).filter((c): c is string => !!c))).sort(), [rows]);
+  const clients = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.clients.map((c) => c.name)))).sort(), [rows]);
   const types = useMemo(() => Array.from(new Set(rows.map((r) => r.leave_type_name))).sort(), [rows]);
 
   const hasActiveFilters = Boolean(search || clientFilter || typeFilter || statusFilter);
@@ -841,7 +841,7 @@ function RecentRequestsSection({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (clientFilter && r.client_name !== clientFilter) return false;
+      if (clientFilter && !r.clients.some((c) => c.name === clientFilter)) return false;
       if (typeFilter && r.leave_type_name !== typeFilter) return false;
       if (statusFilter && r.status.toLowerCase() !== statusFilter) return false;
       if (q) {
