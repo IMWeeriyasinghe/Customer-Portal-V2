@@ -150,11 +150,25 @@ CLIENT_NAME_FIELD = "4561"
 # in EMPLOYEE_REPORT_FIELDS by mistake, which is exactly why
 # employees.manager_name/manager_email/work_pattern/public_holiday_calendar
 # were always empty (confirmed: 0/489 real employees had any value in any
-# of the four columns). CLIENT_NAME_FIELD (4561) happened to be harmless
-# in the same list only because the real client-name value is separately,
-# correctly read from each Client Details row directly (see the per-row
-# loop below) - it is kept here for backward compatibility but is not
-# actually relied on via the custom report path.
+# of the four columns).
+#
+# CLIENT_NAME_FIELD (4561) is DELIBERATELY NOT included here (v2.12.2) -
+# it was previously assumed "harmless but unused" since the real
+# client-name value is separately, correctly read from each Client
+# Details row directly (see the per-row loop below). Live-confirmed this
+# was wrong: requesting a per-Client-Details-engagement field in this
+# employee-level report makes BambooHR return one "Portal Employee Sync"
+# row per Client Details relationship instead of one row per employee -
+# for any employee with 2+ such rows (current OR historical), only ONE
+# of the resulting rows carries the real, populated profile; the rest
+# are near-empty "ghost" rows (id + that row's own customClientName only,
+# every other field blank). A naive last-write-wins read of these rows
+# could silently lose a real employee's entire profile (name, Employee
+# Number, email, phone, DOB, hire date, department, status - every field
+# this report carries) to whichever row the API happened to return last.
+# Confirmed live: removing this one field restores exactly one row per
+# employee with zero duplicates (518 rows / 518 unique ids / 0 dupes,
+# vs. 530 rows / 518 ids / 12 duplicated with it present).
 EMPLOYEE_REPORT_FIELDS = [
     EMPLOYEE_ID_FIELD,
     EMPLOYEE_NUMBER_FIELD,
@@ -168,7 +182,6 @@ EMPLOYEE_REPORT_FIELDS = [
     JOB_TITLE_FIELD,
     LOCATION_FIELD,
     STATUS_FIELD,
-    CLIENT_NAME_FIELD,
 ]
 
 # --- Client Details table (per-employee, alias "customWorkPattern") ---------
@@ -261,6 +274,13 @@ class ReconciliationReport:
     # a future starter (hire_date not strictly after as_of, or the status
     # was Terminated) - never silently treated as eligible.
     future_starters_rejected: int = 0
+    # v2.12.2 canary - employee ids for whom the "Portal Employee Sync"
+    # custom report returned MORE THAN ONE row this run. Should always be
+    # empty now that EMPLOYEE_REPORT_FIELDS no longer requests a
+    # per-Client-Details-engagement field (see that comment for the full
+    # root cause this guards against); non-empty here is the signal to
+    # investigate a recurrence, never a silent data loss.
+    duplicate_employee_report_rows: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -284,6 +304,7 @@ class ReconciliationReport:
             "unresolved_leave_balance_employee_numbers": self.unresolved_leave_balance_employee_numbers,
             "future_starters_included": self.future_starters_included,
             "future_starters_rejected": self.future_starters_rejected,
+            "duplicate_employee_report_rows": self.duplicate_employee_report_rows,
         }
 
 
@@ -326,11 +347,22 @@ def build_sync_input(
         if emp_id:
             directory_by_id[emp_id] = row
 
+    # Lightweight canary (v2.12.2), not a merge/fallback - behavior is
+    # still simple last-write-wins, which is correct now that
+    # EMPLOYEE_REPORT_FIELDS no longer requests a per-Client-Details-
+    # engagement field (see that comment for the full root cause). This
+    # only gives future visibility if a duplicate id ever recurs (e.g.
+    # someone re-adds a per-engagement field later) - never silent again.
     report_by_id: dict[str, dict] = {}
+    duplicate_employee_report_ids: set[str] = set()
     for row in report_rows:
         emp_id = clean_text(bamboo_get_value(row, EMPLOYEE_ID_FIELD, "id", "employeeId"))
-        if emp_id:
-            report_by_id[emp_id] = row
+        if not emp_id:
+            continue
+        if emp_id in report_by_id:
+            duplicate_employee_report_ids.add(emp_id)
+        report_by_id[emp_id] = row
+    report.duplicate_employee_report_rows = sorted(duplicate_employee_report_ids)
 
     all_employee_ids = set(list_by_id) | set(report_by_id)
 
