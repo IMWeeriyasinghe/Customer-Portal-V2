@@ -135,6 +135,11 @@ class EntraDirectoryEntry(UUIDPKMixin, TimestampMixin, Base):
     entra_object_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     tenant_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     upn: Mapped[str] = mapped_column(String(320), default="", nullable=False, index=True)
+    # Graph's own displayName - a human-readable name (e.g. "Aaron Hore"),
+    # distinct from upn, which for a B2B guest is a synthesized
+    # "user_domain.com#EXT#@tenant.onmicrosoft.com" string never fit for
+    # display. Falls back to upn only when Graph returns no displayName.
+    display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
     mail: Mapped[str] = mapped_column(String(320), default="", nullable=False, index=True)
     # Comma-separated proxy addresses / otherMails (NVARCHAR(MAX)).
     other_mails: Mapped[str] = mapped_column(Text, default="", nullable=False)

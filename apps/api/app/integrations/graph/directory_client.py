@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-_USER_SELECT_FIELDS = "id,userPrincipalName,mail,otherMails,userType,externalUserState,createdDateTime"
+_USER_SELECT_FIELDS = "id,displayName,userPrincipalName,mail,otherMails,userType,externalUserState,createdDateTime"
 
 
 class GraphDirectoryError(Exception):

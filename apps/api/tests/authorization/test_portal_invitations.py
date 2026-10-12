@@ -78,6 +78,34 @@ def test_candidate_union_lists_never_logged_in_identities(client_factory, seeded
     assert any(c["entra_match"] == "not_synced" for c in r.json())
 
 
+def test_candidate_display_name_prefers_graph_display_name_over_raw_upn(client_factory, seeded):
+    """v2.13.1 - for someone who hasn't signed in yet, the Name column must
+    show Graph's clean displayName ("Aaron Hore"), never the raw
+    userPrincipalName, which for a B2B guest is a synthesized
+    "user_domain.com#EXT#@tenant.onmicrosoft.com" string - confirmed live
+    in Dev to be exactly what admins were seeing before this fix."""
+    from app.models.employee import Employee
+
+    db = seeded["db"]
+    db.add(Employee(bamboo_employee_id="bp-display-name-test", manager_email="aaron.hore@harc.co"))
+    db.add(
+        EntraDirectoryEntry(
+            entra_object_id="oid-aaron",
+            mail="aaron.hore@harc.co",
+            upn="aaron.hore_harc.co#EXT#@dijitalteam.onmicrosoft.com",
+            display_name="Aaron Hore",
+            synced_at=datetime.now(UTC),
+        )
+    )
+    db.commit()
+
+    r = client_factory("admin").get("/api/v1/admin/invitation-candidates")
+    assert r.status_code == 200
+    by_email = {c["email"]: c for c in r.json()}
+    assert by_email["aaron.hore@harc.co"]["has_logged_in"] is False
+    assert by_email["aaron.hore@harc.co"]["display_name"] == "Aaron Hore"
+
+
 def test_create_then_send_lifecycle_with_null_transport(client_factory, seeded, tmp_path):
     c = client_factory("admin")
     created = c.post("/api/v1/admin/invitations", json={"email": "New.Hire@example.com", "cohort": "pilot"})
