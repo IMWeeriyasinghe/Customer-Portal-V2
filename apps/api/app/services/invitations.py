@@ -24,11 +24,11 @@ from app.models.invitation import (
     RESEND_GUARDED_STATUSES,
     STATUS_FIRST_LOGIN_COMPLETED,
     STATUS_REVOKED,
-    EntraDirectoryEntry,
     PortalInvitation,
 )
 from app.models.preassignment import PortalPreassignment
 from app.models.user import User
+from app.services.entra_directory import build_directory_lookup, resolve_entra_match
 from app.services.provisioning import normalize_email
 
 _NON_ADMIN_INTENDED_ROLES = ("CLIENT_USER", "CLIENT_MANAGER", "DIJI_CS")
@@ -43,7 +43,7 @@ class InvitationCandidate:
     target_user_id: str | None
     entra_object_id: str | None
     entra_tenant_id: str | None
-    entra_match: str  # "oid" | "email" | "none"
+    entra_match: str  # "oid" | "email" | "not_synced" | "none"
     entra_external_state: str | None  # PendingAcceptance | Accepted | ""
     invitation_state: str  # "" when no row yet
     welcome_state: str
@@ -113,37 +113,31 @@ def list_candidates(
         .filter(PortalInvitation.email_normalized.in_(emails or [""]))
         .all()
     }
-    dir_by_oid = {
-        d.entra_object_id: d
-        for d in db.query(EntraDirectoryEntry).filter(EntraDirectoryEntry.entra_object_id != "").all()
-    }
-    dir_by_mail: dict[str, EntraDirectoryEntry] = {}
-    for d in db.query(EntraDirectoryEntry).all():
-        for m in filter(None, [d.mail.lower(), *(x.strip().lower() for x in d.other_mails.split(","))]):
-            dir_by_mail.setdefault(m, d)
+    dir_by_oid, dir_by_mail = build_directory_lookup(db)
 
     out: list[InvitationCandidate] = []
     for email in emails:
         user = users_by_email.get(email)
         inv = invitations_by_email.get(email)
 
-        directory = None
-        match = "none"
-        if user is not None and user.entra_object_id and user.entra_object_id in dir_by_oid:
-            directory = dir_by_oid[user.entra_object_id]
-            match = "oid"
-        elif email in dir_by_mail:
-            directory = dir_by_mail[email]
-            match = "email"
+        match_result = resolve_entra_match(
+            db,
+            user=user,
+            email_normalized=email,
+            directory_by_oid=dir_by_oid,
+            directory_by_mail=dir_by_mail,
+        )
+        directory = (
+            dir_by_oid.get(match_result.entra_object_id)
+            if match_result.status == "oid"
+            else dir_by_mail.get(email)
+            if match_result.status == "email"
+            else None
+        )
 
         has_logged_in = user is not None
         first_login_done = has_logged_in or (inv is not None and inv.first_login_at is not None)
-        if directory is not None:
-            entra_oid = directory.entra_object_id
-        elif user is not None and user.entra_object_id:
-            entra_oid = user.entra_object_id
-        else:
-            entra_oid = None
+        entra_oid = match_result.entra_object_id or None
 
         cand = InvitationCandidate(
             email=email,
@@ -153,8 +147,8 @@ def list_candidates(
             target_user_id=str(user.id) if user else None,
             entra_object_id=entra_oid,
             entra_tenant_id=directory.tenant_id if directory else None,
-            entra_match=match,
-            entra_external_state=directory.external_state if directory else None,
+            entra_match=match_result.status,
+            entra_external_state=match_result.external_state or None,
             invitation_state=inv.status if inv else "",
             welcome_state=inv.welcome_state if inv else "not_submitted",
             first_login_state="completed" if first_login_done else "pending",

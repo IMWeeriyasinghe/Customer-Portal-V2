@@ -204,6 +204,16 @@ class Settings(BaseSettings):
     # Hard cap on one bulk send.
     invitation_send_batch_max: int = 25
 
+    # --- Entra directory match (2.13.0) ---
+    # Off by default everywhere, same fail-safe-default philosophy as
+    # bamboo_sync_scheduler_enabled below - an environment opts in
+    # explicitly once the managed identity's Graph User.Read.All
+    # application permission has been admin-consented (see
+    # app/integrations/graph/directory_client.py). The manual "Refresh
+    # directory" admin action always works regardless of this flag; this
+    # only gates the unattended scheduled tick (app/services/scheduler.py).
+    entra_directory_sync_enabled: bool = False
+
     # --- Mail delivery test (2.3.1) ---
     # A Portal Administrator-only diagnostic that sends a fixed, non-
     # invitation email to an arbitrary address to verify the configured mail

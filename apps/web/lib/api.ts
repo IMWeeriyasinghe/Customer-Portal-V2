@@ -868,7 +868,7 @@ export interface InvitationCandidate {
   target_user_id: string | null;
   entra_object_id: string | null;
   entra_tenant_id: string | null;
-  entra_match: "oid" | "email" | "none";
+  entra_match: "oid" | "email" | "not_synced" | "none";
   entra_external_state: string | null;
   invitation_state: string;
   welcome_state: string;
@@ -2087,11 +2087,16 @@ export const api = {
       { method: "DELETE" },
     ),
   refreshEntraDirectory: (auth: AuthHeaders) =>
-    apiFetch<{ rows: number; synced: boolean; note: string }>(
-      "/api/v1/admin/entra-directory/refresh",
-      auth,
-      { method: "POST" },
-    ),
+    apiFetch<{
+      synced: boolean;
+      users_retrieved: number;
+      created: number;
+      updated: number;
+      removed: number;
+      unchanged: number;
+      error: string | null;
+      permission_denied: boolean;
+    }>("/api/v1/admin/entra-directory/refresh", auth, { method: "POST" }),
 
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
     const p = new URLSearchParams();

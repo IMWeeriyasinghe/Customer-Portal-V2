@@ -38,9 +38,10 @@ from app.models.invitation import (
     PortalInvitation,
 )
 from app.models.mail_allowlist import MailRecipientAllowlist
-from app.models.mail_delivery_test import MailDeliveryTest, RESULT_BLOCKED, RESULT_FAILED, RESULT_SUBMITTED
+from app.models.mail_delivery_test import RESULT_BLOCKED, RESULT_FAILED, RESULT_SUBMITTED, MailDeliveryTest
 from app.models.user import User
 from app.services.audit import record_audit_event
+from app.services.entra_directory import resolve_entra_match, sync_entra_directory
 from app.services.invitation_policy import INTERNAL_DOMAIN as _INTERNAL_DOMAIN
 from app.services.invitation_policy import (
     corporate_domain_required,
@@ -61,6 +62,7 @@ from app.services.mail import (
 from app.services.mail.transport import invitation_logo_image, logo_data_uri
 from app.services.mail_delivery_test import check_rate_limits, evaluate_delivery_test_recipient
 from app.services.provisioning import normalize_email
+from app.services.sync.lock import ENTRA_DIRECTORY_LOCK_ID, release_sync_lock, try_acquire_sync_lock
 
 # A non-forced /send for an invitation delivered within this many seconds is
 # treated as a duplicate submission and returns the existing outcome.
@@ -195,25 +197,19 @@ def _get(db: Session, invitation_id: uuid.UUID) -> PortalInvitation:
 
 
 def _match_confidence_for(db: Session, email_normalized: str) -> tuple[str, str, str]:
-    """Returns (match_confidence, entra_object_id, external_state)."""
+    """
+    Returns (match_confidence, entra_object_id, external_state) for the
+    PortalInvitation.match_confidence/entra_object_id columns - those only
+    ever store "oid"/"email"/"none" (MATCH_CONFIDENCE), never "not_synced",
+    so that state collapses to "none" here (a created/sent invitation
+    predates any directory-refresh nuance; the live "Entra match" column
+    the admin screen shows uses resolve_entra_match's full "not_synced"
+    distinction directly - see list_candidates).
+    """
     user = db.query(User).filter(User.email_normalized == email_normalized).first()
-    if user is not None and user.entra_object_id:
-        row = (
-            db.query(EntraDirectoryEntry)
-            .filter(EntraDirectoryEntry.entra_object_id == user.entra_object_id)
-            .first()
-        )
-        if row is not None:
-            return "oid", row.entra_object_id, row.external_state
-        return "oid", user.entra_object_id, ""
-    row = (
-        db.query(EntraDirectoryEntry)
-        .filter(EntraDirectoryEntry.mail == email_normalized)
-        .first()
-    )
-    if row is not None:
-        return "email", row.entra_object_id, row.external_state
-    return "none", "", ""
+    result = resolve_entra_match(db, user=user, email_normalized=email_normalized)
+    status = "none" if result.status == "not_synced" else result.status
+    return status, result.entra_object_id, result.external_state
 
 
 def _do_send(
@@ -1021,16 +1017,50 @@ def refresh_entra_directory(
     db: Session = Depends(get_db),
     _v: None = Depends(require_no_active_view_as),
 ) -> dict:
-    count = db.query(EntraDirectoryEntry).count()
+    """
+    Real Microsoft Graph directory sync (2.13.0) - auth via the API's
+    managed identity (DefaultAzureCredential, same pattern as
+    GraphMailTransport), requesting the Graph application permission
+    User.Read.All. Never exposes a token or raw Graph error text beyond
+    what sync_entra_directory already sanitizes (it never logs the token
+    at all - see app/integrations/graph/directory_client.py).
+
+    Guarded by the same named-lock mechanism as the BambooHR sync (just a
+    second row in the same sync_locks table) so a scheduled tick and a
+    manual click can never run concurrently.
+    """
+    if not try_acquire_sync_lock(db, holder=f"manual:{admin.id}", lock_id=ENTRA_DIRECTORY_LOCK_ID):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An Entra directory sync is already running.",
+        )
+    try:
+        result = sync_entra_directory(db)
+    finally:
+        release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID)
+
     record_audit_event(
         db, actor_user_id=admin.id, action="invitation.directory_refreshed",
         correlation_id=uuid.uuid4().hex, target_type="entra_directory", target_id="",
-        details={"rows": count, "note": "Graph sync not enabled (IT prerequisite pending)"},
+        details={
+            "synced": result.synced,
+            "users_retrieved": result.users_retrieved,
+            "created": result.created,
+            "updated": result.updated,
+            "removed": result.removed,
+            "unchanged": result.unchanged,
+            "error": result.error,
+        },
     )
     return {
-        "rows": count,
-        "synced": False,
-        "note": "Entra directory sync via Graph is not enabled in this build (IT prerequisite pending).",
+        "synced": result.synced,
+        "users_retrieved": result.users_retrieved,
+        "created": result.created,
+        "updated": result.updated,
+        "removed": result.removed,
+        "unchanged": result.unchanged,
+        "error": result.error,
+        "permission_denied": result.permission_denied,
     }
 
 

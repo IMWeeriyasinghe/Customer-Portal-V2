@@ -374,13 +374,23 @@ def test_downgrade_removes_only_rows_this_migration_provably_created(seeded_db):
 
 
 def test_single_alembic_head(scratch_db):
+    """
+    Guards against a forked migration chain. Deliberately does NOT assert
+    which specific revision the head is - `alembic heads` always reports
+    the whole migrations directory's current head regardless of what was
+    upgraded to, so pinning a literal revision here would go stale (and
+    force an edit to this unrelated v2.10.0 test file) every time any
+    later migration extends the chain - e.g. r4e5f6a7b8c9 (2.13.0 Entra
+    directory sync state), added after this test was written. The
+    durable invariant worth protecting permanently is "exactly one head,
+    no fork" - not which revision currently holds that position.
+    """
     r = _alembic("upgrade", _BACKFILL, db_path=scratch_db)
     assert r.returncode == 0, r.stderr
     result = _alembic("heads", db_path=scratch_db)
     assert result.returncode == 0, result.stderr
     heads = [line for line in result.stdout.splitlines() if "(head)" in line]
     assert len(heads) == 1
-    assert _BACKFILL in heads[0]
 
 
 def test_upgrade_downgrade_upgrade_round_trip(seeded_db):
