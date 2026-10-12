@@ -45,35 +45,41 @@ def upgrade() -> None:
         sa.Column("removed_count", sa.Integer(), nullable=False, server_default="0"),
         sa.PrimaryKeyConstraint("id"),
     )
+    # A plain op.execute() INSERT, not op.bulk_insert() - bulk_insert's MSSQL
+    # offline-SQL (--sql) generation wraps every bulk_insert in
+    # SET IDENTITY_INSERT ON/OFF unconditionally, which Azure SQL rejects
+    # outright for a table with no identity column ("Table ... does not
+    # have the identity property"), aborting the whole transaction -
+    # confirmed live against a rehearsal copy of the Dev database before
+    # this fix. id is an ordinary VARCHAR primary key (same as sync_locks),
+    # never an identity column, so this table must never be wrapped that way.
     now = datetime.now(UTC)
-    op.bulk_insert(
-        sa.table(
-            "entra_directory_sync_state",
-            sa.column("id", sa.String(length=16)),
-            sa.column("created_at", sa.DateTime(timezone=True)),
-            sa.column("updated_at", sa.DateTime(timezone=True)),
-            sa.column("last_attempted_at", sa.DateTime(timezone=True)),
-            sa.column("last_success_at", sa.DateTime(timezone=True)),
-            sa.column("last_error", sa.String(length=1024)),
-            sa.column("users_retrieved", sa.Integer()),
-            sa.column("created_count", sa.Integer()),
-            sa.column("updated_count", sa.Integer()),
-            sa.column("removed_count", sa.Integer()),
-        ),
-        [
-            {
-                "id": "singleton",
-                "created_at": now,
-                "updated_at": now,
-                "last_attempted_at": None,
-                "last_success_at": None,
-                "last_error": "",
-                "users_retrieved": 0,
-                "created_count": 0,
-                "updated_count": 0,
-                "removed_count": 0,
-            }
-        ],
+    entra_directory_sync_state = sa.table(
+        "entra_directory_sync_state",
+        sa.column("id", sa.String(length=16)),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+        sa.column("last_attempted_at", sa.DateTime(timezone=True)),
+        sa.column("last_success_at", sa.DateTime(timezone=True)),
+        sa.column("last_error", sa.String(length=1024)),
+        sa.column("users_retrieved", sa.Integer()),
+        sa.column("created_count", sa.Integer()),
+        sa.column("updated_count", sa.Integer()),
+        sa.column("removed_count", sa.Integer()),
+    )
+    op.execute(
+        entra_directory_sync_state.insert().values(
+            id="singleton",
+            created_at=now,
+            updated_at=now,
+            last_attempted_at=None,
+            last_success_at=None,
+            last_error="",
+            users_retrieved=0,
+            created_count=0,
+            updated_count=0,
+            removed_count=0,
+        )
     )
 
 
