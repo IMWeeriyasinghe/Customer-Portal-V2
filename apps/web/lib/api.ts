@@ -2097,6 +2097,12 @@ export const api = {
       error: string | null;
       permission_denied: boolean;
     }>("/api/v1/admin/entra-directory/refresh", auth, { method: "POST" }),
+  getEntraDirectoryStatus: (auth: AuthHeaders) =>
+    apiFetch<{
+      last_success_at: string | null;
+      last_attempted_at: string | null;
+      last_error: string;
+    }>("/api/v1/admin/entra-directory/status", auth),
 
   listAuditEventsPaged: (auth: AuthHeaders, opts: { cursor?: string | null; limit?: number } = {}) => {
     const p = new URLSearchParams();

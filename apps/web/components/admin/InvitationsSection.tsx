@@ -139,6 +139,7 @@ export function InvitationsSection({
   const [candPage, setCandPage] = useState(1);
   const [directoryRefreshing, setDirectoryRefreshing] = useState(false);
   const [directoryResult, setDirectoryResult] = useState<string | null>(null);
+  const [directoryLastSuccessAt, setDirectoryLastSuccessAt] = useState<string | null>(null);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A per-row non-error note (e.g. "reopened but still Entra-unmatched").
@@ -208,6 +209,19 @@ export function InvitationsSection({
     return () => clearTimeout(t);
   }, [hidden, loadCandidates]);
 
+  const loadDirectoryStatus = useCallback(() => {
+    if (!headers) return;
+    api
+      .getEntraDirectoryStatus(headers)
+      .then((s) => setDirectoryLastSuccessAt(s.last_success_at))
+      .catch(() => setDirectoryLastSuccessAt(null));
+  }, [headers]);
+
+  useEffect(() => {
+    if (hidden) return;
+    loadDirectoryStatus();
+  }, [hidden, loadDirectoryStatus]);
+
   const refreshDirectory = useCallback(() => {
     if (!headers) return;
     setDirectoryRefreshing(true);
@@ -227,11 +241,12 @@ export function InvitationsSection({
           `Checked ${r.users_retrieved} — ${r.created} new, ${r.updated} updated, ${r.removed} removed.`,
         );
         loadCandidates();
+        loadDirectoryStatus();
         bumpOverview();
       })
       .catch((e) => onError(e instanceof ApiError ? e.message : "Could not refresh the Entra directory"))
       .finally(() => setDirectoryRefreshing(false));
-  }, [headers, onError, loadCandidates, bumpOverview]);
+  }, [headers, onError, loadCandidates, loadDirectoryStatus, bumpOverview]);
 
   const invitedEmails = useMemo(
     () => new Set(table.rows.map((r) => r.email_normalized)),
@@ -426,6 +441,9 @@ export function InvitationsSection({
         >
           {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
         </button>
+        <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          Last refreshed: {directoryLastSuccessAt ? new Date(directoryLastSuccessAt).toLocaleString() : "never"}
+        </span>
         {directoryResult && (
           <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>{directoryResult}</span>
         )}
