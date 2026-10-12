@@ -1,6 +1,6 @@
 {
-  "version": "2.13.1",
+  "version": "2.13.2",
   "classification": "patch",
-  "notes": "2.13.1 - Fixes the Entra directory match feature (v2.13.0) showing the raw, synthesized userPrincipalName instead of a readable name for anyone who hadn't signed in yet - for a B2B guest this looked like 'user_domain.com#EXT#@tenant.onmicrosoft.com', confirmed live in Dev immediately after v2.13.0 shipped. The Graph directory client never requested the displayName field. Adds entra_directory.display_name (one additive migration, no backfill - existing rows read as blank until the next directory sync), requests displayName from Graph's /users endpoint, and has list_candidates prefer it over the raw UPN fallback. No other behavior change; Dev only, not yet promoted to UAT/Prod.",
+  "notes": "2.13.2 - Adds a small, requested UX improvement to the Entra directory match feature (v2.13.0/v2.13.1): a new read-only GET /admin/entra-directory/status endpoint exposes the already-tracked EntraDirectorySyncState.last_success_at, and the admin Invitations screen now shows 'Last refreshed: <time>' (or 'never') next to the Refresh directory button, so an admin can judge data freshness before deciding whether to click it. No schema change, no behavior change to the existing refresh/match logic. Dev only, not yet promoted to UAT/Prod.",
   "approved_major": false
 }
