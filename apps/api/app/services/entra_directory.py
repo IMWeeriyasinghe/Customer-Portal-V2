@@ -188,6 +188,7 @@ def sync_entra_directory(
             continue
         seen_oids.add(oid)
         upn = (raw.get("userPrincipalName") or "").strip()
+        display_name = (raw.get("displayName") or "").strip()
         mail = (raw.get("mail") or "").strip().lower()
         other_mails = ",".join(
             sorted({m.strip().lower() for m in (raw.get("otherMails") or []) if m and m.strip()})
@@ -207,6 +208,7 @@ def sync_entra_directory(
                 entra_object_id=oid,
                 tenant_id=settings.entra_tenant_id,
                 upn=upn,
+                display_name=display_name,
                 mail=mail,
                 other_mails=other_mails,
                 user_type=user_type,
@@ -220,12 +222,14 @@ def sync_entra_directory(
         else:
             changed = (
                 row.upn != upn
+                or row.display_name != display_name
                 or row.mail != mail
                 or row.other_mails != other_mails
                 or row.user_type != user_type
                 or row.external_state != external_state
             )
             row.upn = upn
+            row.display_name = display_name
             row.mail = mail
             row.other_mails = other_mails
             row.user_type = user_type

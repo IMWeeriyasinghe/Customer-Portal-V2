@@ -31,10 +31,12 @@ class _FakeGraphDirectoryClient:
         return self._users
 
 
-def _graph_user(oid: str, *, mail: str = "", upn: str = "", other_mails: list[str] | None = None,
+def _graph_user(oid: str, *, mail: str = "", upn: str = "", display_name: str = "",
+                 other_mails: list[str] | None = None,
                  user_type: str = "Member", external_state: str = "") -> dict:
     return {
         "id": oid,
+        "displayName": display_name,
         "userPrincipalName": upn or mail,
         "mail": mail,
         "otherMails": other_mails or [],
@@ -244,3 +246,34 @@ def test_does_not_match_by_name(db_session):
 
     result = resolve_entra_match(db_session, user=None, email_normalized="alice.smith@example.com")
     assert result.status != "email"
+
+
+def test_display_name_is_stored_from_graph(db_session):
+    """v2.13.1 - Graph's displayName (e.g. "Aaron Hore"), not the raw
+    userPrincipalName (a B2B guest's is a synthesized
+    "user_domain.com#EXT#@tenant.onmicrosoft.com" string unfit for
+    display), is what gets stored for later display-name fallback use."""
+    client = _FakeGraphDirectoryClient(users=[
+        _graph_user(
+            "oid-1", mail="aaron.hore@harc.co",
+            upn="aaron.hore_harc.co#EXT#@dijitalteam.onmicrosoft.com",
+            display_name="Aaron Hore",
+        )
+    ])
+    sync_entra_directory(db_session, client=client)
+
+    row = db_session.query(EntraDirectoryEntry).filter(EntraDirectoryEntry.entra_object_id == "oid-1").first()
+    assert row.display_name == "Aaron Hore"
+    assert row.upn == "aaron.hore_harc.co#EXT#@dijitalteam.onmicrosoft.com"
+
+
+def test_display_name_updates_on_resync(db_session):
+    client = _FakeGraphDirectoryClient(users=[_graph_user("oid-1", mail="a@example.com", display_name="A One")])
+    sync_entra_directory(db_session, client=client)
+
+    client2 = _FakeGraphDirectoryClient(users=[_graph_user("oid-1", mail="a@example.com", display_name="A Two")])
+    result = sync_entra_directory(db_session, client=client2)
+
+    assert result.updated == 1
+    row = db_session.query(EntraDirectoryEntry).filter(EntraDirectoryEntry.entra_object_id == "oid-1").first()
+    assert row.display_name == "A Two"

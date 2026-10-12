@@ -141,7 +141,11 @@ def list_candidates(
 
         cand = InvitationCandidate(
             email=email,
-            display_name=(user.display_name if user else None) or (directory.upn if directory else None),
+            display_name=(
+                (user.display_name if user else None)
+                or (directory.display_name if directory else None)
+                or (directory.upn if directory else None)
+            ),
             has_logged_in=has_logged_in,
             roles=sorted(roles_by_email[email]),
             target_user_id=str(user.id) if user else None,
