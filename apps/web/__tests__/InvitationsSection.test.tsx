@@ -29,6 +29,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       previewInvitation: vi.fn(),
       entraB2bInvite: vi.fn(),
       refreshEntraDirectory: vi.fn(),
+      getEntraDirectoryStatus: vi.fn(),
       getInvitationDeliveryControls: vi.fn(),
       addMailAllowlistEntry: vi.fn(),
       updateMailAllowlistEntry: vi.fn(),
@@ -116,6 +117,9 @@ beforeEach(() => {
     items: [INV], totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
   });
   vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue(CONTROLS);
+  vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
+    last_success_at: null, last_attempted_at: null, last_error: "",
+  });
 });
 
 function renderSection(
@@ -603,6 +607,32 @@ describe("InvitationsSection", () => {
       fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
       await waitFor(() =>
         expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument(),
+      );
+    });
+
+    it("shows 'never' when the directory has not yet synced", async () => {
+      renderSection();
+      await waitFor(() => expect(screen.getByText(/Last refreshed: never/i)).toBeInTheDocument());
+    });
+
+    it("shows the last successful refresh time, and updates it after a successful manual refresh", async () => {
+      vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
+        last_success_at: "2026-10-12T11:48:23Z", last_attempted_at: "2026-10-12T11:48:23Z", last_error: "",
+      });
+      vi.mocked(api.refreshEntraDirectory).mockResolvedValue({
+        synced: true, users_retrieved: 968, created: 0, updated: 968, removed: 0, unchanged: 0,
+        error: null, permission_denied: false,
+      });
+      renderSection();
+      await waitFor(() => expect(screen.getByText(/Last refreshed:/i)).toBeInTheDocument());
+      expect(screen.queryByText(/Last refreshed: never/i)).not.toBeInTheDocument();
+
+      vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
+        last_success_at: "2026-10-12T12:30:00Z", last_attempted_at: "2026-10-12T12:30:00Z", last_error: "",
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
+      await waitFor(() =>
+        expect(vi.mocked(api.getEntraDirectoryStatus).mock.calls.length).toBeGreaterThan(1),
       );
     });
   });

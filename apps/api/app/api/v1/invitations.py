@@ -27,6 +27,7 @@ from app.models.invitation import (
     DELIVERY_DISABLED,
     DELIVERY_FAILED,
     DELIVERY_SENT,
+    ENTRA_DIRECTORY_SYNC_STATE_ID,
     RESEND_GUARDED_STATUSES,
     STATUS_ENTRA_UNMATCHED,
     STATUS_READY_TO_SEND,
@@ -35,6 +36,7 @@ from app.models.invitation import (
     STATUS_SEND_FAILED,
     STATUS_SUBMITTED,
     EntraDirectoryEntry,
+    EntraDirectorySyncState,
     PortalInvitation,
 )
 from app.models.mail_allowlist import MailRecipientAllowlist
@@ -1009,6 +1011,28 @@ def delete_mail_allowlist_entry(
     db.delete(row)
     db.commit()
     return {"deleted": True, "normalized_email": email}
+
+
+@router.get("/entra-directory/status")
+def get_entra_directory_status(
+    admin: User = Depends(_PERM),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Read-only sync status (2.13.2) so the admin UI can show "Last
+    refreshed: ..." next to the Refresh directory button without
+    triggering a sync - lets an admin judge data freshness before
+    deciding whether to click it. Never acquires the sync lock (a GET
+    must never block/compete with an in-flight refresh).
+    """
+    state = db.get(EntraDirectorySyncState, ENTRA_DIRECTORY_SYNC_STATE_ID)
+    if state is None:
+        return {"last_success_at": None, "last_attempted_at": None, "last_error": ""}
+    return {
+        "last_success_at": state.last_success_at,
+        "last_attempted_at": state.last_attempted_at,
+        "last_error": state.last_error,
+    }
 
 
 @router.post("/entra-directory/refresh")
