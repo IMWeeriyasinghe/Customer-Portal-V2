@@ -47,6 +47,22 @@ const STATUS_LABEL: Record<string, string> = {
   revoked: "Revoked",
 };
 
+// "not_synced" (2.13.0) must never read the same as "none" - it means the
+// directory has never successfully synced, not that we checked and found
+// nothing. See app/services/entra_directory.py's module docstring.
+const ENTRA_MATCH_LABEL: Record<string, string> = {
+  oid: "Matched by ID",
+  email: "Matched by email",
+  not_synced: "Not checked",
+  none: "None",
+};
+
+function entraMatchTone(s: string): string {
+  if (s === "oid" || s === "email") return "var(--dt-brand-green, #056839)";
+  if (s === "not_synced") return "var(--dt-text-muted)";
+  return "var(--dt-text-secondary)";
+}
+
 function statusTone(s: string): string {
   if (s === "send_failed") return "var(--dt-brand-red, #bf1e2e)";
   if (s === "entra_unmatched") return "var(--dt-brand-orange-happy, #fcb040)";
@@ -121,6 +137,8 @@ export function InvitationsSection({
   const [candSort, setCandSort] = useState<"name" | "email" | "signin" | "entra" | "state">("name");
   const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
   const [candPage, setCandPage] = useState(1);
+  const [directoryRefreshing, setDirectoryRefreshing] = useState(false);
+  const [directoryResult, setDirectoryResult] = useState<string | null>(null);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A per-row non-error note (e.g. "reopened but still Entra-unmatched").
@@ -189,6 +207,31 @@ export function InvitationsSection({
     const t = setTimeout(loadCandidates, 300);
     return () => clearTimeout(t);
   }, [hidden, loadCandidates]);
+
+  const refreshDirectory = useCallback(() => {
+    if (!headers) return;
+    setDirectoryRefreshing(true);
+    setDirectoryResult(null);
+    api
+      .refreshEntraDirectory(headers)
+      .then((r) => {
+        if (!r.synced) {
+          setDirectoryResult(
+            r.permission_denied
+              ? "Directory check failed: permission not yet granted."
+              : `Directory check failed: ${r.error ?? "unknown error"}`,
+          );
+          return;
+        }
+        setDirectoryResult(
+          `Checked ${r.users_retrieved} — ${r.created} new, ${r.updated} updated, ${r.removed} removed.`,
+        );
+        loadCandidates();
+        bumpOverview();
+      })
+      .catch((e) => onError(e instanceof ApiError ? e.message : "Could not refresh the Entra directory"))
+      .finally(() => setDirectoryRefreshing(false));
+  }, [headers, onError, loadCandidates, bumpOverview]);
 
   const invitedEmails = useMemo(
     () => new Set(table.rows.map((r) => r.email_normalized)),
@@ -374,6 +417,18 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
+        <button
+          type="button"
+          onClick={refreshDirectory}
+          disabled={directoryRefreshing}
+          className={neutralOutlineBtnCls}
+          title="Check Microsoft Entra for current Signed-in/eligible identities"
+        >
+          {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
+        </button>
+        {directoryResult && (
+          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>{directoryResult}</span>
+        )}
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
           <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option>{candidateRoles.map((role) => <option key={role} value={role}>{role}</option>)}
@@ -386,7 +441,7 @@ export function InvitationsSection({
         </label>
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Entra match
           <select value={candEntra} onChange={(e) => setCandEntra(e.target.value)} className={`${selectCls} mt-0.5 block`}>
-            <option value="">Any</option><option value="oid">Object ID</option><option value="email">Email</option><option value="none">Unmatched</option>
+            <option value="">Any</option><option value="oid">Matched by ID</option><option value="email">Matched by email</option><option value="not_synced">Not checked</option><option value="none">None</option>
           </select>
         </label>
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Invitation
@@ -447,7 +502,9 @@ export function InvitationsSection({
                     <td className="px-4 py-2">{c.display_name || "—"}</td>
                     <td className="px-4 py-2 text-xs">{c.roles.join(", ") || "—"}</td>
                     <td className="px-4 py-2">{c.has_logged_in ? "Yes" : "No"}</td>
-                    <td className="px-4 py-2 text-xs">{c.entra_match}</td>
+                    <td className="px-4 py-2 text-xs" style={{ color: entraMatchTone(c.entra_match) }}>
+                      {ENTRA_MATCH_LABEL[c.entra_match] ?? c.entra_match}
+                    </td>
                     <td className="px-4 py-2 text-xs">
                       {c.invitation_state ? STATUS_LABEL[c.invitation_state] ?? c.invitation_state : "—"}
                     </td>

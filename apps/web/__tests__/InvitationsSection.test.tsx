@@ -28,6 +28,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       revokeInvitation: vi.fn(),
       previewInvitation: vi.fn(),
       entraB2bInvite: vi.fn(),
+      refreshEntraDirectory: vi.fn(),
       getInvitationDeliveryControls: vi.fn(),
       addMailAllowlistEntry: vi.fn(),
       updateMailAllowlistEntry: vi.fn(),
@@ -548,6 +549,61 @@ describe("InvitationsSection", () => {
       await waitFor(() => expect(api.getMailHealth).toHaveBeenCalled());
       expect(screen.queryByText("Invitation Delivery Controls")).not.toBeInTheDocument();
       expect(api.getInvitationDeliveryControls).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Entra match (2.13.0)", () => {
+    it("shows the friendly label for each match state, never the raw backend value", async () => {
+      vi.mocked(api.listInvitationCandidates).mockResolvedValue([
+        { ...CAND, email: "a@example.com", entra_match: "oid" },
+        { ...CAND, email: "b@example.com", entra_match: "email" },
+        { ...CAND, email: "c@example.com", entra_match: "not_synced" },
+        { ...CAND, email: "d@example.com", entra_match: "none" },
+      ]);
+      renderSection();
+      await waitFor(() => expect(screen.getByText("a@example.com")).toBeInTheDocument());
+      const rowFor = (email: string) => screen.getByText(email).closest("tr")!;
+      expect(within(rowFor("a@example.com")).getByText("Matched by ID")).toBeInTheDocument();
+      expect(within(rowFor("b@example.com")).getByText("Matched by email")).toBeInTheDocument();
+      expect(within(rowFor("c@example.com")).getByText("Not checked")).toBeInTheDocument();
+      expect(within(rowFor("d@example.com")).getByText("None")).toBeInTheDocument();
+      // "not_synced" must never render as - or be confused with - a genuine "None"
+      expect(screen.queryByText("not_synced")).not.toBeInTheDocument();
+    });
+
+    it("Refresh directory shows a loading state, then a success summary and reloads candidates", async () => {
+      let resolve!: (v: Awaited<ReturnType<typeof api.refreshEntraDirectory>>) => void;
+      vi.mocked(api.refreshEntraDirectory).mockImplementation(
+        () => new Promise((r) => (resolve = r)),
+      );
+      renderSection();
+      await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
+      const callsBefore = vi.mocked(api.listInvitationCandidates).mock.calls.length;
+
+      fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
+      expect(screen.getByText(/Checking Entra directory/i)).toBeInTheDocument();
+
+      resolve({
+        synced: true, users_retrieved: 10, created: 2, updated: 1, removed: 0, unchanged: 7,
+        error: null, permission_denied: false,
+      });
+      await waitFor(() => expect(screen.getByText(/2 new, 1 updated, 0 removed/)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(callsBefore),
+      );
+    });
+
+    it("Refresh directory shows a clear permission-denied message on failure, without crashing", async () => {
+      vi.mocked(api.refreshEntraDirectory).mockResolvedValue({
+        synced: false, users_retrieved: 0, created: 0, updated: 0, removed: 0, unchanged: 0,
+        error: "GET ... returned 403", permission_denied: true,
+      });
+      renderSection();
+      await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
+      await waitFor(() =>
+        expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument(),
+      );
     });
   });
 });

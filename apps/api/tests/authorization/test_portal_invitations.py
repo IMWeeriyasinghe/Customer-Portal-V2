@@ -71,8 +71,11 @@ def test_candidate_union_lists_never_logged_in_identities(client_factory, seeded
     by_email = {c["email"]: c for c in r.json()}
     # a provisioned user shows has_logged_in True
     assert by_email["admin@example.com"]["has_logged_in"] is True
-    # the team-scoped manager (a ClientManager) appears; entra unmatched by default
-    assert any(c["entra_match"] == "none" for c in r.json())
+    # the team-scoped manager (a ClientManager) appears; unmatched by default.
+    # "not_synced", not "none" (2.13.0) - this fresh test DB has never run an
+    # Entra directory sync, so a genuine "none" would be a false claim; see
+    # app/services/entra_directory.py's module docstring.
+    assert any(c["entra_match"] == "not_synced" for c in r.json())
 
 
 def test_create_then_send_lifecycle_with_null_transport(client_factory, seeded, tmp_path):

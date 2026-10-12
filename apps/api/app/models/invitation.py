@@ -67,6 +67,11 @@ DELIVERY_STATUSES = (
 )
 
 MATCH_CONFIDENCE = ("oid", "email", "none")
+# "not_synced" (2.13.0) is a candidate-list-only status, never written to
+# PortalInvitation.match_confidence - see EntraDirectorySyncState below for
+# why it exists: distinguishing "we never successfully checked" from "we
+# checked and found nothing" so the UI never shows a false None.
+ENTRA_MATCH_STATES = ("oid", "email", "not_synced", "none")
 
 WELCOME_NOT_SUBMITTED = "not_submitted"
 WELCOME_SUBMITTED = "submitted"
@@ -138,3 +143,32 @@ class EntraDirectoryEntry(UUIDPKMixin, TimestampMixin, Base):
     external_state: Mapped[str] = mapped_column(String(24), default="", nullable=False)
     creation_type: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EntraDirectorySyncState(TimestampMixin, Base):
+    """
+    Single-row status record for the Entra directory sync (2.13.0) - same
+    singleton-row-in-an-ordinary-table convention as app/models/sync.py's
+    SyncLock. Exists solely to let the matching logic distinguish "this
+    directory has never been successfully synced" (entra_match must show
+    "not_synced", never a false "none") from "it was synced and this
+    person genuinely isn't in it" (a real "none") - and to survive a
+    failed sync without losing the last-known-good picture:
+    ``last_success_at``/counts are only ever updated on a run that
+    completed successfully; ``last_attempted_at``/``last_error`` update on
+    every run, success or failure.
+    """
+
+    __tablename__ = "entra_directory_sync_state"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    users_retrieved: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    removed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+ENTRA_DIRECTORY_SYNC_STATE_ID = "singleton"

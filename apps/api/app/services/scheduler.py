@@ -44,7 +44,11 @@ from app.models.sync import SOURCE_SCHEDULED
 from app.models.user import User
 from app.services.derived_access_config import resolve_effective_config
 from app.services.sync.db_retry import call_with_db_resume_retry, is_transient_azure_sql_error
-from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
+from app.services.sync.lock import (
+    ENTRA_DIRECTORY_LOCK_ID,
+    release_sync_lock,
+    try_acquire_sync_lock,
+)
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 
 logger = logging.getLogger(__name__)
@@ -55,6 +59,7 @@ JOB_ID = "bamboo_sync"
 RETENTION_JOB_ID = "audit_retention"
 IDLE_SESSION_JOB_ID = "idle_session_sweep"
 VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
+ENTRA_DIRECTORY_JOB_ID = "entra_directory_sync"
 
 
 def run_view_as_sweep() -> None:
@@ -100,6 +105,45 @@ def run_idle_session_sweep() -> None:
     except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
         db.rollback()
         logger.warning("Idle session sweep tick failed: %s", exc)
+    finally:
+        db.close()
+
+
+def run_entra_directory_sync() -> None:
+    """
+    Daily safety-net Graph directory sync (2.13.0) - the manual "Refresh
+    directory" admin action is the primary mechanism; this just means the
+    cache (and therefore the "Entra match" column) doesn't go stale for
+    weeks if nobody clicks it. Gated by ENTRA_DIRECTORY_SYNC_ENABLED.
+    Shares the sync_locks table's second named row
+    (ENTRA_DIRECTORY_LOCK_ID) with the manual refresh endpoint so the two
+    can never run concurrently - same mechanism as the BambooHR sync's own
+    scheduled-tick-vs-manual-trigger guard.
+    """
+    from app.services.entra_directory import sync_entra_directory
+
+    settings = get_settings()
+    if not getattr(settings, "entra_directory_sync_enabled", False):
+        return
+    db = SessionLocal()
+    try:
+        if not try_acquire_sync_lock(db, holder="scheduled", lock_id=ENTRA_DIRECTORY_LOCK_ID):
+            logger.info("Entra directory sync skipped: lock unavailable (already running).")
+            return
+        try:
+            result = sync_entra_directory(db)
+            if result.synced:
+                logger.info(
+                    "Entra directory sync succeeded: retrieved=%d created=%d updated=%d removed=%d unchanged=%d",
+                    result.users_retrieved, result.created, result.updated, result.removed, result.unchanged,
+                )
+            else:
+                logger.error("Entra directory sync failed: %s", result.error)
+        finally:
+            release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID)
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Entra directory sync tick failed: %s", exc)
     finally:
         db.close()
 
@@ -274,10 +318,11 @@ def start_scheduler(settings: Settings) -> None:
     pid = os.getpid()
     want_sync = settings.bamboo_sync_scheduler_enabled
     want_retention = getattr(settings, "audit_retention_job_enabled", False)
-    if not want_sync and not want_retention:
+    want_entra_directory_sync = getattr(settings, "entra_directory_sync_enabled", False)
+    if not want_sync and not want_retention and not want_entra_directory_sync:
         logger.info(
-            "Scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED and "
-            "AUDIT_RETENTION_JOB_ENABLED both false.", pid,
+            "Scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED, "
+            "AUDIT_RETENTION_JOB_ENABLED, and ENTRA_DIRECTORY_SYNC_ENABLED all false.", pid,
         )
         return
     if _scheduler is not None:
@@ -326,6 +371,18 @@ def start_scheduler(settings: Settings) -> None:
             coalesce=True,
         )
         logger.info("Audit retention job registered (pid=%s): daily 02:30 UTC.", pid)
+    if want_entra_directory_sync:
+        # Daily 03:30 UTC - clear of the 0/6/12/18 Bamboo slots and the
+        # 02:30 retention job. A safety net, not the primary mechanism;
+        # see run_entra_directory_sync's docstring.
+        _scheduler.add_job(
+            run_entra_directory_sync,
+            trigger=CronTrigger(hour=3, minute=30, timezone=ZoneInfo("UTC")),
+            id=ENTRA_DIRECTORY_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Entra directory sync job registered (pid=%s): daily 03:30 UTC.", pid)
     if not want_sync:
         _scheduler.start()
         logger.info(
