@@ -13,6 +13,8 @@ const mockRouterPush = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/admin",
+  useSearchParams: () => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search),
 }));
 
 vi.mock("@/lib/AuthContext", () => ({

@@ -566,7 +566,7 @@ function TeamBalancesSection({
               <EmptyState title="No rows." />
             </div>
           ) : (
-            <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+            <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border" data-tour="leave-balances" style={{ borderColor: "var(--dt-border-base)" }}>
               <table className="w-full text-left text-sm">
                 <thead className="sticky top-0" style={{ background: "var(--dt-surface-50)" }}>
                   <tr>

@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { useMsalProfilePhoto } from "@/lib/useMsalProfilePhoto";
+import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 import { Avatar } from "../ui/Avatar";
+import { ProductToursBadgeDot, ProductToursPanel } from "../tours/ProductToursMenu";
 import { ChevronDownIcon, SignOutIcon } from "./icons";
 
 /**
@@ -80,17 +82,23 @@ export function UserMenu() {
   // account to fetch from).
   const photoUrl = useMsalProfilePhoto(mode === "msal" && !me?.viewing_as);
   const [open, setOpen] = useState(false);
+  const [toursOpen, setToursOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const { eligibleTours } = useTourRuntime();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setToursOpen(false);
+      return;
+    }
     function onPointerDown(e: PointerEvent) {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setOpen(false);
+        setToursOpen(false);
         buttonRef.current?.focus();
       }
     }
@@ -147,6 +155,33 @@ export function UserMenu() {
               </p>
             )}
           </div>
+          {eligibleTours.length > 0 && !toursOpen && (
+            <button
+              type="button"
+              role="menuitem"
+              data-tour="user-menu-product-tours"
+              onClick={() => setToursOpen(true)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--dt-surface-50)]"
+              style={{ color: "var(--dt-text-secondary)" }}
+            >
+              Product Tours
+              <ProductToursBadgeDot />
+            </button>
+          )}
+          {toursOpen && (
+            <div className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
+              <button
+                type="button"
+                onClick={() => setToursOpen(false)}
+                className="w-full px-3 pb-1 pt-2 text-left text-xs underline"
+                style={{ color: "var(--dt-text-muted)" }}
+              >
+                Back
+              </button>
+              <ProductToursPanel onClose={() => setOpen(false)} />
+            </div>
+          )}
+          <div className="border-t" style={{ borderColor: "var(--dt-border-base)" }} />
           <button
             type="button"
             role="menuitem"

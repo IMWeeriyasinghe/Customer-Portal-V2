@@ -15,6 +15,10 @@ vi.mock("@/lib/MeContext", () => ({
   useMe: () => ({ me: mockMe, loading: false }),
 }));
 
+vi.mock("@/lib/tours/TourRuntimeContext", () => ({
+  useTourRuntime: () => ({ eligibleTours: [], hasBadge: false, replay: vi.fn() }),
+}));
+
 import { UserMenu } from "@/components/shell/UserMenu";
 
 function baseMe(overrides: Partial<Me>): Me {

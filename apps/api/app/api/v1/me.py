@@ -16,7 +16,8 @@ from app.models.employee import Employee
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.repositories.employees import distinct_current_client_ids_for_employees
-from app.schemas.me import ClientRelationshipOut, MeOut, ViewingAsOut
+from app.repositories.tour_state import list_tour_states_for_user, upsert_tour_state
+from app.schemas.me import ClientRelationshipOut, MeOut, TourStateOut, TourStateUpdateIn, ViewingAsOut
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
@@ -174,3 +175,56 @@ def end_my_session(
     """
     end_session(db, user_id=current_user.id, session_id=app_session_id, reason="logout")
     return None
+
+
+@router.get("/tours", response_model=list[TourStateOut])
+def list_my_tour_states(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[TourStateOut]:
+    """
+    Always the REAL authenticated user's own tour progress - never
+    get_effective_user. A View-As session must never read or imply tour
+    state belonging to the identity being previewed.
+    """
+    rows = list_tour_states_for_user(db, user_id=current_user.id)
+    return [
+        TourStateOut(
+            tour_id=row.tour_id,
+            status=row.status,
+            last_step_index=row.last_step_index,
+            completed_at=row.completed_at,
+            updated_at=row.updated_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post("/tours/{tour_id}", response_model=TourStateOut)
+def update_my_tour_state(
+    tour_id: str,
+    body: TourStateUpdateIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TourStateOut:
+    """
+    Upserts the caller's own progress. Always writes under
+    current_user.id (get_current_user, the real identity) - a client can
+    never target another user's row because no user_id is ever accepted
+    from the request body. Presentation-only: this endpoint grants no
+    access of any kind, it just remembers what the viewer has been shown.
+    """
+    row = upsert_tour_state(
+        db,
+        user_id=current_user.id,
+        tour_id=tour_id,
+        status=body.status,
+        last_step_index=body.last_step_index,
+    )
+    return TourStateOut(
+        tour_id=row.tour_id,
+        status=row.status,
+        last_step_index=row.last_step_index,
+        completed_at=row.completed_at,
+        updated_at=row.updated_at,
+    )

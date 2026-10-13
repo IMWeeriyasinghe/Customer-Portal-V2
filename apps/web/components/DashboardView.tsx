@@ -726,6 +726,7 @@ export function DashboardView() {
 
       <div
         className="dash-hero mt-1 overflow-hidden text-white"
+        data-tour="dashboard-hero"
         style={{ background: heroItem?.image_url ? undefined : "var(--dt-gradient-brand)" }}
         onMouseEnter={() => setHeroPaused(true)}
         onMouseLeave={() => setHeroPaused(false)}

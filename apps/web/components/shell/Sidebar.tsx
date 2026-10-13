@@ -10,6 +10,14 @@ import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
+const DATA_TOUR_BY_HREF: Record<string, string> = {
+  "/": "nav-dashboard",
+  "/staff": "nav-staff",
+  "/leave": "nav-leave",
+  "/calendar": "nav-calendar",
+  "/admin": "nav-management",
+};
+
 export function Sidebar({
   collapsed,
   onToggleCollapse,
@@ -99,6 +107,7 @@ function NavLink({
     <Link
       ref={linkRef}
       href={item.href}
+      data-tour={DATA_TOUR_BY_HREF[item.href]}
       aria-current={active ? "page" : undefined}
       aria-describedby={collapsed ? tooltipId : undefined}
       title={collapsed ? item.label : undefined}

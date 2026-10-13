@@ -20,6 +20,7 @@ from app.models.preassignment_team_exclusion import PortalPreassignmentTeamExclu
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
 from app.models.sync import SyncRun
 from app.models.team_member_override import TeamMemberExclusion
+from app.models.tour_state import UserTourState
 from app.models.user import User
 from app.models.user_session import UserSession
 from app.models.view_as import ViewAsSession
@@ -58,5 +59,6 @@ __all__ = [
     "UserPermissionGrant",
     "UserRole",
     "UserSession",
+    "UserTourState",
     "ViewAsSession",
 ]

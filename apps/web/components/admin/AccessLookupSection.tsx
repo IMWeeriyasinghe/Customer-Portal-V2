@@ -216,6 +216,7 @@ export function AccessLookupSection({
   return (
     <section
       id="admin-access-lookup"
+      data-tour="access-lookup"
       className="scroll-mt-36 mt-8 border-t pt-7"
       style={{ borderColor: "var(--dt-border-base)" }}
       hidden={hidden}

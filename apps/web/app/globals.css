@@ -163,6 +163,7 @@
   --dt-z-header: 40;
   --dt-z-drawer: 50;
   --dt-z-dropdown: 50;
+  --dt-z-tour: 60;
 
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);

@@ -334,6 +334,14 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.portalInvitationsTestDelivery,
 ];
 
+export interface TourState {
+  tour_id: string;
+  status: "offered" | "started" | "completed" | "skipped" | "maybe_later";
+  last_step_index: number;
+  completed_at: string | null;
+  updated_at: string;
+}
+
 export function hasPermission(me: Me | null | undefined, key: string): boolean {
   return !!me?.permissions?.includes(key);
 }
@@ -1468,6 +1476,12 @@ export const api = {
   listDevIdentities: () => apiFetch<DevIdentity[]>("/api/v1/dev/identities", {}),
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
+  listMyTourStates: (auth: AuthHeaders) => apiFetch<TourState[]>("/api/v1/me/tours", auth),
+  updateMyTourState: (
+    auth: AuthHeaders,
+    tourId: string,
+    body: { status: TourState["status"]; last_step_index?: number },
+  ) => apiFetch<TourState>(`/api/v1/me/tours/${encodeURIComponent(tourId)}`, auth, { method: "POST", body }),
   getDashboard: (auth: AuthHeaders) => apiFetch<Dashboard>("/api/v1/dashboard", auth),
   getCalendarHolidays: (auth: AuthHeaders, year: number) =>
     apiFetch<CalendarHolidays>(`/api/v1/calendar/holidays?year=${year}`, auth),

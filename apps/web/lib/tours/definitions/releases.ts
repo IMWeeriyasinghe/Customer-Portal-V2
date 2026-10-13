@@ -1,0 +1,48 @@
+import { PERMISSIONS } from "../../api";
+import type { TourDefinition } from "../types";
+
+export const RELEASE_2_10_0_TEAM_VISIBILITY: TourDefinition = {
+  tour_id: "release-2.10.0-team-visibility",
+  title: "What's new: Team Visibility controls",
+  type: "release",
+  introduced_in: "2.10.0",
+  category: "whats-new",
+  applicability: { requiresAnyPermission: [PERMISSIONS.accessLookupView, PERMISSIONS.teamAssignmentsView] },
+  steps: [
+    {
+      id: "intro",
+      route: "/admin?tab=team",
+      target: "nav-management",
+      heading: "What's new in Team Visibility",
+      body: "A quick look at the new tools for seeing - and adjusting - who can see which employees.",
+      placement: "right",
+    },
+    {
+      id: "access-lookup",
+      route: "/admin?tab=team",
+      target: "access-lookup",
+      heading: "Access Lookup",
+      body: "Look up exactly who can see a given employee, and why.",
+      placement: "bottom",
+    },
+    {
+      id: "team-assignments",
+      route: "/admin?tab=team",
+      target: "team-assignments",
+      heading: "Team Assignments",
+      body: "Review manager-to-team visibility in one place.",
+      placement: "bottom",
+    },
+    {
+      id: "team-assignments-exclusions",
+      route: "/admin?tab=team",
+      target: "team-assignments-exclusions",
+      heading: "Exclusions",
+      body: "Remove a specific employee from a manager's visibility without changing their underlying assignment.",
+      placement: "bottom",
+      permission: { any: [PERMISSIONS.teamAssignmentsManageExclusions] },
+    },
+  ],
+};
+
+export const RELEASE_TOURS: readonly TourDefinition[] = [RELEASE_2_10_0_TEAM_VISIBILITY];

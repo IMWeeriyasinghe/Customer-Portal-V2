@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   api,
@@ -97,6 +97,84 @@ function deliveryTone(s: string): string {
  * and appends an ellipsis; the untruncated text is always still available via
  * the row's `title` tooltip.
  */
+// Compact "ⓘ" status indicator for the last Entra directory refresh
+// result. Keeps the eligible-recipients filter row from being pushed
+// around by a full-width result banner - the detail only ever appears in
+// a small popover, toggled by click/tap (touch-friendly) or keyboard
+// Enter/Space on the focusable trigger button, closed on Escape or an
+// outside click. Renders nothing until a refresh has actually happened
+// in this session (no stale/placeholder popover on first load).
+function EntraDirectoryInfo({
+  summary,
+  error,
+}: {
+  summary: { checked: number; created: number; updated: number; removed: number } | null;
+  error: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocPointer = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!summary && !error) return null;
+  const isError = !!error;
+
+  return (
+    <div ref={rootRef} className="relative inline-flex">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="View directory refresh details"
+        aria-expanded={open}
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold leading-none focus-visible:outline-2"
+        style={
+          isError
+            ? { borderColor: "#f3b4b4", color: "#b42318", background: "#fef3f2" }
+            : { borderColor: "var(--dt-border)", color: "var(--dt-text-muted)" }
+        }
+      >
+        {isError ? "!" : "i"}
+      </button>
+      {open && (
+        <div
+          role="tooltip"
+          className="absolute left-1/2 top-full z-20 mt-1 w-52 -translate-x-1/2 rounded-md border px-3 py-2 text-xs shadow-lg"
+          style={{
+            background: "var(--dt-surface)",
+            borderColor: isError ? "#f3b4b4" : "var(--dt-border)",
+            color: isError ? "#b42318" : "var(--dt-text-secondary)",
+          }}
+        >
+          {isError ? (
+            <>Directory check failed: {error}</>
+          ) : summary ? (
+            <div className="flex flex-col gap-0.5">
+              <span>{summary.checked} checked</span>
+              <span>{summary.created} new</span>
+              <span>{summary.updated} updated</span>
+              <span>{summary.removed} removed</span>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function truncateMessage(text: string, max = 140): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
@@ -138,7 +216,10 @@ export function InvitationsSection({
   const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
   const [candPage, setCandPage] = useState(1);
   const [directoryRefreshing, setDirectoryRefreshing] = useState(false);
-  const [directoryResult, setDirectoryResult] = useState<string | null>(null);
+  const [directorySummary, setDirectorySummary] = useState<
+    { checked: number; created: number; updated: number; removed: number } | null
+  >(null);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [directoryLastSuccessAt, setDirectoryLastSuccessAt] = useState<string | null>(null);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -225,21 +306,25 @@ export function InvitationsSection({
   const refreshDirectory = useCallback(() => {
     if (!headers) return;
     setDirectoryRefreshing(true);
-    setDirectoryResult(null);
+    setDirectorySummary(null);
+    setDirectoryError(null);
     api
       .refreshEntraDirectory(headers)
       .then((r) => {
         if (!r.synced) {
-          setDirectoryResult(
+          setDirectoryError(
             r.permission_denied
-              ? "Directory check failed: permission not yet granted."
-              : `Directory check failed: ${r.error ?? "unknown error"}`,
+              ? "Permission not yet granted."
+              : (r.error ?? "Unknown error.").slice(0, 200),
           );
           return;
         }
-        setDirectoryResult(
-          `Checked ${r.users_retrieved} — ${r.created} new, ${r.updated} updated, ${r.removed} removed.`,
-        );
+        setDirectorySummary({
+          checked: r.users_retrieved,
+          created: r.created,
+          updated: r.updated,
+          removed: r.removed,
+        });
         loadCandidates();
         loadDirectoryStatus();
         bumpOverview();
@@ -432,21 +517,21 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        <button
-          type="button"
-          onClick={refreshDirectory}
-          disabled={directoryRefreshing}
-          className={neutralOutlineBtnCls}
-          title="Check Microsoft Entra for current Signed-in/eligible identities"
-        >
-          {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
-        </button>
-        <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Last refreshed: {directoryLastSuccessAt ? new Date(directoryLastSuccessAt).toLocaleString() : "never"}
-        </span>
-        {directoryResult && (
-          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>{directoryResult}</span>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={refreshDirectory}
+            disabled={directoryRefreshing}
+            className={neutralOutlineBtnCls}
+            title="Check Microsoft Entra for current Signed-in/eligible identities"
+          >
+            {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
+          </button>
+          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+            Last refreshed: {directoryLastSuccessAt ? new Date(directoryLastSuccessAt).toLocaleString() : "never"}
+          </span>
+          <EntraDirectoryInfo summary={directorySummary} error={directoryError} />
+        </div>
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
           <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option>{candidateRoles.map((role) => <option key={role} value={role}>{role}</option>)}

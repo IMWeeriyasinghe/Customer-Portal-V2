@@ -591,7 +591,14 @@ describe("InvitationsSection", () => {
         synced: true, users_retrieved: 10, created: 2, updated: 1, removed: 0, unchanged: 7,
         error: null, permission_denied: false,
       });
-      await waitFor(() => expect(screen.getByText(/2 new, 1 updated, 0 removed/)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /View directory refresh details/i })).toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /View directory refresh details/i }));
+      expect(screen.getByText("10 checked")).toBeInTheDocument();
+      expect(screen.getByText("2 new")).toBeInTheDocument();
+      expect(screen.getByText("1 updated")).toBeInTheDocument();
+      expect(screen.getByText("0 removed")).toBeInTheDocument();
       await waitFor(() =>
         expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(callsBefore),
       );
@@ -606,8 +613,10 @@ describe("InvitationsSection", () => {
       await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
       fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
       await waitFor(() =>
-        expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument(),
+        expect(screen.getByRole("button", { name: /View directory refresh details/i })).toBeInTheDocument(),
       );
+      fireEvent.click(screen.getByRole("button", { name: /View directory refresh details/i }));
+      expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument();
     });
 
     it("shows 'never' when the directory has not yet synced", async () => {
