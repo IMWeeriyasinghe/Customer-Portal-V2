@@ -93,3 +93,22 @@ the two dynamically-generated target sets - `Sidebar.tsx`'s nav map and
 `AdminView.tsx`'s per-tab `admin-${id}` targets) and every step's `route`
 points at a real app route. It fails loudly if a future UI change removes a
 `data-tour` attribute a tour still depends on.
+
+`apps/web/__tests__/tours.learnMoreCoverage.test.ts` (added round 9) does the
+same for `learnMoreSectionId` - every tour step that names one must point at
+a real `DocSection.id`, or the Help drawer it opens would be blank.
+
+## "Learn more" -> "Open full guide" must end the active tour
+
+Round 9 found and fixed a real bug: clicking "Open full guide" inside the
+Help drawer closed the drawer but never actually navigated - `/help` would
+flash and then the browser silently stayed on (or snapped back to) the active
+tour's own route. Root cause: `TourRuntimeContext`'s navigate-wait-show effect
+keeps enforcing whatever route the active tour step names, on every render,
+for as long as a tour is active - closing the drawer alone left the tour
+itself still active, so that effect undid the navigation a moment later.
+
+**Rule going forward**: any future "leave the guided flow" action (not just
+Open full guide) must call `skip()` (or otherwise clear the active tour)
+*before* navigating away, never just close whatever UI surface triggered it.
+`HelpDrawer.tsx`'s `openFullGuide()` is the reference implementation.
