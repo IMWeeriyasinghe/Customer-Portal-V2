@@ -48,4 +48,41 @@ export const RELEASE_2_10_0_TEAM_VISIBILITY: TourDefinition = {
   ],
 };
 
-export const RELEASE_TOURS: readonly TourDefinition[] = [RELEASE_2_10_0_TEAM_VISIBILITY];
+export const RELEASE_2_13_0_ENTRA_DIRECTORY_MATCH: TourDefinition = {
+  tour_id: "release-2.13.0-entra-directory-match",
+  title: "What's new: Entra Directory Match",
+  type: "release",
+  introduced_in: "2.13.0",
+  category: "whats-new",
+  applicability: { requiresAnyPermission: [PERMISSIONS.portalInvitationsManage] },
+  steps: [
+    {
+      id: "intro",
+      route: "/admin?tab=invitations",
+      target: "nav-management",
+      heading: "What's new: Entra Directory Match",
+      body: "Portal Invitations can now check Microsoft Entra directly to confirm a recipient's identity before you send them an invitation.",
+      placement: "right",
+    },
+    {
+      id: "refresh-directory",
+      route: "/admin?tab=invitations",
+      target: "invitations-refresh-directory",
+      heading: "Refresh directory",
+      body: "Checks Microsoft Entra for current identities on demand. A scheduled sync also runs automatically, so this is for when you need up-to-the-minute data right now.",
+      placement: "bottom",
+      learnMoreSectionId: "entra-match",
+    },
+    {
+      id: "entra-match-filter",
+      route: "/admin?tab=invitations",
+      target: "invitations-entra-match-filter",
+      heading: "Entra match states",
+      body: "Matched by ID is the strongest signal; Matched by email is a fallback. Not checked means the directory has never synced since this person appeared - it's never shown as a false None. None means a sync genuinely found no match for them.",
+      placement: "bottom",
+      learnMoreSectionId: "entra-match",
+    },
+  ],
+};
+
+export const RELEASE_TOURS: readonly TourDefinition[] = [RELEASE_2_10_0_TEAM_VISIBILITY, RELEASE_2_13_0_ENTRA_DIRECTORY_MATCH];

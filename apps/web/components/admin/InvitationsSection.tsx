@@ -517,7 +517,7 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5" data-tour="invitations-refresh-directory">
           <button
             type="button"
             onClick={refreshDirectory}
@@ -542,7 +542,7 @@ export function InvitationsSection({
             <option value="">Any</option><option value="true">Yes</option><option value="false">No</option>
           </select>
         </label>
-        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Entra match
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }} data-tour="invitations-entra-match-filter">Entra match
           <select value={candEntra} onChange={(e) => setCandEntra(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option><option value="oid">Matched by ID</option><option value="email">Matched by email</option><option value="not_synced">Not checked</option><option value="none">None</option>
           </select>
