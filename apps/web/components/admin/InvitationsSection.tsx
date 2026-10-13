@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
@@ -122,87 +122,32 @@ function EntraDirectoryInfo({
   summary: { checked: number; created: number; updated: number; removed: number } | null;
   error: string | null;
 }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocPointer = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   const isError = state === "failed";
-  const iconStyle =
-    isError
-      ? { borderColor: "#f3b4b4", color: "#b42318", background: "#fef3f2" }
-      : state === "running"
-        ? { borderColor: "var(--dt-brand-orange-happy)", color: "var(--dt-brand-orange)", background: "#fff7ed" }
-        : { borderColor: "var(--dt-border-medium)", color: "var(--dt-text-muted)", background: "var(--dt-surface-white)" };
+
+  let text: string;
+  if (state === "running") {
+    text = "Syncing Entra directory…";
+  } else if (state === "never") {
+    text = "Entra matching has not synced yet · runs daily";
+  } else if (isError) {
+    text = `Entra sync last failed${error ? `: ${truncateMessage(error, 80)}` : ""}`;
+  } else {
+    const when = lastSuccessAt ? new Date(lastSuccessAt).toLocaleString() : "—";
+    const counts =
+      summary && (summary.created > 0 || summary.updated > 0 || summary.removed > 0)
+        ? ` (${summary.created} new, ${summary.updated} updated, ${summary.removed} removed)`
+        : "";
+    text = `Entra matching last synced ${when}${counts} · runs daily`;
+  }
 
   return (
-    <div
-      ref={rootRef}
-      className="relative inline-flex"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+    <span
+      aria-label="Entra matching sync status"
+      className="text-xs"
+      style={{ color: isError ? "#b42318" : "var(--dt-text-muted)" }}
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        onFocus={() => setOpen(true)}
-        aria-label="Entra matching sync status"
-        aria-expanded={open}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none focus-visible:outline-2"
-        style={iconStyle}
-      >
-        {isError ? "!" : "i"}
-      </button>
-      {open && (
-        <div
-          role="tooltip"
-          className="absolute right-0 top-full z-20 mt-1.5 w-64 rounded-lg border px-3.5 py-3 text-xs shadow-xl"
-          style={{
-            background: "var(--dt-surface-white)",
-            borderColor: isError ? "#f3b4b4" : "var(--dt-border-medium)",
-            boxShadow: "0 8px 24px -8px rgba(15, 23, 42, 0.22), 0 2px 6px -2px rgba(15, 23, 42, 0.12)",
-            color: isError ? "#b42318" : "var(--dt-text-secondary)",
-          }}
-        >
-          <p className="font-semibold" style={{ color: isError ? "#b42318" : "var(--dt-text-primary)" }}>
-            Entra matching
-          </p>
-          {state === "never" && <p className="mt-1">Has not completed a successful sync yet.</p>}
-          {state === "running" && <p className="mt-1">Syncing Entra directory…</p>}
-          {state === "failed" && <p className="mt-1">Last sync failed{error ? `: ${error}` : "."}</p>}
-          {state === "success" && (
-            <>
-              <p className="mt-1">Last synced: {lastSuccessAt ? new Date(lastSuccessAt).toLocaleString() : "—"}</p>
-              <p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>
-                Automatic sync runs daily.
-              </p>
-              {summary && (
-                <p className="mt-1.5">
-                  {summary.checked} directory identities checked
-                  {(summary.created > 0 || summary.updated > 0 || summary.removed > 0) && (
-                    <> · {summary.created} new · {summary.updated} updated · {summary.removed} removed</>
-                  )}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </div>
+      {text}
+    </span>
   );
 }
 
@@ -548,7 +493,7 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        <div className="flex flex-wrap items-center gap-1.5 relative" data-tour="invitations-refresh-directory">
+        <div className="flex flex-wrap items-center gap-2" data-tour="invitations-refresh-directory">
           <button
             type="button"
             onClick={refreshDirectory}

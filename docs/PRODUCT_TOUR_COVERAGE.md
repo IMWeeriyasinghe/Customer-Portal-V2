@@ -17,12 +17,46 @@ Dev-only and not yet in the UAT/Production baseline.
 | Entra Directory Match | 2.13.0–2.13.2 (UAT/Prod baseline) | `portal_invitations.manage` | `/admin?tab=invitations` | Portal Invitations | `invitations-refresh-directory`, `invitations-entra-match-filter` | No | Yes — `release-2.13.0-entra-directory-match` (added round 3) | Yes (`entra-match`, with screenshot) | None |
 | Portal Invitations send/resend/revoke | 2.3.0 (UAT/Prod baseline, predates the tour framework) | `portal_invitations.manage` | `/admin?tab=invitations` | Portal Invitations | *(no dedicated send/resend target)* | No | Visited by the Entra tour, but the send/resend/revoke flow itself isn't narrated | Yes (`portal-invitations`, with screenshot) | Reviewed per item 14 - deliberately not turned into its own guided tour this round (see below); fully covered in the User Guide instead |
 | Access & Relationships | 2.2.0–2.3.0 (UAT/Prod baseline, predates the tour framework) | `access_users.*`/`access_relationships.*` | `/admin?tab=access` | Access & Relationships | *(no dedicated tour target)* | Portal Admin onboarding visits Management generally | No dedicated tour | Yes (`access-relationships`, with screenshot) | Reviewed per item 14, same reasoning as above |
-| Impersonation | predates the tour framework | `impersonation.use` | `/admin?tab=impersonation` | Impersonation | *(no dedicated tour target)* | No | No | Yes (`impersonation`, **no screenshot** - the synthetic `admin@dijitalteam.example` seed identity doesn't hold `impersonation.use` locally) | User Guide complete; screenshot blocked on seed-data permissions, not a tooling limit |
-| Dashboard Content | predates the tour framework | `dashboard_content.*` | `/admin?tab=content` | Dashboard Content | *(none)* | No | No | Yes (`dashboard-content`, **no screenshot**, same seed-permission gap) | Same as above |
-| Data Synchronization | predates the tour framework | `sync.*` | `/admin?tab=sync` | Data Synchronization | *(none)* | No | No | Yes (`data-synchronization`, **no screenshot**, same gap) | Same as above |
-| Data Explorer | predates the tour framework | `data_explorer.view` | `/admin?tab=explorer` | Data Explorer | *(none)* | No | No | Yes (`data-explorer`, **no screenshot**, same gap) | Same as above |
-| Audit Log | predates the tour framework | `operational_audit.view`/`security_audit.view` | `/admin?tab=audit` | Audit Log | *(none)* | No | No | Yes (`audit-log`, **no screenshot**, same gap) | Same as above |
-| Product Tours / Help (this framework itself) | 2.14.0 (Dev only) | Everyone | n/a | n/a | `user-menu-product-tours` | n/a - a tour about tours isn't meaningful | n/a | Yes (`product-tours-help`, screenshot of the library panel) | None |
+| Impersonation | predates the tour framework | `impersonation.use` | `/admin?tab=impersonation` | Impersonation | *(no dedicated tour target)* | No | No | Yes (`impersonation`, **screenshot added round 7** - the earlier "seed-permission gap" theory was investigated and found wrong: `is_portal_admin` grants `ALL_PERMISSIONS` unconditionally, so the seeded admin identity always had this tab) | None |
+| Dashboard Content | predates the tour framework | `dashboard_content.*` | `/admin?tab=content` | Dashboard Content | *(none)* | No | No | Yes (`dashboard-content`, screenshot added round 7) | None |
+| Data Synchronization | predates the tour framework | `sync.*` | `/admin?tab=sync` | Data Synchronization | *(none)* | No | No | Yes (`data-synchronization`, screenshot added round 7) | None |
+| Data Explorer | predates the tour framework | `data_explorer.view` | `/admin?tab=explorer` | Data Explorer | *(none)* | No | No | Yes (`data-explorer`, screenshot added round 7) | None |
+| Audit Log | predates the tour framework | `operational_audit.view`/`security_audit.view` | `/admin?tab=audit` | Audit Log | *(none)* | No | No | Yes (`audit-log`, screenshot added round 7) | None |
+| Product Tours / Help (this framework itself) | 2.14.0 (Dev only) | Everyone | n/a | n/a | `user-menu-product-tours` | n/a - a tour about tours isn't meaningful | Yes — `release-2.14.0-product-tours-help` (added the round this policy itself shipped, per item 8 of that round's spec) | Yes (`product-tours-help`, screenshot of the library panel) | None |
+
+### Team Exclusions has no dedicated screen
+
+`team-exclusions` (User Guide section) deliberately has no screenshot - confirmed
+(round 7) it has no screen of its own to capture: Hide/Restore are inline row
+actions inside the Team Assignments table, not a separate view. Not a gap.
+
+## What's New lifecycle policy
+
+A release tour (`type: "release"` in `lib/tours/definitions/`) only stays
+eligible for auto-offer and the Product Tours / Help library while it is
+"recent" - implemented once, in `lib/tours/predicate.ts`'s
+`resolveEligibleTours` (the single function both the auto-offer effect and the
+library panel read from), backed by the pure policy in
+`lib/tours/releaseLifecycle.ts`. "Recent" means either:
+
+1. It shipped within the last **14 days** (`WHATS_NEW_WINDOW_DAYS`), or
+2. It is one of the **3 most-recently-shipped** release tours overall
+   (`WHATS_NEW_MAX_COUNT`) - so a cluster of releases close together doesn't
+   start dropping each other the moment the first one crosses 14 days.
+
+Once a release tour ages out of both conditions, it stops being offered or
+listed under What's New - its content is **not deleted**, it simply moves to
+being permanently available only through the ordinary User Guide section it
+already links via `learnMoreSectionId`. Onboarding tours (`type: "onboarding"`)
+are never subject to this rule.
+
+**To add a release tour in a future round:** give it `type: "release"` and a
+real `releasedAt: "YYYY-MM-DD"` (the date it actually shipped, not the PR-open
+date). Nothing else needs to change - it ages out automatically. A release
+tour with no `releasedAt` is excluded entirely (never silently always-on), so
+this is not optional for a `type: "release"` tour.
+
+Covered by `apps/web/__tests__/tours.releaseLifecycle.test.ts`.
 
 ## What changed this round
 

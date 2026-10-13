@@ -46,6 +46,17 @@ export interface TourDefinition {
   type: TourType;
   /** Informational only - never used for eligibility. */
   introduced_in: string;
+  /**
+   * Required for `type: "release"` tours (ISO "YYYY-MM-DD"), the date
+   * that release actually shipped. Consulted by
+   * `lib/tours/releaseLifecycle.ts` to decide whether a release tour is
+   * still "recent" enough to stay eligible for What's New (auto-offer
+   * and the Product Tours library both read the same `resolveEligibleTours`
+   * output, so this is the single source of truth - no second,
+   * driftable recency rule). Unused for `type: "onboarding"` tours,
+   * which are never time-limited.
+   */
+  releasedAt?: string;
   /** Display-only grouping for the Product Tours / What's New library - never used in eligibility logic. */
   category: TourCategory;
   applicability?: TourApplicability;

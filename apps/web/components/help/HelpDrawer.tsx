@@ -44,7 +44,7 @@ export function HelpDrawer() {
     <>
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-[var(--dt-z-tour)]"
+        className="fixed inset-0 z-[var(--dt-z-help-drawer)]"
         style={{ background: "rgba(15, 23, 42, 0.4)" }}
         onClick={closeHelpDrawer}
       />
@@ -54,7 +54,7 @@ export function HelpDrawer() {
         aria-modal="true"
         aria-labelledby="dt-help-drawer-heading"
         tabIndex={-1}
-        className="fixed inset-y-0 right-0 z-[var(--dt-z-tour)] flex w-full max-w-md flex-col bg-white shadow-2xl focus:outline-none sm:max-w-md"
+        className="fixed inset-y-0 right-0 z-[var(--dt-z-help-drawer)] flex w-full max-w-md flex-col bg-white shadow-2xl focus:outline-none sm:max-w-md"
       >
         <div className="flex items-center justify-between gap-3 border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
           <h2 id="dt-help-drawer-heading" className="text-sm font-bold" style={{ color: "var(--dt-text-primary)" }}>

@@ -1,7 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 import { useHelpDrawer } from "@/lib/help/HelpDrawerContext";
 import { attachTourPlacement, type TourPlacementResult } from "@/lib/tours/floatingPlacement";
@@ -52,7 +52,7 @@ const VIEWPORT_TOLERANCE_PX = 2;
  */
 export function TourOverlay() {
   const { activeTour, next, back, skip, maybeLater } = useTourRuntime();
-  const { openHelpDrawer } = useHelpDrawer();
+  const { openHelpDrawer, openSectionId: helpDrawerOpenSectionId } = useHelpDrawer();
   const [targetEl, setTargetEl] = useState<Element | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [pos, setPos] = useState<TourPlacementResult | null>(null);
@@ -61,6 +61,14 @@ export function TourOverlay() {
   const [readinessFailed, setReadinessFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const priorFocusRef = useRef<HTMLElement | null>(null);
+  // Mirrors helpDrawerOpenSectionId synchronously for the focus-trap
+  // effect's cleanup below, which must NOT steal focus back from the
+  // Help drawer when the effect re-runs because the drawer just opened
+  // (only when the tour dialog itself is actually going away/hiding).
+  const helpDrawerOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    helpDrawerOpenRef.current = Boolean(helpDrawerOpenSectionId);
+  }, [helpDrawerOpenSectionId]);
 
   const step = activeTour?.steps[activeTour.stepIndex];
   const fallback = notFound || readinessFailed;
@@ -198,6 +206,12 @@ export function TourOverlay() {
     priorFocusRef.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     function onKey(e: KeyboardEvent) {
+      // The Learn More drawer is a higher, independently-interactive
+      // layer (see --dt-z-help-drawer) with its own Escape/focus
+      // handling - while it's open, this tour-level trap must get out
+      // of its way entirely, or Escape inside the drawer also skips the
+      // whole tour and Tab gets fought over between two traps.
+      if (helpDrawerOpenSectionId) return;
       if (e.key === "Escape") {
         skip();
         return;
@@ -221,9 +235,12 @@ export function TourOverlay() {
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      priorFocusRef.current?.focus();
+      // Don't steal focus back from the Help drawer - this cleanup also
+      // fires when helpDrawerOpenSectionId changes (the drawer opening),
+      // not only when the tour dialog itself is going away.
+      if (!helpDrawerOpenRef.current) priorFocusRef.current?.focus();
     };
-  }, [visible, skip]);
+  }, [visible, skip, helpDrawerOpenSectionId]);
 
   if (!activeTour || !step || !mounted || typeof document === "undefined") return null;
 

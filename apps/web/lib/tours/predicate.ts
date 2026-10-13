@@ -1,5 +1,6 @@
 import { hasAnyPermission, hasPermission, type Me } from "../api";
 import type { PermissionPredicate, TourApplicability, TourDefinition, TourStep } from "./types";
+import { isWithinWhatsNewWindow, mostRecentReleaseDates } from "./releaseLifecycle";
 
 export function evaluatePermissionPredicate(me: Me | null | undefined, predicate: PermissionPredicate): boolean {
   if ("any" in predicate) return hasAnyPermission(me, predicate.any);
@@ -51,7 +52,23 @@ export function resolveTourSteps(me: Me | null | undefined, tour: TourDefinition
   return tour.steps.filter((step) => evaluateStepPermission(me, step));
 }
 
-/** Tours the viewer is currently eligible for, regardless of prior tour-state. */
-export function resolveEligibleTours(me: Me | null | undefined, allTours: readonly TourDefinition[]): TourDefinition[] {
-  return allTours.filter((t) => evaluateTourApplicability(me, t.applicability) && resolveTourSteps(me, t).length > 0);
+/**
+ * Tours the viewer is currently eligible for, regardless of prior
+ * tour-state. A `type: "release"` tour additionally has to still be
+ * "recent" under the What's New lifecycle policy (see
+ * releaseLifecycle.ts) - this is the single place that rule is applied,
+ * so both auto-offer and the Product Tours library (which both read
+ * this same function's output) age a release tour out identically and
+ * automatically, with no second place to remember to update.
+ */
+export function resolveEligibleTours(me: Me | null | undefined, allTours: readonly TourDefinition[], now: Date = new Date()): TourDefinition[] {
+  const recentDates = mostRecentReleaseDates(
+    allTours.filter((t) => t.type === "release" && t.releasedAt).map((t) => t.releasedAt!),
+  );
+  return allTours.filter((t) => {
+    if (!evaluateTourApplicability(me, t.applicability) || resolveTourSteps(me, t).length === 0) return false;
+    if (t.type !== "release") return true;
+    if (!t.releasedAt) return false;
+    return isWithinWhatsNewWindow(t.releasedAt, now) || recentDates.has(t.releasedAt);
+  });
 }

@@ -7,6 +7,7 @@ import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
+import { VersionFooter } from "./VersionFooter";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
@@ -143,6 +144,7 @@ export function MobileDrawer({
             );
           })}
         </nav>
+        <VersionFooter collapsed={false} />
       </div>
     </div>
   );

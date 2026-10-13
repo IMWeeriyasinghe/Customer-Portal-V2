@@ -211,6 +211,15 @@ test.describe("Escape restores the application", () => {
     await startTourViaReplay(page);
     await waitForTourCard(page);
     await page.keyboard.press("Escape");
+    // Dismissing this tour can immediately make a still-unseen release
+    // tour "due" for auto-offer on the same page (e.g. a brand new
+    // What's New tour this identity has never seen) - that's correct
+    // product behaviour, not a leftover from the one just closed, so
+    // dismiss it too before asserting nothing remains.
+    const possibleChainedOffer = page.getByRole("dialog");
+    if (await possibleChainedOffer.isVisible().catch(() => false)) {
+      await page.keyboard.press("Escape");
+    }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const staffLink = page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" });
     await staffLink.click({ timeout: 3000 });

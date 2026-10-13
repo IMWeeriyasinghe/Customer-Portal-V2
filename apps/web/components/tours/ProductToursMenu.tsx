@@ -110,7 +110,7 @@ export function ProductToursPanel({ onClose }: { onClose: () => void }) {
               className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-sm hover:bg-[var(--dt-surface-50)]"
               style={{ color: "var(--dt-text-secondary)" }}
             >
-              <span aria-hidden="true">▶</span> {t.title}
+              <span aria-hidden="true" style={{ color: "var(--dt-brand-orange)" }}>▶</span> {t.title}
             </button>
           ))}
           {docs.map((d) => (
@@ -122,7 +122,13 @@ export function ProductToursPanel({ onClose }: { onClose: () => void }) {
               className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-sm hover:bg-[var(--dt-surface-50)]"
               style={{ color: "var(--dt-text-secondary)" }}
             >
-              <span aria-hidden="true">📘</span> {d.title}
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" style={{ color: "var(--dt-brand-orange)", flexShrink: 0 }}>
+                <path
+                  fill="currentColor"
+                  d="M3 1.5A1.5 1.5 0 0 1 4.5 0h4.379a1.5 1.5 0 0 1 1.06.44l2.622 2.621A1.5 1.5 0 0 1 13 4.121V14.5A1.5 1.5 0 0 1 11.5 16h-7A1.5 1.5 0 0 1 3 14.5zM5 9a.5.5 0 0 0 0 1h6a.5.5 0 0 0 0-1zm0 3a.5.5 0 0 0 0 1h4a.5.5 0 0 0 0-1z"
+                />
+              </svg>
+              {d.title}
             </button>
           ))}
         </div>

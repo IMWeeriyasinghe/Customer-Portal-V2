@@ -90,6 +90,7 @@ describe("resolveEligibleTours", () => {
     title: "B",
     type: "release",
     introduced_in: "0",
+    releasedAt: "2026-10-13",
     category: "whats-new",
     steps: [{ id: "s", target: "t", heading: "h", body: "b" }],
   };
@@ -105,6 +106,7 @@ describe("resolveEligibleTours", () => {
       title: "C",
       type: "release",
       introduced_in: "0",
+      releasedAt: "2026-10-13",
       category: "whats-new",
       steps: [{ id: "s", target: "t", heading: "h", body: "b", permission: { any: ["nobody.has.this"] } }],
     };

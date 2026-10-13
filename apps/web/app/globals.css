@@ -164,6 +164,14 @@
   --dt-z-drawer: 50;
   --dt-z-dropdown: 50;
   --dt-z-tour: 60;
+  /* Strictly above --dt-z-tour (not merely equal) - the Help drawer opens
+     via "Learn More" while a tour step is still active, and TourOverlay
+     renders via createPortal straight onto <body>, so an equal z-index
+     is a document-order tie it can win, leaving the drawer visible but
+     non-interactive underneath the tour's own full-viewport scrim. A
+     strictly higher value removes the tie instead of depending on paint
+     order. */
+  --dt-z-help-drawer: 70;
 
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);
@@ -377,6 +385,10 @@ body {
     bottom: 0;
     background: inherit;
     border-top: 1px solid rgba(241, 89, 42, 0.15);
+    /* The footer is an opaque sticky child pinned to the card's bottom
+       edge - without its own matching bottom radius, its square corners
+       visibly override the parent `.dt-tour-popover`'s rounded ones. */
+    border-radius: 0 0 var(--dt-radius-lg) var(--dt-radius-lg);
   }
   .dt-tour-popover--sheet {
     position: fixed;

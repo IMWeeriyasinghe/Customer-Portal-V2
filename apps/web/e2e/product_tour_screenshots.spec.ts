@@ -21,6 +21,13 @@ async function selectDevIdentity(page: Page, email: string) {
   const select = page.getByLabel("Sign in as a seeded test identity");
   await select.selectOption({ value: email });
   await expect(page.getByRole("button", { name: "User menu" })).toBeVisible();
+  // A fresh identity may be auto-offered an unseen release tour - dismiss
+  // it so it doesn't block this test's own navigation/screenshot.
+  const skipButton = page.getByRole("button", { name: "Skip this tour" });
+  await skipButton.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+  if (await skipButton.isVisible()) {
+    await skipButton.click();
+  }
 }
 
 test.describe("User Guide feature screenshots (admin identity, 1440x900)", () => {
