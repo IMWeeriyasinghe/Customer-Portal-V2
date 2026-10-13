@@ -24,7 +24,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     category: "management",
     route: "/admin?tab=access",
     applicability: { requiresAnyPermission: [PERMISSIONS.accessUsersView, PERMISSIONS.accessRelationshipsView] },
-    keywords: ["client manager", "client user", "diji cs", "relationship", "manager scope", "client wide", "team scoped"],
+    keywords: ["client manager", "manager", "manager access", "client user", "diji cs", "relationship", "manager scope", "client wide", "team scoped"],
     content: [
       "Access & Relationships manages portal users and their client relationships - Client User, Client Manager (client-wide or team-scoped), and Diji CS.",
       "Changing a relationship here changes what that person can actually see the next time they sign in - this is real authorization, not display-only.",
@@ -47,7 +47,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     category: "management",
     route: "/admin?tab=invitations",
     applicability: { requiresAnyPermission: [PERMISSIONS.portalInvitationsManage] },
-    keywords: ["invite user", "send invitation", "onboard user", "resend invite"],
+    keywords: ["invite user", "invitation", "portal access", "send invitation", "onboard user", "resend invite"],
     content: [
       "Portal Invitations shows every eligible recipient and lets you send, resend, or revoke their access invitation.",
       "An invitation can only be sent once the recipient has an Entra match (see Entra Match below) - an unmatched person needs a directory refresh first.",
@@ -70,7 +70,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     category: "management",
     route: "/admin?tab=invitations",
     applicability: { requiresAnyPermission: [PERMISSIONS.portalInvitationsManage] },
-    keywords: ["entra match", "refresh directory", "microsoft entra", "oid", "not matched", "unmatched"],
+    keywords: ["entra match", "entra", "directory", "microsoft", "identity", "refresh", "sync", "refresh directory", "microsoft entra", "oid", "not matched", "unmatched"],
     content: [
       "The Entra match column on the Eligible recipients table shows whether that person's email has been matched to a real Microsoft Entra identity - matched by object ID (strongest), matched by email, not yet checked, or none.",
       "A directory sync runs automatically on a schedule; \"Refresh directory\" triggers one on demand and shows a compact result summary (checked / new / updated / removed) via the small info icon beside the Last refreshed timestamp.",

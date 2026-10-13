@@ -1,13 +1,17 @@
-import { test, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { captureGuideScreenshot, waitForDashboardReady, waitForTableReady } from "./helpers/screenshotReady";
 
 /**
- * Round 4 Product Tour spec, items 18/26 - real Dev/test-data screenshots
- * for the User Guide and visual QA evidence, captured against the local
- * dev.db seed database (synthetic, no client-confidential data), the
- * same pattern already established by dashboard_screenshots.spec.ts.
- * Written to apps/web/public/docs/screenshots/ so they ship as static
- * assets inside the canonical repo and are referenced directly from
- * lib/docs/sections/*.ts DocSection.images.
+ * Round 6 rewrite - the previous version of this spec produced several
+ * genuinely bad screenshots (a "Compiling…" dev-server badge baked into
+ * the image, and in one case a navigation race that captured the wrong
+ * page entirely - "assigned-team.png" showed the Dashboard). Per the
+ * round-6 spec's explicit instruction: no arbitrary sleeps, no bare
+ * `networkidle` as the only readiness signal - every capture now
+ * confirms it landed on the right URL, waits for the real feature-
+ * specific ready condition (e2e/helpers/screenshotReady.ts), and is
+ * taken viewport-only (not fullPage) so a tall page's off-screen
+ * content can't silently still be loading.
  */
 
 const ADMIN = "admin@dijitalteam.example";
@@ -16,26 +20,7 @@ async function selectDevIdentity(page: Page, email: string) {
   await page.goto("/");
   const select = page.getByLabel("Sign in as a seeded test identity");
   await select.selectOption({ value: email });
-  // A fresh identity with no UserTourState rows auto-offers its onboarding
-  // tour, whose modal scrim genuinely blocks the rest of the page - exactly
-  // the behaviour this round built. Dismiss it so feature screenshots can
-  // interact with the real UI underneath (the tour's own visuals are
-  // captured separately, deliberately, below). The overlay mounts a beat
-  // after /me + /me/tours resolve, so poll for it rather than a single
-  // immediate check.
-  const skipBtn = page.getByRole("button", { name: "Skip this tour" });
-  try {
-    await skipBtn.click({ timeout: 3000 });
-    await page.waitForTimeout(200);
-  } catch {
-    // No tour was offered for this identity - nothing to dismiss.
-  }
-}
-
-async function shot(page: Page, name: string) {
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `public/docs/screenshots/${name}.png`, fullPage: false });
+  await expect(page.getByRole("button", { name: "User menu" })).toBeVisible();
 }
 
 test.describe("User Guide feature screenshots (admin identity, 1440x900)", () => {
@@ -43,118 +28,85 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
 
   test("dashboard", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
-    await shot(page, "dashboard");
+    await waitForDashboardReady(page);
+    await captureGuideScreenshot(page, "public/docs/screenshots/dashboard.png");
   });
 
   test("assigned-team", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
-    await shot(page, "assigned-team");
+    await expect(page).toHaveURL(/\/staff/);
+    await waitForTableReady(page, page.locator('[data-tour="staff-table"]'));
+    await captureGuideScreenshot(page, "public/docs/screenshots/assigned-team.png");
   });
 
   test("leave", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Leave" }).click();
-    await shot(page, "leave");
+    await expect(page).toHaveURL(/\/leave/);
+    await waitForTableReady(page, page.locator('[data-tour="leave-balances"]'));
+    await captureGuideScreenshot(page, "public/docs/screenshots/leave.png");
   });
 
   test("calendar", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Calendar" }).click();
-    await shot(page, "calendar");
+    await expect(page).toHaveURL(/\/calendar/);
+    await expect(page.getByRole("heading", { name: /calendar/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/calendar.png");
   });
 
   test("access-relationships", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await expect(page).toHaveURL(/\/admin/);
     await page.getByRole("tab", { name: "Access & Relationships" }).click();
-    await shot(page, "access-relationships");
+    await expect(page).toHaveURL(/tab=access/);
+    await waitForTableReady(page, page.locator("#admin-users"));
+    await captureGuideScreenshot(page, "public/docs/screenshots/access-relationships.png");
   });
 
   test("team-assignments", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
     await page.getByRole("tab", { name: "Team Assignments" }).click();
-    await shot(page, "team-assignments");
+    await expect(page).toHaveURL(/tab=team/);
+    await waitForTableReady(page, page.locator('[data-tour="team-assignments"]'));
+    await captureGuideScreenshot(page, "public/docs/screenshots/team-assignments.png");
   });
 
   test("access-lookup", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    await page.getByRole("tab", { name: "Team Assignments" }).click();
+    await page.getByRole("tab", { name: "Access & Relationships" }).click();
+    await expect(page).toHaveURL(/tab=access/);
+    await page.getByRole("tab", { name: "Access Lookup" }).click();
     const lookup = page.locator('[data-tour="access-lookup"]');
-    try {
-      await lookup.scrollIntoViewIfNeeded({ timeout: 5000 });
-    } catch {
-      // Falls back to whatever's in view - still a real, useful screenshot of the tab.
-    }
-    await shot(page, "access-lookup");
+    await expect(lookup).toBeVisible({ timeout: 10000 });
+    await expect(lookup.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/access-lookup.png");
   });
 
   test("portal-invitations", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
     await page.getByRole("tab", { name: "Portal Invitations" }).click();
-    await shot(page, "portal-invitations");
+    await expect(page).toHaveURL(/tab=invitations/);
+    const invitationsHeading = page.getByRole("heading", { name: "Eligible recipients" });
+    await expect(invitationsHeading).toBeVisible({ timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/portal-invitations.png");
   });
 
   test("entra-directory-refresh", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
     await page.getByRole("tab", { name: "Portal Invitations" }).click();
+    await expect(page).toHaveURL(/tab=invitations/);
     const refresh = page.locator('[data-tour="invitations-refresh-directory"]');
+    await expect(refresh).toBeVisible({ timeout: 10000 });
     await refresh.scrollIntoViewIfNeeded();
-    await shot(page, "entra-directory-refresh");
-  });
-
-  test("impersonation", async ({ page }) => {
-    await selectDevIdentity(page, ADMIN);
-    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    const tab = page.getByRole("tab", { name: "Impersonation" });
-    if (await tab.count()) {
-      await tab.click();
-      await shot(page, "impersonation");
-    }
-  });
-
-  test("dashboard-content", async ({ page }) => {
-    await selectDevIdentity(page, ADMIN);
-    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    const tab = page.getByRole("tab", { name: "Dashboard Content" });
-    if (await tab.count()) {
-      await tab.click();
-      await shot(page, "dashboard-content");
-    }
-  });
-
-  test("data-synchronization", async ({ page }) => {
-    await selectDevIdentity(page, ADMIN);
-    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    const tab = page.getByRole("tab", { name: "Data Synchronization" });
-    if (await tab.count()) {
-      await tab.click();
-      await shot(page, "data-synchronization");
-    }
-  });
-
-  test("data-explorer", async ({ page }) => {
-    await selectDevIdentity(page, ADMIN);
-    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    const tab = page.getByRole("tab", { name: "Data Explorer" });
-    if (await tab.count()) {
-      await tab.click();
-      await shot(page, "data-explorer");
-    }
-  });
-
-  test("audit-log", async ({ page }) => {
-    await selectDevIdentity(page, ADMIN);
-    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
-    const tab = page.getByRole("tab", { name: "Audit Log" });
-    if (await tab.count()) {
-      await tab.click();
-      await shot(page, "audit-log");
-    }
+    await captureGuideScreenshot(page, "public/docs/screenshots/entra-directory-refresh.png");
   });
 });
 
@@ -163,14 +115,18 @@ test.describe("User Guide role-filtered views", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await selectDevIdentity(page, "client.user.a@acme.example");
     await page.goto("/help");
-    await shot(page, "help-client-user");
+    await expect(page.getByRole("heading", { name: "User Guide" })).toBeVisible({ timeout: 10000 });
+    await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/help-client-user.png");
   });
 
   test("admin - full guide", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await selectDevIdentity(page, ADMIN);
     await page.goto("/help");
-    await shot(page, "help-admin");
+    await expect(page.getByRole("heading", { name: "User Guide" })).toBeVisible({ timeout: 10000 });
+    await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/help-admin.png");
   });
 
   test("help search", async ({ page }) => {
@@ -179,7 +135,8 @@ test.describe("User Guide role-filtered views", () => {
     await page.goto("/help");
     const search = page.getByLabel("Search the user guide").first();
     await search.fill("leave balance");
-    await shot(page, "help-search");
+    await expect(page.getByText(/no matching sections/i)).toHaveCount(0);
+    await captureGuideScreenshot(page, "public/docs/screenshots/help-search.png");
   });
 });
 
@@ -189,40 +146,7 @@ test.describe("Product Tours library", () => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("button", { name: "User menu" }).click();
     await page.getByRole("menuitem", { name: /Product Tours/ }).click();
-    await shot(page, "product-tours-library");
-  });
-});
-
-test.describe("Tour popover visual QA - desktop, low-height, mobile", () => {
-  async function startAdminOnboarding(page: Page) {
-    await selectDevIdentity(page, ADMIN);
-    await page.evaluate(() => sessionStorage.clear());
-    await page.reload();
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(800); // let auto-offer effect run and the overlay mount
-  }
-
-  test("desktop 1440x900 - onboarding tour visible", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await startAdminOnboarding(page);
-    await shot(page, "tour-desktop-1440x900");
-  });
-
-  test("1366x768 - Next button visible", async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await startAdminOnboarding(page);
-    await shot(page, "tour-1366x768");
-  });
-
-  test("low-height 1024x480 - sticky footer stays reachable", async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 480 });
-    await startAdminOnboarding(page);
-    await shot(page, "tour-low-height-1024x480");
-  });
-
-  test("mobile 390w - bottom sheet", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await startAdminOnboarding(page);
-    await shot(page, "tour-mobile-390w");
+    await expect(page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ })).toBeVisible({ timeout: 5000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/product-tours-library.png");
   });
 });

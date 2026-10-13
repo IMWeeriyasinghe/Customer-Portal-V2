@@ -97,17 +97,28 @@ function deliveryTone(s: string): string {
  * and appends an ellipsis; the untruncated text is always still available via
  * the row's `title` tooltip.
  */
-// Compact "ⓘ" status indicator for the last Entra directory refresh
-// result. Keeps the eligible-recipients filter row from being pushed
-// around by a full-width result banner - the detail only ever appears in
-// a small popover, toggled by click/tap (touch-friendly) or keyboard
-// Enter/Space on the focusable trigger button, closed on Escape or an
-// outside click. Renders nothing until a refresh has actually happened
-// in this session (no stale/placeholder popover on first load).
+/**
+ * Round 6 Entra sync-status redesign. A single compact circular info
+ * affordance replaces both the old inline "Last refreshed: <date>" text
+ * (which permanently ate horizontal space in the filter row, crowding
+ * Role/Signed in/Entra match/Invitation) and the result-only popover -
+ * this one icon now covers every state (never synced / running /
+ * successful / failed), not just the post-refresh result. Deliberately
+ * a circle-"i" glyph, not an eye - an eye semantically reads as
+ * "view/visibility", which this isn't; it's status information. Opens
+ * on hover, keyboard focus, AND click/tap (never hover-only, so it
+ * works identically on touch devices) - see onMouseEnter/onFocus/
+ * onClick below. Business wording throughout ("Entra matching" /
+ * "synced"), never raw technical phrasing like "directory check".
+ */
 function EntraDirectoryInfo({
+  state,
+  lastSuccessAt,
   summary,
   error,
 }: {
+  state: "never" | "running" | "success" | "failed";
+  lastSuccessAt: string | null;
   summary: { checked: number; created: number; updated: number; removed: number } | null;
   error: string | null;
 }) {
@@ -130,45 +141,64 @@ function EntraDirectoryInfo({
     };
   }, [open]);
 
-  if (!summary && !error) return null;
-  const isError = !!error;
+  const isError = state === "failed";
+  const iconStyle =
+    isError
+      ? { borderColor: "#f3b4b4", color: "#b42318", background: "#fef3f2" }
+      : state === "running"
+        ? { borderColor: "var(--dt-brand-orange-happy)", color: "var(--dt-brand-orange)", background: "#fff7ed" }
+        : { borderColor: "var(--dt-border)", color: "var(--dt-text-muted)" };
 
   return (
-    <div ref={rootRef} className="relative inline-flex">
+    <div
+      ref={rootRef}
+      className="relative inline-flex"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="View directory refresh details"
+        onFocus={() => setOpen(true)}
+        aria-label="Entra matching sync status"
         aria-expanded={open}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold leading-none focus-visible:outline-2"
-        style={
-          isError
-            ? { borderColor: "#f3b4b4", color: "#b42318", background: "#fef3f2" }
-            : { borderColor: "var(--dt-border)", color: "var(--dt-text-muted)" }
-        }
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none focus-visible:outline-2"
+        style={iconStyle}
       >
         {isError ? "!" : "i"}
       </button>
       {open && (
         <div
           role="tooltip"
-          className="absolute left-1/2 top-full z-20 mt-1 w-52 -translate-x-1/2 rounded-md border px-3 py-2 text-xs shadow-lg"
+          className="absolute left-1/2 top-full z-20 mt-1.5 w-60 -translate-x-1/2 rounded-md border px-3 py-2.5 text-xs shadow-lg"
           style={{
             background: "var(--dt-surface)",
             borderColor: isError ? "#f3b4b4" : "var(--dt-border)",
             color: isError ? "#b42318" : "var(--dt-text-secondary)",
           }}
         >
-          {isError ? (
-            <>Directory check failed: {error}</>
-          ) : summary ? (
-            <div className="flex flex-col gap-0.5">
-              <span>{summary.checked} checked</span>
-              <span>{summary.created} new</span>
-              <span>{summary.updated} updated</span>
-              <span>{summary.removed} removed</span>
-            </div>
-          ) : null}
+          <p className="font-semibold" style={{ color: isError ? "#b42318" : "var(--dt-text-primary)" }}>
+            Entra matching
+          </p>
+          {state === "never" && <p className="mt-1">Has not completed a successful sync yet.</p>}
+          {state === "running" && <p className="mt-1">Syncing Entra directory…</p>}
+          {state === "failed" && <p className="mt-1">Last sync failed{error ? `: ${error}` : "."}</p>}
+          {state === "success" && (
+            <>
+              <p className="mt-1">Last synced: {lastSuccessAt ? new Date(lastSuccessAt).toLocaleString() : "—"}</p>
+              <p className="mt-0.5" style={{ color: "var(--dt-text-muted)" }}>
+                Automatic sync runs daily.
+              </p>
+              {summary && (
+                <p className="mt-1.5">
+                  {summary.checked} directory identities checked
+                  {(summary.created > 0 || summary.updated > 0 || summary.removed > 0) && (
+                    <> · {summary.created} new · {summary.updated} updated · {summary.removed} removed</>
+                  )}
+                </p>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -527,10 +557,20 @@ export function InvitationsSection({
           >
             {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
           </button>
-          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-            Last refreshed: {directoryLastSuccessAt ? new Date(directoryLastSuccessAt).toLocaleString() : "never"}
-          </span>
-          <EntraDirectoryInfo summary={directorySummary} error={directoryError} />
+          <EntraDirectoryInfo
+            state={
+              directoryRefreshing
+                ? "running"
+                : directoryError
+                  ? "failed"
+                  : directoryLastSuccessAt || directorySummary
+                    ? "success"
+                    : "never"
+            }
+            lastSuccessAt={directoryLastSuccessAt}
+            summary={directorySummary}
+            error={directoryError}
+          />
         </div>
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
           <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>

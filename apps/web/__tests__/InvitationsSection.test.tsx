@@ -592,13 +592,13 @@ describe("InvitationsSection", () => {
         error: null, permission_denied: false,
       });
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: /View directory refresh details/i })).toBeInTheDocument(),
+        expect(screen.getByRole("button", { name: /Entra matching sync status/i })).toBeInTheDocument(),
       );
-      fireEvent.click(screen.getByRole("button", { name: /View directory refresh details/i }));
-      expect(screen.getByText("10 checked")).toBeInTheDocument();
-      expect(screen.getByText("2 new")).toBeInTheDocument();
-      expect(screen.getByText("1 updated")).toBeInTheDocument();
-      expect(screen.getByText("0 removed")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Entra matching sync status/i }));
+      expect(screen.getByText(/10 directory identities checked/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 new/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 updated/i)).toBeInTheDocument();
+      expect(screen.getByText(/0 removed/i)).toBeInTheDocument();
       await waitFor(() =>
         expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(callsBefore),
       );
@@ -613,18 +613,20 @@ describe("InvitationsSection", () => {
       await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
       fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: /View directory refresh details/i })).toBeInTheDocument(),
+        expect(screen.getByRole("button", { name: /Entra matching sync status/i })).toBeInTheDocument(),
       );
-      fireEvent.click(screen.getByRole("button", { name: /View directory refresh details/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Entra matching sync status/i }));
       expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument();
     });
 
-    it("shows 'never' when the directory has not yet synced", async () => {
+    it("shows a 'never synced' state when the directory has not yet synced", async () => {
       renderSection();
-      await waitFor(() => expect(screen.getByText(/Last refreshed: never/i)).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("button", { name: /Entra matching sync status/i })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: /Entra matching sync status/i }));
+      expect(screen.getByText(/has not completed a successful sync yet/i)).toBeInTheDocument();
     });
 
-    it("shows the last successful refresh time, and updates it after a successful manual refresh", async () => {
+    it("shows the last successful sync time, and updates it after a successful manual refresh", async () => {
       vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
         last_success_at: "2026-10-12T11:48:23Z", last_attempted_at: "2026-10-12T11:48:23Z", last_error: "",
       });
@@ -633,8 +635,10 @@ describe("InvitationsSection", () => {
         error: null, permission_denied: false,
       });
       renderSection();
-      await waitFor(() => expect(screen.getByText(/Last refreshed:/i)).toBeInTheDocument());
-      expect(screen.queryByText(/Last refreshed: never/i)).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: /Entra matching sync status/i })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: /Entra matching sync status/i }));
+      expect(screen.getByText(/Last synced:/i)).toBeInTheDocument();
+      expect(screen.queryByText(/has not completed a successful sync yet/i)).not.toBeInTheDocument();
 
       vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
         last_success_at: "2026-10-12T12:30:00Z", last_attempted_at: "2026-10-12T12:30:00Z", last_error: "",

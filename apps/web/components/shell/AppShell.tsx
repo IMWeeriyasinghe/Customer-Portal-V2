@@ -5,6 +5,8 @@ import { useAuthContext } from "@/lib/AuthContext";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from "@/lib/sidebarPreference";
 import { TourRuntimeProvider } from "@/lib/tours/TourRuntimeContext";
+import { HelpDrawerProvider } from "@/lib/help/HelpDrawerContext";
+import { HelpDrawer } from "../help/HelpDrawer";
 import { TourOverlay } from "../tours/TourOverlay";
 import { MobileDrawer } from "./MobileDrawer";
 import { Sidebar } from "./Sidebar";
@@ -70,8 +72,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} returnFocusRef={menuButtonRef} />
       )}
       {authenticated && <TourOverlay />}
+      {authenticated && <HelpDrawer />}
     </div>
   );
 
-  return authenticated ? <TourRuntimeProvider>{shell}</TourRuntimeProvider> : shell;
+  return authenticated ? (
+    <TourRuntimeProvider>
+      <HelpDrawerProvider>{shell}</HelpDrawerProvider>
+    </TourRuntimeProvider>
+  ) : (
+    shell
+  );
 }

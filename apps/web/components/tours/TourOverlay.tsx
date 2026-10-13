@@ -1,9 +1,9 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
+import { useHelpDrawer } from "@/lib/help/HelpDrawerContext";
 import { attachTourPlacement, type TourPlacementResult } from "@/lib/tours/floatingPlacement";
 import { shouldUseSheetMode } from "@/lib/tours/placement";
 import type { TourStep } from "@/lib/tours/types";
@@ -52,6 +52,7 @@ const VIEWPORT_TOLERANCE_PX = 2;
  */
 export function TourOverlay() {
   const { activeTour, next, back, skip, maybeLater } = useTourRuntime();
+  const { openHelpDrawer } = useHelpDrawer();
   const [targetEl, setTargetEl] = useState<Element | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [pos, setPos] = useState<TourPlacementResult | null>(null);
@@ -273,7 +274,7 @@ export function TourOverlay() {
               }),
         }}
       >
-        <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} />
+        <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} openHelpDrawer={openHelpDrawer} />
         <TourPopoverFooter
           canGoBack={activeTour.stepIndex > 0}
           isLastStep={stepNumber === total}
@@ -292,11 +293,13 @@ function TourPopoverBody({
   stepNumber,
   total,
   skip,
+  openHelpDrawer,
 }: {
   step: TourStep;
   stepNumber: number;
   total: number;
   skip: () => void;
+  openHelpDrawer: (sectionId: string) => void;
 }) {
   return (
     <div className="dt-tour-body overflow-y-auto p-4">
@@ -324,14 +327,14 @@ function TourPopoverBody({
         {step.body}
       </p>
       {step.learnMoreSectionId && (
-        <Link
-          href={`/help?section=${encodeURIComponent(step.learnMoreSectionId)}`}
-          target="_blank"
+        <button
+          type="button"
+          onClick={() => openHelpDrawer(step.learnMoreSectionId!)}
           className="mt-1.5 inline-block text-xs font-bold underline"
           style={{ color: "var(--dt-brand-orange)" }}
         >
           Learn more
-        </Link>
+        </button>
       )}
     </div>
   );
