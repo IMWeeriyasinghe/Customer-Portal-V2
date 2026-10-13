@@ -10,28 +10,45 @@ import type { TourStep } from "@/lib/tours/types";
 
 const TARGET_POLL_TIMEOUT_MS = 6000;
 const TARGET_POLL_INTERVAL_MS = 150;
+/** Bounded wait for the measured popover to confirm itself on-screen before giving up and using the fallback dialog instead. */
+const READINESS_TIMEOUT_MS = 2000;
+const VIEWPORT_TOLERANCE_PX = 2;
 
 /**
- * Modal guided-tour overlay. Three cooperating pieces:
+ * Modal guided-tour overlay. Round 5: the popover is measured and
+ * verified actually on-screen BEFORE the blocking scrim/scroll-lock/
+ * focus-trap activate and before it's revealed to the user - closing
+ * the gap where a mispositioned card could leave the page blocked with
+ * nothing visible to interact with. Four cooperating pieces:
  *
- * 1. A full-viewport click/touch-eating scrim beneath the popover - the
- *    rest of the application is genuinely not interactive while a tour
- *    step is showing, not merely dimmed. Combined with a real focus trap
- *    and `document.body` scroll-lock, this is modal in substance, not
- *    just in ARIA attributes. It only mounts once the step actually has
- *    something to show (an anchored popover or the fallback below) -
- *    never blocking the page during the target-discovery poll, which is
- *    what the "no trapped-screen condition" acceptance criterion rules
- *    out: background-blocked-with-no-visible-card must never happen.
- * 2. Floating UI (lib/tours/floatingPlacement.ts) for anchored
- *    positioning - flip/shift/size handle every "recalculate on resize/
- *    scroll/route/target/zoom" requirement in one `autoUpdate`
- *    subscription.
- * 3. A centered fallback dialog - same controls, no spotlight - shown
- *    instead of silently skipping when a step's target genuinely can't
- *    be found after the poll window. The user always has an exit route
- *    (every control still works) rather than the tour vanishing with no
- *    explanation.
+ * 1. Readiness gate: once a target is found, the popover mounts
+ *    immediately but stays invisible (`opacity: 0`, non-interactive)
+ *    while its real DOM box is measured - `getComputedStyle(...).
+ *    position === "fixed"`, non-zero size, and its bounding rect inside
+ *    the viewport's safe margin. Only once all three hold does it
+ *    become visible and does the scrim/lock/focus-trap engage. If that
+ *    never happens within a bounded timeout, it falls back (next
+ *    point) rather than leaving an invisible, unreachable card.
+ * 2. A centered fallback dialog - same controls, no spotlight, always
+ *    deterministically on-screen (plain centering, no Floating UI
+ *    math) - used both when a step's target can't be found at all, and
+ *    when an anchored popover's own on-screen readiness can't be
+ *    confirmed in time.
+ * 3. A full-viewport click/touch-eating scrim beneath the popover - the
+ *    rest of the application is genuinely not interactive while a step
+ *    is visible, not merely dimmed. Combined with a real focus trap and
+ *    `document.body` scroll-lock, this is modal in substance, not just
+ *    ARIA attributes. It only ever mounts once the card is confirmed
+ *    visible (or in fallback mode) - never during target discovery or
+ *    readiness measurement, which is what keeps the "no trapped-screen"
+ *    condition true even while this gate is waiting.
+ * 4. Floating UI (lib/tours/floatingPlacement.ts) for anchored
+ *    positioning - flip/shift/size handle every "recalculate on
+ *    resize/scroll/route/target/zoom" case via one `autoUpdate`
+ *    subscription. `position: fixed` itself comes only from the
+ *    `fixed` Tailwind utility class (anchored) or `.dt-tour-popover--
+ *    sheet` (mobile) - this component never sets `top`/`left` from more
+ *    than one source at once.
  */
 export function TourOverlay() {
   const { activeTour, next, back, skip, maybeLater } = useTourRuntime();
@@ -39,24 +56,27 @@ export function TourOverlay() {
   const [notFound, setNotFound] = useState(false);
   const [pos, setPos] = useState<TourPlacementResult | null>(null);
   const [sheetMode, setSheetMode] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [readinessFailed, setReadinessFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const priorFocusRef = useRef<HTMLElement | null>(null);
 
   const step = activeTour?.steps[activeTour.stepIndex];
-  const showing = !!activeTour && !!step && (!!targetEl || notFound);
+  const fallback = notFound || readinessFailed;
+  const visible = !!activeTour && !!step && (fallback || (!!targetEl && ready));
+  const mounted = !!activeTour && !!step && (!!targetEl || fallback);
 
-  // Find the target (bounded poll), scroll it into view, then lock page
-  // scroll for the duration of this step - the spec's preferred
-  // behaviour ("lock normal user scrolling while each step is active")
-  // rather than letting the popover chase a manually-scrolled page and
-  // visually detach from its target. On timeout, fall back to the
-  // centered dialog instead of silently skipping.
+  // Find the target (bounded poll), scroll it into view. On timeout,
+  // fall back to the centered dialog instead of silently skipping.
   useEffect(() => {
     if (!step) return;
     const currentStep = step;
     const tourId = activeTour?.tour.tour_id;
     setTargetEl(null);
     setNotFound(false);
+    setReady(false);
+    setReadinessFailed(false);
+    setPos(null);
     let cancelled = false;
     const startedAt = Date.now();
 
@@ -86,21 +106,22 @@ export function TourOverlay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step?.id, activeTour?.tour.tour_id]);
 
-  // Scroll lock only while something is actually showing - restored the
-  // instant it's gone (step change, skip, finish, or unmount).
+  // Scroll lock only once the card is actually visible (or the fallback
+  // is showing) - never during target discovery or readiness
+  // measurement, so the page is never blocked with nothing presentable.
   useEffect(() => {
-    if (!showing) return;
+    if (!visible) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, [showing]);
+  }, [visible]);
 
   // Floating UI positioning - only wired when there's a real target to
   // anchor to; the fallback dialog is simply centered via CSS instead.
   useEffect(() => {
-    if (!targetEl || !dialogRef.current) return;
+    if (!targetEl || !dialogRef.current || fallback) return;
     setSheetMode(shouldUseSheetMode({ width: window.innerWidth, height: window.innerHeight }));
     const onResize = () => setSheetMode(shouldUseSheetMode({ width: window.innerWidth, height: window.innerHeight }));
     window.addEventListener("resize", onResize);
@@ -116,18 +137,63 @@ export function TourOverlay() {
       window.removeEventListener("orientationchange", onResize);
       detach();
     };
-  }, [targetEl, step?.placement]);
+  }, [targetEl, step?.placement, fallback]);
+
+  // Readiness check: verify the mounted-but-still-invisible popover is
+  // genuinely `position: fixed`, has real size, and sits fully inside
+  // the viewport's safe margin before revealing it or engaging the
+  // scrim/lock/focus-trap. Re-checked whenever Floating UI recomputes
+  // `pos` or the sheet/anchored mode changes.
+  useEffect(() => {
+    if (fallback || ready || !targetEl) return;
+    let cancelled = false;
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const el = dialogRef.current;
+      if (!el) return;
+      const box = el.getBoundingClientRect();
+      const isFixed = window.getComputedStyle(el).position === "fixed";
+      const hasSize = box.width > 0 && box.height > 0;
+      const withinViewport =
+        box.top >= -VIEWPORT_TOLERANCE_PX &&
+        box.left >= -VIEWPORT_TOLERANCE_PX &&
+        box.right <= window.innerWidth + VIEWPORT_TOLERANCE_PX &&
+        box.bottom <= window.innerHeight + VIEWPORT_TOLERANCE_PX;
+      if (isFixed && hasSize && withinViewport) {
+        setReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [pos, sheetMode, targetEl, fallback, ready]);
+
+  // Bounded wait for readiness - if the card never confirms itself
+  // on-screen in time, switch to the guaranteed-safe centered fallback
+  // rather than leaving an invisible, unreachable card up indefinitely.
+  useEffect(() => {
+    if (!targetEl || ready || fallback) return;
+    const timer = setTimeout(() => {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[tours] popover readiness not confirmed within timeout - using centered fallback");
+      }
+      setReadinessFailed(true);
+    }, READINESS_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [targetEl, ready, fallback]);
 
   useEffect(() => {
     if (!targetEl) setSheetMode(shouldUseSheetMode({ width: window.innerWidth, height: window.innerHeight }));
   }, [targetEl, notFound]);
 
-  // Focus trap + Escape-to-skip, active whenever anything is showing
-  // (anchored or fallback). Background inertness is handled by the
-  // full-viewport scrim, not by toggling `inert` on the app root -
-  // simpler, and avoids fighting Next.js's own root node ownership.
+  // Focus trap + Escape-to-skip, active only once the card is visible
+  // (anchored-and-ready, or fallback). Background inertness is handled
+  // by the full-viewport scrim, not by toggling `inert` on the app
+  // root - simpler, and avoids fighting Next.js's own root node
+  // ownership.
   useEffect(() => {
-    if (!showing) return;
+    if (!visible) return;
     priorFocusRef.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     function onKey(e: KeyboardEvent) {
@@ -156,25 +222,30 @@ export function TourOverlay() {
       document.removeEventListener("keydown", onKey);
       priorFocusRef.current?.focus();
     };
-  }, [showing, skip]);
+  }, [visible, skip]);
 
-  if (!activeTour || !step || !showing || typeof document === "undefined") return null;
+  if (!activeTour || !step || !mounted || typeof document === "undefined") return null;
 
   const stepNumber = activeTour.stepIndex + 1;
   const total = activeTour.steps.length;
   const rect = targetEl?.getBoundingClientRect();
-  const fallback = !targetEl; // notFound, no real target to anchor to
+  const anchored = !fallback;
 
   return createPortal(
     <>
       {/* Full-viewport scrim: physically sits above every other element
           on the page (position: fixed, inset-0, same tour z-index), so
           every click/touch on the app lands on this element instead of
-          whatever is visually behind it - the rest of the app is
-          genuinely not interactive while a step is showing, not merely
-          dimmed with live controls underneath. */}
-      <div aria-hidden="true" className="fixed inset-0 z-[var(--dt-z-tour)]" style={{ background: fallback ? "rgba(15, 23, 42, 0.46)" : "transparent" }} />
-      {rect && (
+          whatever is visually behind it. Only mounted once the card is
+          actually visible. */}
+      {visible && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[var(--dt-z-tour)]"
+          style={{ background: fallback ? "rgba(15, 23, 42, 0.46)" : "transparent" }}
+        />
+      )}
+      {visible && anchored && rect && (
         <div
           aria-hidden="true"
           className="dt-tour-spotlight pointer-events-none fixed z-[var(--dt-z-tour)]"
@@ -190,17 +261,17 @@ export function TourOverlay() {
         className={`dt-tour-popover fixed z-[var(--dt-z-tour)] flex w-80 flex-col focus:outline-none ${
           fallback ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : sheetMode ? "dt-tour-popover--sheet" : ""
         }`}
-        style={
-          fallback
+        style={{
+          opacity: visible ? 1 : 0,
+          pointerEvents: visible ? "auto" : "none",
+          ...(fallback || sheetMode
             ? { maxHeight: "80vh" }
-            : sheetMode
-              ? { maxHeight: "80vh" }
-              : {
-                  top: pos?.top ?? (rect ? rect.bottom + 10 : 16),
-                  left: pos?.left ?? 16,
-                  maxHeight: pos?.maxHeight ?? 400,
-                }
-        }
+            : {
+                top: pos?.top ?? (rect ? rect.bottom + 10 : 16),
+                left: pos?.left ?? 16,
+                maxHeight: pos?.maxHeight ?? 400,
+              }),
+        }}
       >
         <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} />
         <TourPopoverFooter
