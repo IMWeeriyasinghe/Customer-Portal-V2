@@ -280,38 +280,66 @@ body {
 }
 
 /*
- * Guided tour popover + spotlight (Phase 1 UX uplift). A restrained
- * frosted-glass treatment distinct from a generic third-party tooltip -
- * a translucent Portal-surface tint behind a blur, never a near-opaque
- * white card. @supports guards a graceful solid fallback for any
- * environment without backdrop-filter, so text contrast never depends on
- * blur actually rendering.
+ * Guided tour popover + spotlight (Phase 1 UX uplift, corrected per Dev
+ * review: the first pass read as a see-through pane, not a premium
+ * surface). The card is a solid, ~95%-opaque Portal surface with a
+ * glossy sheen and only a mild blur as a secondary effect behind it -
+ * text contrast never depends on blur actually rendering, and the
+ * underlying page is never allowed to visually compete with the title/
+ * body/actions. @supports only ADDS the blur-behind-the-card effect; it
+ * never lowers the card's own opacity below the solid base.
  */
 .dt-tour-popover {
-  background: var(--dt-surface-white);
+  position: relative;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.97) 0%, rgba(250, 250, 248, 0.95) 100%);
   border: 1px solid var(--dt-border-base);
   border-radius: var(--dt-radius-lg);
-  box-shadow: var(--dt-shadow-lg);
+  box-shadow: var(--dt-shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .dt-tour-popover {
-    background: rgba(255, 255, 255, 0.82);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
-    backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(241, 89, 42, 0.18);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(241, 89, 42, 0.2);
   }
 }
 @media (prefers-color-scheme: dark) {
   .dt-tour-popover {
-    background: var(--dt-brand-stout, #0f0b0a);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: linear-gradient(165deg, rgba(24, 19, 17, 0.97) 0%, rgba(15, 11, 10, 0.95) 100%);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: var(--dt-shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     .dt-tour-popover {
-      background: rgba(15, 11, 10, 0.82);
-      border-color: rgba(252, 176, 64, 0.22);
+      border-color: rgba(252, 176, 64, 0.3);
     }
   }
+}
+/* Explicit, theme-independent text tokens for the popover - never left to
+   inherit an ambient color that could land too close to the card's own
+   background (the exact bug this correction fixes). */
+.dt-tour-popover {
+  --dt-tour-text-title: #16120f;
+  --dt-tour-text-body: #3a332e;
+  --dt-tour-text-muted: #7a716a;
+}
+@media (prefers-color-scheme: dark) {
+  .dt-tour-popover {
+    --dt-tour-text-title: #fdfaf7;
+    --dt-tour-text-body: #e7e0da;
+    --dt-tour-text-muted: #b6aba2;
+  }
+}
+.dt-tour-popover[data-theme="light"],
+:root[data-theme="light"] .dt-tour-popover {
+  --dt-tour-text-title: #16120f;
+  --dt-tour-text-body: #3a332e;
+  --dt-tour-text-muted: #7a716a;
+}
+:root[data-theme="dark"] .dt-tour-popover {
+  --dt-tour-text-title: #fdfaf7;
+  --dt-tour-text-body: #e7e0da;
+  --dt-tour-text-muted: #b6aba2;
 }
 .dt-tour-step-badge {
   display: inline-flex;
@@ -337,6 +365,35 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .dt-tour-spotlight { transition: none; }
+}
+
+/*
+ * Responsive tour-card layout (UX correction round 2). The card has a
+ * capped height with its body scrollable and its action footer always
+ * visible - Next/Back/Skip/Maybe later must never be clippable by a
+ * short viewport. `.dt-tour-popover--sheet` is the small-screen variant:
+ * a bottom sheet anchored to the viewport edge rather than trying to
+ * preserve desktop anchored-popover positioning on a screen too narrow
+ * for it to make sense.
+ */
+.dt-tour-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dt-tour-footer {
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+  border-top: 1px solid rgba(241, 89, 42, 0.15);
+}
+.dt-tour-popover--sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  border-radius: var(--dt-radius-lg) var(--dt-radius-lg) 0 0;
+  max-height: 80vh;
 }
 
 /* Skeleton loading shimmer - subtle, no layout shift once real content arrives. */
