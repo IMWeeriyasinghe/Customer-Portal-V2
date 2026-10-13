@@ -24,6 +24,7 @@ export const RELEASE_2_10_0_TEAM_VISIBILITY: TourDefinition = {
       heading: "Access Lookup",
       body: "Look up exactly who can see a given employee, and why.",
       placement: "bottom",
+      learnMoreSectionId: "access-lookup",
     },
     {
       id: "team-assignments",
@@ -32,6 +33,7 @@ export const RELEASE_2_10_0_TEAM_VISIBILITY: TourDefinition = {
       heading: "Team Assignments",
       body: "Review manager-to-team visibility in one place.",
       placement: "bottom",
+      learnMoreSectionId: "team-assignments",
     },
     {
       id: "team-assignments-exclusions",
@@ -41,6 +43,7 @@ export const RELEASE_2_10_0_TEAM_VISIBILITY: TourDefinition = {
       body: "Remove a specific employee from a manager's visibility without changing their underlying assignment.",
       placement: "bottom",
       permission: { any: [PERMISSIONS.teamAssignmentsManageExclusions] },
+      learnMoreSectionId: "team-exclusions",
     },
   ],
 };

@@ -35,6 +35,8 @@ export interface TourStep {
   placement?: "top" | "bottom" | "left" | "right" | "auto";
   /** Missing/failing predicate => step is REMOVED from the sequence, never merely hidden. */
   permission?: PermissionPredicate;
+  /** Opens /help?section=<id> in a new tab - the detailed explanation lives in the User Guide, not the popover. */
+  learnMoreSectionId?: string;
 }
 
 export interface TourDefinition {

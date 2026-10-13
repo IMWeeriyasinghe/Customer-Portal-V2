@@ -164,7 +164,7 @@ export function UserMenu() {
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--dt-surface-50)]"
               style={{ color: "var(--dt-text-secondary)" }}
             >
-              Product Tours
+              Product Tours / Help
               <ProductToursBadgeDot />
             </button>
           )}

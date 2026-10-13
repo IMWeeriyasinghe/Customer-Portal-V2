@@ -3,13 +3,13 @@ import type { TourDefinition, TourStep } from "../types";
 // Shared by every onboarding tour - every target here is reachable by
 // baseline permissions alone, so no step.permission predicate is needed.
 const BASELINE_STEPS: readonly TourStep[] = [
-  { id: "nav-dashboard", route: "/", target: "nav-dashboard", heading: "Dashboard", body: "Your home base - a quick summary of what's happening across your clients.", placement: "right" },
+  { id: "nav-dashboard", route: "/", target: "nav-dashboard", heading: "Dashboard", body: "Your home base - a quick summary of what's happening across your clients.", placement: "right", learnMoreSectionId: "dashboard" },
   { id: "dashboard-hero", route: "/", target: "dashboard-hero", heading: "What's new", body: "Announcements and release notes show up here first.", placement: "bottom" },
-  { id: "nav-staff", route: "/staff", target: "nav-staff", heading: "Assigned Team", body: "Everyone you have visibility over, in one searchable list.", placement: "right" },
+  { id: "nav-staff", route: "/staff", target: "nav-staff", heading: "Assigned Team", body: "Everyone you have visibility over, in one searchable list.", placement: "right", learnMoreSectionId: "assigned-team" },
   { id: "staff-table", route: "/staff", target: "staff-table", heading: "Team directory", body: "Click any row for contact details, client assignment, and leave history.", placement: "top" },
-  { id: "nav-leave", route: "/leave", target: "nav-leave", heading: "Leave", body: "Balances and requests for the people you can see.", placement: "right" },
+  { id: "nav-leave", route: "/leave", target: "nav-leave", heading: "Leave", body: "Balances and requests for the people you can see.", placement: "right", learnMoreSectionId: "leave" },
   { id: "leave-balances", route: "/leave", target: "leave-balances", heading: "Leave balances", body: "Current balance and year-to-date usage, kept in sync from BambooHR.", placement: "top" },
-  { id: "nav-calendar", route: "/calendar", target: "nav-calendar", heading: "Calendar", body: "Public holidays and approved leave laid out by month.", placement: "right" },
+  { id: "nav-calendar", route: "/calendar", target: "nav-calendar", heading: "Calendar", body: "Public holidays and approved leave laid out by month.", placement: "right", learnMoreSectionId: "calendar" },
 ];
 
 function finishStep(id: string): TourStep {

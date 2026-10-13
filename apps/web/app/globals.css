@@ -279,6 +279,66 @@ body {
   box-shadow: var(--dt-shadow-card);
 }
 
+/*
+ * Guided tour popover + spotlight (Phase 1 UX uplift). A restrained
+ * frosted-glass treatment distinct from a generic third-party tooltip -
+ * a translucent Portal-surface tint behind a blur, never a near-opaque
+ * white card. @supports guards a graceful solid fallback for any
+ * environment without backdrop-filter, so text contrast never depends on
+ * blur actually rendering.
+ */
+.dt-tour-popover {
+  background: var(--dt-surface-white);
+  border: 1px solid var(--dt-border-base);
+  border-radius: var(--dt-radius-lg);
+  box-shadow: var(--dt-shadow-lg);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .dt-tour-popover {
+    background: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid rgba(241, 89, 42, 0.18);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .dt-tour-popover {
+    background: var(--dt-brand-stout, #0f0b0a);
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .dt-tour-popover {
+      background: rgba(15, 11, 10, 0.82);
+      border-color: rgba(252, 176, 64, 0.22);
+    }
+  }
+}
+.dt-tour-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: var(--dt-radius-pill);
+  background: linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy));
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.dt-tour-spotlight {
+  border-radius: var(--dt-radius-md);
+  box-shadow:
+    0 0 0 3px rgba(241, 89, 42, 0.55),
+    0 0 0 9999px rgba(15, 23, 42, 0.46),
+    0 0 24px rgba(241, 89, 42, 0.35);
+  transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dt-tour-spotlight { transition: none; }
+}
+
 /* Skeleton loading shimmer - subtle, no layout shift once real content arrives. */
 @keyframes dt-shimmer {
   0% { background-position: -200% 0; }

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError, type TourState } from "../api";
 import { useAuthContext } from "../AuthContext";
 import { useMe } from "../MeContext";
@@ -59,6 +59,7 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
   const { headers } = useAuthContext();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   // Suppressed entirely during an active View-As session - neither the
   // real admin's nor the previewed target's tour progress is touched.
@@ -209,17 +210,22 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
   }, [viewingAs, me, statesResource.loading, statesResource.data, eligibleTours, tourStates]);
 
   // Navigate -> wait -> show: if the current step names a route and we're
-  // not already there, push it. Resolution of "is the target now in the
-  // DOM" is left to TourOverlay's own bounded poll.
+  // not already exactly there - including query string, so a step that
+  // only changes the Management tab (e.g. "/admin?tab=access" ->
+  // "/admin?tab=team" while already on "/admin") still navigates rather
+  // than silently relying on the destination page re-reading the URL -
+  // push it. Resolution of "is the target now in the DOM" is left to
+  // TourOverlay's own bounded poll.
   useEffect(() => {
     if (!activeTour) return;
     const step = activeTour.steps[activeTour.stepIndex];
     if (!step?.route) return;
-    const [routePath] = step.route.split("?");
-    if (pathname !== routePath) {
+    const [routePath, routeQuery = ""] = step.route.split("?");
+    const currentQuery = searchParams.toString();
+    if (pathname !== routePath || currentQuery !== routeQuery) {
       router.push(step.route);
     }
-  }, [activeTour, pathname, router]);
+  }, [activeTour, pathname, searchParams, router]);
 
   const hasBadge = useMemo(() => hasUnacknowledgedReleaseTour(eligibleTours, tourStates), [eligibleTours, tourStates]);
 

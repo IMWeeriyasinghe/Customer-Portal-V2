@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 
@@ -102,14 +103,12 @@ export function TourOverlay() {
     <>
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed z-[var(--dt-z-tour)] rounded-md ring-2 ring-offset-2 transition-[top,left,width,height]"
+        className="dt-tour-spotlight pointer-events-none fixed z-[var(--dt-z-tour)]"
         style={{
           top: rect.top - 4,
           left: rect.left - 4,
           width: rect.width + 8,
           height: rect.height + 8,
-          boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.45)",
-          borderRadius: 8,
         }}
       />
       <div
@@ -118,10 +117,13 @@ export function TourOverlay() {
         aria-modal="true"
         aria-labelledby="dt-tour-heading"
         tabIndex={-1}
-        className="fixed z-[var(--dt-z-tour)] w-80 rounded-lg border bg-white p-4 shadow-xl focus:outline-none"
-        style={{ top, left, borderColor: "var(--dt-border-base)" }}
+        className="dt-tour-popover fixed z-[var(--dt-z-tour)] w-80 p-4 focus:outline-none"
+        style={{ top, left }}
       >
-        <div className="mb-1 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="dt-tour-step-badge" aria-hidden="true">
+            {stepNumber}
+          </span>
           <span className="text-xs font-medium" style={{ color: "var(--dt-text-muted)" }} aria-live="polite">
             Step {stepNumber} of {total}
           </span>
@@ -129,7 +131,7 @@ export function TourOverlay() {
             type="button"
             onClick={skip}
             aria-label="Skip this tour"
-            className="text-xs underline"
+            className="ml-auto text-xs font-medium underline"
             style={{ color: "var(--dt-text-muted)" }}
           >
             Skip
@@ -138,29 +140,44 @@ export function TourOverlay() {
         <h2 id="dt-tour-heading" className="text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           {step.heading}
         </h2>
-        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
+        <p className="mt-1.5 text-sm leading-relaxed" style={{ color: "var(--dt-text-secondary)" }}>
           {step.body}
         </p>
-        <div className="mt-3 flex items-center justify-between gap-2">
+        {step.learnMoreSectionId && (
+          <Link
+            href={`/help?section=${encodeURIComponent(step.learnMoreSectionId)}`}
+            target="_blank"
+            className="mt-1.5 inline-block text-xs font-medium underline"
+            style={{ color: "var(--dt-brand-orange)" }}
+          >
+            Learn more
+          </Link>
+        )}
+        <div className="mt-3 flex items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "rgba(241, 89, 42, 0.15)" }}>
           <button
             type="button"
             onClick={maybeLater}
-            className="text-xs underline"
+            className="text-xs font-medium underline"
             style={{ color: "var(--dt-text-muted)" }}
           >
             Maybe later
           </button>
           <div className="flex gap-2">
             {activeTour.stepIndex > 0 && (
-              <button type="button" onClick={back} className="rounded-md border px-3 py-1.5 text-sm" style={{ borderColor: "var(--dt-border-base)" }}>
+              <button
+                type="button"
+                onClick={back}
+                className="rounded-md border px-3 py-1.5 text-sm font-medium transition-colors"
+                style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+              >
                 Back
               </button>
             )}
             <button
               type="button"
               onClick={next}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-white"
-              style={{ background: "var(--dt-accent, #2563eb)" }}
+              className="rounded-md px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors"
+              style={{ background: "linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy))" }}
             >
               {stepNumber === total ? "Finish" : "Next"}
             </button>
