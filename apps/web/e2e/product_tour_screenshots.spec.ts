@@ -98,6 +98,61 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await captureGuideScreenshot(page, "public/docs/screenshots/portal-invitations.png");
   });
 
+  test("management-overview", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await expect(page).toHaveURL(/\/admin/);
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await expect(page.getByRole("heading", { name: "Management" })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/management-overview.png");
+  });
+
+  test("impersonation", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await page.getByRole("tab", { name: "Impersonation" }).click();
+    await expect(page).toHaveURL(/tab=impersonation/);
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/impersonation.png");
+  });
+
+  test("dashboard-content", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await page.getByRole("tab", { name: "Dashboard Content" }).click();
+    await expect(page).toHaveURL(/tab=content/);
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/dashboard-content.png");
+  });
+
+  test("data-synchronization", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await page.getByRole("tab", { name: "Data Synchronization" }).click();
+    await expect(page).toHaveURL(/tab=sync/);
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/data-synchronization.png");
+  });
+
+  test("data-explorer", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await page.getByRole("tab", { name: "Data Explorer" }).click();
+    await expect(page).toHaveURL(/tab=explorer/);
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/data-explorer.png");
+  });
+
+  test("audit-log", async ({ page }) => {
+    await selectDevIdentity(page, ADMIN);
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();
+    await page.getByRole("tab", { name: "Audit Log" }).click();
+    await expect(page).toHaveURL(/tab=audit/);
+    await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
+    await captureGuideScreenshot(page, "public/docs/screenshots/audit-log.png");
+  });
+
   test("entra-directory-refresh", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Management" }).click();

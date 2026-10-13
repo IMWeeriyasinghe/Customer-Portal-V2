@@ -147,7 +147,7 @@ function EntraDirectoryInfo({
       ? { borderColor: "#f3b4b4", color: "#b42318", background: "#fef3f2" }
       : state === "running"
         ? { borderColor: "var(--dt-brand-orange-happy)", color: "var(--dt-brand-orange)", background: "#fff7ed" }
-        : { borderColor: "var(--dt-border)", color: "var(--dt-text-muted)" };
+        : { borderColor: "var(--dt-border-medium)", color: "var(--dt-text-muted)", background: "var(--dt-surface-white)" };
 
   return (
     <div
@@ -170,10 +170,11 @@ function EntraDirectoryInfo({
       {open && (
         <div
           role="tooltip"
-          className="absolute left-1/2 top-full z-20 mt-1.5 w-60 -translate-x-1/2 rounded-md border px-3 py-2.5 text-xs shadow-lg"
+          className="absolute right-0 top-full z-20 mt-1.5 w-64 rounded-lg border px-3.5 py-3 text-xs shadow-xl"
           style={{
-            background: "var(--dt-surface)",
-            borderColor: isError ? "#f3b4b4" : "var(--dt-border)",
+            background: "var(--dt-surface-white)",
+            borderColor: isError ? "#f3b4b4" : "var(--dt-border-medium)",
+            boxShadow: "0 8px 24px -8px rgba(15, 23, 42, 0.22), 0 2px 6px -2px rgba(15, 23, 42, 0.12)",
             color: isError ? "#b42318" : "var(--dt-text-secondary)",
           }}
         >
@@ -547,7 +548,7 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        <div className="flex flex-wrap items-center gap-1.5" data-tour="invitations-refresh-directory">
+        <div className="flex flex-wrap items-center gap-1.5 relative" data-tour="invitations-refresh-directory">
           <button
             type="button"
             onClick={refreshDirectory}
@@ -572,6 +573,9 @@ export function InvitationsSection({
             error={directoryError}
           />
         </div>
+        {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
+      </div>
+      <div className="mt-2 flex flex-wrap items-end gap-3" data-tour="invitations-filter-row">
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
           <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option>{candidateRoles.map((role) => <option key={role} value={role}>{role}</option>)}
@@ -597,8 +601,14 @@ export function InvitationsSection({
             <option value="name">Name</option><option value="email">Email</option><option value="signin">Signed in</option><option value="entra">Entra match</option><option value="state">Invitation state</option>
           </select>
         </label>
-        {(candRole || candSignin || candEntra || candState) && <button type="button" onClick={() => { setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); }} className={neutralOutlineBtnCls}>Clear filters</button>}
-        {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
+        <button
+          type="button"
+          onClick={() => { setCandQuery(""); setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); setCandSort("name"); }}
+          disabled={!candQuery && !candRole && !candSignin && !candEntra && !candState && candSort === "name"}
+          className={`${neutralOutlineBtnCls} disabled:opacity-50 disabled:cursor-not-allowed`}
+        >
+          Clear
+        </button>
       </div>
       <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
         {visibleCandidates.length} eligible recipient{visibleCandidates.length === 1 ? "" : "s"}

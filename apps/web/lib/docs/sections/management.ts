@@ -14,6 +14,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
       "The Management area is where Portal Admins and delegated roles configure access, review activity, and manage Portal content. Each tab in the ribbon covers one area - only the tabs your permissions grant appear, for you and for every delegated user.",
       "The Overview tab itself surfaces an operational alerts band (e.g. unmatched invitations, pending sync issues) scoped to what your permissions let you act on.",
     ],
+    images: [{ src: "/docs/screenshots/management-overview.png", alt: "Management Overview tab", caption: "Management Overview" }],
     relatedSectionIds: ["access-relationships", "portal-invitations"],
     sortOrder: 1,
   },
@@ -99,6 +100,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     ],
     steps: ["Open Management → Impersonation.", "Search for the target user.", "Start the session - the whole Portal now reflects their access until you end it."],
     limitations: ["Impersonation is read-only in intent: it shows what the target sees, it does not let the admin take an action the target themselves couldn't - and Product Tour auto-prompting is deliberately suppressed during an active session so a tour never gets attributed to the wrong identity."],
+    images: [{ src: "/docs/screenshots/impersonation.png", alt: "Impersonation tab", caption: "Impersonation (View As)" }],
     sortOrder: 5,
   },
   {
@@ -111,6 +113,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     keywords: ["announcements", "news", "hero banner"],
     content: ["Dashboard Content manages the announcements every user sees rotating through their Dashboard hero panel - title, subtitle, optional image, and an active date range."],
     steps: ["Open Management → Dashboard Content.", "Create or edit an announcement.", "Set an active date range if it shouldn't show indefinitely."],
+    images: [{ src: "/docs/screenshots/dashboard-content.png", alt: "Dashboard Content tab", caption: "Dashboard Content" }],
     sortOrder: 6,
   },
   {
@@ -123,6 +126,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     keywords: ["bamboohr sync", "sync history", "manual sync"],
     content: ["Data Synchronization shows the history of scheduled and manual BambooHR sync runs, with step counts for what changed each time - this is what keeps Leave balances and the employee directory current."],
     notes: ["A sync run can be triggered manually if data looks stale, but the scheduled run already covers routine freshness - a manual run is for troubleshooting, not a daily habit."],
+    images: [{ src: "/docs/screenshots/data-synchronization.png", alt: "Data Synchronization tab", caption: "Data Synchronization" }],
     sortOrder: 7,
   },
   {
@@ -134,6 +138,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     applicability: { requiresAnyPermission: [PERMISSIONS.dataExplorerView] },
     keywords: ["raw data", "database viewer", "troubleshooting"],
     content: ["Data Explorer is a read-only view into the Portal's underlying tables, for troubleshooting and verification. It never offers a mutation control from this screen - every change still goes through its own dedicated, audited admin UI."],
+    images: [{ src: "/docs/screenshots/data-explorer.png", alt: "Data Explorer tab", caption: "Data Explorer" }],
     sortOrder: 8,
   },
   {
@@ -146,6 +151,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     keywords: ["activity log", "who changed", "sign in history"],
     content: ["Audit Log records every admin action (relationship changes, invitation sends, permission grants) and sign-in/session event, each attributed to the real acting identity - never the impersonated one during a View-As session."],
     notes: ["A scheduled system action (e.g. an automatic sync) is attributed to \"System\", clearly distinct from a manual admin action."],
+    images: [{ src: "/docs/screenshots/audit-log.png", alt: "Audit Log tab", caption: "Audit Log" }],
     sortOrder: 9,
   },
   {
@@ -159,6 +165,7 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
       "Completing or skipping a tour only ever stops it from being auto-offered again - it stays available here permanently for replay, and this User Guide is always available regardless of any tour's status.",
     ],
     notes: ["A small badge lights up on this menu entry when a new What's New tour hasn't been acknowledged yet - it clears the moment you start, skip, or complete that tour."],
+    images: [{ src: "/docs/screenshots/product-tours-library.png", alt: "Product Tours menu panel", caption: "Product Tours / Help" }],
     sortOrder: 10,
   },
 ];
