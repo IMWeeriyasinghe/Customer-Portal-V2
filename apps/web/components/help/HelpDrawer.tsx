@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef } from "react";
 import { useMe } from "@/lib/MeContext";
 import { useHelpDrawer } from "@/lib/help/HelpDrawerContext";
+import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 import { ALL_DOC_SECTIONS } from "@/lib/docs/sections";
 import { resolveEligibleDocSections } from "@/lib/docs/filter";
 import { DocSectionCard } from "./DocSectionCard";
@@ -16,6 +17,7 @@ import { DocSectionCard } from "./DocSectionCard";
  */
 export function HelpDrawer() {
   const { openSectionId, openHelpDrawer, closeHelpDrawer } = useHelpDrawer();
+  const { activeTour, skip: skipTour } = useTourRuntime();
   const { me } = useMe();
   const panelRef = useRef<HTMLDivElement>(null);
   const priorFocusRef = useRef<HTMLElement | null>(null);
@@ -39,6 +41,20 @@ export function HelpDrawer() {
   }, [section, closeHelpDrawer]);
 
   if (!section) return null;
+
+  // "Open full guide" must actually leave the active tour behind - not
+  // just close this drawer. TourRuntimeContext's own navigate-wait-show
+  // effect otherwise still thinks a tour step is driving the route, and
+  // snaps the URL straight back to that step's route on the very next
+  // render, silently cancelling this navigation (the exact reported bug:
+  // the drawer/tour closes, but the user never actually lands on /help).
+  // Ending the tour first (skip - replayable forever, never re-offered)
+  // means activeTour is null before that effect can act, so the
+  // navigation to /help?section=... actually sticks.
+  function openFullGuide() {
+    if (activeTour) skipTour();
+    closeHelpDrawer();
+  }
 
   return (
     <>
@@ -78,7 +94,7 @@ export function HelpDrawer() {
             href={`/help?section=${encodeURIComponent(section.id)}`}
             className="block rounded-md px-3 py-2 text-center text-sm font-semibold text-white shadow-sm"
             style={{ background: "linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy))" }}
-            onClick={closeHelpDrawer}
+            onClick={openFullGuide}
           >
             Open full guide
           </Link>

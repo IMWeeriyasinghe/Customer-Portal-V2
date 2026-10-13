@@ -9,7 +9,7 @@ import {
   type OverviewSummary,
   type ViewAsSession,
 } from "@/lib/api";
-import { buildInfo, shaMatches } from "@/lib/config";
+import { buildInfo, isDeploymentInSync } from "@/lib/config";
 import { formatTimestamp } from "@/lib/datetime";
 
 import { SkeletonBlock } from "../ui/Skeleton";
@@ -301,11 +301,7 @@ const WIDGETS: Widget[] = [
     span: "full",
     render: ({ summary }) => {
       const s = summary.status;
-      const parity =
-        buildInfo.gitSha && s.git_sha
-          ? shaMatches(buildInfo.gitSha, s.git_sha) &&
-            (!buildInfo.appVersion || buildInfo.appVersion === s.version)
-          : null;
+      const parity = isDeploymentInSync(buildInfo, s);
       return (
         <dl
           className="flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border px-4 py-3 text-sm"

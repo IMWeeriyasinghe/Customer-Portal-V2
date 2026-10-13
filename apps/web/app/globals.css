@@ -397,7 +397,18 @@ body {
     bottom: 0;
     width: 100%;
     border-radius: var(--dt-radius-lg) var(--dt-radius-lg) 0 0;
-    max-height: 80vh;
+    /* Tightened from 80vh (round 9 mobile review): the card was leaving
+       very little of the highlighted target visible above it. 65vh still
+       comfortably fits the content (body itself scrolls if it's ever
+       taller) while keeping more of the page - and the thing being
+       explained - in view at the same time. */
+    max-height: 65vh;
+  }
+  /* Bottom-sheet footer sits flush against the real device edge - add
+     the safe-area inset so the action buttons clear a notched/gesture-
+     bar phone's home indicator instead of sitting under it. */
+  .dt-tour-popover--sheet .dt-tour-footer {
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
   }
 }
 

@@ -282,22 +282,25 @@ export function TourOverlay() {
         style={{
           opacity: visible ? 1 : 0,
           pointerEvents: visible ? "auto" : "none",
-          ...(fallback || sheetMode
-            ? { maxHeight: "80vh" }
-            : {
+          ...(sheetMode
+            ? { maxHeight: "65vh" }
+            : fallback
+              ? { maxHeight: "80vh" }
+              : {
                 top: pos?.top ?? (rect ? rect.bottom + 10 : 16),
                 left: pos?.left ?? 16,
                 maxHeight: pos?.maxHeight ?? 400,
               }),
         }}
       >
-        <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} openHelpDrawer={openHelpDrawer} />
+        <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} openHelpDrawer={openHelpDrawer} compact={sheetMode} />
         <TourPopoverFooter
           canGoBack={activeTour.stepIndex > 0}
           isLastStep={stepNumber === total}
           back={back}
           next={next}
           maybeLater={maybeLater}
+          compact={sheetMode}
         />
       </div>
     </>,
@@ -311,16 +314,18 @@ function TourPopoverBody({
   total,
   skip,
   openHelpDrawer,
+  compact,
 }: {
   step: TourStep;
   stepNumber: number;
   total: number;
   skip: () => void;
   openHelpDrawer: (sectionId: string) => void;
+  compact?: boolean;
 }) {
   return (
-    <div className="dt-tour-body overflow-y-auto p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className={`dt-tour-body overflow-y-auto ${compact ? "p-3" : "p-4"}`}>
+      <div className={`flex items-center justify-between gap-2 ${compact ? "mb-1.5" : "mb-2"}`}>
         <span className="dt-tour-step-badge" aria-hidden="true">
           {stepNumber}
         </span>
@@ -337,10 +342,10 @@ function TourPopoverBody({
           Skip
         </button>
       </div>
-      <h2 id="dt-tour-heading" className="text-sm font-bold" style={{ color: "var(--dt-tour-text-title)" }}>
+      <h2 id="dt-tour-heading" className={compact ? "text-[13px] font-bold" : "text-sm font-bold"} style={{ color: "var(--dt-tour-text-title)" }}>
         {step.heading}
       </h2>
-      <p className="mt-1.5 text-sm leading-relaxed" style={{ color: "var(--dt-tour-text-body)" }}>
+      <p className={`leading-relaxed ${compact ? "mt-1 text-[13px]" : "mt-1.5 text-sm"}`} style={{ color: "var(--dt-tour-text-body)" }}>
         {step.body}
       </p>
       {step.learnMoreSectionId && (
@@ -363,16 +368,27 @@ function TourPopoverFooter({
   back,
   next,
   maybeLater,
+  compact,
 }: {
   canGoBack: boolean;
   isLastStep: boolean;
   back: () => void;
   next: () => void;
   maybeLater: () => void;
+  compact?: boolean;
 }) {
+  // Touch targets stay >=44px tall (thumb-friendly) even in the tighter
+  // mobile/sheet layout - "compact" trims horizontal padding and gap,
+  // never the tappable height.
+  const btnPad = compact ? "px-2.5 py-2.5" : "px-3 py-1.5";
   return (
-    <div className="dt-tour-footer flex items-center justify-between gap-2 px-4 py-3">
-      <button type="button" onClick={maybeLater} className="text-xs font-semibold underline" style={{ color: "var(--dt-tour-text-muted)" }}>
+    <div className={`dt-tour-footer flex flex-wrap items-center justify-between gap-2 ${compact ? "px-3 py-2" : "px-4 py-3"}`}>
+      <button
+        type="button"
+        onClick={maybeLater}
+        className={`text-xs font-semibold underline ${compact ? "py-2.5" : ""}`}
+        style={{ color: "var(--dt-tour-text-muted)" }}
+      >
         Maybe later
       </button>
       <div className="flex gap-2">
@@ -380,7 +396,7 @@ function TourPopoverFooter({
           <button
             type="button"
             onClick={back}
-            className="rounded-md border px-3 py-1.5 text-sm font-semibold transition-colors"
+            className={`rounded-md border text-sm font-semibold transition-colors ${btnPad}`}
             style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-tour-text-body)" }}
           >
             Back
@@ -389,7 +405,7 @@ function TourPopoverFooter({
         <button
           type="button"
           onClick={next}
-          className="rounded-md px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors"
+          className={`rounded-md text-sm font-semibold text-white shadow-sm transition-colors ${btnPad}`}
           style={{ background: "linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy))" }}
         >
           {isLastStep ? "Finish" : "Next"}
