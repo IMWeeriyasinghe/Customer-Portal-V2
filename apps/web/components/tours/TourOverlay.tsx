@@ -6,24 +6,32 @@ import { useEffect, useRef, useState } from "react";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 import { attachTourPlacement, type TourPlacementResult } from "@/lib/tours/floatingPlacement";
 import { shouldUseSheetMode } from "@/lib/tours/placement";
+import type { TourStep } from "@/lib/tours/types";
 
 const TARGET_POLL_TIMEOUT_MS = 6000;
 const TARGET_POLL_INTERVAL_MS = 150;
 
 /**
- * Modal guided-tour overlay (round 3 rewrite). Three cooperating pieces:
+ * Modal guided-tour overlay. Three cooperating pieces:
  *
  * 1. A full-viewport click/touch-eating scrim beneath the popover - the
  *    rest of the application is genuinely not interactive while a tour
  *    step is showing, not merely dimmed. Combined with a real focus trap
  *    and `document.body` scroll-lock, this is modal in substance, not
- *    just in ARIA attributes.
- * 2. Floating UI (lib/tours/floatingPlacement.ts) for positioning -
- *    flip/shift/size handle every "recalculate on resize/scroll/route/
- *    target/zoom" requirement in one `autoUpdate` subscription, instead
- *    of hand-wired listeners.
- * 3. A bottom-sheet variant on small/short viewports instead of forcing
- *    a desktop anchored popover where it no longer makes sense.
+ *    just in ARIA attributes. It only mounts once the step actually has
+ *    something to show (an anchored popover or the fallback below) -
+ *    never blocking the page during the target-discovery poll, which is
+ *    what the "no trapped-screen condition" acceptance criterion rules
+ *    out: background-blocked-with-no-visible-card must never happen.
+ * 2. Floating UI (lib/tours/floatingPlacement.ts) for anchored
+ *    positioning - flip/shift/size handle every "recalculate on resize/
+ *    scroll/route/target/zoom" requirement in one `autoUpdate`
+ *    subscription.
+ * 3. A centered fallback dialog - same controls, no spotlight - shown
+ *    instead of silently skipping when a step's target genuinely can't
+ *    be found after the poll window. The user always has an exit route
+ *    (every control still works) rather than the tour vanishing with no
+ *    explanation.
  */
 export function TourOverlay() {
   const { activeTour, next, back, skip, maybeLater } = useTourRuntime();
@@ -35,12 +43,14 @@ export function TourOverlay() {
   const priorFocusRef = useRef<HTMLElement | null>(null);
 
   const step = activeTour?.steps[activeTour.stepIndex];
+  const showing = !!activeTour && !!step && (!!targetEl || notFound);
 
-  // Find the target (bounded poll, auto-skip on timeout), scroll it into
-  // view, then lock page scroll for the duration of this step - per the
-  // spec's preferred behaviour ("lock normal user scrolling while each
-  // step is active") rather than letting the popover chase a manually-
-  // scrolled page and visually detach from its target.
+  // Find the target (bounded poll), scroll it into view, then lock page
+  // scroll for the duration of this step - the spec's preferred
+  // behaviour ("lock normal user scrolling while each step is active")
+  // rather than letting the popover chase a manually-scrolled page and
+  // visually detach from its target. On timeout, fall back to the
+  // centered dialog instead of silently skipping.
   useEffect(() => {
     if (!step) return;
     const currentStep = step;
@@ -76,24 +86,19 @@ export function TourOverlay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step?.id, activeTour?.tour.tour_id]);
 
-  useEffect(() => {
-    if (notFound) next();
-  }, [notFound, next]);
-
-  // Scroll lock for the lifetime of the active popover - restored the
+  // Scroll lock only while something is actually showing - restored the
   // instant it's gone (step change, skip, finish, or unmount).
   useEffect(() => {
-    if (!targetEl) return;
+    if (!showing) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, [targetEl]);
+  }, [showing]);
 
-  // Floating UI positioning, wired directly to the real target and
-  // popover DOM nodes - autoUpdate covers resize/scroll/zoom/content-
-  // change on its own.
+  // Floating UI positioning - only wired when there's a real target to
+  // anchor to; the fallback dialog is simply centered via CSS instead.
   useEffect(() => {
     if (!targetEl || !dialogRef.current) return;
     setSheetMode(shouldUseSheetMode({ width: window.innerWidth, height: window.innerHeight }));
@@ -113,11 +118,16 @@ export function TourOverlay() {
     };
   }, [targetEl, step?.placement]);
 
-  // Focus trap + Escape-to-skip. Background inertness is handled by the
-  // full-viewport scrim below, not by toggling `inert` on the app root -
+  useEffect(() => {
+    if (!targetEl) setSheetMode(shouldUseSheetMode({ width: window.innerWidth, height: window.innerHeight }));
+  }, [targetEl, notFound]);
+
+  // Focus trap + Escape-to-skip, active whenever anything is showing
+  // (anchored or fallback). Background inertness is handled by the
+  // full-viewport scrim, not by toggling `inert` on the app root -
   // simpler, and avoids fighting Next.js's own root node ownership.
   useEffect(() => {
-    if (!targetEl) return;
+    if (!showing) return;
     priorFocusRef.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     function onKey(e: KeyboardEvent) {
@@ -146,13 +156,14 @@ export function TourOverlay() {
       document.removeEventListener("keydown", onKey);
       priorFocusRef.current?.focus();
     };
-  }, [targetEl, skip]);
+  }, [showing, skip]);
 
-  if (!activeTour || !step || !targetEl || typeof document === "undefined") return null;
+  if (!activeTour || !step || !showing || typeof document === "undefined") return null;
 
   const stepNumber = activeTour.stepIndex + 1;
   const total = activeTour.steps.length;
-  const rect = targetEl.getBoundingClientRect();
+  const rect = targetEl?.getBoundingClientRect();
+  const fallback = !targetEl; // notFound, no real target to anchor to
 
   return createPortal(
     <>
@@ -162,101 +173,137 @@ export function TourOverlay() {
           whatever is visually behind it - the rest of the app is
           genuinely not interactive while a step is showing, not merely
           dimmed with live controls underneath. */}
-      <div aria-hidden="true" className="fixed inset-0 z-[var(--dt-z-tour)]" style={{ background: "transparent" }} />
-      <div
-        aria-hidden="true"
-        className="dt-tour-spotlight pointer-events-none fixed z-[var(--dt-z-tour)]"
-        style={{
-          top: rect.top - 4,
-          left: rect.left - 4,
-          width: rect.width + 8,
-          height: rect.height + 8,
-        }}
-      />
+      <div aria-hidden="true" className="fixed inset-0 z-[var(--dt-z-tour)]" style={{ background: fallback ? "rgba(15, 23, 42, 0.46)" : "transparent" }} />
+      {rect && (
+        <div
+          aria-hidden="true"
+          className="dt-tour-spotlight pointer-events-none fixed z-[var(--dt-z-tour)]"
+          style={{ top: rect.top - 4, left: rect.left - 4, width: rect.width + 8, height: rect.height + 8 }}
+        />
+      )}
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="dt-tour-heading"
         tabIndex={-1}
-        className={`dt-tour-popover fixed z-[var(--dt-z-tour)] flex w-80 flex-col focus:outline-none ${sheetMode ? "dt-tour-popover--sheet" : ""}`}
+        className={`dt-tour-popover fixed z-[var(--dt-z-tour)] flex w-80 flex-col focus:outline-none ${
+          fallback ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : sheetMode ? "dt-tour-popover--sheet" : ""
+        }`}
         style={
-          sheetMode
+          fallback
             ? { maxHeight: "80vh" }
-            : {
-                top: pos?.top ?? rect.bottom + 10,
-                left: pos?.left ?? 16,
-                maxHeight: pos?.maxHeight ?? 400,
-              }
+            : sheetMode
+              ? { maxHeight: "80vh" }
+              : {
+                  top: pos?.top ?? (rect ? rect.bottom + 10 : 16),
+                  left: pos?.left ?? 16,
+                  maxHeight: pos?.maxHeight ?? 400,
+                }
         }
       >
-        <div className="dt-tour-body overflow-y-auto p-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="dt-tour-step-badge" aria-hidden="true">
-              {stepNumber}
-            </span>
-            <span className="text-xs font-medium" style={{ color: "var(--dt-tour-text-muted)" }} aria-live="polite">
-              Step {stepNumber} of {total}
-            </span>
-            <button
-              type="button"
-              onClick={skip}
-              aria-label="Skip this tour"
-              className="ml-auto text-xs font-semibold underline"
-              style={{ color: "var(--dt-tour-text-muted)" }}
-            >
-              Skip
-            </button>
-          </div>
-          <h2 id="dt-tour-heading" className="text-sm font-bold" style={{ color: "var(--dt-tour-text-title)" }}>
-            {step.heading}
-          </h2>
-          <p className="mt-1.5 text-sm leading-relaxed" style={{ color: "var(--dt-tour-text-body)" }}>
-            {step.body}
-          </p>
-          {step.learnMoreSectionId && (
-            <Link
-              href={`/help?section=${encodeURIComponent(step.learnMoreSectionId)}`}
-              target="_blank"
-              className="mt-1.5 inline-block text-xs font-bold underline"
-              style={{ color: "var(--dt-brand-orange)" }}
-            >
-              Learn more
-            </Link>
-          )}
-        </div>
-        <div className="dt-tour-footer flex items-center justify-between gap-2 px-4 py-3">
-          <button
-            type="button"
-            onClick={maybeLater}
-            className="text-xs font-semibold underline"
-            style={{ color: "var(--dt-tour-text-muted)" }}
-          >
-            Maybe later
-          </button>
-          <div className="flex gap-2">
-            {activeTour.stepIndex > 0 && (
-              <button
-                type="button"
-                onClick={back}
-                className="rounded-md border px-3 py-1.5 text-sm font-semibold transition-colors"
-                style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-tour-text-body)" }}
-              >
-                Back
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={next}
-              className="rounded-md px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors"
-              style={{ background: "linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy))" }}
-            >
-              {stepNumber === total ? "Finish" : "Next"}
-            </button>
-          </div>
-        </div>
+        <TourPopoverBody step={step} stepNumber={stepNumber} total={total} skip={skip} />
+        <TourPopoverFooter
+          canGoBack={activeTour.stepIndex > 0}
+          isLastStep={stepNumber === total}
+          back={back}
+          next={next}
+          maybeLater={maybeLater}
+        />
       </div>
     </>,
     document.body,
+  );
+}
+
+function TourPopoverBody({
+  step,
+  stepNumber,
+  total,
+  skip,
+}: {
+  step: TourStep;
+  stepNumber: number;
+  total: number;
+  skip: () => void;
+}) {
+  return (
+    <div className="dt-tour-body overflow-y-auto p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="dt-tour-step-badge" aria-hidden="true">
+          {stepNumber}
+        </span>
+        <span className="text-xs font-medium" style={{ color: "var(--dt-tour-text-muted)" }} aria-live="polite">
+          Step {stepNumber} of {total}
+        </span>
+        <button
+          type="button"
+          onClick={skip}
+          aria-label="Skip this tour"
+          className="ml-auto text-xs font-semibold underline"
+          style={{ color: "var(--dt-tour-text-muted)" }}
+        >
+          Skip
+        </button>
+      </div>
+      <h2 id="dt-tour-heading" className="text-sm font-bold" style={{ color: "var(--dt-tour-text-title)" }}>
+        {step.heading}
+      </h2>
+      <p className="mt-1.5 text-sm leading-relaxed" style={{ color: "var(--dt-tour-text-body)" }}>
+        {step.body}
+      </p>
+      {step.learnMoreSectionId && (
+        <Link
+          href={`/help?section=${encodeURIComponent(step.learnMoreSectionId)}`}
+          target="_blank"
+          className="mt-1.5 inline-block text-xs font-bold underline"
+          style={{ color: "var(--dt-brand-orange)" }}
+        >
+          Learn more
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function TourPopoverFooter({
+  canGoBack,
+  isLastStep,
+  back,
+  next,
+  maybeLater,
+}: {
+  canGoBack: boolean;
+  isLastStep: boolean;
+  back: () => void;
+  next: () => void;
+  maybeLater: () => void;
+}) {
+  return (
+    <div className="dt-tour-footer flex items-center justify-between gap-2 px-4 py-3">
+      <button type="button" onClick={maybeLater} className="text-xs font-semibold underline" style={{ color: "var(--dt-tour-text-muted)" }}>
+        Maybe later
+      </button>
+      <div className="flex gap-2">
+        {canGoBack && (
+          <button
+            type="button"
+            onClick={back}
+            className="rounded-md border px-3 py-1.5 text-sm font-semibold transition-colors"
+            style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-tour-text-body)" }}
+          >
+            Back
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={next}
+          className="rounded-md px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors"
+          style={{ background: "linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy))" }}
+        >
+          {isLastStep ? "Finish" : "Next"}
+        </button>
+      </div>
+    </div>
   );
 }
