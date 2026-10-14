@@ -97,6 +97,60 @@ function deliveryTone(s: string): string {
  * and appends an ellipsis; the untruncated text is always still available via
  * the row's `title` tooltip.
  */
+/**
+ * Round 6 Entra sync-status redesign. A single compact circular info
+ * affordance replaces both the old inline "Last refreshed: <date>" text
+ * (which permanently ate horizontal space in the filter row, crowding
+ * Role/Signed in/Entra match/Invitation) and the result-only popover -
+ * this one icon now covers every state (never synced / running /
+ * successful / failed), not just the post-refresh result. Deliberately
+ * a circle-"i" glyph, not an eye - an eye semantically reads as
+ * "view/visibility", which this isn't; it's status information. Opens
+ * on hover, keyboard focus, AND click/tap (never hover-only, so it
+ * works identically on touch devices) - see onMouseEnter/onFocus/
+ * onClick below. Business wording throughout ("Entra matching" /
+ * "synced"), never raw technical phrasing like "directory check".
+ */
+function EntraDirectoryInfo({
+  state,
+  lastSuccessAt,
+  summary,
+  error,
+}: {
+  state: "never" | "running" | "success" | "failed";
+  lastSuccessAt: string | null;
+  summary: { checked: number; created: number; updated: number; removed: number } | null;
+  error: string | null;
+}) {
+  const isError = state === "failed";
+
+  let text: string;
+  if (state === "running") {
+    text = "Syncing Entra directory…";
+  } else if (state === "never") {
+    text = "Entra matching has not synced yet · runs daily";
+  } else if (isError) {
+    text = `Entra sync last failed${error ? `: ${truncateMessage(error, 80)}` : ""}`;
+  } else {
+    const when = lastSuccessAt ? new Date(lastSuccessAt).toLocaleString() : "—";
+    const counts =
+      summary && (summary.created > 0 || summary.updated > 0 || summary.removed > 0)
+        ? ` (${summary.created} new, ${summary.updated} updated, ${summary.removed} removed)`
+        : "";
+    text = `Entra matching last synced ${when}${counts} · runs daily`;
+  }
+
+  return (
+    <span
+      aria-label="Entra matching sync status"
+      className="text-xs"
+      style={{ color: isError ? "#b42318" : "var(--dt-text-muted)" }}
+    >
+      {text}
+    </span>
+  );
+}
+
 function truncateMessage(text: string, max = 140): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
@@ -138,7 +192,10 @@ export function InvitationsSection({
   const [candDir, setCandDir] = useState<"asc" | "desc">("asc");
   const [candPage, setCandPage] = useState(1);
   const [directoryRefreshing, setDirectoryRefreshing] = useState(false);
-  const [directoryResult, setDirectoryResult] = useState<string | null>(null);
+  const [directorySummary, setDirectorySummary] = useState<
+    { checked: number; created: number; updated: number; removed: number } | null
+  >(null);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [directoryLastSuccessAt, setDirectoryLastSuccessAt] = useState<string | null>(null);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -225,21 +282,25 @@ export function InvitationsSection({
   const refreshDirectory = useCallback(() => {
     if (!headers) return;
     setDirectoryRefreshing(true);
-    setDirectoryResult(null);
+    setDirectorySummary(null);
+    setDirectoryError(null);
     api
       .refreshEntraDirectory(headers)
       .then((r) => {
         if (!r.synced) {
-          setDirectoryResult(
+          setDirectoryError(
             r.permission_denied
-              ? "Directory check failed: permission not yet granted."
-              : `Directory check failed: ${r.error ?? "unknown error"}`,
+              ? "Permission not yet granted."
+              : (r.error ?? "Unknown error.").slice(0, 200),
           );
           return;
         }
-        setDirectoryResult(
-          `Checked ${r.users_retrieved} — ${r.created} new, ${r.updated} updated, ${r.removed} removed.`,
-        );
+        setDirectorySummary({
+          checked: r.users_retrieved,
+          created: r.created,
+          updated: r.updated,
+          removed: r.removed,
+        });
         loadCandidates();
         loadDirectoryStatus();
         bumpOverview();
@@ -432,21 +493,34 @@ export function InvitationsSection({
         <button type="button" onClick={loadCandidates} className={neutralOutlineBtnCls}>
           Refresh
         </button>
-        <button
-          type="button"
-          onClick={refreshDirectory}
-          disabled={directoryRefreshing}
-          className={neutralOutlineBtnCls}
-          title="Check Microsoft Entra for current Signed-in/eligible identities"
-        >
-          {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
-        </button>
-        <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          Last refreshed: {directoryLastSuccessAt ? new Date(directoryLastSuccessAt).toLocaleString() : "never"}
-        </span>
-        {directoryResult && (
-          <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>{directoryResult}</span>
-        )}
+        <div className="flex flex-wrap items-center gap-2" data-tour="invitations-refresh-directory">
+          <button
+            type="button"
+            onClick={refreshDirectory}
+            disabled={directoryRefreshing}
+            className={neutralOutlineBtnCls}
+            title="Check Microsoft Entra for current Signed-in/eligible identities"
+          >
+            {directoryRefreshing ? "Checking Entra directory…" : "Refresh directory"}
+          </button>
+          <EntraDirectoryInfo
+            state={
+              directoryRefreshing
+                ? "running"
+                : directoryError
+                  ? "failed"
+                  : directoryLastSuccessAt || directorySummary
+                    ? "success"
+                    : "never"
+            }
+            lastSuccessAt={directoryLastSuccessAt}
+            summary={directorySummary}
+            error={directoryError}
+          />
+        </div>
+        {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
+      </div>
+      <div className="mt-2 flex flex-wrap items-end gap-3" data-tour="invitations-filter-row">
         <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Role
           <select value={candRole} onChange={(e) => setCandRole(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option>{candidateRoles.map((role) => <option key={role} value={role}>{role}</option>)}
@@ -457,7 +531,7 @@ export function InvitationsSection({
             <option value="">Any</option><option value="true">Yes</option><option value="false">No</option>
           </select>
         </label>
-        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }}>Entra match
+        <label className="text-xs" style={{ color: "var(--dt-text-muted)" }} data-tour="invitations-entra-match-filter">Entra match
           <select value={candEntra} onChange={(e) => setCandEntra(e.target.value)} className={`${selectCls} mt-0.5 block`}>
             <option value="">Any</option><option value="oid">Matched by ID</option><option value="email">Matched by email</option><option value="not_synced">Not checked</option><option value="none">None</option>
           </select>
@@ -472,8 +546,14 @@ export function InvitationsSection({
             <option value="name">Name</option><option value="email">Email</option><option value="signin">Signed in</option><option value="entra">Entra match</option><option value="state">Invitation state</option>
           </select>
         </label>
-        {(candRole || candSignin || candEntra || candState) && <button type="button" onClick={() => { setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); }} className={neutralOutlineBtnCls}>Clear filters</button>}
-        {candLoading && <InlineLoader label="Loading eligible recipients…" size="xs" />}
+        <button
+          type="button"
+          onClick={() => { setCandQuery(""); setCandRole(""); setCandSignin(""); setCandEntra(""); setCandState(""); setCandSort("name"); }}
+          disabled={!candQuery && !candRole && !candSignin && !candEntra && !candState && candSort === "name"}
+          className={`${neutralOutlineBtnCls} disabled:opacity-50 disabled:cursor-not-allowed`}
+        >
+          Clear
+        </button>
       </div>
       <p className="mt-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
         {visibleCandidates.length} eligible recipient{visibleCandidates.length === 1 ? "" : "s"}

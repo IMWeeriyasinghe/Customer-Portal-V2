@@ -1,6 +1,6 @@
 {
-  "version": "2.13.2",
-  "classification": "patch",
-  "notes": "2.13.2 - Adds a small, requested UX improvement to the Entra directory match feature (v2.13.0/v2.13.1): a new read-only GET /admin/entra-directory/status endpoint exposes the already-tracked EntraDirectorySyncState.last_success_at, and the admin Invitations screen now shows 'Last refreshed: <time>' (or 'never') next to the Refresh directory button, so an admin can judge data freshness before deciding whether to click it. No schema change, no behavior change to the existing refresh/match logic. Dev only, not yet promoted to UAT/Prod.",
+  "version": "2.14.0",
+  "classification": "minor",
+  "notes": "2.14.0 - Role-aware guided product tour framework (Phase 1). New backward-compatible feature: a first-login onboarding tour tailored to each user's real RBAC/relationship shape (Client User, Client Manager, Diji CS, Portal Admin), a release/what's-new tour mechanism, and a persistent 'Product Tours' library in the user menu with an unacknowledged-tour badge. New backend table user_tour_states plus GET/POST /api/v1/me/tours (always the real authenticated user, never the View-As target). Tour content is presentation-only - it never changes authorization. Also includes an unrelated small UI-only refinement: the Entra directory refresh result on the Invitations screen is now a compact info-icon popover instead of a full-width inline banner, so it doesn't crowd the filter row. Dev only, not yet promoted to UAT/Prod.",
   "approved_major": false
 }

@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ClientRelationshipOut(BaseModel):
@@ -103,3 +104,19 @@ class MeOut(BaseModel):
     # stores it and sends it back as X-App-Session so an explicit sign-out
     # closes exactly this session. Never a secret.
     app_session_id: str | None = None
+
+
+class TourStateOut(BaseModel):
+    tour_id: str
+    status: str
+    last_step_index: int
+    completed_at: datetime | None = None
+    updated_at: datetime
+
+
+class TourStateUpdateIn(BaseModel):
+    # user_id is deliberately absent - the write always targets the
+    # caller's own row (app/api/v1/me.py's get_current_user), never a
+    # client-supplied identity.
+    status: str = Field(pattern="^(offered|started|completed|skipped|maybe_later)$")
+    last_step_index: int = 0

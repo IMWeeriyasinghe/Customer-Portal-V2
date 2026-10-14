@@ -275,7 +275,7 @@ export function TeamAssignmentsSection({
   }
 
   return (
-    <section id="admin-team" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
+    <section id="admin-team" data-tour="team-assignments" hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-team">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>
@@ -663,7 +663,7 @@ export function TeamAssignmentsSection({
           </form>
         </aside>
 
-        <div className="min-w-0 rounded-xl border shadow-sm" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}>
+        <div className="min-w-0 rounded-xl border shadow-sm" data-tour="team-assignments-exclusions" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-0, white)" }}>
           <div className="border-b p-4" style={{ borderColor: "var(--dt-border-base)" }}>
             <h3 className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>Current team members</h3>
             <p className="mt-0.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>

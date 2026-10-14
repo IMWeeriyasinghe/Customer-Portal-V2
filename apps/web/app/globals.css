@@ -163,6 +163,15 @@
   --dt-z-header: 40;
   --dt-z-drawer: 50;
   --dt-z-dropdown: 50;
+  --dt-z-tour: 60;
+  /* Strictly above --dt-z-tour (not merely equal) - the Help drawer opens
+     via "Learn More" while a tour step is still active, and TourOverlay
+     renders via createPortal straight onto <body>, so an equal z-index
+     is a document-order tie it can win, leaving the drawer visible but
+     non-interactive underneath the tour's own full-viewport scrim. A
+     strictly higher value removes the tie instead of depending on paint
+     order. */
+  --dt-z-help-drawer: 70;
 
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);
@@ -276,6 +285,131 @@ body {
   border: 1px solid var(--dt-border-base);
   border-radius: var(--dt-radius-lg);
   box-shadow: var(--dt-shadow-card);
+}
+
+/*
+ * Guided tour popover + spotlight.
+ *
+ * ROUND 5 ROOT-CAUSE FIX: `.dt-tour-popover` previously declared its own
+ * `position: relative`, as plain unlayered CSS. Tailwind v4 (this file
+ * opens with `@import "tailwindcss"`) compiles its own utilities inside
+ * native CSS cascade layers (`@layer theme, base, components,
+ * utilities`) - and per the Cascade Layers spec, ANY unlayered style
+ * unconditionally beats anything inside a named layer, regardless of
+ * source order or specificity. So that one unlayered `position:
+ * relative` silently beat the `fixed` Tailwind utility TourOverlay.tsx
+ * applies via className, on every anchored (non-sheet) render: the
+ * popover never actually became `position: fixed`, fell into normal
+ * document flow whatever it happened to be portaled next to, and only
+ * became reachable when a browser's default focus-scroll-into-view
+ * kicked in on Tab - exactly the reported "background blocked, card not
+ * visible, Tab briefly reveals it" symptom. Fixed by (a) dropping that
+ * stray declaration entirely and (b) wrapping every custom tour rule in
+ * `@layer components`, so Tailwind utilities can always intentionally
+ * override them and this exact class of bug becomes structurally
+ * impossible going forward. Positioning authority is now single and
+ * explicit: `position: fixed` comes from the `fixed` utility class
+ * (anchored) or `.dt-tour-popover--sheet` (mobile) - never both, never
+ * this file - and `top`/`left` come only from Floating UI's inline
+ * style in the anchored case, or `.dt-tour-popover--sheet`'s own
+ * `left`/`right`/`bottom` in the mobile case. No rule below sets
+ * `position`, `top`, or `left` outside of those two single sources of
+ * truth.
+ *
+ * Visual notes (round 3 correction, unchanged): a light, glossy,
+ * ~95%-opaque Portal surface, deliberately single-theme regardless of
+ * `prefers-color-scheme` (the reviewed-as-black card was the OS dark-
+ * mode variant this correction removed) - blur is a secondary effect
+ * layered on top of that solid base, never a substitute for it.
+ */
+@layer components {
+  .dt-tour-popover {
+    background: linear-gradient(165deg, rgba(255, 255, 255, 0.97) 0%, rgba(250, 250, 248, 0.95) 100%);
+    border: 1px solid rgba(241, 89, 42, 0.2);
+    border-radius: var(--dt-radius-lg);
+    box-shadow: var(--dt-shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    /* Theme-independent text tokens - deliberately never inherit an
+       ambient dark-mode color, the round-3 bug this correction fixes. */
+    --dt-tour-text-title: #16120f;
+    --dt-tour-text-body: #3a332e;
+    --dt-tour-text-muted: #7a716a;
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .dt-tour-popover {
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+  }
+  .dt-tour-step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    padding: 0 0.4rem;
+    border-radius: var(--dt-radius-pill);
+    background: linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy));
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .dt-tour-spotlight {
+    border-radius: var(--dt-radius-md);
+    box-shadow:
+      0 0 0 3px rgba(241, 89, 42, 0.55),
+      0 0 0 9999px rgba(15, 23, 42, 0.46),
+      0 0 24px rgba(241, 89, 42, 0.35);
+    transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dt-tour-spotlight { transition: none; }
+  }
+
+  /*
+   * Responsive tour-card layout. The card has a capped height with its
+   * body scrollable and its action footer always visible - Next/Back/
+   * Skip/Maybe later must never be clippable by a short viewport.
+   * `.dt-tour-popover--sheet` is the small-screen variant: a bottom
+   * sheet anchored to the viewport edge, with its own complete,
+   * self-contained position/left/right/bottom - never combined with
+   * Floating UI's top/left inline style (TourOverlay.tsx never sets
+   * both at once).
+   */
+  .dt-tour-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .dt-tour-footer {
+    position: sticky;
+    bottom: 0;
+    background: inherit;
+    border-top: 1px solid rgba(241, 89, 42, 0.15);
+    /* The footer is an opaque sticky child pinned to the card's bottom
+       edge - without its own matching bottom radius, its square corners
+       visibly override the parent `.dt-tour-popover`'s rounded ones. */
+    border-radius: 0 0 var(--dt-radius-lg) var(--dt-radius-lg);
+  }
+  .dt-tour-popover--sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    border-radius: var(--dt-radius-lg) var(--dt-radius-lg) 0 0;
+    /* Tightened from 80vh (round 9 mobile review): the card was leaving
+       very little of the highlighted target visible above it. 65vh still
+       comfortably fits the content (body itself scrolls if it's ever
+       taller) while keeping more of the page - and the thing being
+       explained - in view at the same time. */
+    max-height: 65vh;
+  }
+  /* Bottom-sheet footer sits flush against the real device edge - add
+     the safe-area inset so the action buttons clear a notched/gesture-
+     bar phone's home indicator instead of sitting under it. */
+  .dt-tour-popover--sheet .dt-tour-footer {
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 /* Skeleton loading shimmer - subtle, no layout shift once real content arrives. */

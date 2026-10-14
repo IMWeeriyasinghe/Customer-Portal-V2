@@ -95,3 +95,24 @@ export function shaMatches(a: string, b: string): boolean {
   const right = b.trim().toLowerCase();
   return left === right || left.startsWith(right) || right.startsWith(left);
 }
+
+/**
+ * Whether the frontend's own inlined build metadata agrees with the
+ * API's reported deployment (the Management Overview "Deployment"
+ * card). `null` means "can't tell" (one side's SHA is empty - e.g. a
+ * plain local dev run with no NEXT_PUBLIC_GIT_SHA at all), which the
+ * card renders as "unknown", never as a false "Mismatch". Extracted as
+ * its own pure function (rather than inline JSX) specifically so this
+ * comparison has direct unit coverage - the actual round-9 "Mismatch"
+ * bug was never in this logic (shaMatches was already correct), it was
+ * the API's GIT_SHA/BUILD_ID app settings going stale across several
+ * frontend-only deploy rounds while this comparison kept working
+ * exactly as designed.
+ */
+export function isDeploymentInSync(
+  frontend: { gitSha: string; appVersion: string },
+  api: { git_sha: string; version: string },
+): boolean | null {
+  if (!frontend.gitSha || !api.git_sha) return null;
+  return shaMatches(frontend.gitSha, api.git_sha) && (!frontend.appVersion || frontend.appVersion === api.version);
+}

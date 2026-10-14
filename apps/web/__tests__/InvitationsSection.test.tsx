@@ -591,7 +591,13 @@ describe("InvitationsSection", () => {
         synced: true, users_retrieved: 10, created: 2, updated: 1, removed: 0, unchanged: 7,
         error: null, permission_denied: false,
       });
-      await waitFor(() => expect(screen.getByText(/2 new, 1 updated, 0 removed/)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByLabelText(/Entra matching sync status/i)).toBeInTheDocument(),
+      );
+      const status = screen.getByLabelText(/Entra matching sync status/i);
+      expect(status.textContent).toMatch(/2 new/i);
+      expect(status.textContent).toMatch(/1 updated/i);
+      expect(status.textContent).toMatch(/0 removed/i);
       await waitFor(() =>
         expect(vi.mocked(api.listInvitationCandidates).mock.calls.length).toBeGreaterThan(callsBefore),
       );
@@ -606,16 +612,18 @@ describe("InvitationsSection", () => {
       await waitFor(() => expect(screen.getByText("new.hire@example.com")).toBeInTheDocument());
       fireEvent.click(screen.getByRole("button", { name: /Refresh directory/i }));
       await waitFor(() =>
-        expect(screen.getByText(/permission not yet granted/i)).toBeInTheDocument(),
+        expect(screen.getByLabelText(/Entra matching sync status/i).textContent).toMatch(/permission not yet granted/i),
       );
     });
 
-    it("shows 'never' when the directory has not yet synced", async () => {
+    it("shows a 'never synced' state when the directory has not yet synced", async () => {
       renderSection();
-      await waitFor(() => expect(screen.getByText(/Last refreshed: never/i)).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.getByLabelText(/Entra matching sync status/i).textContent).toMatch(/has not synced yet/i),
+      );
     });
 
-    it("shows the last successful refresh time, and updates it after a successful manual refresh", async () => {
+    it("shows the last successful sync time, and updates it after a successful manual refresh", async () => {
       vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
         last_success_at: "2026-10-12T11:48:23Z", last_attempted_at: "2026-10-12T11:48:23Z", last_error: "",
       });
@@ -624,8 +632,10 @@ describe("InvitationsSection", () => {
         error: null, permission_denied: false,
       });
       renderSection();
-      await waitFor(() => expect(screen.getByText(/Last refreshed:/i)).toBeInTheDocument());
-      expect(screen.queryByText(/Last refreshed: never/i)).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByLabelText(/Entra matching sync status/i).textContent).toMatch(/last synced/i),
+      );
+      expect(screen.getByLabelText(/Entra matching sync status/i).textContent).not.toMatch(/has not synced yet/i);
 
       vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
         last_success_at: "2026-10-12T12:30:00Z", last_attempted_at: "2026-10-12T12:30:00Z", last_error: "",

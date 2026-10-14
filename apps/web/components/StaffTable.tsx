@@ -620,7 +620,7 @@ export function StaffTable() {
         </>
       ) : (
         <>
-          <div className="staff-table-card mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <div className="staff-table-card mt-4 overflow-x-auto rounded-lg border" data-tour="staff-table" style={{ borderColor: "var(--dt-border-base)" }}>
             <table className="w-full text-left text-sm">
               <thead style={{ background: "var(--dt-surface-50)" }}>
                 <tr>

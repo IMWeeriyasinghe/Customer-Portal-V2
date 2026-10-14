@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { getStoredRibbonExpanded, setStoredRibbonExpanded } from "@/lib/ribbonPreference";
@@ -493,6 +493,8 @@ export function AdminView() {
   const { headers, loading: authLoading, mode, selectDevIdentity, viewAsKey, setViewAsKey } = useAuthContext();
   const { me, loading: meLoading, error: meError, refetchMe } = useMe();
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [clients, setClients] = useState<AdminClient[]>([]);
   const [clientLookup, setClientLookup] = useState<ClientLookupOption[]>([]);
@@ -584,6 +586,21 @@ export function AdminView() {
     const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
     return wanted && ids.includes(wanted) ? (wanted as AdminCategoryId) : "overview";
   });
+
+  // The initializer above only ever runs once, at mount - so a navigation
+  // that changes `?tab=` while AdminView stays mounted (e.g. a guided
+  // product tour calling router.push("/admin?tab=team") from an already-
+  // open /admin?tab=access) was previously silently ignored. Re-read the
+  // URL after every navigation and follow it, mirroring what goToCategory
+  // already does in the other direction (state -> URL).
+  useEffect(() => {
+    const wanted = searchParams.get("tab");
+    const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
+    if (wanted && ids.includes(wanted) && wanted !== activeCategory) {
+      setActiveCategory(wanted as AdminCategoryId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, searchParams]);
 
   // Collapsible/pinnable Management ribbon (item 3): an Office-style
   // "Pin expanded" / "Unpin (collapse)" control on the sticky tab ribbon,
@@ -1215,6 +1232,7 @@ export function AdminView() {
                 key={c.id}
                 type="button"
                 id={`admin-tab-${c.id}`}
+                data-tour={`admin-${c.id}`}
                 role="tab"
                 aria-selected={active}
                 aria-controls={`admin-panel-${c.id}`}
