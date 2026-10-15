@@ -2,9 +2,47 @@
 
 This is the one structure every Customer Portal V2 release note follows, in
 chat, in a generated PDF, or pasted into Confluence. Matching an older note
-(`docs/releases/Customer_Portal_V2_Release_Notes.pdf`, 2026-09-02) exactly is
-the point: a reader who has seen one release note should never have to
+(`docs/releases/Customer_Portal_V2_Release_Summary_2026-10-05.pdf`) exactly
+is the point: a reader who has seen one release note should never have to
 relearn where to look in the next one.
+
+## Visual design
+
+- **Cover page**: full-bleed diagonal orange gradient (`#c43a24` → `#f1592a`
+  → `#f3883f`), white text. `DIJITAL TEAM` wordmark top-left, bold serif
+  headline ("Customer Portal V2 — What shipped, end to end"), one-paragraph
+  subtitle, a three-stat row (Coverage / Releases / Environments), a
+  "Prepared `<date>` · Customer Portal V2 · Internal distribution" footer
+  line pinned to the bottom.
+- **Interior pages**: warm cream background (`#FBF6EF`), dark warm-grey body
+  text, serif headings, sans-serif body. An orange eyebrow label
+  (`SECTION N`) above every `<h2>`. A thin footer rule with the document
+  title (left) and page number (right).
+- **Callout boxes**: pale orange fill (`#FBEEE2`), 1px warm-tan border,
+  rounded corners, a bold orange all-caps label line (`AT A GLANCE`, `WHAT
+  STAYED CONSTANT`, `TRACEABILITY`, etc.) — used for anything that needs to
+  stand apart from the narrative: summary stats, caveats, technical
+  traceability (PR/commit/migration), the screenshot-provenance note.
+  Multiple callouts may sit side by side on the overview page.
+- **Per-release sections**: a large serif version numeral (`2.14.0`) in
+  brand orange beside the release's plain-language title, a release date
+  underneath, then one left-bordered (orange, 2.5pt) block per feature
+  within that release, each with a bold sub-heading. A real screenshot
+  follows the feature description when one clarifies it, with a short
+  italic-grey caption underneath - never a screenshot for its own sake.
+  A traceability callout (PR/commit/classification/migration) closes the
+  section.
+- **Where it's running today**: a plain table (Environment / Version /
+  Commit / Verified) with a green "Live & verified" pill in the last
+  column, followed by a "release discipline" callout.
+- Build it as a single static HTML file (inline CSS, screenshots inlined as
+  base64 `data:` URIs) and render to PDF with Playwright's `page.pdf()`
+  (A4, `printBackground: true`, zero margins - the page content itself
+  defines its own margins) - this is what produced every PDF matching this
+  pattern so far. The Claude Docs → PDF export pipeline cannot reproduce
+  this design (no gradient cover, no custom callout boxes, no large
+  pull-quote version numerals) and should not be used for this document
+  type.
 
 ## Why a fixed structure
 
@@ -57,6 +95,14 @@ not have to invent the shape from scratch.
 
 ## Producing one
 
+0. Start from `docs/releases/RELEASE_NOTE_TEMPLATE.html` - the actual HTML
+   skeleton behind this design (cover, overview/TOC, timeline, per-release
+   section, running-today table, screenshot-provenance note), with
+   `{{IMG_*}}` placeholders for screenshots. Copy it, fill in the content,
+   replace the placeholders with real base64-embedded screenshots, and
+   render with Playwright (`page.pdf({format: "A4", printBackground: true,
+   margin: {top:"0",bottom:"0",left:"0",right:"0"}})`) - see the "Visual
+   design" section above for exactly why this path, not the Docs connector.
 1. Pull the real "what changed" list from `docs/releases/ENVIRONMENT_RELEASES.md`
    for the version range being covered - never invent or assume a feature.
 2. Rewrite each technical entry in plain language for the bullet it becomes.
