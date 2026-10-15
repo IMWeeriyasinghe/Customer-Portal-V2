@@ -8,7 +8,7 @@ import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { SkeletonBlock } from "./ui/Skeleton";
 
 /**
- * Sri Lanka public-holiday calendar (docs/CALENDAR_PARITY.md). Legacy
+ * Sri Lanka public-holiday calendar (docs/qa/CALENDAR_PARITY.md). Legacy
  * (dt.calendar.js) fetched a raw ICS feed directly from the browser via a
  * Power Automate URL with a hardcoded live SAS signature - a secret
  * shipped to every visitor. V2 moves that fetch server-side

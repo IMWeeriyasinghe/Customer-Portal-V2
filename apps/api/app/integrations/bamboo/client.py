@@ -161,7 +161,7 @@ class BambooHRClient:
         (`supervisorEId`); the bulk directory/jobInfo endpoints only ever
         return the supervisor's display name as free text (confirmed
         against the legacy sync's own live investigation - see
-        docs/BAMBOO_MAPPING.md's Reports To / Diji BP section). Used one
+        docs/integrations/bamboohr/BAMBOO_MAPPING.md's Reports To / Diji BP section). Used one
         employee at a time, same cost class as get_employee_table().
         """
         response = self._request_with_retry(

@@ -7,7 +7,7 @@ engagement instead of one row per employee, and a naive last-write-wins
 read could silently lose an employee's entire profile - not just
 Employee Number - to a blank "ghost" row). Live-confirmed fix: removing
 that one field restores exactly one row per employee, every field
-populated. See docs/BAMBOO_MAPPING.md and the investigation plan for the
+populated. See docs/integrations/bamboohr/BAMBOO_MAPPING.md and the investigation plan for the
 full live-data evidence this fix is based on.
 """
 from datetime import date

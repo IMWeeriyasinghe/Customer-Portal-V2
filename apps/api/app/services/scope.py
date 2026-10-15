@@ -201,8 +201,8 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
                 # auto-grant of the Client Manager relationship itself -
                 # a UserClientAssignment for this client must already
                 # exist and be admin-approved to reach this branch at
-                # all (see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md and
-                # docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md §6, which
+                # all (see docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md and
+                # docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md §6, which
                 # this narrows rather than overrides: BambooHR data is
                 # still never sufficient on its own to create a
                 # relationship, only to compute *which employees, at a

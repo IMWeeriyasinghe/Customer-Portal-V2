@@ -247,7 +247,7 @@ def _require_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID)
 
 # BambooHR photoUrl values seen in practice are simple https:// image
 # links (never something requiring our API key - see
-# docs/CORE_UI_PARITY.md "Assigned Team" photo investigation). This proxy
+# docs/qa/CORE_UI_PARITY.md "Assigned Team" photo investigation). This proxy
 # exists so the browser never fetches a third-party URL directly (no
 # referrer/URL leakage of who's looking at whom) and so photo visibility
 # gets the exact same scope check as every other employee field - the

@@ -107,7 +107,7 @@ custom report silently returned nothing, which is exactly why
 `public_holiday_calendar` were **always empty for all 489 real employees**
 (confirmed by direct query against `data/dev-live.db` before this fix).
 See the Client Details table below for where these ids actually apply,
-and `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` for the full correction.
+and `docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` for the full correction.
 
 **BambooHR internal Employee ID vs Company Employee Number (final
 identifier decision)**: these are two distinct BambooHR identifiers for
@@ -258,7 +258,7 @@ source this run never erases a previously-synced valid value.
   (vs. requiring an explicit admin-approved preassignment, matching the
   legacy system's own `requires_admin_approval: True` proposal design) is
   a genuine open question - see
-  `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md`'s open questions. This
+  `docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md`'s open questions. This
   pass deliberately does **not** wire an automatic grant into
   `compute_scope()` - `FLOW.md:178`'s explicit rule ("must not silently
   grant access") is treated as still governing until the business owner

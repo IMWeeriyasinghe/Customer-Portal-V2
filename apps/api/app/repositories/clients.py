@@ -50,7 +50,7 @@ def upsert_client(db: Session, *, name: str, source_key: str) -> tuple[Client, b
     exists under a DIFFERENT source_key, that existing row is reused
     instead of creating a second one - this is the actual fix for "a
     second Dijital Team record gets recreated by a later sync" (see
-    docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md and the reconciliation
+    docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md and the reconciliation
     work this hardens). Ordinary external clients never go through this
     path - only the two known singleton pseudo-clients do.
     """

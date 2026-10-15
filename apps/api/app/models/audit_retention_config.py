@@ -5,7 +5,7 @@ Single row per database (``id`` is always "singleton" - mirrors
 ``DerivedAccessConfig`` / ``SyncLock``). Holds the *hot* (searchable-in-portal)
 window per audit class and the archive toggle/destination for the LATER
 archival phase. No archive or purge job runs against this row yet - see
-docs/AUDIT_RETENTION.md. A physical audit-row delete is never performed by
+docs/operations/AUDIT_RETENTION.md. A physical audit-row delete is never performed by
 this system in this phase.
 """
 import uuid
@@ -19,7 +19,7 @@ from app.models.base import TimestampMixin
 
 SINGLETON_ID = "singleton"
 
-# Defaults = the approved baseline policy (docs/AUDIT_RETENTION.md):
+# Defaults = the approved baseline policy (docs/operations/AUDIT_RETENTION.md):
 # authentication/session events 12 months hot; administrative/access changes
 # 12 months hot; operational execution results 6 months hot. Cold windows are
 # ADDITIONAL time beyond the hot window before a row becomes purge-eligible.

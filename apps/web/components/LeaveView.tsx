@@ -236,7 +236,7 @@ const LEAVE_UI_STYLES = `
 `;
 
 /**
- * The real Leave Management Dashboard (docs/CORE_UI_PARITY.md "Leave"),
+ * The real Leave Management Dashboard (docs/qa/CORE_UI_PARITY.md "Leave"),
  * replacing the earlier dropdown-first single-employee view. Reproduces
  * legacy's dt.leave.js structure: KPI row, a Team Balances table with a
  * donut-chart drill-down, and a Recent Requests table that shows data for
@@ -1119,7 +1119,7 @@ function ReqSortTh({
 }
 
 // ---------------- Analytics (below the operational tables) ----------------
-// The 6 legacy aggregate widgets (docs/CORE_UI_PARITY.md previously
+// The 6 legacy aggregate widgets (docs/qa/CORE_UI_PARITY.md previously
 // documented these as deliberately not rebuilt). Pure client-side
 // aggregations over data the page already has - see
 // lib/leaveDashboardMath.ts for the exact source/status/date-window/unit

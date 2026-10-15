@@ -4,7 +4,7 @@ Honest, current-as-of-last-commit status per FLOW.md §18/§19. This is the loca
 
 ## UAT remediation pass (2026-08-19)
 
-A focused fix/feature-completion pass over Assigned Team, Leave, Calendar, the application shell, and a new Admin Content Management feature. Full detail per area, with exact file references, is in `docs/CORE_UI_PARITY.md` and `docs/CORE_UI_DATA_ISSUES.md`; this section is the honest completion summary.
+A focused fix/feature-completion pass over Assigned Team, Leave, Calendar, the application shell, and a new Admin Content Management feature. Full detail per area, with exact file references, is in `docs/qa/CORE_UI_PARITY.md` and `docs/qa/CORE_UI_DATA_ISSUES.md`; this section is the honest completion summary.
 
 **Done, tested, and verified:**
 - **Assigned Team**: fixed the two-click row-switching bug (the detail panel is now a non-modal docked panel on desktop/tablet — a full-screen backdrop was swallowing the first click on a different row; mobile keeps the full-screen modal drawer, which is the correct behavior there); added stale-response protection so a rapid A→B→C selection can never show a late-arriving earlier response; removed the redundant Status column (only active team members are ever listed now); date of birth never renders with a year anywhere (table/drawer/aria-labels); added DOB sorting (month/day only, correct secondary sort); table avatar bumped to legacy's ~46px size, drawer avatar to ~78-80px.
@@ -70,9 +70,9 @@ A focused fix/feature-completion pass over Assigned Team, Leave, Calendar, the a
 - [x] Inactive/historical assignment handling — `close_stale_assignments_for_employee` closes (never deletes) a `CURRENT` assignment no longer confirmed by a sync run; a Client Details fetch failure never closes a valid existing assignment.
 
 ### 6. UI parity
-- [x] `docs/UI_PARITY.md` read and (in this pass) updated to reflect that Entra SSO now works end-to-end and that the sync-trigger UI gap it recorded as deferred is now closed.
+- [x] `docs/qa/UI_PARITY.md` read and (in this pass) updated to reflect that Entra SSO now works end-to-end and that the sync-trigger UI gap it recorded as deferred is now closed.
 - [x] Dijital Team branding (orange/red gradient, typography, spacing), navigation, cards, tables, filters, and workflows preserved — no changes made to the visual design system this pass; all work was data-correctness, authorization, and new-capability additions layered onto the existing look.
-- [x] The one deliberate deviation from the initial parity read (client selector no longer admin-only) is a stated, explicit enhancement from this pass's requirements, not an accidental drift — recorded in `docs/UI_PARITY.md`.
+- [x] The one deliberate deviation from the initial parity read (client selector no longer admin-only) is a stated, explicit enhancement from this pass's requirements, not an accidental drift — recorded in `docs/qa/UI_PARITY.md`.
 - [x] Legacy functionality that couldn't be verified from the available source remains recorded (Access Denied admin template not exported; Calendar/Certifications/Shift Times/FAQs/Resources still deferred pending business confirmation) — nothing was silently invented to fill those gaps.
 
 ### 7. Verification
@@ -84,9 +84,9 @@ A focused fix/feature-completion pass over Assigned Team, Leave, Calendar, the a
 - [x] Verification against `dev-live.db`: confirmed after every backend restart this pass, without ever writing to BambooHR — dashboard/staff/leave/admin/sync-history endpoints all return real data, the real Portal Admin is unaffected, and the Internal Bench flag correctly identifies the one real "Dijital Team" client.
 
 ### 8. Documentation
-- [x] `docs/DELIVERY_STATUS.md` (this file) — precise checklist, updated in this pass.
-- [x] `docs/UI_PARITY.md` — updated for the SSO/sync-trigger/client-selector changes.
-- [x] `docs/DEPLOYMENT_RUNBOOK.md` — updated with the synthetic-vs-live database switch commands and the Playwright e2e run instructions.
+- [x] `docs/releases/DELIVERY_STATUS.md` (this file) — precise checklist, updated in this pass.
+- [x] `docs/qa/UI_PARITY.md` — updated for the SSO/sync-trigger/client-selector changes.
+- [x] `docs/operations/DEPLOYMENT_RUNBOOK.md` — updated with the synthetic-vs-live database switch commands and the Playwright e2e run instructions.
 - [x] Test accounts and expected role visibility recorded below (no credentials — the dev identities are matched by email only, gated server-side to `ENVIRONMENT=dev`).
 - [ ] `FLOW.md` — a "confirmed implementation decisions" addendum is still pending as the very next step after this document.
 
@@ -129,13 +129,13 @@ Real Entra SSO is wired and working end-to-end, including v1/v2 token-shape and 
 - Live run: 489 employees, 125 clients, 330 employee-client assignments, 9 leave types, 662 leave balance snapshots, 1,889 leave requests, `SyncRun` status `SUCCESS`.
 - Idempotency proof: a second (and, this pass, further re-triggered) run reports `created: 0` / `updated: <same counts>` for every stage; direct row-count and duplicate-key queries confirm zero duplicate employees, clients, assignments, or leave requests, across now 4 recorded `sync_runs`.
 - A real cold-start bug was found and fixed during the original dry run (two-pass client discovery in `app/integrations/bamboo/source.py`) — see history for detail.
-- Full sanitized field-by-field mapping: `docs/BAMBOO_MAPPING.md`. No BambooHR credential value appears anywhere in code, docs, logs, or this file — only `apps/api/.env` (gitignored) holds `BAMBOO_COMPANY_DOMAIN`/`BAMBOO_API_KEY`.
+- Full sanitized field-by-field mapping: `docs/integrations/bamboohr/BAMBOO_MAPPING.md`. No BambooHR credential value appears anywhere in code, docs, logs, or this file — only `apps/api/.env` (gitignored) holds `BAMBOO_COMPANY_DOMAIN`/`BAMBOO_API_KEY`.
 - Authorization boundary verified: the sync writes only to `clients`/`employees`/`employee_client_assignments`/`leave_types`/`leave_balance_snapshots`/`leave_requests`/`sync_runs` — it never creates a `UserClientAssignment`, `EmployeeBPAssignment`, `PortalPreassignment`, or sets `is_portal_admin`.
 - Manual sync trigger now also available from the admin UI (`POST /admin/sync-runs`), not just the CLI — see section 5 above.
 
 ## Known gaps / carried forward
 
-- `supervisorEId`-derived Diji BP candidate proposals are not fetched by the live sync (matches the legacy system's own current scope — never wired into its bulk sync either, for the same per-employee API-call-volume reason). See `docs/BAMBOO_MAPPING.md`.
+- `supervisorEId`-derived Diji BP candidate proposals are not fetched by the live sync (matches the legacy system's own current scope — never wired into its bulk sync either, for the same per-employee API-call-volume reason). See `docs/integrations/bamboohr/BAMBOO_MAPPING.md`.
 - The Leave (US) balance field group (parent field `4608`) is not synced — no evidence this tenant uses it.
 - No dedicated `/access-denied` route; 401/403 responses render as an inline branded error or the distinct `AuthErrorState` state within the calling page.
 - ~~`Employee.status` filtering isn't enforced by the staff list endpoint yet for a Portal Admin~~ — **resolved in the UAT remediation pass** (see new section below): a shared canonical active-status predicate (`app/services/employee_status.py`) now gates the Assigned Team listing, staff detail/photo/leave endpoints, and the Leave dashboard's team-facing bulk endpoints identically, plus a guarded sync-side reconciliation step that soft-deactivates an employee genuinely removed from BambooHR (never a hard delete).
@@ -167,5 +167,5 @@ Real Entra SSO is wired and working end-to-end, including v1/v2 token-shape and 
 3. Azure SQL server/database provisioned for Dev (and later UAT/Prod), with a confirmed connection string/managed-identity path — `DATABASE_URL` must not be SQLite outside dev/test (already enforced fail-closed in code).
 4. Confirmed ACR name and push permission (image is never pushed from this pass).
 5. Confirmed App Service/Container Apps hosting decision and naming convention for `app-dt-customer-portal-{api,web}-{dev,uat,prod}`.
-6. ~~BambooHR non-production credentials~~ — **resolved**: a real, read-only reconciliation pass has run against the live tenant (see "Live BambooHR sync" above, `docs/BAMBOO_MAPPING.md`, `docs/DATA_MIGRATION_RECONCILIATION.md`).
-7. Only after 1–6: apply the Alembic revision to the real Azure SQL Dev database, deploy the built images, and run the smoke tests in `docs/DEPLOYMENT_RUNBOOK.md` against the live Dev environment — still not UAT/Prod, and still not a cutover (FLOW.md §16 remains untouched).
+6. ~~BambooHR non-production credentials~~ — **resolved**: a real, read-only reconciliation pass has run against the live tenant (see "Live BambooHR sync" above, `docs/integrations/bamboohr/BAMBOO_MAPPING.md`, `docs/operations/DATA_MIGRATION_RECONCILIATION.md`).
+7. Only after 1–6: apply the Alembic revision to the real Azure SQL Dev database, deploy the built images, and run the smoke tests in `docs/operations/DEPLOYMENT_RUNBOOK.md` against the live Dev environment — still not UAT/Prod, and still not a cutover (FLOW.md §16 remains untouched).

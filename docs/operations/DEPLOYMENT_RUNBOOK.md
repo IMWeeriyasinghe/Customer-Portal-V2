@@ -32,7 +32,7 @@ curl http://localhost:8000/health/live
 
 ### Frontend
 
-`apps/web` is a standard Next.js app (`npm run build`, `npm start`, or deploy to a Node/edge hosting target such as Azure Static Web Apps / App Service / Container Apps — final choice depends on confirmed Azure hosting decision, FLOW.md §17). Production build is verified working in this repo (see `docs/DELIVERY_STATUS.md`). `apps/web/Dockerfile` uses Next's `standalone` output for a minimal image; **not build-verified** in this environment for the same reason as the API image.
+`apps/web` is a standard Next.js app (`npm run build`, `npm start`, or deploy to a Node/edge hosting target such as Azure Static Web Apps / App Service / Container Apps — final choice depends on confirmed Azure hosting decision, FLOW.md §17). Production build is verified working in this repo (see `docs/releases/DELIVERY_STATUS.md`). `apps/web/Dockerfile` uses Next's `standalone` output for a minimal image; **not build-verified** in this environment for the same reason as the API image.
 
 ### Local Docker Compose (local-only — never pushes or deploys anywhere)
 
@@ -66,11 +66,11 @@ cd apps/api
 python -m alembic upgrade head
 ```
 
-Back up UAT/Production before any migration that isn't purely additive. Current migration history (all additive, all verified upgrade/downgrade/upgrade locally against a fresh disposable SQLite database): `d85362a3e05a` ("initial lean launch schema") → `d6af09e342e6` ("add employee manager_name and manager_email") → `ba3939136e14` ("add clients.is_internal_bench") → `a1f2c3d4e5b6` ("add employee mobile_phone") → `b2c3d4e5f6a7` ("add announcement alt_text and updated_by_user_id") → `c3d4e5f6a7b8` ("add announcement attachment columns") → `e4f5a6b7c8d9` ("add clients.classification" — UAT Round 3 Dijital Team/Internal Bench split) → `f5a6b7c8d9e0` ("add view_as_sessions session binding" — UAT Round 3 real View-As) — see `docs/DATA_MIGRATION_RECONCILIATION.md`.
+Back up UAT/Production before any migration that isn't purely additive. Current migration history (all additive, all verified upgrade/downgrade/upgrade locally against a fresh disposable SQLite database): `d85362a3e05a` ("initial lean launch schema") → `d6af09e342e6` ("add employee manager_name and manager_email") → `ba3939136e14` ("add clients.is_internal_bench") → `a1f2c3d4e5b6` ("add employee mobile_phone") → `b2c3d4e5f6a7` ("add announcement alt_text and updated_by_user_id") → `c3d4e5f6a7b8` ("add announcement attachment columns") → `e4f5a6b7c8d9` ("add clients.classification" — UAT Round 3 Dijital Team/Internal Bench split) → `f5a6b7c8d9e0` ("add view_as_sessions session binding" — UAT Round 3 real View-As) — see `docs/operations/DATA_MIGRATION_RECONCILIATION.md`.
 
 ### Applying the UAT Round 3 migrations to a real local database (PowerShell)
 
-Both `e4f5a6b7c8d9` and `f5a6b7c8d9e0` are additive-only (new nullable-with-default/server-default columns; `e4f5a6b7c8d9` also backfills the single pre-existing ambiguous "Dijital Team" client row to `classification="needs_review"` and retires its `source_key` — see `docs/DATA_MIGRATION_RECONCILIATION.md` for exactly why). Still, always back up first. Exact commands used to apply these to this repo's own `dev.db`/`data/dev-live.db` this round (adapt the `-Path`/`-Destination` for UAT/Prod):
+Both `e4f5a6b7c8d9` and `f5a6b7c8d9e0` are additive-only (new nullable-with-default/server-default columns; `e4f5a6b7c8d9` also backfills the single pre-existing ambiguous "Dijital Team" client row to `classification="needs_review"` and retires its `source_key` — see `docs/operations/DATA_MIGRATION_RECONCILIATION.md` for exactly why). Still, always back up first. Exact commands used to apply these to this repo's own `dev.db`/`data/dev-live.db` this round (adapt the `-Path`/`-Destination` for UAT/Prod):
 
 ```powershell
 cd apps\api
@@ -113,9 +113,9 @@ For UAT/Production, replace the SQLite `Copy-Item` backup step with the platform
 
 ## Local Dev testing (this repo's current actual state — read this before the sections above)
 
-Everything above describes the eventual UAT/Prod deployment path, which has not started (see `docs/DELIVERY_STATUS.md`'s Blockers). What actually runs today is two local processes against one of **two** SQLite databases in `apps/api/`:
+Everything above describes the eventual UAT/Prod deployment path, which has not started (see `docs/releases/DELIVERY_STATUS.md`'s Blockers). What actually runs today is two local processes against one of **two** SQLite databases in `apps/api/`:
 
-- **`dev.db`** (default `DATABASE_URL`) — the synthetic seed database (`database/seed/seed_dev.py`, idempotent), used for role-matrix and Playwright e2e testing. See `docs/DELIVERY_STATUS.md`'s "Test accounts" table for the 9 seeded identities.
+- **`dev.db`** (default `DATABASE_URL`) — the synthetic seed database (`database/seed/seed_dev.py`, idempotent), used for role-matrix and Playwright e2e testing. See `docs/releases/DELIVERY_STATUS.md`'s "Test accounts" table for the 9 seeded identities.
 - **`data/dev-live.db`** — real BambooHR-sourced data (`scripts/live_bamboo_sync.py`), used to verify against real employee/client data with a real signed-in Portal Admin.
 
 Switch between them by setting `DATABASE_URL` for the one backend process — `apps/api/.env` itself is left untouched either way:
@@ -175,4 +175,4 @@ Or from the admin UI (`/admin` → "BambooHR synchronization" → "Run sync now"
 
 ## Cutover (FLOW.md §16)
 
-Not started — the legacy Power Pages portal and legacy FastAPI/BambooHR sync remain the system of record. This new stack has not been pointed at real BambooHR/Entra data, reconciled against the legacy system, or accepted through UAT. See `docs/DELIVERY_STATUS.md` for exact next steps.
+Not started — the legacy Power Pages portal and legacy FastAPI/BambooHR sync remain the system of record. This new stack has not been pointed at real BambooHR/Entra data, reconciled against the legacy system, or accepted through UAT. See `docs/releases/DELIVERY_STATUS.md` for exact next steps.

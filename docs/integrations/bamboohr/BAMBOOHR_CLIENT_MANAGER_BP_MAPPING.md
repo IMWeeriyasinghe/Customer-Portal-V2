@@ -15,8 +15,8 @@ a full remediation design doc (`docs/BambooHR_Assignment_Remediation_Design.md`)
 and the actual Dataverse sync implementation
 (`app/sync_employees.py`, `app/sync_employee_client_assignments.py`,
 `app/sync_clients.py`, `app/portal_access_reconciliation.py`,
-`app/supervisor_eid_sync.py`). `docs/BAMBOO_MAPPING.md` and
-`docs/REPOSITORY_INVENTORY.md` already pointed at this location — it was
+`app/supervisor_eid_sync.py`). `docs/integrations/bamboohr/BAMBOO_MAPPING.md` and
+`docs/architecture/REPOSITORY_INVENTORY.md` already pointed at this location — it was
 not previously fully mined for the Client Manager/BP mapping specifics
 this pass required.
 
@@ -68,7 +68,7 @@ test:
 5. Separately, `supervisorEId` (the actual Reports To / BP identity
    source) was never fetched by this integration at all — confirmed by
    its total absence from `EMPLOYEE_REPORT_FIELDS`, `CLIENT_NAME_FIELD`
-   and every other field constant, and by `docs/BAMBOO_MAPPING.md`'s own
+   and every other field constant, and by `docs/integrations/bamboohr/BAMBOO_MAPPING.md`'s own
    prior "Deferred / known gaps" entry admitting this.
 
 The fix (`app/integrations/bamboo/source.py`, `app/integrations/bamboo/client.py`,
@@ -155,7 +155,7 @@ tier 2 live grant, deliberately.** Reasoning:
   auto-grants either — it only ever produces a `requires_admin_approval:
   True` **proposal**, matched by this repo's existing `PortalPreassignment`
   infrastructure (now fixed this session — see
-  `docs/ROLE_RELATIONSHIP_ARCHITECTURE.md` — so an approved preassignment
+  `docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md` — so an approved preassignment
   reliably activates).
 - Building a live "resolve Reports To at every request and grant scope
   automatically" path would be a materially different, higher-risk
@@ -181,7 +181,7 @@ which a Diji BP relationship is ever live-effective**, whether created
 directly by an admin (portal override / exceptional assignment /
 temporary fallback) or created by an admin approving a
 BambooHR-Reports-To-derived preassignment. `source` (added earlier this
-session — see `docs/ROLE_RELATIONSHIP_ARCHITECTURE.md`) already
+session — see `docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md`) already
 distinguishes which. No schema change was needed to support this
 redefinition — it was already structurally capable; the table is simply
 never auto-populated directly from Bamboo data.
@@ -235,4 +235,4 @@ or not yet built):
 
 1. **Should a resolved Reports To / Client Manager identity ever auto-grant live scope**, or should it always require an admin-approved preassignment (this pass's default, matching `FLOW.md:178` and the legacy precedent)? See §6.
 2. **Should the candidate-derivation-to-preassignment-proposal function be built this cycle** (mirroring legacy's `derive_diji_bp_candidates`/`derive_client_manager_candidates`, now that the underlying data is correct), or deferred? The data is ready; the proposal-generation code is not yet written.
-3. Carried forward from `docs/ROLE_RELATIONSHIP_ARCHITECTURE.md`: whether one employee may have more than one simultaneously active Diji BP (relevant now that real Reports To data will make this concretely observable rather than theoretical).
+3. Carried forward from `docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md`: whether one employee may have more than one simultaneously active Diji BP (relevant now that real Reports To data will make this concretely observable rather than theoretical).

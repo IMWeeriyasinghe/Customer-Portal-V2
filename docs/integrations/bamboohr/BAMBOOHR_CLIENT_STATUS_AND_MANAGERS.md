@@ -7,7 +7,7 @@ per-client-engagement Client Manager as two structurally separate
 concepts, the second of which can genuinely be more than one person per
 client; (3) wires Client Manager SSO access derivation into
 `compute_scope()`, reconciled against the earlier "no auto-grant"
-decision in `docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` §6.
+decision in `docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` §6.
 
 ## 1. Client active/inactive derivation
 
@@ -49,7 +49,7 @@ repeated-sync idempotency, never physically deleted.
 ## 2. Employee reporting manager vs per-client Client Manager
 
 Two BambooHR-sourced identities that must never be conflated (see
-`docs/BAMBOO_MAPPING.md` and `docs/ROLE_RELATIONSHIP_ARCHITECTURE.md`):
+`docs/integrations/bamboohr/BAMBOO_MAPPING.md` and `docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md`):
 
 - **Employee reporting manager / Diji BP** — from `supervisorEId` (Job
   Information), one per employee, stored directly on `Employee`
@@ -86,7 +86,7 @@ close-not-delete).
 ## 3. Client Manager SSO access derivation (compute_scope)
 
 **Reconciliation with the earlier "no auto-grant" decision**
-(`docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` §6): that decision was
+(`docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md` §6): that decision was
 about *creating* a relationship — BambooHR data alone must never be
 sufficient to grant a user Client Manager status for a client. This
 still holds. What changed is *once a CLIENT_MANAGER `UserClientAssignment`

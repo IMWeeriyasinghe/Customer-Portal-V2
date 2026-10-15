@@ -19,7 +19,7 @@ Before changing code:
    - the legacy FastAPI/BambooHR-to-Dataverse service;
    - the new Next.js frontend;
    - the new FastAPI API.
-6. Create or update `docs/REPOSITORY_INVENTORY.md` with the discovered paths, startup commands, environment dependencies, reusable modules, and obsolete modules.
+6. Create or update `docs/architecture/REPOSITORY_INVENTORY.md` with the discovered paths, startup commands, environment dependencies, reusable modules, and obsolete modules.
 7. Work vertically in testable slices. Do not build disconnected screens over mock data while authorization and schema remain undefined.
 8. Do not remove, weaken, or silently reinterpret a requirement to meet the deadline. If blocked, implement a safe explicit fallback and record the blocker.
 9. Do not overwrite or deploy over the legacy production service.
@@ -110,7 +110,7 @@ The legacy Power Pages portal is the visual and interaction benchmark.
 
 ### Required inspection
 
-The agent must inspect the existing site assets and, where access is available, run or view the existing portal. Capture in `docs/UI_PARITY.md`:
+The agent must inspect the existing site assets and, where access is available, run or view the existing portal. Capture in `docs/qa/UI_PARITY.md`:
 
 - global header, navigation, footer, page shell, spacing, colours, typography, icon style, and responsive behaviour;
 - dashboard cards and information hierarchy;
@@ -426,7 +426,7 @@ The deadline requires strict priority. Complete each vertical gate before polish
 - Confirm package managers, versions, lint/test/build commands.
 - Create a short gap list; do not spend hours rewriting documentation.
 
-**Exit:** `docs/REPOSITORY_INVENTORY.md` and `docs/UI_PARITY.md` exist and real app commands are known.
+**Exit:** `docs/architecture/REPOSITORY_INVENTORY.md` and `docs/qa/UI_PARITY.md` exist and real app commands are known.
 
 ### Gate 1 — Foundation
 
@@ -618,7 +618,7 @@ If time remains, prioritize:
 4. additional admin convenience;
 5. nonessential animations or cosmetic redesign last.
 
-Do not hide unfinished critical work behind static/mock UI. Mark incomplete capabilities and external blockers honestly in `docs/DELIVERY_STATUS.md`.
+Do not hide unfinished critical work behind static/mock UI. Mark incomplete capabilities and external blockers honestly in `docs/releases/DELIVERY_STATUS.md`.
 
 ## 19. Required handover artifacts
 
@@ -626,13 +626,13 @@ Before declaring development complete, update or create:
 
 - `README.md` — exact setup, run, test, build, migration, seed, and container commands.
 - `FLOW.md` — this authoritative context, updated only for confirmed decisions.
-- `docs/REPOSITORY_INVENTORY.md` — actual paths and reuse/discard findings.
-- `docs/UI_PARITY.md` — legacy-to-new screen evidence.
-- `docs/API.md` or generated OpenAPI reference.
-- `docs/AUTHORIZATION_MATRIX.md` — roles, relationships, endpoint policies, tests.
-- `docs/DEPLOYMENT_RUNBOOK.md` — Dev/UAT/Prod inputs, migration, deploy, smoke, rollback.
-- `docs/DATA_MIGRATION_RECONCILIATION.md` — mapping, counts, duplicates, validation.
-- `docs/DELIVERY_STATUS.md` — completed, tested, blocked, deferred, and owners.
+- `docs/architecture/REPOSITORY_INVENTORY.md` — actual paths and reuse/discard findings.
+- `docs/qa/UI_PARITY.md` — legacy-to-new screen evidence.
+- `docs/architecture/API.md` or generated OpenAPI reference.
+- `docs/architecture/AUTHORIZATION_MATRIX.md` — roles, relationships, endpoint policies, tests.
+- `docs/operations/DEPLOYMENT_RUNBOOK.md` — Dev/UAT/Prod inputs, migration, deploy, smoke, rollback.
+- `docs/operations/DATA_MIGRATION_RECONCILIATION.md` — mapping, counts, duplicates, validation.
+- `docs/releases/DELIVERY_STATUS.md` — completed, tested, blocked, deferred, and owners.
 - `.env.example` — safe variable names only.
 - Alembic migrations and synthetic seed data.
 - Automated test suites and a recorded final command/result summary.
@@ -669,7 +669,7 @@ The implementing agent’s final response must report evidence, not only “done
 
 Decisions made during implementation that clarify or extend this spec,
 recorded here rather than left implicit in commit history. See
-`docs/DELIVERY_STATUS.md` for current pass/fail status of each.
+`docs/releases/DELIVERY_STATUS.md` for current pass/fail status of each.
 
 **Entra token validation must accept multiple real claim shapes for one
 tenant, never by weakening validation.** A real Microsoft v2 access token

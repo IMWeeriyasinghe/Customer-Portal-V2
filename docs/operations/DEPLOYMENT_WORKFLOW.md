@@ -1,7 +1,7 @@
 # Deployment workflow
 
-How a change gets from a pull request to Production. Companion to `docs/DEPLOYMENT_RUNBOOK.md`
-(which has the raw Azure commands) and `docs/ENVIRONMENT_RELEASES.md` (which records what is
+How a change gets from a pull request to Production. Companion to `docs/operations/DEPLOYMENT_RUNBOOK.md`
+(which has the raw Azure commands) and `docs/releases/ENVIRONMENT_RELEASES.md` (which records what is
 actually running where).
 
 ## Principle: build/test once, promote unchanged
@@ -51,7 +51,7 @@ no BambooHR — unit tests only.
 5. **Browser verification:** sign in and walk the changed surface. For a dashboard change,
    take a screenshot and compare it side-by-side against the equivalent UAT screen at the
    same viewport.
-6. **Record it** in `docs/ENVIRONMENT_RELEASES.md`: commit/tag, migration head, date, result.
+6. **Record it** in `docs/releases/ENVIRONMENT_RELEASES.md`: commit/tag, migration head, date, result.
 
 > Azure SQL note: `sqldb-dt-next-customer-portal-dev` is Serverless and auto-pauses when idle;
 > the first request after a pause returns 503 briefly while it resumes (the API retries).
@@ -66,7 +66,7 @@ no BambooHR — unit tests only.
 3. Deploy the API and Web from **that tag** (same steps as Dev, UAT App Services + UAT
    `NEXT_PUBLIC_*`).
 4. Health checks + browser verification + dashboard screenshot comparison.
-5. Record it in `docs/ENVIRONMENT_RELEASES.md`.
+5. Record it in `docs/releases/ENVIRONMENT_RELEASES.md`.
 
 ## Production release
 
@@ -76,7 +76,7 @@ no BambooHR — unit tests only.
    have a rollback path).
 4. Deploy API + Web from the **same tag** promoted through UAT — no rebuild of logic.
 5. Health checks + a focused smoke test.
-6. Record it in `docs/ENVIRONMENT_RELEASES.md`.
+6. Record it in `docs/releases/ENVIRONMENT_RELEASES.md`.
 
 ## Rollback
 
@@ -85,4 +85,4 @@ no BambooHR — unit tests only.
 - **Schema:** `alembic downgrade <prev head>` only if the migration's `downgrade()` is
   genuinely safe (some deliberately `raise RuntimeError`); otherwise restore from the
   pre-deploy backup / PITR. Always take a backup immediately before a Prod migration.
-- Record the rollback in `docs/ENVIRONMENT_RELEASES.md`.
+- Record the rollback in `docs/releases/ENVIRONMENT_RELEASES.md`.

@@ -8,7 +8,7 @@ class StaffListItem(BaseModel):
     # The platform-generated UUID primary key - used for routing
     # (GET /staff/{employee_id}, etc.) and every internal relationship.
     # NEVER the business-facing "Employee ID" shown to users - that is
-    # employee_number below (docs/BAMBOO_MAPPING.md's final identifier
+    # employee_number below (docs/integrations/bamboohr/BAMBOO_MAPPING.md's final identifier
     # decision). Kept as "employee_id" for route-parameter/API-path
     # backward compatibility only.
     employee_id: uuid.UUID

@@ -3227,7 +3227,7 @@ def revoke_user_permission(
 # audit_retention.config_updated), and a READ-ONLY projection of how many
 # audit rows are past their hot window per class. No archive/purge job runs
 # yet and this system never performs a physical audit-row delete in this
-# phase - see docs/AUDIT_RETENTION.md.
+# phase - see docs/operations/AUDIT_RETENTION.md.
 # ---------------------------------------------------------------------------
 
 
@@ -5438,7 +5438,7 @@ def derived_access_orphans(
 # maintenance) plus Pause / Emergency rollback. Every transition is
 # enforced in app/services/derived_access_workflow.py; these endpoints
 # only translate a DerivedAccessTransitionError into 403 and shape the
-# response. See docs/DERIVED_ACCESS_CONTROL_CENTRE.md.
+# response. See docs/architecture/DERIVED_ACCESS_CONTROL_CENTRE.md.
 # ---------------------------------------------------------------------------
 
 ACTIVATE_CONFIRMATION_PHRASE = "ACTIVATE DERIVED ACCESS IN PRODUCTION"
@@ -5913,7 +5913,7 @@ def delete_announcement_endpoint(
     # cleans up its stored image/attachment - deactivating/expiring an
     # announcement (still "active":false or past its date window) leaves
     # the files in place, since the row itself still exists and could
-    # reference them again (docs/DELIVERY_STATUS.md documents this
+    # reference them again (docs/releases/DELIVERY_STATUS.md documents this
     # explicitly).
     delete_stored_media(image_url, settings=settings)
     delete_stored_media(attachment_url, settings=settings)

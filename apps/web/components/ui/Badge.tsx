@@ -35,7 +35,7 @@ export function NeedsReviewBadge() {
  * distinguishes a BambooHR-imported relationship (read-only, refreshed
  * by sync) from a Portal-managed one (editable by an admin). Every
  * relationship today is "PORTAL" - BambooHR sync does not yet write to
- * any relationship table (see docs/ROLE_RELATIONSHIP_ARCHITECTURE.md) -
+ * any relationship table (see docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md) -
  * this badge exists so that fact is visible, not just true by convention.
  */
 export function SourceBadge({ source }: { source: string }) {
@@ -55,7 +55,7 @@ export function SourceBadge({ source }: { source: string }) {
   );
 }
 
-/** Employment status (Active/Inactive/Terminated/...) - see docs/CORE_UI_DATA_ISSUES.md #1 for why this exists. */
+/** Employment status (Active/Inactive/Terminated/...) - see docs/qa/CORE_UI_DATA_ISSUES.md #1 for why this exists. */
 export function StatusBadge({ status }: { status: string }) {
   const isActive = status.trim().toLowerCase() === "active";
   return (

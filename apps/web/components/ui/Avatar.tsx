@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 /**
  * Circular initials avatar - the legacy portal never had a photo asset
- * either (see docs/CORE_UI_DATA_ISSUES.md #2), so this is initials-first
+ * either (see docs/qa/CORE_UI_DATA_ISSUES.md #2), so this is initials-first
  * by design, with a real <img> swapped in only if photoUrl loads.
  */
 /*

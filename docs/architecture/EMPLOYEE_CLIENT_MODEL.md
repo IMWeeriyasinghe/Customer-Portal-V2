@@ -30,10 +30,10 @@ returned), not in the underlying schema's cardinality.
 
 | Legacy concept | New model | Notes |
 |---|---|---|
-| `ds_bambooemployeedirectory` (one row per employee) | `employees` | Unchanged mapping, confirmed in `docs/DATA_MIGRATION_RECONCILIATION.md` |
+| `ds_bambooemployeedirectory` (one row per employee) | `employees` | Unchanged mapping, confirmed in `docs/operations/DATA_MIGRATION_RECONCILIATION.md` |
 | `ds_clientdirectory` | `clients` | Unchanged |
 | BambooHR "Client Details" per-employee table (multi-row, one row per client) | `employee_client_assignments` | Already multi-row per employee — this is exactly what makes multi-client support possible without a schema change |
-| Legacy `dt.assignedstaff.js` admin-only "client select in the drawer" (Gate 0 finding, `docs/UI_PARITY.md`) | `StaffDetail.client_relationships[]` (new API field) + `StaffTable.tsx`'s detail drawer | The legacy UI already exposed more than one client per employee to admins — this work restores that capability, which the initial Gate 4 build had narrowed to a single `client_id`/`client_name` field |
+| Legacy `dt.assignedstaff.js` admin-only "client select in the drawer" (Gate 0 finding, `docs/qa/UI_PARITY.md`) | `StaffDetail.client_relationships[]` (new API field) + `StaffTable.tsx`'s detail drawer | The legacy UI already exposed more than one client per employee to admins — this work restores that capability, which the initial Gate 4 build had narrowed to a single `client_id`/`client_name` field |
 | Legacy Department = "Internal Bench" (client-side JS classification only, no explicit backend flag) | `clients.is_internal_bench` (new column) | The legacy system had no first-class Bench concept in Dataverse either — Bench was a Department string convention. This work makes it an explicit, authorization-enforced flag rather than an incidental naming convention |
 
 ## 3. Schema decision: one boolean column, not a new table
@@ -130,7 +130,7 @@ and `test_scope_never_grants_bench_visibility_even_with_a_stray_client_user_rela
 - The legacy `dt.assignedstaff.js` admin drawer's exact multi-client UI
   (a `<select>` to switch between a multi-client employee's clients) was
   not available for direct inspection beyond the Gate 0 findings already
-  recorded in `docs/UI_PARITY.md` (no exported `.source.html` for that
+  recorded in `docs/qa/UI_PARITY.md` (no exported `.source.html` for that
   drawer state). This work's `client_relationships` list is a good-faith,
   minimal reconstruction (comma-joined client names) consistent with that
   finding, not a pixel-exact reproduction — flagged here rather than

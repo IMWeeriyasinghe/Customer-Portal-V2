@@ -56,7 +56,7 @@ implies, so an operator/CI can `python scripts/check_version.py --compute
      `RELEASE_MANIFEST` with `"classification"`.
    - Set `VERSION` — either hand-edit per the table above, or
      `python scripts/check_version.py --compute --from-manifest > VERSION`.
-   - Summarise the user-facing changes in `docs/ENVIRONMENT_RELEASES.md`.
+   - Summarise the user-facing changes in `docs/releases/ENVIRONMENT_RELEASES.md`.
 2. **Guard** — `python scripts/check_version.py --from-manifest` (or `--expect
    <size>`) runs in the PR check and again pre-deploy. It:
    - rejects a non-SemVer or 4-part version (`2.1.1.1`);

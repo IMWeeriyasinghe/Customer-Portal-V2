@@ -1,10 +1,10 @@
 # Production Deployment — Handover Report
 
-Executed against `docs/PROD_DEPLOYMENT_PLAN.md`, commit `56dfb30` on `master`.
+Executed against `docs/operations/PROD_DEPLOYMENT_PLAN.md`, commit `56dfb30` on `master`.
 Session date: 2026-08-26.
 
 > **STATUS UPDATE (2026-08-30) — this report is a point-in-time record; parts are now superseded.**
-> The current source of truth for what is deployed where is **`docs/ENVIRONMENT_RELEASES.md`**.
+> The current source of truth for what is deployed where is **`docs/releases/ENVIRONMENT_RELEASES.md`**.
 > Since this report was written:
 > - The repo gained a private GitHub remote (`origin`) and a `main` / `develop` / `feature/*` / `fix/*`
 >   branch model. `56dfb30` (this report's baseline, then only on local `master`) is a clean ancestor
@@ -17,7 +17,7 @@ Session date: 2026-08-26.
 >   pre-migration DB copy (`sqldb-dt-next-customer-portal-prod-premigrate-20260830`) was taken first
 >   and must not be deleted without sign-off.
 > - **Prod was promoted from `56dfb30` to `8688fe9`** (tag `prod-2026-08-30`, == `uat-2026-08-30`)
->   on 2026-08-30 — API + web redeployed, derived-access ships dormant. See `docs/ENVIRONMENT_RELEASES.md`.
+>   on 2026-08-30 — API + web redeployed, derived-access ships dormant. See `docs/releases/ENVIRONMENT_RELEASES.md`.
 > - Outstanding items 1 (Cloudflare DNS for `customerportal.dijitalteam.com`) and 3 (role-based
 >   browser verification) below are still open.
 

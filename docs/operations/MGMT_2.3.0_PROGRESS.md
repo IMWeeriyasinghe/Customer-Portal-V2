@@ -174,7 +174,7 @@ mssql-safe downgrade. + `tests/test_migration_user_session_auth_event.py`. **New
 - **`AdminView.tsx` `AuditHistorySection`** — the `since` filter defaults to
   **12 months ago** (soft searchable-window) with a one-line banner explaining
   it and how to widen it; clearing "From" searches the full retained history.
-- **`docs/AUDIT_RETENTION.md` §7** rewritten from "DESIGN (not built)" to
+- **`docs/operations/AUDIT_RETENTION.md` §7** rewritten from "DESIGN (not built)" to
   "BUILT, DISABLED" to match the shipped code; adds the 2.3.0 UI status.
 
 ## Remaining phases (NOT started / partial)

@@ -102,7 +102,7 @@ def test_build_sync_input_resolves_client_from_client_details_table(db_session):
     # Per-CLIENT-ENGAGEMENT Client Manager identity, read from the Client
     # Details row itself - never from the employee custom report (the
     # confirmed root cause of employees.manager_name/manager_email always
-    # being empty - see docs/BAMBOO_MAPPING.md).
+    # being empty - see docs/integrations/bamboohr/BAMBOO_MAPPING.md).
     assert assignment["client_manager_name"] == "Jane Client Manager"
     assert assignment["client_manager_email"] == "jane.cm@acme.example"
     assert assignment["client_manager_phone"] == "+61 400 000 000"
@@ -229,7 +229,7 @@ def test_build_sync_input_leave_balances_and_requests(db_session):
     assert balances_by_type["88"]["used_year_to_date"] == 16.0
     assert balances_by_type["88"]["client_source_key"] == "acmecorp"
     # Resolved by Employee Number, not BambooHR id - the leave balance
-    # report is keyed by employeeNumber (docs/BAMBOO_MAPPING.md).
+    # report is keyed by employeeNumber (docs/integrations/bamboohr/BAMBOO_MAPPING.md).
     assert balances_by_type["88"]["employee_number"] == "5555"
     assert "employee_bamboo_id" not in balances_by_type["88"]
 
@@ -242,7 +242,7 @@ def test_build_sync_input_leave_balances_and_requests(db_session):
 def test_build_sync_input_inactive_employee_excluded_from_persistence_entirely(db_session):
     """
     Active-employees-only platform database
-    (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): a confirmed-inactive
+    (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): a confirmed-inactive
     employee is counted in the reconciliation report (for transparency)
     but never appears in sync_input.employee_rows at all - not even
     with their real Inactive/Terminated status - since that list feeds

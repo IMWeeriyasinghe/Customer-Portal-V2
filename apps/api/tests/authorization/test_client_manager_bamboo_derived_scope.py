@@ -4,7 +4,7 @@ against BambooHR-sourced Client Manager relationships (app/models/
 client_manager.py), server-side, in compute_scope() itself.
 
 Reconciliation with the earlier "no auto-grant" design decision
-(docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md §6): this narrows an
+(docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md §6): this narrows an
 ALREADY admin-approved CLIENT_MANAGER relationship's visible employees
 using BambooHR evidence - it never creates the UserClientAssignment
 relationship itself. A user with no approved relationship for a client

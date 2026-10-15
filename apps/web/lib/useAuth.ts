@@ -110,7 +110,7 @@ export function useAuth() {
   // this hook) makes every effect keyed on `headers` re-fire on every
   // unrelated re-render, which shows up as redundant refetches
   // everywhere headers is a dependency (e.g. the employee photo proxy -
-  // see docs/CORE_UI_PARITY.md "avoid repeated upstream requests").
+  // see docs/qa/CORE_UI_PARITY.md "avoid repeated upstream requests").
   const headers = useMemo((): AuthHeaders => {
     if (loading) return null;
     let base: AuthHeaders = null;

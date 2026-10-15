@@ -54,7 +54,7 @@ No AuditEvent is written from inside this migration - no migration in this
 codebase writes to ``audit_events`` (``AuditEvent.actor_user_id`` is a
 non-nullable FK with no established "system actor" convention to borrow).
 This one-time bulk translation is documented here and, at deploy time, in
-``docs/ENVIRONMENT_RELEASES.md`` instead - this project's established
+``docs/releases/ENVIRONMENT_RELEASES.md`` instead - this project's established
 convention for one-time data migrations.
 
 Revision ID: q3a4b5c6d7e8

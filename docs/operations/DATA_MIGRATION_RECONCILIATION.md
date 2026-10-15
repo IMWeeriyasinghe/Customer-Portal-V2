@@ -4,7 +4,7 @@ Status: a real, read-only reconciliation pass against the live BambooHR
 tenant has now run twice into a separate local database
 (`apps/api/data/dev-live.db`), proving idempotency and producing real
 aggregate counts — see "Live BambooHR sync results" below and
-`docs/BAMBOO_MAPPING.md` for the full sanitized field mapping. This is
+`docs/integrations/bamboohr/BAMBOO_MAPPING.md` for the full sanitized field mapping. This is
 **not** a Dataverse cutover reconciliation (no legacy Dataverse data has
 been read or compared) — it is the BambooHR-source side of the mapping
 below, validated against the real source system.
@@ -72,7 +72,7 @@ employee ever placed under an incorrect client.
 
 ## UAT Round 3 - Dijital Team / Internal Bench classification split
 
-`e4f5a6b7c8d9` (see `docs/DEPLOYMENT_RUNBOOK.md`'s migration history) fixes
+`e4f5a6b7c8d9` (see `docs/operations/DEPLOYMENT_RUNBOOK.md`'s migration history) fixes
 the conflation bug reported by the business owner: before this migration,
 `Client.is_internal_bench` was a boolean set purely by name-matching
 "Dijital Team", so a genuine internal Dijital Team employee and a genuine

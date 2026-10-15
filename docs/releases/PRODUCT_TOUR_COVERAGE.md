@@ -1,6 +1,6 @@
 # Product Tour — feature coverage matrix
 
-Derived from `docs/ENVIRONMENT_RELEASES.md`'s Current table (the UAT/Production
+Derived from `docs/releases/ENVIRONMENT_RELEASES.md`'s Current table (the UAT/Production
 baseline is v2.13.2 as of 2026-10-13), the current tour definitions in
 `apps/web/lib/tours/definitions/`, and `apps/web/lib/docs/sections/` (the User
 Guide's own structured source). The Product Tour framework itself (v2.14.0) is

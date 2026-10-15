@@ -13,7 +13,7 @@ Dev-runnable WITHOUT provisioning an Azure Storage Account. Two adapters ship:
 
 A real Azure Blob (cool tier + WORM for the security class) adapter is the
 only piece that needs a cloud resource - listed as blocked-on-approval in
-docs/AUDIT_RETENTION.md. It would implement the same protocol.
+docs/operations/AUDIT_RETENTION.md. It would implement the same protocol.
 """
 from __future__ import annotations
 
@@ -102,6 +102,6 @@ def get_archive_adapter(base_dir: str) -> LocalFileArchiveAdapter:
     if not base_dir:
         raise RuntimeError(
             "No archive destination configured. Set AUDIT_ARCHIVE_LOCAL_DIR for the local-file adapter, "
-            "or provision an Azure Blob container (blocked pending approval - see docs/AUDIT_RETENTION.md)."
+            "or provision an Azure Blob container (blocked pending approval - see docs/operations/AUDIT_RETENTION.md)."
         )
     return LocalFileArchiveAdapter(base_dir)

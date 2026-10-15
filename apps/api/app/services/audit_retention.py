@@ -15,7 +15,7 @@ Audit retention (Phase 7 completion - application side, no cloud resource).
     verify. Idempotent. Every run is audited.
 
 The Azure Blob (cool + WORM) cold store is the only piece needing a cloud
-resource - blocked pending approval (docs/AUDIT_RETENTION.md).
+resource - blocked pending approval (docs/operations/AUDIT_RETENTION.md).
 """
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ class RetentionSweepPlan:
             "by_class": self.by_class,
             "note": (
                 "Read-only projection. No rows are archived or deleted in this phase "
-                "(docs/AUDIT_RETENTION.md)."
+                "(docs/operations/AUDIT_RETENTION.md)."
             ),
         }
 

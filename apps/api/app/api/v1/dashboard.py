@@ -39,7 +39,7 @@ def read_dashboard(
     Announcements are visible to every authenticated user regardless of
     client scope (FLOW.md's legacy Dashboard behavior — the hero/news feed
     is portal-wide editorial content, not per-client data), matching the
-    legacy Dashboard's ds_portalannouncement behavior (docs/UI_PARITY.md).
+    legacy Dashboard's ds_portalannouncement behavior (docs/qa/UI_PARITY.md).
     """
     hero = [_to_out(r) for r in list_active_announcements(db, display_area=DISPLAY_AREA_HERO)]
     news = [_to_out(r) for r in list_active_announcements(db, display_area=DISPLAY_AREA_NEWS)]

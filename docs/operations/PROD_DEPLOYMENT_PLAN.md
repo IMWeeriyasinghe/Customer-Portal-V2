@@ -6,7 +6,7 @@ file before doing anything — it captures facts, decisions, and gotchas discove
 live during UAT that must not be rediscovered the hard way in prod.
 
 > **STATUS UPDATE (2026-08-30) — this plan has been executed; §1 "ground truth" is now historical.**
-> - The plan was carried out on **2026-08-26** (see `docs/PROD_DEPLOYMENT_HANDOVER.md`): Prod
+> - The plan was carried out on **2026-08-26** (see `docs/operations/PROD_DEPLOYMENT_HANDOVER.md`): Prod
 >   infrastructure, Entra apps, Key Vault secrets, schema bootstrap, backend + frontend deploy, and
 >   one controlled live BambooHR sync all completed for commit `56dfb30`.
 > - Prod was then **promoted to `8688fe9`** (tag `prod-2026-08-30`) on **2026-08-30**, with a
@@ -15,14 +15,14 @@ live during UAT that must not be rediscovered the hard way in prod.
 >   `main` / `develop` / `feature/*` / `fix/*` branch model; Dev/UAT/Prod all run `8688fe9`, not
 >   `56dfb30`. Treat §1's "code baseline" and "both Dev and UAT are running this exact commit" lines
 >   as a 2026-08-26 snapshot only.
-> - The current source of truth for what is deployed where is **`docs/ENVIRONMENT_RELEASES.md`**.
+> - The current source of truth for what is deployed where is **`docs/releases/ENVIRONMENT_RELEASES.md`**.
 > - The phase structure in §5 remains a valid template for any **future** Prod cutover; re-verify §1
 >   against live state before reusing it.
 
 ## 0. How to use this document
 
 Paste this file's path to the new session and say "execute the prod deployment
-plan in docs/PROD_DEPLOYMENT_PLAN.md." The new session should:
+plan in docs/operations/PROD_DEPLOYMENT_PLAN.md." The new session should:
 1. Re-verify every fact in §1 (state may have changed since this was written).
 2. Follow the same phased, approval-gated structure as the original UAT task
    (discovery → cost approval → IaC → provisioning → app config → schema →
@@ -321,7 +321,7 @@ approval gates into one.
   token (obtainable from a signed-in browser session's DevTools Network tab
   if an agent needs to call it directly — treat any such token as sensitive
   and short-lived, never log or persist it).
-- `docs/DEPLOYMENT_RUNBOOK.md`'s migration chain narrative is **stale** — it
+- `docs/operations/DEPLOYMENT_RUNBOOK.md`'s migration chain narrative is **stale** — it
   stops several migrations short of the real current head. Trust
   `alembic heads` / `alembic current`, not that doc, for the true migration
   state.

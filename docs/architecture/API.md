@@ -27,7 +27,7 @@ This file lists the implemented endpoint catalogue against FLOW.md §8's require
 | GET | `/api/v1/staff/{employee_id}/leave-balances` | Implemented |
 | GET | `/api/v1/staff/{employee_id}/leave-requests` | Implemented |
 
-Sign-in/sign-out itself is handled client-side by MSAL.js against Entra directly (no backend endpoint needed) — see `apps/web/lib/msal.ts`. Locally, `X-Dev-User-Email` substitutes for a real token when `ENVIRONMENT=dev` (see `docs/AUTHORIZATION_MATRIX.md`).
+Sign-in/sign-out itself is handled client-side by MSAL.js against Entra directly (no backend endpoint needed) — see `apps/web/lib/msal.ts`. Locally, `X-Dev-User-Email` substitutes for a real token when `ENVIRONMENT=dev` (see `docs/architecture/AUTHORIZATION_MATRIX.md`).
 
 ## P0 admin (FLOW.md §8)
 

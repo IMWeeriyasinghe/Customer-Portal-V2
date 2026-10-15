@@ -3,7 +3,7 @@ import type { RecentRequestRow, TeamBalanceRow } from "./api";
 /**
  * Leave Management Dashboard business logic, ported line-for-line from
  * legacy's dt.leave.js (DT.Portal.Modules.MIDashboard) - see
- * docs/CORE_UI_PARITY.md "Leave" for the exact source citations. Kept as
+ * docs/qa/CORE_UI_PARITY.md "Leave" for the exact source citations. Kept as
  * pure functions, independent of React, so the parity math itself is
  * directly unit-testable.
  */
@@ -179,14 +179,14 @@ export function teamBalancesToCsv(rows: TeamBalanceRow[]): string {
 
 // ---------------------------------------------------------------------
 // Analytics widgets (UAT remediation Gate 3 item 7) - the 6 legacy
-// aggregate widgets docs/CORE_UI_PARITY.md previously documented as
+// aggregate widgets docs/qa/CORE_UI_PARITY.md previously documented as
 // deliberately not rebuilt. Each is a pure client-side aggregation over
 // the same already-scope-authorized teamRows/requests the page already
 // has in memory (no new backend endpoints), exactly as that doc's own
 // "reasonable fast-follow" note describes. Source records/statuses/date
 // windows/units/multi-client treatment/empty-state behavior for each are
 // documented alongside the corresponding UI section in LeaveView.tsx and
-// in docs/CORE_UI_PARITY.md.
+// in docs/qa/CORE_UI_PARITY.md.
 
 export interface TypeBalanceSummary {
   typeName: string;
@@ -197,7 +197,7 @@ export interface TypeBalanceSummary {
 
 /** Balance Summary by Leave Type: team-wide total balance/used, in hours
  *  (deliberately corrected from legacy's own hours/days inconsistency in
- *  this one widget - docs/CORE_UI_PARITY.md - to match the Team table's
+ *  this one widget - docs/qa/CORE_UI_PARITY.md - to match the Team table's
  *  and donuts' hours convention everywhere else on this page). Source:
  *  teamRows (every visible team member's current balance snapshot).
  *  Multi-client team members contribute their own balances once each,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Release-version guard + classifier (docs/RELEASING.md).
+Release-version guard + classifier (docs/releases/RELEASING.md).
 
 One canonical source of truth: the repo-root ``VERSION`` file, strict 3-part
 SemVer ``MAJOR.MINOR.PATCH`` (never a 4-part ``2.1.1.1`` - the Git SHA + build

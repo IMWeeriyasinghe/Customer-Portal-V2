@@ -1,6 +1,6 @@
 """add Reports To (BP) identity and per-assignment Client Manager fields
 
-BambooHR mapping correction (docs/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md):
+BambooHR mapping correction (docs/integrations/bamboohr/BAMBOOHR_CLIENT_MANAGER_BP_MAPPING.md):
 employees.manager_name/manager_email were always empty because the sync
 requested them via field IDs that only exist on the Client Details TABLE
 (4562/4589/4590/4591), never as valid "Portal Employee Sync" custom-report

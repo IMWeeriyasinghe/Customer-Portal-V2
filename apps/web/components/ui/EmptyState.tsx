@@ -1,6 +1,6 @@
 "use client";
 
-/** Dashed-border text empty state - matches legacy's pattern (no illustration assets exist - docs/CORE_UI_PARITY.md). */
+/** Dashed-border text empty state - matches legacy's pattern (no illustration assets exist - docs/qa/CORE_UI_PARITY.md). */
 export function EmptyState({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
     <div

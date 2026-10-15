@@ -22,17 +22,17 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - Keep changes targeted. Match the surrounding code's style, comment density, and idioms.
 - Migrations: guarded and cross-dialect (SQLite + Azure SQL). One Alembic head. `op.batch_alter_table` for schema changes. A non-reversible `downgrade()` raises `RuntimeError`.
 - Run the focused tests for what you touched, then the full suite for that side (`pytest` / `vitest`), plus `tsc`, `eslint`, `ruff`, and `next build` as applicable — see `CONTRIBUTING.md`.
-- After a deployment, update `docs/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
+- After a deployment, update `docs/releases/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
 - When something genuinely blocks you (paused/quota-exhausted resource, missing credential, ambiguous authoritative branch, a step that needs paid resources or new authority), **stop and report it** rather than guessing or forcing past it.
 
 ## Versioning and environment promotion
 
-- Full mechanics live in `docs/RELEASING.md` — read it before cutting a release. This
+- Full mechanics live in `docs/releases/RELEASING.md` — read it before cutting a release. This
   section is the short always-loaded summary.
 - PATCH (`x.y.Z`) may be bumped automatically for bug fixes and other small,
   backward-compatible changes. MINOR (`x.Y.z`) may be bumped automatically for new
   backward-compatible functionality. **MAJOR (`X.y.z`) must never be bumped without
-  Madushanka's explicit, in-conversation approval** — the `docs/RELEASING.md` guard
+  Madushanka's explicit, in-conversation approval** — the `docs/releases/RELEASING.md` guard
   (`RELEASE_APPROVAL` + `APPROVE-MAJOR-<version>`) enforces this technically; treat the
   human approval as the actual gate, the file as the proof of it.
 - A release promoted through DEV → UAT → PROD must carry the **same commit** end to end.
@@ -49,9 +49,9 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
   SHA) **independently** after every deploy — never assume one implies the other.
 - DEV may legitimately show a different (newer) commit than UAT/PROD only when it holds
   genuinely unpromoted work. When that's the case, say so explicitly in
-  `docs/ENVIRONMENT_RELEASES.md` — "DEV ahead: commit `<sha>` not yet promoted, ships
+  `docs/releases/ENVIRONMENT_RELEASES.md` — "DEV ahead: commit `<sha>` not yet promoted, ships
   `<summary>`" — never leave a DEV/UAT/PROD commit mismatch unexplained.
-- After every deploy, update `docs/ENVIRONMENT_RELEASES.md` (already required above) —
+- After every deploy, update `docs/releases/ENVIRONMENT_RELEASES.md` (already required above) —
   include the version bump size and which rule (PATCH/MINOR/MAJOR) applied and why.
 
 ## Environment shape (for context)

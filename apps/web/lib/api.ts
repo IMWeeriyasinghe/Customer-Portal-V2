@@ -716,7 +716,7 @@ export interface AdminUserDetail extends AdminUser {
 }
 
 // --- Derived Access Control Centre ---
-// (docs/DERIVED_ACCESS_CONTROL_CENTRE.md)
+// (docs/architecture/DERIVED_ACCESS_CONTROL_CENTRE.md)
 
 export type DerivedAccessDisplayState =
   | "Active"

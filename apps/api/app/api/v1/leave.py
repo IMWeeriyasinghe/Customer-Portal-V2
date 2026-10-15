@@ -48,7 +48,7 @@ DEFAULT_RECENT_REQUESTS_WINDOW_DAYS = 90
 def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(get_db)) -> list[TeamBalanceRow]:
     """
     Current leave balances for every employee visible to the caller, one
-    bulk query (docs/CORE_UI_PARITY.md "Leave Management Dashboard") -
+    bulk query (docs/qa/CORE_UI_PARITY.md "Leave Management Dashboard") -
     never one request per employee. Feeds both the Team Balances table
     and the type-level donut/breakdown drill-down (the frontend already
     has every type's balance for the selected employee from this same
@@ -110,7 +110,7 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
 
 
 def _duration_days(start, end) -> int:
-    """Inclusive day count, matching legacy's calculateDurationDays (docs/CORE_UI_PARITY.md)."""
+    """Inclusive day count, matching legacy's calculateDurationDays (docs/qa/CORE_UI_PARITY.md)."""
     return max(1, (end - start).days + 1)
 
 

@@ -59,7 +59,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           This environment has no Microsoft Entra app registration configured
           (NEXT_PUBLIC_ENTRA_TENANT_ID / NEXT_PUBLIC_ENTRA_CLIENT_ID /
           NEXT_PUBLIC_ENTRA_API_SCOPE), and the backend reports it is not a
-          dev environment either. See docs/DELIVERY_STATUS.md.
+          dev environment either. See docs/releases/DELIVERY_STATUS.md.
         </p>
       </div>
     );

@@ -64,7 +64,7 @@ class AdminUserRelationshipOut(BaseModel):
     manager_scope: str | None
     status: str
     revoked_at: datetime | None
-    # Role/relationship/source separation (docs/ROLE_RELATIONSHIP_ARCHITECTURE.md).
+    # Role/relationship/source separation (docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md).
     # "PORTAL" for every row today (BambooHR sync never writes this table).
     source: str = "PORTAL"
 
@@ -532,7 +532,7 @@ class AnnouncementAdminOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Derived Access Control Centre (see docs/DERIVED_ACCESS_CONTROL_CENTRE.md)
+# Derived Access Control Centre (see docs/architecture/DERIVED_ACCESS_CONTROL_CENTRE.md)
 # ---------------------------------------------------------------------------
 
 

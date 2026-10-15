@@ -1,7 +1,7 @@
 # Correction: Active-Employees-Only Platform Database
 
 This requirement **supersedes** the earlier assumption (UAT remediation
-pass, 2026-08-19 — see `docs/DELIVERY_STATUS.md`) that an inactive
+pass, 2026-08-19 — see `docs/releases/DELIVERY_STATUS.md`) that an inactive
 employee's row should be retained in the portal database "for history."
 BambooHR remains the authoritative source and the sole system of record
 for employment history; the portal database now only ever holds the

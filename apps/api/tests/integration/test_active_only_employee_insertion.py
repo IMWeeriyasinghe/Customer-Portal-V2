@@ -1,5 +1,5 @@
 """
-Active-employees-only platform database (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md,
+Active-employees-only platform database (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md,
 correction superseding "upsert everyone, purge later"). Proves, end to
 end through build_sync_input -> run_full_sync, that a BambooHR employee
 who is not confirmed Active never enters platform persistence at all -

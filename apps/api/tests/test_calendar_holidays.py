@@ -1,4 +1,4 @@
-"""ICS parsing/categorization tests - ported from legacy dt.calendar.js (docs/CALENDAR_PARITY.md)."""
+"""ICS parsing/categorization tests - ported from legacy dt.calendar.js (docs/qa/CALENDAR_PARITY.md)."""
 from datetime import date
 
 from app.services.calendar_holidays import categorize, is_mandated_public_holiday, parse_ics

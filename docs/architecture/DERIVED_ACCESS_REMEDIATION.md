@@ -214,7 +214,7 @@ New migration `c2d3e4f5a6b7_add_user_derived_access_quarantine.py` (revises `c1d
 
 ## 15. Unrelated files preserved
 
-**Not staged, not edited, not reset:** `infra/resources.bicep`, `docs/PROD_DEPLOYMENT_HANDOVER.md`, `docs/PROD_DEPLOYMENT_PLAN.md`, `infra/POST_DEPLOY_RBAC.prod.md`, `infra/main.prod.bicepparam`. Local DB files and `*.bak*` are not staged. No destructive git command was run.
+**Not staged, not edited, not reset:** `infra/resources.bicep`, `docs/operations/PROD_DEPLOYMENT_HANDOVER.md`, `docs/operations/PROD_DEPLOYMENT_PLAN.md`, `infra/POST_DEPLOY_RBAC.prod.md`, `infra/main.prod.bicepparam`. Local DB files and `*.bak*` are not staged. No destructive git command was run.
 
 ---
 

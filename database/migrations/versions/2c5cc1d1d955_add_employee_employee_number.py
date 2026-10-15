@@ -30,7 +30,7 @@ def upgrade() -> None:
     - employees.employee_number: Company Employee Number (BambooHR
       "employeeNumber" standard field) - a distinct identifier from
       employees.bamboo_employee_id (BambooHR's own internal record id).
-      See app/models/employee.py's comment and docs/BAMBOO_MAPPING.md.
+      See app/models/employee.py's comment and docs/integrations/bamboohr/BAMBOO_MAPPING.md.
     - employees.manager_employee_number: the reporting supervisor's OWN
       ordinary employee_number (resolved via manager_bamboo_id -> that
       supervisor's employee record - never a special "manager number"
@@ -44,7 +44,7 @@ def upgrade() -> None:
     (non-unique) index now, to support fast lookup/search immediately;
     a real uniqueness constraint on confirmed-nonblank values is a
     follow-up migration once real data has been backfilled and verified
-    duplicate-free (see docs/BAMBOO_MAPPING.md's migration strategy
+    duplicate-free (see docs/integrations/bamboohr/BAMBOO_MAPPING.md's migration strategy
     note) - adding it here, before that verification, could silently
     fail an upgrade against real data with a genuine duplicate.
     """

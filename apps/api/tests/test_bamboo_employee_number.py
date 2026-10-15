@@ -1,6 +1,6 @@
 """
 Company Employee Number vs BambooHR internal Employee ID (final
-identifier decision - docs/BAMBOO_MAPPING.md). These are two distinct
+identifier decision - docs/integrations/bamboohr/BAMBOO_MAPPING.md). These are two distinct
 BambooHR identifiers for the same person and must never be conflated:
 bamboo_employee_id ("id") is BambooHR's own record id and the sole
 lookup/match key this platform uses; employee_number ("employeeNumber")

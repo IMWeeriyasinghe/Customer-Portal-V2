@@ -2,7 +2,7 @@
 
 One new singleton table. Holds the *hot* (searchable-in-portal) window per
 audit class plus an archive toggle/destination for the LATER archival phase.
-No archive or purge job runs against this row yet (docs/AUDIT_RETENTION.md),
+No archive or purge job runs against this row yet (docs/operations/AUDIT_RETENTION.md),
 and this system never performs a physical audit-row delete in this phase.
 
 Additive; no data step (the row is created lazily by

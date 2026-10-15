@@ -76,7 +76,7 @@ export const userRowActionsCls = "flex w-full flex-col gap-2 sm:w-auto sm:flex-r
  * app/repositories/announcements.py). No separate "Draft" state exists -
  * the model has no draft/published/archived field (a deliberate scope
  * decision to avoid a redundant second status alongside is_active/dates,
- * see docs/DELIVERY_STATUS.md); an admin creates an announcement already
+ * see docs/releases/DELIVERY_STATUS.md); an admin creates an announcement already
  * either active or inactive.
  */
 /**
@@ -129,7 +129,7 @@ export const ROLE_BADGE_LABELS: Record<string, string> = {
 // whether Client User is redundant with a client-wide Client Manager:
 // both currently resolve to the identical client-wide data scope in
 // compute_scope(), by deliberate, documented design - see
-// docs/ROLE_RELATIONSHIP_ARCHITECTURE.md's role table - a Client User is
+// docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md's role table - a Client User is
 // intentionally a client-wide, non-manager contact, not a narrower or
 // broader variant of Client Manager. This was preserved unchanged; only
 // the admin-facing copy was added so the distinction reads as intentional

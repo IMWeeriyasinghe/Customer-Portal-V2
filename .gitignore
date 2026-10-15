@@ -79,9 +79,14 @@ coverage/
 *.log
 
 # Generated Customer Portal V2 distribution copies (handover/release-notes/
-# user-manual renders) - root-only, never under docs/. The markdown source
-# is the tracked asset; these are local-only exports. See
-# docs/ENVIRONMENT_RELEASES.md and the handover-doc branches for sources.
-/Customer_Portal_V2_*.pdf
-/Customer_Portal_V2_*.html
-/Customer_Portal_V2_*.docx
+# user-manual renders) - local-only exports, never the tracked source. Per
+# docs/DOCUMENTATION_STRUCTURE.md: release-note/summary PDFs live under
+# docs/releases/, handover/user-manual renders under docs/handover/; the
+# markdown in those same folders is the tracked asset these are rendered
+# from. See docs/releases/ENVIRONMENT_RELEASES.md for what shipped when.
+docs/releases/Customer_Portal_V2_*.pdf
+docs/releases/Customer_Portal_V2_*.html
+docs/releases/Customer_Portal_V2_*.docx
+docs/handover/Customer_Portal_V2_*.pdf
+docs/handover/Customer_Portal_V2_*.html
+docs/handover/Customer_Portal_V2_*.docx

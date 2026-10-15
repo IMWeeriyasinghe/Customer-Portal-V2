@@ -168,7 +168,7 @@ class Settings(BaseSettings):
     # Prod is "Diji App Notifications" for appassistant@dijitalteam.com.
     # Microsoft 365 / Exchange Online overrides this with the shared
     # mailbox's own Entra/Exchange directory displayName at delivery for
-    # this mailbox - confirmed live (docs/ENVIRONMENT_RELEASES.md, the
+    # this mailbox - confirmed live (docs/releases/ENVIRONMENT_RELEASES.md, the
     # 2026-09-11/12 entry) - so the mailbox's own displayName must be kept
     # in sync with this setting; see docs and the sender-name test.
     mail_from_name: str = "Dijital Team Customer Portal"
@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     # Derived-access (automatic Business Partner / Client Manager) kill
     # switches - all three default OFF in every environment. They are
     # independent and are NEVER inherited from enable_bamboo_sync_writes or
-    # each other. Enablement sequence (see docs/DERIVED_ACCESS_IMPLEMENTATION.md):
+    # each other. Enablement sequence (see docs/architecture/DERIVED_ACCESS_IMPLEMENTATION.md):
     #   1. deploy with all three false (no behavioural change)
     #   2. run an explicit dry run (always available to an admin, no writes)
     #   3. DERIVED_ACCESS_SYNC_RECONCILE_ENABLED  -> one controlled full materialisation
@@ -282,7 +282,7 @@ class Settings(BaseSettings):
     # Calendar: public-holiday ICS feed. Legacy proxied this exact feed
     # (https://www.officeholidays.com/ics/sri-lanka) through a Power
     # Automate URL with a hardcoded live SAS signature - a secret shipped
-    # to every browser (docs/CALENDAR_PARITY.md). V2 fetches the same
+    # to every browser (docs/qa/CALENDAR_PARITY.md). V2 fetches the same
     # public feed directly, server-side; no secret is involved (plain
     # unauthenticated GET), and the URL lives in settings only so it can
     # be swapped/disabled without a code change.
@@ -292,7 +292,7 @@ class Settings(BaseSettings):
     # remediation). Never stores raw image blobs in SQL - files live on
     # disk, only a served URL is persisted on the announcement row.
     # Production is expected to swap this for Azure Blob Storage (see
-    # docs/DELIVERY_STATUS.md for the documented env-var/container design);
+    # docs/releases/DELIVERY_STATUS.md for the documented env-var/container design);
     # this setting is the local-dev/UAT stand-in only.
     announcement_media_dir: str = str(_API_ROOT / "data" / "media" / "announcements")
     announcement_media_max_bytes: int = 5 * 1024 * 1024
@@ -312,7 +312,7 @@ class Settings(BaseSettings):
     # Whether a verified-complete sync automatically physically purges
     # confirmed-inactive (Inactive/Terminated) employee projections and
     # their dependent portal-cached records - the documented, approved
-    # production behavior (see docs/DELIVERY_STATUS.md). An operational
+    # production behavior (see docs/releases/DELIVERY_STATUS.md). An operational
     # off-switch, not a "this feature doesn't really exist yet" flag.
     sync_physical_purge_enabled: bool = True
 

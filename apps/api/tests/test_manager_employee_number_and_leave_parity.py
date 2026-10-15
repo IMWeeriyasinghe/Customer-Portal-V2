@@ -1,7 +1,7 @@
 """
 Final identifier decision, Sections 3/5/8: manager_employee_number
 resolution and leave-parity join-key correctness. See
-docs/BAMBOO_MAPPING.md.
+docs/integrations/bamboohr/BAMBOO_MAPPING.md.
 """
 from datetime import date
 

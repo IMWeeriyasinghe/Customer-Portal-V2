@@ -87,7 +87,7 @@ def list_current_team_balances(
     balance available", never as a real zero balance.
 
     One row per (employee, leave_type) at each employee's LATEST as_of_date
-    (docs/CORE_UI_PARITY.md "Leave Management Dashboard" - the Team
+    (docs/qa/CORE_UI_PARITY.md "Leave Management Dashboard" - the Team
     Balances table shows current balances, not the full historical
     snapshot series that per-employee leave-requests/-balances keeps).
 

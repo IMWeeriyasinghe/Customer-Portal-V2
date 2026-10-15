@@ -47,7 +47,7 @@ is a normal Next.js route, not a hash-tab shell.
 
 ## Not reproduced (explicit, not silent)
 
-- **Cross-team KPI-style aggregation of anything** - moot, since legacy's Calendar never had any (that's Leave's separate MI dashboard, already scoped out in `docs/CORE_UI_PARITY.md`).
+- **Cross-team KPI-style aggregation of anything** - moot, since legacy's Calendar never had any (that's Leave's separate MI dashboard, already scoped out in `docs/qa/CORE_UI_PARITY.md`).
 - **Flag image (`flagcdn.com`) and the full per-holiday emoji table** - replaced by category-colored dots (see table above). No external image host dependency is introduced.
 - **12-hour client-side ICS cache** - omitted; the endpoint is fast enough that a cache wasn't judged necessary. If the real upstream feed turns out to be slow or rate-limited once a real `PUBLIC_HOLIDAY_ICS_URL` is configured, server-side caching (not client-side) would be the natural fast-follow.
 
@@ -69,7 +69,7 @@ secret.
 ## Route and navigation
 
 `/calendar` was added to the app shell's nav item list (see
-`docs/CORE_UI_PARITY.md`'s "Application shell" section), positioned after
+`docs/qa/CORE_UI_PARITY.md`'s "Application shell" section), positioned after
 Leave and before Admin, matching the legacy tab order exactly.
 
 ## Anything not verifiable from available legacy evidence

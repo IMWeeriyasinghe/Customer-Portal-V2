@@ -21,13 +21,13 @@ STATUS_ACTIVE = "ACTIVE"
 STATUS_REVOKED = "REVOKED"
 
 # Relationship source (role/relationship/source separation - see
-# docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repo investigation:
+# docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repo investigation:
 # every portal-relationship table (UserClientAssignment,
 # ManagerEmployeeAssignment) is 100% portal-created
-# today - BambooHR sync never writes to any of them (docs/BAMBOO_MAPPING.md's
+# today - BambooHR sync never writes to any of them (docs/integrations/bamboohr/BAMBOO_MAPPING.md's
 # authorization-boundary statement). SOURCE_BAMBOO_HR exists so a future,
 # separately-authorized import path (see the "open questions" in
-# docs/ROLE_RELATIONSHIP_ARCHITECTURE.md) has somewhere real to write to -
+# docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md) has somewhere real to write to -
 # it is not produced by any code path yet.
 # (The former EmployeeBPAssignment table/model was removed entirely - see
 # the migration that drops employee_bp_assignments.)
@@ -60,7 +60,7 @@ class UserClientAssignment(UUIDPKMixin, TimestampMixin, Base):
     revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Role/relationship/source separation - see
-    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md. Every row today is
+    # docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md. Every row today is
     # SOURCE_PORTAL (confirmed by investigation - BambooHR sync never
     # writes here); this column exists so that fact is an explicit,
     # queryable record rather than only true "by convention".

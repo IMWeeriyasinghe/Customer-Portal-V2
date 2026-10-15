@@ -25,7 +25,7 @@ def upgrade() -> None:
         sa.Column('employment_lifecycle_state', sa.String(length=32), nullable=False, server_default='ACTIVE'),
     )
     # Every existing row was persisted under the active-employees-only
-    # rule (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md) - every row that
+    # rule (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md) - every row that
     # exists at all today is therefore a genuine, confirmed-Active
     # employee, never a future starter (that eligibility path did not
     # exist before this migration). The column server_default already

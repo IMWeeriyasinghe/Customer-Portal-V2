@@ -7,7 +7,7 @@ data is not guaranteed to carry a populated preferredName or displayName,
 and not every employee resolves to a real M365 account, so this never
 assumes any of them is present.
 
-Precedence (BambooHR Preferred Name first - docs/BAMBOO_MAPPING.md):
+Precedence (BambooHR Preferred Name first - docs/integrations/bamboohr/BAMBOO_MAPPING.md):
   0a. A Preferred Name with TWO OR MORE parts (after trimming + collapsing
       repeated internal whitespace) - used VERBATIM, exactly as HR supplied
       it. The legal last name is NOT appended (a two-part preferred name is

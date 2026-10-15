@@ -7,7 +7,7 @@ schema changes. Anything below is rendered safely as-is; none of it is
 ## 1. Portal Admin's Assigned Staff view can include inactive/Terminated employees
 
 `GET /api/v1/staff` does not filter by `Employee.status` (pre-existing,
-already tracked in `docs/DELIVERY_STATUS.md`'s known gaps). Non-admin
+already tracked in `docs/releases/DELIVERY_STATUS.md`'s known gaps). Non-admin
 scope is already safe — the BambooHR sync only ever creates a `CURRENT`
 `employee_client_assignment` for an active employee, so a non-admin's
 visible set never includes an inactive person regardless. A Portal Admin
@@ -23,7 +23,7 @@ valid API response safely" case the brief allows, not an authorization
 change. No filtering logic was added or changed; the badge only labels
 the `status` field the API already returns.
 
-## 2. Employee photo — RESOLVED in the exact-parity pass (docs/CORE_UI_PARITY.md)
+## 2. Employee photo — RESOLVED in the exact-parity pass (docs/qa/CORE_UI_PARITY.md)
 
 Originally recorded here as "never populated." A deeper re-investigation
 for the Assigned Team/Leave exact-parity pass found that **legacy does
@@ -34,11 +34,11 @@ now calls `client.get_directory()` (previously dead code) and populates
 `Employee.photo_url`/`mobile_phone`; a new authenticated, scope-checked
 `GET /api/v1/staff/{id}/photo` proxy serves it. Verified against a real
 live sync: 489/489 employees got a real photo URL. See
-`docs/CORE_UI_PARITY.md` "Page 2 — Assigned Team" for the full writeup.
+`docs/qa/CORE_UI_PARITY.md` "Page 2 — Assigned Team" for the full writeup.
 
 ## 3. `manager_name`/`manager_email` sourced from a possibly-mislabeled Bamboo field
 
-Recorded previously in `docs/BAMBOO_MAPPING.md` (Gate 3 session): the
+Recorded previously in `docs/integrations/bamboohr/BAMBOO_MAPPING.md` (Gate 3 session): the
 legacy Client Details table's "manager name" field alias
 (`customAustralianWorkingDaysandHours`) looks like a mismatched/odd field
 name for what it's used for. Carried forward as informational display

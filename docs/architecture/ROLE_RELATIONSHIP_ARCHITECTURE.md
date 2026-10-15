@@ -34,7 +34,7 @@ explicitly as such.
 
 ## 3. Final source-of-truth matrix
 
-Confirmed by re-reading every sync stage (`app/services/sync/stages.py`) and `docs/BAMBOO_MAPPING.md:144-148`'s own authorization-boundary statement:
+Confirmed by re-reading every sync stage (`app/services/sync/stages.py`) and `docs/integrations/bamboohr/BAMBOO_MAPPING.md:144-148`'s own authorization-boundary statement:
 
 | Table | Written by BambooHR sync? | Written by Admin/portal? | New `source` column value observed |
 |---|---|---|---|
@@ -82,7 +82,7 @@ Migration `a7b8c9d0e1f2` (additive only, `server_default='PORTAL'` backfills eve
 
 New constants in `app/models/assignment.py`: `SOURCE_BAMBOO_HR`, `SOURCE_PORTAL`, `SOURCE_SYSTEM`, `SOURCE_LEGACY_MIGRATION`, `RELATIONSHIP_SOURCES`.
 
-### Migration / rollback (PowerShell, mirrors `docs/DEPLOYMENT_RUNBOOK.md`'s existing pattern)
+### Migration / rollback (PowerShell, mirrors `docs/operations/DEPLOYMENT_RUNBOOK.md`'s existing pattern)
 
 ```powershell
 cd apps\api
@@ -107,7 +107,7 @@ print(a.execute(\"SELECT source, count(*) FROM user_client_assignments GROUP BY 
 Copy-Item -Path .\data\dev-live-before-role-relationship-migration.db -Destination .\data\dev-live.db -Force
 ```
 
-Applied and verified this pass against both `dev.db` and `data/dev-live.db` (local development databases). **Not applied to any UAT/Production database** — none exists yet per `docs/DELIVERY_STATUS.md`.
+Applied and verified this pass against both `dev.db` and `data/dev-live.db` (local development databases). **Not applied to any UAT/Production database** — none exists yet per `docs/releases/DELIVERY_STATUS.md`.
 
 ## 7. API changes
 

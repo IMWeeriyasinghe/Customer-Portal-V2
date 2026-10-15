@@ -10,7 +10,7 @@ apps/api/           FastAPI backend (SQLAlchemy 2.x + Alembic, Azure SQL in uat/
 apps/api/scripts/    smoke_test.py — live end-to-end check against a running server
 database/migrations/  Alembic migrations (script location for apps/api's alembic.ini)
 database/seed/         Synthetic dev/test seed data — never real personal data
-docs/                Discovery, parity, authorization, deployment, and delivery-status records
+docs/                Documentation, organized by topic - see docs/README.md for the index
 docker-compose.yml   Local-only orchestration (never pushes/deploys anywhere)
 ```
 
@@ -72,7 +72,7 @@ Sign-in requires a Microsoft Entra app registration (`NEXT_PUBLIC_ENTRA_*` env v
 
 Start the API with `ENVIRONMENT=dev` (the default in `.env.example`). Every protected page then offers a **dev-only identity selector** — pick any seeded user (Portal Admin, Client User, Client Manager of either scope, Diji CS, Diji BP, or a no-relationship/revoked account) and the frontend authenticates as that user via an `X-Dev-User-Email` header instead of a real Entra token.
 
-This bypass is gated entirely by the backend's own `ENVIRONMENT` setting (`app/core/dev_auth.py`) — it is not a frontend flag, cannot be triggered by any client-supplied value, and structurally cannot activate against a UAT/Prod backend (`GET /api/v1/config` truthfully reports `dev_auth_enabled`, and the frontend only ever trusts that). See `docs/AUTHORIZATION_MATRIX.md` for the full explanation and test coverage.
+This bypass is gated entirely by the backend's own `ENVIRONMENT` setting (`app/core/dev_auth.py`) — it is not a frontend flag, cannot be triggered by any client-supplied value, and structurally cannot activate against a UAT/Prod backend (`GET /api/v1/config` truthfully reports `dev_auth_enabled`, and the frontend only ever trusts that). See `docs/architecture/AUTHORIZATION_MATRIX.md` for the full explanation and test coverage.
 
 For a scripted, non-interactive proof, run the API in `dev` mode, seed it, then:
 
@@ -109,8 +109,8 @@ cd apps/api
 .venv/Scripts/python.exe scripts/live_bamboo_sync.py --live          # writes to dev-live.db
 ```
 
-See `docs/BAMBOO_MAPPING.md` for the full sanitized field mapping and
-`docs/DATA_MIGRATION_RECONCILIATION.md` for the latest real run's counts.
+See `docs/integrations/bamboohr/BAMBOO_MAPPING.md` for the full sanitized field mapping and
+`docs/operations/DATA_MIGRATION_RECONCILIATION.md` for the latest real run's counts.
 
 ## Switching between the synthetic and live Dev databases
 
@@ -136,7 +136,7 @@ docker compose build
 docker compose up
 ```
 
-Builds and runs both apps locally (API on :8000, web on :3000, a one-shot `migrate` service applies Alembic first). No `image:`/registry reference in `docker-compose.yml` by design — nothing here can be pushed to ACR or deployed externally. **Not build-verified** in this development environment (no Docker daemon available) — see `docs/DEPLOYMENT_RUNBOOK.md`.
+Builds and runs both apps locally (API on :8000, web on :3000, a one-shot `migrate` service applies Alembic first). No `image:`/registry reference in `docker-compose.yml` by design — nothing here can be pushed to ACR or deployed externally. **Not build-verified** in this development environment (no Docker daemon available) — see `docs/operations/DEPLOYMENT_RUNBOOK.md`.
 
 Individual images can also be built directly:
 ```bash
@@ -148,20 +148,20 @@ docker build -t diji-customer-portal-web:<git-commit-sha> apps/web
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — branch model (`main` / `develop` / `feature/*` / `fix/*`), PR expectations, test gates, migration rules, secret handling.
 - [`AGENTS.md`](AGENTS.md) — instructions for AI coding agents working in this repo.
-- [`docs/DEPLOYMENT_WORKFLOW.md`](docs/DEPLOYMENT_WORKFLOW.md) — PR → Dev → UAT → Production promotion, CI gates, rollback.
-- [`docs/ENVIRONMENT_RELEASES.md`](docs/ENVIRONMENT_RELEASES.md) — the authoritative record of which commit is running in each environment.
+- [`docs/operations/DEPLOYMENT_WORKFLOW.md`](docs/operations/DEPLOYMENT_WORKFLOW.md) — PR → Dev → UAT → Production promotion, CI gates, rollback.
+- [`docs/releases/ENVIRONMENT_RELEASES.md`](docs/releases/ENVIRONMENT_RELEASES.md) — the authoritative record of which commit is running in each environment.
 - CI (`.github/workflows/ci.yml`) runs backend (`pytest` / `ruff` / alembic single-head) and frontend (`vitest` / `tsc` / `eslint` / `next build`) on every PR and on pushes to `main` / `develop`. No Azure credentials or real secrets.
 
 ## Handover documentation
 
-- [`docs/REPOSITORY_INVENTORY.md`](docs/REPOSITORY_INVENTORY.md) — legacy and new-project paths, reuse/discard findings.
-- [`docs/UI_PARITY.md`](docs/UI_PARITY.md) — legacy-to-new screen evidence and parity status.
-- [`docs/API.md`](docs/API.md) — endpoint catalogue against FLOW.md's required list.
-- [`docs/AUTHORIZATION_MATRIX.md`](docs/AUTHORIZATION_MATRIX.md) — roles, relationships, endpoint policy, test coverage.
-- [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) — build/promote/migrate/smoke-test/rollback.
-- [`docs/DATA_MIGRATION_RECONCILIATION.md`](docs/DATA_MIGRATION_RECONCILIATION.md) — source→target mapping and validation evidence.
-- [`docs/DELIVERY_STATUS.md`](docs/DELIVERY_STATUS.md) — what's complete, tested, blocked, or deferred, updated per gate.
+- [`docs/architecture/REPOSITORY_INVENTORY.md`](docs/architecture/REPOSITORY_INVENTORY.md) — legacy and new-project paths, reuse/discard findings.
+- [`docs/qa/UI_PARITY.md`](docs/qa/UI_PARITY.md) — legacy-to-new screen evidence and parity status.
+- [`docs/architecture/API.md`](docs/architecture/API.md) — endpoint catalogue against FLOW.md's required list.
+- [`docs/architecture/AUTHORIZATION_MATRIX.md`](docs/architecture/AUTHORIZATION_MATRIX.md) — roles, relationships, endpoint policy, test coverage.
+- [`docs/operations/DEPLOYMENT_RUNBOOK.md`](docs/operations/DEPLOYMENT_RUNBOOK.md) — build/promote/migrate/smoke-test/rollback.
+- [`docs/operations/DATA_MIGRATION_RECONCILIATION.md`](docs/operations/DATA_MIGRATION_RECONCILIATION.md) — source→target mapping and validation evidence.
+- [`docs/releases/DELIVERY_STATUS.md`](docs/releases/DELIVERY_STATUS.md) — what's complete, tested, blocked, or deferred, updated per gate.
 
 ## Status
 
-A complete local Dev release candidate: Gates 0–6 (FLOW.md §12) have a real, tested implementation — foundation, identity/authorization (with a dev-only local role selector standing in for real Entra), BambooHR sync (fixture-tested), the full portal UI (dashboard/staff/leave, all states), and a complete admin console. Verified this session with a live integrated run (API + frontend together) and a non-mocked end-to-end smoke test. See `docs/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred, and the exact prerequisites for UAT/Azure deployment (not started — no Azure resources, ACR, or App Services have been touched).
+A complete local Dev release candidate: Gates 0–6 (FLOW.md §12) have a real, tested implementation — foundation, identity/authorization (with a dev-only local role selector standing in for real Entra), BambooHR sync (fixture-tested), the full portal UI (dashboard/staff/leave, all states), and a complete admin console. Verified this session with a live integrated run (API + frontend together) and a non-mocked end-to-end smoke test. See `docs/releases/DELIVERY_STATUS.md` for exactly what is complete, tested, blocked, or deferred, and the exact prerequisites for UAT/Azure deployment (not started — no Azure resources, ACR, or App Services have been touched).

@@ -37,7 +37,7 @@ export function derivedStatusTone(state: DerivedAccessStatus["display_state"]): 
  * enforcement of the workflow order (and the Production confirmation
  * phrase) is server-side in app/services/derived_access_workflow.py /
  * app/api/v1/admin.py - this UI is a convenience, not the gate. See
- * docs/DERIVED_ACCESS_CONTROL_CENTRE.md.
+ * docs/architecture/DERIVED_ACCESS_CONTROL_CENTRE.md.
  */
 export function DerivedAccessSection({
   headers,

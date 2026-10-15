@@ -93,7 +93,7 @@ def run_full_sync(
     step_results: dict[str, Any] = {}
 
     # Active-employees-only platform database
-    # (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the intended contract is
+    # (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the intended contract is
     # that sync_input.employee_rows only ever carries confirmed-Active
     # rows (enforced at the source in app/integrations/bamboo/source.py),
     # but "who counts as seen/active this run" for reconciliation and

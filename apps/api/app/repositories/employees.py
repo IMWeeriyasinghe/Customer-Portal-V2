@@ -264,7 +264,7 @@ def list_visible_employees(
                 func.lower(Employee.job_title).like(like),
                 func.lower(Employee.work_email).like(like),
                 # Company Employee Number - the business-facing identifier
-                # (docs/BAMBOO_MAPPING.md). Employee Number is a string;
+                # (docs/integrations/bamboohr/BAMBOO_MAPPING.md). Employee Number is a string;
                 # this LIKE match preserves leading zeros and exact-digit
                 # searches exactly like every other text field here -
                 # never cast to a number. bamboo_employee_id is

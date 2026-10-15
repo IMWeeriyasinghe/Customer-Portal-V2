@@ -55,7 +55,7 @@ def test_allow_unnamed_fallback_false_still_resolves_normally_when_data_exists()
     assert result == "nadia@example.com"
 
 
-# --- Preferred Name tier (the FINAL rule, docs/BAMBOO_MAPPING.md) ---
+# --- Preferred Name tier (the FINAL rule, docs/integrations/bamboohr/BAMBOO_MAPPING.md) ---
 
 
 def test_two_part_preferred_name_used_verbatim_surname_not_duplicated():
