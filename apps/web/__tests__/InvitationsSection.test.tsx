@@ -198,7 +198,7 @@ describe("InvitationsSection", () => {
   it("the Send action requires an explicit confirm", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(api.listInvitationsPaged).mockResolvedValue({
-      items: [{ ...INV, status: "ready_to_send", sent_at: null }],
+      items: [{ ...INV, status: "ready_to_send", sent_at: null, send_attempts: 0, delivery_status: "not_attempted" }],
       totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
     });
     vi.mocked(api.sendInvitation).mockResolvedValue({ ...INV, status: "submitted" });
@@ -219,7 +219,7 @@ describe("InvitationsSection", () => {
       ...HEALTH, transport: "graph", sends_email: true, environment: "prod", portal_url: "https://customerportal.dijitalteam.com",
     });
     vi.mocked(api.listInvitationsPaged).mockResolvedValue({
-      items: [{ ...INV, status: "ready_to_send", sent_at: null, email: "client@example.org", cohort: "Acme Co" }],
+      items: [{ ...INV, status: "ready_to_send", sent_at: null, send_attempts: 0, delivery_status: "not_attempted", email: "client@example.org", cohort: "Acme Co" }],
       totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
     });
     const confirmSpy = vi.spyOn(window, "confirm");
@@ -243,7 +243,7 @@ describe("InvitationsSection", () => {
   it("Production 'Send invitation' in the dialog actually sends", async () => {
     vi.mocked(api.getMailHealth).mockResolvedValue({ ...HEALTH, environment: "prod" });
     vi.mocked(api.listInvitationsPaged).mockResolvedValue({
-      items: [{ ...INV, status: "ready_to_send", sent_at: null, email: "client@example.org" }],
+      items: [{ ...INV, status: "ready_to_send", sent_at: null, send_attempts: 0, delivery_status: "not_attempted", email: "client@example.org" }],
       totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
     });
     vi.mocked(api.sendInvitation).mockResolvedValue({ ...INV, status: "submitted", email: "client@example.org" });
@@ -264,6 +264,103 @@ describe("InvitationsSection", () => {
     expect(confirmSpy).toHaveBeenCalled();
     await waitFor(() => expect(api.resendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1", true));
     confirmSpy.mockRestore();
+  });
+
+  describe("Send vs Resend label reflects delivery history, not lifecycle status", () => {
+    // Regression for the bug reported live: a row showing Status=Logged in
+    // (first_login_completed), Delivery=Sent, Attempts=1 still showed
+    // "Send" because the old check only recognised status "submitted" or
+    // "retried". The label must be driven by send_attempts/sent_at/
+    // delivery_status - durable evidence a send happened - never by which
+    // lifecycle status the invitation has since moved on to.
+    async function renderWithRow(overrides: Partial<Invitation>) {
+      vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+        items: [{ ...INV, ...overrides }],
+        totalCount: 1, totalPages: 1, page: 1, nextCursor: null,
+      });
+      renderSection("history");
+      await waitFor(() => expect(screen.getByText(overrides.email ?? INV.email)).toBeInTheDocument());
+    }
+
+    it("1. never sent (not_sent, zero attempts, no sent_at) -> Send", async () => {
+      await renderWithRow({
+        status: "not_sent", send_attempts: 0, sent_at: null, delivery_status: "not_attempted",
+      });
+      expect(screen.getByRole("button", { name: /^Send$/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Resend/ })).not.toBeInTheDocument();
+    });
+
+    it("2. status=submitted + sent -> Resend", async () => {
+      await renderWithRow({
+        status: "submitted", send_attempts: 1, sent_at: "2026-10-20T00:00:00Z", delivery_status: "sent",
+      });
+      expect(screen.getByRole("button", { name: /Resend/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Send$/ })).not.toBeInTheDocument();
+    });
+
+    it("3. status=retried + sent -> Resend", async () => {
+      await renderWithRow({
+        status: "retried", send_attempts: 2, sent_at: "2026-10-20T00:00:00Z", delivery_status: "sent",
+      });
+      expect(screen.getByRole("button", { name: /Resend/ })).toBeInTheDocument();
+    });
+
+    it("4. status=first_login_completed (Logged in) with a prior sent attempt -> Resend (the exact reported bug)", async () => {
+      await renderWithRow({
+        status: "first_login_completed", send_attempts: 1, sent_at: "2026-10-21T08:49:38Z",
+        delivery_status: "sent", first_login_at: "2026-10-21T09:00:00Z",
+      });
+      expect(screen.getByRole("button", { name: /Resend/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Send$/ })).not.toBeInTheDocument();
+    });
+
+    it("5. a later lifecycle state (access_disabled) with a prior sent attempt -> Resend", async () => {
+      await renderWithRow({
+        status: "access_disabled", send_attempts: 1, sent_at: "2026-10-20T00:00:00Z", delivery_status: "sent",
+      });
+      expect(screen.getByRole("button", { name: /Resend/ })).toBeInTheDocument();
+    });
+
+    it("6. revoked -> neither Send nor Resend is offered; the existing 'Reopen and resend' action is unaffected", async () => {
+      await renderWithRow({
+        status: "revoked", send_attempts: 1, sent_at: "2026-10-20T00:00:00Z", delivery_status: "sent",
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: /Reopen and resend/ })).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: /^Send$/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Resend$/ })).not.toBeInTheDocument();
+    });
+
+    it("7. entra_unmatched, delivery not attempted, zero attempts -> Send", async () => {
+      await renderWithRow({
+        status: "entra_unmatched", send_attempts: 0, sent_at: null, delivery_status: "not_attempted",
+      });
+      expect(screen.getByRole("button", { name: /^Send$/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Resend/ })).not.toBeInTheDocument();
+    });
+
+    it("Resend still prompts the existing confirm dialog and calls resendInvitation (handler unchanged)", async () => {
+      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+      vi.mocked(api.resendInvitation).mockResolvedValue({ ...INV, status: "first_login_completed", send_attempts: 2 });
+      await renderWithRow({
+        status: "first_login_completed", send_attempts: 1, sent_at: "2026-10-21T08:49:38Z", delivery_status: "sent",
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Resend/ }));
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/^Resend the invitation to/));
+      await waitFor(() => expect(api.resendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1", true));
+      confirmSpy.mockRestore();
+    });
+
+    it("Send (never-sent row) still prompts the existing confirm dialog and calls sendInvitation (handler unchanged)", async () => {
+      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+      vi.mocked(api.sendInvitation).mockResolvedValue({ ...INV, status: "submitted" });
+      await renderWithRow({
+        status: "not_sent", send_attempts: 0, sent_at: null, delivery_status: "not_attempted",
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/^Send the invitation email to/));
+      await waitFor(() => expect(api.sendInvitation).toHaveBeenCalledWith(HEADERS, "inv-1"));
+      confirmSpy.mockRestore();
+    });
   });
 
   it("shows a blocked-send error in full, without a mid-word cut, and still exposes it via a tooltip", async () => {

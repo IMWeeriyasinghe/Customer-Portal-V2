@@ -724,7 +724,17 @@ export function InvitationsSection({
               table.rows.map((inv) => {
                 const busy = busyId === inv.id;
                 const canSend = inv.status !== "revoked";
-                const isSubmitted = inv.status === "submitted" || inv.status === "retried";
+                // Whether to offer "Send" (first time) or "Resend" (it's
+                // already gone out at least once) must reflect delivery
+                // history, not the invitation's current lifecycle status.
+                // The previous check (status === "submitted" || "retried")
+                // broke the moment status moved on to a later state such as
+                // first_login_completed ("Logged in") - the button would
+                // silently fall back to "Send" even though the invite had
+                // clearly already been delivered and used. send_attempts/
+                // sent_at/delivery_status never regress once set, so any one
+                // of them being true is durable proof a send happened.
+                const isSubmitted = inv.send_attempts > 0 || !!inv.sent_at || inv.delivery_status === "sent";
                 return (
                   <tr key={inv.id} aria-busy={busy} className="border-t" style={{ borderColor: busy ? "var(--dt-brand-orange-happy, #fcb040)" : "var(--dt-border-base)", background: busy ? "rgba(252,176,64,.06)" : undefined }}>
                     <td className="px-4 py-2">

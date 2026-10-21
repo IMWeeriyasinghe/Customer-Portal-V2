@@ -1,6 +1,6 @@
 {
-  "version": "2.14.0",
-  "classification": "minor",
-  "notes": "2.14.0 - Role-aware guided product tour framework (Phase 1). New backward-compatible feature: a first-login onboarding tour tailored to each user's real RBAC/relationship shape (Client User, Client Manager, Diji CS, Portal Admin), a release/what's-new tour mechanism with a 14-day/3-most-recent lifecycle policy, and a persistent 'Product Tours / Help' library in the user menu with an unacknowledged-tour badge, plus a searchable role-filtered User Guide at /help. New backend table user_tour_states plus GET/POST /api/v1/me/tours (always the real authenticated user, never the View-As target). Tour content is presentation-only - it never changes authorization. Also includes a Portal Invitations UX uplift (two-row toolbar, Entra sync status text, Clear filters). Promoted Dev -> UAT -> Production on 2026-10-14 (commit 980636e, migration t6a7b8c9d0e1, tags uat-2026-10-14/prod-2026-10-14).",
+  "version": "2.14.1",
+  "classification": "patch",
+  "notes": "2.14.1 - Portal Invitations hotfix. Fixed an issue where invitations that had already been sent could incorrectly show Send again after the recipient completed sign-in (status progressed past 'submitted'/'retried' to 'first_login_completed'). The Send/Resend label now reflects durable delivery evidence (send_attempts > 0, sent_at populated, or delivery_status === 'sent') instead of the current lifecycle status, so it can never regress as status moves forward. No change to invitation approval rules, delivery controls, Dev/UAT internal-recipient restrictions, Production invitation policy, Graph mail transport, revoke behaviour, B2B invite behaviour, backend authorization, RBAC, or audit behaviour - frontend label logic only, no migration.",
   "approved_major": false
 }
