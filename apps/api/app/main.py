@@ -54,7 +54,24 @@ async def lifespan(_app: FastAPI):
         shutdown_scheduler()
 
 
-app = FastAPI(title="Diji Customer Portal API", version=settings.app_version, lifespan=lifespan)
+app = FastAPI(
+    title="Diji Customer Portal API",
+    version=settings.app_version,
+    lifespan=lifespan,
+    # Swagger/OpenAPI exposes the full route/schema map (every admin,
+    # impersonation, and data-explorer endpoint signature) to any caller,
+    # unauthenticated. Local dev and the Dev App Service (environment
+    # "dev"/"azure-dev") keep it for development use; UAT and Prod never
+    # do, regardless of any client input - this is the server's own
+    # settings.environment, the same trust boundary is_dev_auth_available()
+    # uses in app/core/dev_auth.py (note: dev_auth itself stays gated to
+    # literal "dev" only - this docs toggle is deliberately a notch wider,
+    # since exposing API docs on the Dev App Service carries none of the
+    # identity-bypass risk that gates dev_auth).
+    docs_url="/docs" if settings.environment in ("dev", "azure-dev") else None,
+    redoc_url="/redoc" if settings.environment in ("dev", "azure-dev") else None,
+    openapi_url="/openapi.json" if settings.environment in ("dev", "azure-dev") else None,
+)
 
 
 @app.middleware("http")
@@ -126,6 +143,41 @@ async def default_no_store_cache_control(request: Request, call_next):
     response = await call_next(request)
     if "cache-control" not in response.headers:
         response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """
+    Baseline security headers on every response. This is a JSON API with
+    no HTML templates of its own (the browsable/document-returning
+    surfaces are the Swagger UI, now dev/azure-dev only, and the raw
+    binary media/attachment downloads in dashboard.py/staff.py), so none
+    of these can break existing functionality:
+      - nosniff: stops a browser from MIME-sniffing a response (e.g. a
+        stored media file) into something it executes.
+      - frame-ancestors 'none' + X-Frame-Options DENY: this API is never
+        meant to be framed: belt-and-suspenders clickjacking protection
+        for the Swagger UI and any binary download response.
+      - Referrer-Policy: no referrer data leaks to the Entra authority or
+        any third party linked from a response.
+      - HSTS: only meaningful over HTTPS, which is all three deployed
+        environments; harmless on local http dev since browsers ignore
+        it over plain HTTP.
+      - Permissions-Policy: this API never needs camera/mic/geolocation.
+    CSP is deliberately NOT set here: this app's actual script/style/
+    connect origins (and the separate apps/web frontend's own CSP needs)
+    have not been fully characterized yet - see the readiness report's
+    deferred-risks section. Setting a guessed CSP risks silently breaking
+    the Swagger UI or a future legitimate integration.
+    """
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 

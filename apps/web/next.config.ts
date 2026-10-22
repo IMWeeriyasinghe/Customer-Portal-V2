@@ -31,6 +31,27 @@ const nextConfig: NextConfig = {
   // Standalone output for a minimal, self-contained Docker image
   // (apps/web/Dockerfile copies .next/standalone rather than node_modules).
   output: "standalone",
+  // Pre-pentest hardening: baseline response headers on every page/route
+  // this app serves. None of these alter rendered output or app behaviour.
+  // A Content-Security-Policy is deliberately NOT set here - this app's
+  // full set of legitimate script/style/connect origins hasn't been
+  // characterized yet, and a guessed CSP risks silently breaking MSAL's
+  // redirect flow or a future integration. See the readiness report's
+  // deferred-risks section.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
