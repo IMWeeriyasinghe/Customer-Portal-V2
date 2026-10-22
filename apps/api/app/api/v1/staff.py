@@ -266,8 +266,19 @@ def get_staff_photo(
     if not employee.photo_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No photo available")
 
+    # Defence-in-depth against SSRF: photo_url is BambooHR-sourced data, not
+    # caller input, but a real BambooHR photo link is always https:// - this
+    # rejects anything else (including a redirect landing on a non-https or
+    # internal target) before this server ever makes the outbound request.
+    if not employee.photo_url.lower().startswith("https://"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")
+
     try:
         upstream = httpx.get(employee.photo_url, timeout=10.0, follow_redirects=True)
+        if any(
+            not str(resp.url).lower().startswith("https://") for resp in getattr(upstream, "history", ())
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")
         upstream.raise_for_status()
     except httpx.HTTPError:
         # A dead/expired upstream link is not "an error" the caller needs
