@@ -929,7 +929,7 @@ export function AdminView() {
     };
     const allLoaders: Loader<unknown>[] = [
       { key: "users", label: "users", needs: PERMISSIONS.accessManage, categories: ["access", "team"], run: () => api.listAdminUsers(headers), apply: (v) => setUsers(v as AdminUser[]) },
-      { key: "clients", label: "clients", needs: PERMISSIONS.accessManage, categories: ["access"], run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
+      { key: "clients", label: "clients", needs: [PERMISSIONS.accessManage, PERMISSIONS.accessRelationshipsView, PERMISSIONS.accessRelationshipsManage], categories: ["access"], run: () => api.listAdminClients(headers), apply: (v) => setClients(v as AdminClient[]) },
       // Separate from `clients` above: reachable by team_assignments.manage
       // alone (via the restricted /admin/clients/lookup endpoint), so the
       // Preassignments Client field populates whenever Team Assignments is

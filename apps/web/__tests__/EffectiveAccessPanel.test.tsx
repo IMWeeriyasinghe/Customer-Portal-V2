@@ -84,8 +84,13 @@ describe("EffectiveAccessPanel", () => {
     fireEvent.click(screen.getByText("Vera Viewer"));
     await waitFor(() => expect(screen.getByText(/Roles: org_wide_viewer/)).toBeInTheDocument());
 
-    // baseline (non-grantable) key is not shown as a card
-    expect(screen.queryByText("staff.view")).not.toBeInTheDocument();
+    // Uniform catalogue fix: a non-grantable key still renders as a card
+    // rather than disappearing - the catalogue shape must never vary per
+    // user. (ACCESS_BASE's effective_permissions already includes
+    // staff.view, so its control reads "Remove" here - what matters is
+    // that it is disabled, since there's no direct grant backing it.)
+    expect(screen.getByText("staff.view")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove staff.view")).toBeDisabled();
 
     // toggling opens an inline reason field (no window.prompt) + a preview
     fireEvent.click(screen.getByLabelText("Grant impersonation.use"));
@@ -182,5 +187,67 @@ describe("EffectiveAccessPanel", () => {
     await waitFor(() => expect(api.revokeUserPermission).toHaveBeenCalledWith(HEADERS, "u1", "impersonation.use"));
     expect(confirmSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  describe("uniform legacy permission catalogue", () => {
+    const CATALOGUE_WITH_LEGACY = {
+      permissions: [
+        ...CATALOGUE.permissions,
+        {
+          key: "team_assignments.manage",
+          description: "Manage team-scoped manager/employee assignments.",
+          granted_by_roles: [],
+          directly_grantable: false,
+        },
+      ],
+      roles: { portal_administrator: "Portal Administrator" },
+    };
+
+    it("shows the legacy card, disabled, for a user who never held it", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(CATALOGUE_WITH_LEGACY);
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+      await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+      fireEvent.click(screen.getByText("Vera Viewer"));
+      await waitFor(() => expect(screen.getByText("team_assignments.manage")).toBeInTheDocument());
+
+      expect(screen.getByText("Legacy · not newly grantable")).toBeInTheDocument();
+      expect(screen.getByText("Not historically held")).toBeInTheDocument();
+      expect(screen.getByLabelText("Grant team_assignments.manage")).toBeDisabled();
+      // Replacement permissions are surfaced so the admin knows what to grant instead.
+      expect(screen.getByText("team_assignments.manage_assignments")).toBeInTheDocument();
+    });
+
+    it("shows the legacy card as held + revocable for a user who historically holds it", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(CATALOGUE_WITH_LEGACY);
+      vi.mocked(api.getEffectiveAccess).mockResolvedValue({
+        ...ACCESS_BASE,
+        direct_permissions: ["team_assignments.manage"],
+        direct_grants: [
+          {
+            permission_key: "team_assignments.manage",
+            granted_by_label: null,
+            granted_at: "2026-09-01T00:00:00Z",
+            reason: "Automatic migration: translated from legacy team_assignments.manage grant (v2.10.0)",
+            revoked_at: null,
+            revoked_by_label: null,
+          },
+        ],
+        effective_permissions: ["dashboard.view", "staff.view", "team_assignments.manage"],
+      });
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+      await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+      fireEvent.click(screen.getByText("Vera Viewer"));
+      await waitFor(() => expect(screen.getByText("Legacy · not newly grantable")).toBeInTheDocument());
+
+      expect(screen.queryByText("Not historically held")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Remove team_assignments.manage")).toBeChecked();
+      expect(screen.getByLabelText("Remove team_assignments.manage")).not.toBeDisabled();
+
+      // Still revocable through the normal flow.
+      fireEvent.click(screen.getByLabelText("Remove team_assignments.manage"));
+      expect(screen.getByRole("button", { name: "Remove grant" })).toBeInTheDocument();
+    });
   });
 });

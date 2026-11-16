@@ -190,20 +190,21 @@ export function EffectiveAccessPanel({
 
   const shownUsers = filteredUsers.slice(0, 50);
 
-  // v2.10.0 (Part 2 item 1): built from directly_grantable OR currently
-  // held by the selected user - not directly_grantable alone. Without
-  // this, an existing legacy holder's card (and its Revoke control) would
-  // silently disappear from the grid the moment a key is marked
-  // non-grantable, even though the underlying API still works fine
-  // (revoke_user_permission has no non-grantable check at all).
   const heldDirectKeys = useMemo(
     () => new Set((access?.direct_grants ?? []).filter((g) => g.revoked_at == null).map((g) => g.permission_key)),
     [access],
   );
-  const grantable = useMemo(
-    () => (catalogue ? catalogue.permissions.filter((p) => p.directly_grantable || heldDirectKeys.has(p.key)) : []),
-    [catalogue, heldDirectKeys],
-  );
+
+  // Uniform catalogue (Effective Access consistency fix): every user sees
+  // the SAME complete capability catalogue, current and legacy alike - the
+  // card list is never derived from the selected user's own grants. What
+  // legitimately differs per user is each card's On/Off/inherited/direct/
+  // legacy-held/not-grantable STATE, rendered below, never which cards
+  // exist. A legacy (directly_grantable: false) card still renders for a
+  // user who has never held it - disabled for new grants, with its
+  // replacement permissions shown - so the catalogue the admin sees never
+  // changes shape between users.
+  const grantable = useMemo(() => catalogue?.permissions ?? [], [catalogue]);
 
   // Legacy keys the selected user currently holds as an ACTIVE direct
   // grant - used for the inline "revoking this won't actually remove
@@ -418,6 +419,17 @@ export function EffectiveAccessPanel({
                         const busy = busyKey === entry.key;
                         const showGrantForm = pendingGrantKey === entry.key;
                         const showRevokeConfirm = pendingRevokeKey === entry.key;
+                        // Two distinct things: directly_grantable=false can
+                        // mean either "legacy, retired from new grants but
+                        // historically held by some users" (team_assignments
+                        // .manage, access.manage - tagged below with the
+                        // Legacy badge + replacement keys) or "baseline,
+                        // never independently grantable at all" (e.g.
+                        // staff.view). Both are equally non-offerable for a
+                        // NEW grant unless already held, but only the former
+                        // is "Legacy" in the UI sense.
+                        const isLegacy = (LEGACY_KEYS as readonly string[]).includes(entry.key);
+                        const canOfferNewGrant = entry.directly_grantable || Boolean(directRow);
                         return (
                           <div key={entry.key} className="rounded-xl bg-white p-3.5 shadow-[0_1px_4px_rgba(15,23,42,.06)] ring-1 ring-slate-100 transition hover:ring-orange-200">
                             <div className="flex items-start justify-between gap-2">
@@ -429,13 +441,14 @@ export function EffectiveAccessPanel({
                                 <input
                                   type="checkbox"
                                   checked={effective}
-                                  disabled={isInherited || busy}
+                                  disabled={isInherited || busy || !canOfferNewGrant}
+                                  title={!canOfferNewGrant ? "Not independently grantable. Grant the replacement permission(s) instead." : undefined}
                                   onChange={() => {
                                     setRowError(null);
                                     if (directRow) {
                                       setPendingRevokeKey(entry.key);
                                       setPendingGrantKey(null);
-                                    } else {
+                                    } else if (canOfferNewGrant) {
                                       setPendingGrantKey(entry.key);
                                       setPendingRevokeKey(null);
                                       setReasonDraft("");
@@ -462,15 +475,31 @@ export function EffectiveAccessPanel({
                                   Direct grant
                                 </span>
                               )}
-                              {(LEGACY_KEYS as readonly string[]).includes(entry.key) && (
+                              {isLegacy && (
                                 <span
                                   className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-700"
                                   title="Retired from new direct grants (v2.10.0) - existing holders keep this grant and can still be revoked; grant the specific replacement permission(s) instead for anyone new."
                                 >
-                                  Legacy · no longer independently grantable
+                                  Legacy · not newly grantable
+                                </span>
+                              )}
+                              {isLegacy && !directRow && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">
+                                  Not historically held
                                 </span>
                               )}
                             </div>
+
+                            {isLegacy && LEGACY_COVERAGE[entry.key] && (
+                              <div className="mt-1.5 text-[11px] text-[var(--dt-text-secondary)]">
+                                Replacement permission{LEGACY_COVERAGE[entry.key].length > 1 ? "s" : ""}:{" "}
+                                {LEGACY_COVERAGE[entry.key].map((k) => (
+                                  <code key={k} className="mr-1 rounded bg-slate-100 px-1 py-0.5">
+                                    {k}
+                                  </code>
+                                ))}
+                              </div>
+                            )}
 
                             {directRow && (
                               <div className="mt-1 text-[11px] text-[var(--dt-text-secondary)]">
@@ -485,7 +514,7 @@ export function EffectiveAccessPanel({
                               </div>
                             )}
 
-                            {showGrantForm && !isInherited && (
+                            {showGrantForm && !isInherited && canOfferNewGrant && (
                               <div
                                 className="mt-2 rounded border border-dashed p-2"
                                 style={{ borderColor: "var(--dt-border-base, #ead9c9)" }}

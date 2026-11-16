@@ -3440,7 +3440,18 @@ def list_clients(
     q: str | None = Query(default=None, description="Case-insensitive substring of the client name"),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
-    admin: User = Depends(require_permission("access.manage")),
+    # Fixed alongside the Effective Access catalogue-consistency work: this
+    # was gated on legacy access.manage alone with no granular OR, unlike
+    # every sibling Relationships-area endpoint (list_relationships,
+    # create/patch_user_client_assignment below) which already accept
+    # access_relationships.view/.manage. The full admin-only client fields
+    # here (is_internal_bench, classification) are exactly what
+    # RelationshipsSection needs them for - same consumer, same granular
+    # permission, not team_assignments.* (that narrower need is already
+    # served by /admin/clients/lookup above).
+    admin: User = Depends(
+        require_any_permission("access.manage", "access_relationships.view", "access_relationships.manage")
+    ),
     db: Session = Depends(get_db),
 ) -> list[AdminClientOut]:
     query = db.query(Client)

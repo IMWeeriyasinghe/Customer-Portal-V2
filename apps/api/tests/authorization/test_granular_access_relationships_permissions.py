@@ -103,8 +103,11 @@ def test_relationships_only_can_reach_lookup_pickers(client_factory, relationshi
     c = client_factory(relationships_only)
     assert c.get("/api/v1/admin/clients/lookup").status_code == 200
     assert c.get("/api/v1/admin/users/lookup").status_code == 200
-    # The full admin-fields client list stays access.manage-only.
-    assert c.get("/api/v1/admin/clients").status_code == 403
+    # Effective Access catalogue-consistency fix: the full admin-fields
+    # client list is the same Relationships-area data access_relationships.*
+    # already governs elsewhere (list_relationships, user-client-assignment
+    # mutations) - it must not be access.manage-only.
+    assert c.get("/api/v1/admin/clients").status_code == 200
 
 
 def test_team_assignments_manage_only_can_list_relationships(client_factory, seeded):
