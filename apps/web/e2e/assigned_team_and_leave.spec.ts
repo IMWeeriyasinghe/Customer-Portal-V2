@@ -93,7 +93,8 @@ test.describe("Leave Management Dashboard", () => {
     await page.getByRole("button", { name: /View leave breakdown for Nadia Silva/i }).click();
 
     await expect(page.getByText("Select a team member")).toHaveCount(0);
-    await expect(page.getByText("Used YTD")).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Accrued" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Available Balance" })).toBeVisible();
   });
 
   test("Export Report and Export Leave Balances trigger a download", async ({ page }) => {

@@ -696,6 +696,11 @@ def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -
             used_year_to_date=row.get("used_year_to_date", 0),
             units=row.get("units", "hours"),
             retrieved_at=row.get("retrieved_at", datetime.now(UTC)),
+            time_accrued=row.get("time_accrued"),
+            available_balance=row.get("available_balance"),
+            time_scheduled=row.get("time_scheduled"),
+            adjustments=row.get("adjustments"),
+            balance_effective_date=row.get("balance_effective_date"),
         )
         created += int(was_created)
         updated += int(not was_created)

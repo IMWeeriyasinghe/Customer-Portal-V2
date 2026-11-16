@@ -415,3 +415,52 @@ def test_display_name_persists_blank_never_the_unnamed_placeholder_when_nothing_
     sync_input, _ = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
     assert sync_input.employee_rows[0]["display_name"] == ""
     assert "Unnamed" not in sync_input.employee_rows[0]["display_name"]
+
+
+def test_build_sync_input_leave_balance_accrual_fields_are_authoritative_and_blank_is_none(db_session):
+    """Backlog #2: BambooHR's accrual metrics (.1 accrued, .3 available,
+    .5 scheduled, .6 adjustments, .8 effective date) are carried through
+    verbatim per field group - a blank metric is None, never a fabricated 0."""
+    client = _FakeBambooClient(
+        list_employees=[{"id": "5005", "status": "Active"}],
+        custom_reports={
+            "Portal Employee Sync": [_employee_detail_row("5005", employeeNumber="5555")],
+            "Portal Leave Balance Sync": [
+                {
+                    "employeeNumber": "5555",
+                    "387": "Active",
+                    "4535.1": "1,152.40",
+                    "4535.3": "60.50",
+                    "4535.4": "16.00",
+                    "4535.5": "3.50",
+                    "4535.6": "-2.00",
+                    "4535.7": "64.00",
+                    "4535.8": "2026-08-01",
+                    "4526.1": "",
+                    "4526.3": "",
+                    "4526.7": "8.00",
+                }
+            ],
+        },
+        employee_tables={"5005": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        time_off_types=[
+            {"id": "88", "name": "Leave", "units": "hours"},
+            {"id": "86", "name": "TOIL", "units": "hours"},
+        ],
+    )
+
+    sync_input, _report = build_sync_input(client, db_session, as_of=date(2026, 8, 19))
+
+    by_type = {r["bamboo_type_id"]: r for r in sync_input.leave_balance_rows}
+    leave = by_type["88"]
+    assert leave["time_accrued"] == 1152.4
+    assert leave["available_balance"] == 60.5
+    assert leave["time_scheduled"] == 3.5
+    assert leave["adjustments"] == -2.0
+    assert leave["balance_effective_date"] == date(2026, 8, 1)
+    assert leave["balance"] == 64.0
+
+    toil = by_type["86"]
+    assert toil["balance"] == 8.0
+    for field in ("time_accrued", "available_balance", "time_scheduled", "adjustments", "balance_effective_date"):
+        assert toil[field] is None, field

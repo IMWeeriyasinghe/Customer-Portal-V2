@@ -320,6 +320,10 @@ def get_staff_leave_balances(
             balance=float(snapshot.balance),
             used_year_to_date=float(snapshot.used_year_to_date),
             units=snapshot.units,
+            time_accrued=None if snapshot.time_accrued is None else float(snapshot.time_accrued),
+            available_balance=None if snapshot.available_balance is None else float(snapshot.available_balance),
+            time_scheduled=None if snapshot.time_scheduled is None else float(snapshot.time_scheduled),
+            balance_effective_date=snapshot.balance_effective_date,
         )
         for snapshot, type_name in rows
     ]

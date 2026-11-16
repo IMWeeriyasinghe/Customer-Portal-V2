@@ -62,6 +62,17 @@ def parse_bool(value: Any) -> bool | None:
     return None
 
 
+def to_number_or_none(value: Any) -> float | None:
+    """Like to_number_or_zero, but a blank/unparseable value is None, never a fabricated 0."""
+    text = clean_text(value).replace(",", "")
+    if not text:
+        return None
+    try:
+        return round(float(text), 2)
+    except ValueError:
+        return None
+
+
 def to_number_or_zero(value: Any) -> float:
     text = clean_text(value).replace(",", "")
     if not text:

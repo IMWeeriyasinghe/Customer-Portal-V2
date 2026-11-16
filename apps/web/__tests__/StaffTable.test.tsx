@@ -89,7 +89,10 @@ describe("StaffTable", () => {
     vi.mocked(api.listStaff).mockResolvedValue(mockStaff);
     vi.mocked(api.getStaffDetail).mockResolvedValue(mockDetail);
     vi.mocked(api.getLeaveBalances).mockResolvedValue([
-      { leave_type_name: "Leave", as_of_date: "2026-08-18", balance: 40, used_year_to_date: 8, units: "hours" },
+      {
+        leave_type_name: "Leave", as_of_date: "2026-08-18", balance: 40, used_year_to_date: 8, units: "hours",
+        time_accrued: 52.5, available_balance: 36, time_scheduled: 4, balance_effective_date: "2026-08-01",
+      },
     ]);
     vi.mocked(api.getLeaveRequests).mockResolvedValue([]);
   });
@@ -210,7 +213,13 @@ describe("StaffTable", () => {
     // "two clicks to switch rows" bug - the panel no longer captures
     // clicks on the table behind it at desktop widths).
     const panel = screen.getByRole("region", { name: "Team member details" });
-    expect(within(panel).getByText((_, el) => el?.textContent === "40 hours")).toBeInTheDocument();
+    expect(within(panel).getByText((_, el) => el?.textContent === "40.00h current balance")).toBeInTheDocument();
+    // Backlog #2: BambooHR accrual metrics, all in hours (backlog #3).
+    expect(within(panel).getByText("52.50h")).toBeInTheDocument(); // Accrued
+    expect(within(panel).getByText("8.00h")).toBeInTheDocument(); // Taken
+    expect(within(panel).getByText("4.00h")).toBeInTheDocument(); // Scheduled
+    expect(within(panel).getByText("36.00h")).toBeInTheDocument(); // Available
+    expect(within(panel).queryByText(/adjust/i)).not.toBeInTheDocument();
   });
 
   it("clicking a different row switches the panel in one click, A to B to C", async () => {

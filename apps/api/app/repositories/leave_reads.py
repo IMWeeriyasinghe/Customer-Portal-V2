@@ -68,6 +68,7 @@ def list_current_team_balances(
 ) -> list[
     tuple[
         uuid.UUID, str, str, str, str, str, str, bool, str | None, float | None, float | None, str | None,
+        date | None, float | None, float | None, float | None, date | None,
     ]
 ]:
     """
@@ -93,7 +94,11 @@ def list_current_team_balances(
 
     Returns (employee_id, employee_number, display_name, first_name,
     last_name, preferred_name, work_email, has_photo, leave_type_name,
-    balance, used_year_to_date, units) - employee_number is the business Employee
+    balance, used_year_to_date, units, as_of_date, time_accrued,
+    available_balance, time_scheduled, balance_effective_date) - the
+    accrual fields are BambooHR's own values, None when not supplied
+    (Adjustments is deliberately not returned - internal only).
+    employee_number is the business Employee
     Number (BambooHR "employeeNumber") - the user-facing "Employee ID" -
     never confused with employee_id (the platform UUID, used for routing
     only). display_name/first_name/last_name/work_email are returned
@@ -138,6 +143,11 @@ def list_current_team_balances(
             LeaveBalanceSnapshot.balance,
             LeaveBalanceSnapshot.used_year_to_date,
             LeaveBalanceSnapshot.units,
+            LeaveBalanceSnapshot.as_of_date,
+            LeaveBalanceSnapshot.time_accrued,
+            LeaveBalanceSnapshot.available_balance,
+            LeaveBalanceSnapshot.time_scheduled,
+            LeaveBalanceSnapshot.balance_effective_date,
         )
         .outerjoin(
             latest_dates,

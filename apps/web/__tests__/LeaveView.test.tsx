@@ -29,7 +29,11 @@ const mockTeamBalances = [
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
     balances: [
-      { leave_type_name: "Leave", balance: 40, used_year_to_date: 8, units: "hours" },
+      {
+        leave_type_name: "Leave", balance: 40, used_year_to_date: 8, units: "hours",
+        as_of_date: "2026-08-18", time_accrued: 52.5, available_balance: 36, time_scheduled: 4,
+      },
+      // TOIL synced before the accrual fields existed - must render "—", never 0.
       { leave_type_name: "TOIL", balance: -5, used_year_to_date: 2, units: "hours" },
     ],
   },
@@ -161,6 +165,45 @@ describe("LeaveView (Leave Management Dashboard)", () => {
     await waitFor(() => expect(screen.queryByText("Select a team member")).not.toBeInTheDocument());
     expect(screen.getAllByText("Leave").length).toBeGreaterThan(0);
     expect(screen.getAllByText("TOIL").length).toBeGreaterThan(0);
+  });
+
+  it("the breakdown shows BambooHR's Accrued/Taken/Scheduled/Current/Available in hours, and a dash for unsynced values (backlog #2/#3)", async () => {
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /View leave breakdown for Nadia Silva/i }));
+
+    for (const header of ["Accrued", "Taken", "Scheduled", "Current Balance", "Available Balance"]) {
+      expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("columnheader", { name: /adjust|policy/i })).not.toBeInTheDocument();
+
+    const leaveRow = screen.getAllByRole("row").find((r) => within(r).queryByText("52.50h"))!;
+    expect(within(leaveRow).getByText("8.00h")).toBeInTheDocument();
+    expect(within(leaveRow).getByText("4.00h")).toBeInTheDocument();
+    expect(within(leaveRow).getByText("40.00h")).toBeInTheDocument();
+    expect(within(leaveRow).getByText("36.00h")).toBeInTheDocument();
+
+    const toilRow = screen.getAllByRole("row").find((r) => within(r).queryByText("-5.00h"))!;
+    expect(within(toilRow).getAllByText("—")).toHaveLength(3);
+    expect(within(toilRow).queryByText("0.00h")).not.toBeInTheDocument();
+  });
+
+  it("Recent Requests shows leave taken as the BambooHR amount in hours, with the calendar span labelled separately (backlog #3)", async () => {
+    render(<LeaveView />);
+    await waitFor(() => expect(screen.getAllByText("Nadia Silva").length).toBeGreaterThan(0));
+
+    expect(screen.getByRole("columnheader", { name: /^Amount/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Span \(calendar days\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /^Duration/ })).not.toBeInTheDocument();
+    // Nadia's request: 16h taken over a 2-calendar-day span.
+    const requestRow = screen
+      .getAllByRole("row")
+      .find((r) => within(r).queryByText("Nadia Silva") && within(r).queryByText("16.00h"))!;
+    expect(within(requestRow).getByText("2")).toBeInTheDocument();
+    expect(screen.queryByText("2d")).not.toBeInTheDocument();
+    // KPI: average leave taken in hours ((16 + 8) / 2), not average calendar days.
+    expect(screen.getByText("12.0h")).toBeInTheDocument();
   });
 
   it("searching the team balances table narrows the rows", async () => {

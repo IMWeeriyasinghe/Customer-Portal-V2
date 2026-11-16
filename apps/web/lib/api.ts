@@ -531,6 +531,12 @@ export interface LeaveBalance {
   balance: number;
   used_year_to_date: number;
   units: string;
+  // BambooHR's own accrual metrics, same unit as balance. null = not
+  // supplied by BambooHR / not yet synced - render "—", never 0.
+  time_accrued?: number | null;
+  available_balance?: number | null;
+  time_scheduled?: number | null;
+  balance_effective_date?: string | null;
 }
 
 export interface LeaveRequestItem {
@@ -548,6 +554,12 @@ export interface TeamLeaveTypeBalance {
   balance: number;
   used_year_to_date: number;
   units: string;
+  // See LeaveBalance for the accrual-field contract.
+  as_of_date?: string | null;
+  time_accrued?: number | null;
+  available_balance?: number | null;
+  time_scheduled?: number | null;
+  balance_effective_date?: string | null;
 }
 
 // One of an employee's CURRENT client relationships, resolved the same
