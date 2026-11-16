@@ -20,7 +20,7 @@ import {
   STATUS_FILTER_OPTIONS,
   statusBreakdown,
   teamBalancesToCsv,
-  toHours,
+  formatLeaveAmount,
   totalBalanceHours,
 } from "@/lib/leaveDashboardMath";
 import { AuthErrorState } from "./AuthErrorState";
@@ -33,7 +33,7 @@ import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
 
 type TeamSortBy = "name" | "client" | "total";
-type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "duration" | "status";
+type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "amount" | "duration" | "status";
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -403,7 +403,7 @@ function CompactSummaryStrip({ kpis }: { kpis: ReturnType<typeof computeKpis> })
     { value: kpis.activeTeamMembers, label: "Active team members" },
     { value: kpis.totalRequests, label: "Total requests", accent: "#0d6efd" },
     { value: `${kpis.approvalRate}%`, label: "Approval rate", accent: "#198754" },
-    { value: kpis.avgDuration, label: "Avg duration (d)" },
+    { value: `${kpis.avgAmountHours}h`, label: `Avg leave taken (span ${kpis.avgSpanDays} cal. days)` },
   ];
   return (
     <div className="leave-summary mt-6" role="group" aria-label="Leave summary">
@@ -797,8 +797,11 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
           <thead style={{ background: "var(--dt-surface-50)" }}>
             <tr>
               <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Type</th>
-              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Balance</th>
-              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Used YTD</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Accrued</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Taken</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Scheduled</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Current Balance</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Available Balance</th>
             </tr>
           </thead>
           <tbody>
@@ -812,8 +815,11 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
                       {b.leave_type_name}
                     </span>
                   </td>
-                  <td className="px-2 py-1.5">{toHours(b.balance, b.units).toFixed(2)}h</td>
-                  <td className="px-2 py-1.5">{toHours(b.used_year_to_date, b.units).toFixed(2)}h</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.time_accrued, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.used_year_to_date, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.time_scheduled, b.units)}</td>
+                  <td className="px-2 py-1.5 font-semibold">{formatLeaveAmount(b.balance, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.available_balance, b.units)}</td>
                 </tr>
               ))}
           </tbody>
@@ -888,6 +894,8 @@ function RecentRequestsSection({
             return r.start_date;
           case "end":
             return r.end_date;
+          case "amount":
+            return r.amount;
           case "duration":
             return r.duration_days;
           case "status":
@@ -1043,7 +1051,8 @@ function RecentRequestsSection({
                   <ReqSortTh label="Type" column="type" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Start Date" column="start" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="End Date" column="end" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                  <ReqSortTh label="Duration" column="duration" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <ReqSortTh label="Amount" column="amount" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <ReqSortTh label="Span (calendar days)" column="duration" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
@@ -1055,7 +1064,8 @@ function RecentRequestsSection({
                     <td className="px-3 py-2">{r.leave_type_name}</td>
                     <td className="px-3 py-2">{formatDate(r.start_date)}</td>
                     <td className="px-3 py-2">{formatDate(r.end_date)}</td>
-                    <td className="px-3 py-2">{r.duration_days}d</td>
+                    <td className="px-3 py-2 font-medium">{formatLeaveAmount(r.amount, r.units)}</td>
+                    <td className="px-3 py-2" style={{ color: "var(--dt-text-muted)" }}>{r.duration_days}</td>
                     <td className="px-3 py-2">
                       <LeaveStatusBadge status={r.status} />
                     </td>

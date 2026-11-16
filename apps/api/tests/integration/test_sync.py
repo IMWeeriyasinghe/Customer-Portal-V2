@@ -115,6 +115,37 @@ def test_case_14_repeated_live_sync_is_idempotent(db_session):
     assert db_session.query(LeaveRequest).count() == 1
 
 
+def test_live_sync_persists_bamboo_accrual_fields_and_resync_mirrors_source(db_session):
+    """Backlog #2: accrual metrics persist verbatim; a same-day re-sync where
+    BambooHR no longer supplies a metric clears it (None) rather than
+    leaving a stale value presented as current."""
+    sync_input = _sample_input()
+    sync_input.leave_balance_rows[0].update(
+        time_accrued=80.0,
+        available_balance=60.5,
+        time_scheduled=3.5,
+        adjustments=-2.0,
+        balance_effective_date=date(2026, 8, 1),
+    )
+    run_full_sync(db_session, sync_input, mode=MODE_LIVE)
+    snap = db_session.query(LeaveBalanceSnapshot).one()
+    assert float(snap.time_accrued) == 80.0
+    assert float(snap.available_balance) == 60.5
+    assert float(snap.time_scheduled) == 3.5
+    assert float(snap.adjustments) == -2.0
+    assert snap.balance_effective_date == date(2026, 8, 1)
+
+    run_full_sync(db_session, _sample_input(), mode=MODE_LIVE)
+    db_session.expire_all()
+    snap = db_session.query(LeaveBalanceSnapshot).one()
+    assert float(snap.balance) == 64.0
+    assert snap.time_accrued is None
+    assert snap.available_balance is None
+    assert snap.time_scheduled is None
+    assert snap.adjustments is None
+    assert snap.balance_effective_date is None
+
+
 def test_dry_run_persists_nothing(db_session):
     result = run_full_sync(db_session, _sample_input(), mode=MODE_DRY_RUN)
 

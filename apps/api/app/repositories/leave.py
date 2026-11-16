@@ -35,6 +35,11 @@ def upsert_leave_balance_snapshot(
     used_year_to_date: float,
     units: str,
     retrieved_at: datetime,
+    time_accrued: float | None = None,
+    available_balance: float | None = None,
+    time_scheduled: float | None = None,
+    adjustments: float | None = None,
+    balance_effective_date: date | None = None,
 ) -> tuple[LeaveBalanceSnapshot, bool]:
     """Idempotent by (employee, leave_type, as_of_date) — a re-run for the same day updates in place."""
     existing = (
@@ -52,6 +57,14 @@ def upsert_leave_balance_snapshot(
         existing.used_year_to_date = used_year_to_date
         existing.units = units
         existing.retrieved_at = retrieved_at
+        # Accrual metrics mirror the latest BambooHR read exactly (None
+        # included) - a value BambooHR no longer supplies must not linger
+        # and be presented as current.
+        existing.time_accrued = time_accrued
+        existing.available_balance = available_balance
+        existing.time_scheduled = time_scheduled
+        existing.adjustments = adjustments
+        existing.balance_effective_date = balance_effective_date
         db.flush()
         return existing, False
 
@@ -64,6 +77,11 @@ def upsert_leave_balance_snapshot(
         used_year_to_date=used_year_to_date,
         units=units,
         retrieved_at=retrieved_at,
+        time_accrued=time_accrued,
+        available_balance=available_balance,
+        time_scheduled=time_scheduled,
+        adjustments=adjustments,
+        balance_effective_date=balance_effective_date,
     )
     db.add(snapshot)
     db.flush()

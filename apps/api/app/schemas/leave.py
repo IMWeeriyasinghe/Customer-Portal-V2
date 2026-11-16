@@ -10,6 +10,13 @@ class LeaveBalanceOut(BaseModel):
     balance: float
     used_year_to_date: float
     units: str
+    # BambooHR's own accrual metrics, same unit as `balance`. None = not
+    # supplied by BambooHR / not yet synced - never a fabricated 0.
+    # Adjustments/Policy are synced but deliberately not exposed.
+    time_accrued: float | None = None
+    available_balance: float | None = None
+    time_scheduled: float | None = None
+    balance_effective_date: date | None = None
 
 
 class LeaveRequestOut(BaseModel):
@@ -27,6 +34,12 @@ class TeamLeaveTypeBalance(BaseModel):
     balance: float
     used_year_to_date: float
     units: str
+    # See LeaveBalanceOut for the accrual-field contract.
+    as_of_date: date | None = None
+    time_accrued: float | None = None
+    available_balance: float | None = None
+    time_scheduled: float | None = None
+    balance_effective_date: date | None = None
 
 
 class ClientRef(BaseModel):

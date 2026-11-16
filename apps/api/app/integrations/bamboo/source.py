@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError
-from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
+from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_none, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
 from app.services.display_name import resolve_display_name
@@ -808,6 +808,10 @@ def build_sync_input(
             if not clean_text(current_balance):
                 report.skipped_leave_balance_rows += 1
                 continue
+
+            def metric(name: str, _row: dict[str, Any] = row, _group: str = group) -> Any:
+                return bamboo_get_value(_row, f"{_group}{_BALANCE_SUFFIXES[name]}")
+
             leave_balance_rows.append(
                 {
                     "employee_number": employee_number,
@@ -818,6 +822,13 @@ def build_sync_input(
                     "used_year_to_date": to_number_or_zero(time_taken),
                     "units": leave_type_units_by_id.get(type_id, "hours"),
                     "retrieved_at": datetime.now(UTC),
+                    # Authoritative BambooHR accrual metrics, same unit as
+                    # "balance"; blank stays None (never a fabricated 0).
+                    "time_accrued": to_number_or_none(metric("time_accrued")),
+                    "available_balance": to_number_or_none(metric("available_balance")),
+                    "time_scheduled": to_number_or_none(metric("time_scheduled")),
+                    "adjustments": to_number_or_none(metric("adjustments")),
+                    "balance_effective_date": _parse_date(metric("effective_date")),
                 }
             )
     report.leave_balances_found = len(leave_balance_rows)

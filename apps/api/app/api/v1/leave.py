@@ -62,7 +62,8 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     for row in rows:
         (emp_id, employee_number, display_name, first_name, last_name,
          preferred_name, work_email, photo_url) = row[0:8]
-        type_name, balance, used_ytd, units = row[8:]
+        (type_name, balance, used_ytd, units, as_of_date, accrued, available, scheduled,
+         effective_date) = row[8:]
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
@@ -89,6 +90,11 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
                     balance=float(balance),
                     used_year_to_date=float(used_ytd),
                     units=units,
+                    as_of_date=as_of_date,
+                    time_accrued=_optional_float(accrued),
+                    available_balance=_optional_float(available),
+                    time_scheduled=_optional_float(scheduled),
+                    balance_effective_date=effective_date,
                 )
             )
 
@@ -107,6 +113,10 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
         ) = _compat_client_fields(rel)
 
     return [grouped[emp_id] for emp_id in order]
+
+
+def _optional_float(value) -> float | None:
+    return None if value is None else float(value)
 
 
 def _duration_days(start, end) -> int:

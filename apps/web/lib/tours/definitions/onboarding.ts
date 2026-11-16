@@ -8,7 +8,7 @@ const BASELINE_STEPS: readonly TourStep[] = [
   { id: "nav-staff", route: "/staff", target: "nav-staff", heading: "Assigned Team", body: "Everyone you have visibility over, in one searchable list.", placement: "right", learnMoreSectionId: "assigned-team" },
   { id: "staff-table", route: "/staff", target: "staff-table", heading: "Team directory", body: "Click any row for contact details, client assignment, and leave history.", placement: "top" },
   { id: "nav-leave", route: "/leave", target: "nav-leave", heading: "Leave", body: "Balances and requests for the people you can see.", placement: "right", learnMoreSectionId: "leave" },
-  { id: "leave-balances", route: "/leave", target: "leave-balances", heading: "Leave balances", body: "Current balance and year-to-date usage, kept in sync from BambooHR.", placement: "top" },
+  { id: "leave-balances", route: "/leave", target: "leave-balances", heading: "Leave balances", body: "Current balance and leave taken in hours, kept in sync from BambooHR. Click a row for accrued, scheduled and available figures.", placement: "top" },
   { id: "nav-calendar", route: "/calendar", target: "nav-calendar", heading: "Calendar", body: "Public holidays and approved leave laid out by month.", placement: "right", learnMoreSectionId: "calendar" },
 ];
 

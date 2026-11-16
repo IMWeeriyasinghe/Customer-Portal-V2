@@ -194,6 +194,18 @@ US-policy employees, is not synced by this integration - this tenant's
 configuration shows no evidence it is in use (confirmed via `.env` field
 list). Recorded as a deferred gap below.
 
+Persisted on `leave_balance_snapshots` (v2.15.0, backlog #2): `.7` ->
+`balance`, `.4` -> `used_year_to_date`, `.1` -> `time_accrued`, `.3` ->
+`available_balance`, `.5` -> `time_scheduled`, `.6` -> `adjustments`, `.8`
+-> `balance_effective_date`. Each value is stored verbatim in the leave
+type's own unit (hours in this tenant); a blank source value is stored as
+NULL (never 0), and a same-day re-sync mirrors the latest source read
+exactly, so a value BambooHR stops supplying is cleared rather than shown
+as current. `.2` (Policy) is not persisted. Adjustments is persisted for
+reconciliation only and is not exposed by the API or shown in the UI.
+No hours-to-days conversion is ever applied anywhere (no authoritative
+per-employee hours-per-day exists - `4590` Work pattern is free text).
+
 Leave type natural keys used for the balance snapshot's `leave_type_id`:
 `88` (Leave) and `86` (TOIL) - the same constants the legacy system used,
 matched against the real `id` values returned by `GET /meta/time_off/types`
