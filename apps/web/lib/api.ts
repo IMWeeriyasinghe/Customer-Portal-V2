@@ -1425,6 +1425,10 @@ export interface PermissionCatalogueEntry {
   description: string;
   granted_by_roles: string[];
   directly_grantable: boolean;
+  // Optional for compatibility with an older API build.
+  is_baseline?: boolean;
+  not_grantable_reason?: "baseline" | "legacy" | "portal_administrator_only" | null;
+  replaced_by?: string[];
 }
 export interface PermissionCatalogue {
   permissions: PermissionCatalogueEntry[];

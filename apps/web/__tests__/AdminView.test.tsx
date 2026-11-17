@@ -11,11 +11,26 @@ const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
 const mockSetViewAsKey = vi.fn();
 const mockRouterPush = vi.fn();
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/admin",
-  useSearchParams: () => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search),
-}));
+vi.mock("next/navigation", () => {
+  // Like Next's real hook, return the SAME object until the URL changes. A
+  // fresh URLSearchParams on every call made AdminView's URL->tab effect
+  // re-run after every render, and it fought the tab->URL effect in an
+  // endless synchronous loop that starved timers.
+  let cachedSearch: string | null = null;
+  let cachedParams = new URLSearchParams();
+  return {
+    useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
+    usePathname: () => "/admin",
+    useSearchParams: () => {
+      const search = typeof window === "undefined" ? "" : window.location.search;
+      if (search !== cachedSearch) {
+        cachedSearch = search;
+        cachedParams = new URLSearchParams(search);
+      }
+      return cachedParams;
+    },
+  };
+});
 
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
@@ -163,6 +178,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     revokeUserPermission: vi.fn(),
     getMailHealth: vi.fn(),
     getInvitationDeliveryControls: vi.fn(),
+    getEntraDirectoryStatus: vi.fn(),
     listInvitationCandidates: vi.fn(),
     listInvitationsPaged: vi.fn(),
   },
@@ -377,6 +393,9 @@ describe("AdminView", () => {
       corporate_domain_required: false, internal_domain: "dijitalteam.com",
       delivery_enabled: false, delivery_label: "Development — Internal test delivery disabled",
       entries: [],
+    });
+    vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
+      last_success_at: null, last_attempted_at: null, last_error: "",
     });
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
@@ -2501,7 +2520,8 @@ describe("AdminView", () => {
       // 10 rows only exist there.
       await waitFor(() => expect(screen.getByText(/10 users/)).toBeInTheDocument());
       expect(screen.getByText("person30@example.com")).toBeInTheDocument();
-      expect(screen.getByText(/matching/)).toBeInTheDocument();
+      // Exact phrase: the Entra sync status label also contains "matching".
+      expect(screen.getByText(/matching “person3”/)).toBeInTheDocument();
       // 10 matches -> a single page, so the pager disappears entirely.
       expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
     });

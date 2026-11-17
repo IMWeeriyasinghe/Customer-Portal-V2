@@ -725,6 +725,13 @@ class PermissionCatalogueEntryOut(BaseModel):
     # POST /admin/users/{id}/permissions (i.e. it is a non-baseline
     # Management capability). The four baseline *.view keys are False.
     directly_grantable: bool
+    # Held implicitly by every active user (dashboard/staff/leave/calendar .view).
+    is_baseline: bool = False
+    # Why directly_grantable is False: "baseline" | "legacy" |
+    # "portal_administrator_only"; None when grantable.
+    not_grantable_reason: str | None = None
+    # Legacy keys only: the granular keys to grant instead.
+    replaced_by: list[str] = []
 
 
 class PermissionCatalogueOut(BaseModel):
