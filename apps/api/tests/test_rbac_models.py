@@ -106,8 +106,8 @@ def test_sixteen_permissions_exactly():
     # .manage_assignments/.manage_exclusions) - 26 -> 30. Name kept as-is
     # (historical - the count has grown past "sixteen" through several
     # prior releases too) rather than renamed, to keep the diff minimal.
-    assert len(ALL_PERMISSIONS) == 32  # v2.16.0: + client_documents.view/.manage
-    assert len(set(ALL_PERMISSIONS)) == 32  # no duplicates
+    assert len(ALL_PERMISSIONS) == 34  # v2.16.0: + client_documents.*; v2.17.0: + merchandise_requests.*
+    assert len(set(ALL_PERMISSIONS)) == 34  # no duplicates
 
 
 # --------------------------------------------------------------------------- #
@@ -262,7 +262,7 @@ def test_a_revoked_row_can_be_reactivated_without_creating_another_row(db_sessio
 def test_seed_rbac_catalogue_populates_expected_counts(db_session):
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 32  # v2.10.0: 26 -> 30; v2.16.0: -> 32
+    assert db_session.query(Permission).count() == 34  # v2.10.0: 26 -> 30; v2.16.0: -> 32; v2.17.0: -> 34
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
@@ -272,7 +272,7 @@ def test_seed_rbac_catalogue_is_idempotent(db_session):
     seed_rbac_catalogue(db_session)
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 32  # v2.10.0: 26 -> 30; v2.16.0: -> 32
+    assert db_session.query(Permission).count() == 34  # v2.10.0: 26 -> 30; v2.16.0: -> 32; v2.17.0: -> 34
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges

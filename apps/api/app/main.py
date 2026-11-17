@@ -17,6 +17,7 @@ from app.api.v1 import dev as dev_router
 from app.api.v1 import invitations as invitations_router
 from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
+from app.api.v1 import merchandise as merchandise_router
 from app.api.v1 import public_config as public_config_router
 from app.api.v1 import staff as staff_router
 from app.api.v1 import version as version_router
@@ -246,6 +247,8 @@ app.include_router(data_explorer_router.router, prefix="/api/v1")
 app.include_router(dashboard_router.router, prefix="/api/v1")
 app.include_router(client_documents_router.router, prefix="/api/v1")
 app.include_router(client_documents_router.admin_router, prefix="/api/v1")
+app.include_router(merchandise_router.router, prefix="/api/v1")
+app.include_router(merchandise_router.admin_router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")

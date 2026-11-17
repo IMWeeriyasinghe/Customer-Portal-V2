@@ -57,6 +57,15 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "client_document.replaced": "dashboard_content",
     "client_document.deleted": "dashboard_content",
     "client_document.storage_cleanup_failed": "dashboard_content",
+    # Merchandise requests (v2.17.0): an outbound integration's execution
+    # results -> operational, like sync runs.
+    "merchandise_request.submitted": "sync_operations",
+    "merchandise_request.recorded": "sync_operations",
+    "merchandise_request.failed": "sync_operations",
+    "merchandise_request.uncertain": "sync_operations",
+    "merchandise_request.reconciled": "sync_operations",
+    "merchandise_request.released_for_retry": "sync_operations",
+    "merchandise_request.ticket_linked": "sync_operations",
     # --- Users & Access (everything else - identity, roles, relationships,
     # preassignments, impersonation, derived-access grants/config, purge) ---
     "role.granted": "users_access",

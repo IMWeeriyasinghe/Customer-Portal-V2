@@ -106,6 +106,12 @@ PERM_PORTAL_INVITATIONS_TEST_DELIVERY = "portal_invitations.test_delivery"
 # (app/services/client_services.py), never from this key alone.
 PERM_CLIENT_DOCUMENTS_VIEW = "client_documents.view"
 PERM_CLIENT_DOCUMENTS_MANAGE = "client_documents.manage"
+# Merchandise requests (v2.17.0). .submit is BASELINE, like .view above: who
+# may actually submit for which client is decided per request from the REAL
+# signed-in user's ACTIVE Client User / Client Manager relationships
+# (app/services/client_services.py) - never from this key alone.
+PERM_MERCHANDISE_REQUESTS_SUBMIT = "merchandise_requests.submit"
+PERM_MERCHANDISE_REQUESTS_VIEW = "merchandise_requests.view"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -117,6 +123,7 @@ BASELINE_PERMISSIONS: tuple[str, ...] = (
     PERM_LEAVE_VIEW,
     PERM_CALENDAR_VIEW,
     PERM_CLIENT_DOCUMENTS_VIEW,
+    PERM_MERCHANDISE_REQUESTS_SUBMIT,
 )
 
 # key -> human description (used by the migration seed and seed_rbac_catalogue).
@@ -179,6 +186,13 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     ),
     PERM_CLIENT_DOCUMENTS_MANAGE: (
         "Upload, rename, replace and remove client brochures and documents (Management → Client Documents)."
+    ),
+    PERM_MERCHANDISE_REQUESTS_SUBMIT: (
+        "Request standard merchandise for a client the user has an active Client User or Client Manager "
+        "relationship with (creates a HubSpot ticket for Dijital Team)."
+    ),
+    PERM_MERCHANDISE_REQUESTS_VIEW: (
+        "View the merchandise request log and reconcile requests whose HubSpot ticket could not be confirmed."
     ),
     PERM_PORTAL_INVITATIONS_TEST_DELIVERY: (
         "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "

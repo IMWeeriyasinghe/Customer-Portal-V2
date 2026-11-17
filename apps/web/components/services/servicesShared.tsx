@@ -26,6 +26,13 @@ export const CLIENT_SERVICES: readonly ClientServiceDefinition[] = [
     href: "/services/brochures",
     icon: "📄",
   },
+  {
+    key: "merchandise",
+    title: "Merchandise Requests",
+    description: "Request standard merchandise - T-shirts, gift vouchers, gift hampers or wellness packs.",
+    href: "/services/merchandise",
+    icon: "🎁",
+  },
 ];
 
 export function ServicesPageHeader({

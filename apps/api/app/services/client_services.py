@@ -29,13 +29,16 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.client import Client
-from app.models.rbac import PERM_CLIENT_DOCUMENTS_VIEW
+from app.models.rbac import PERM_CLIENT_DOCUMENTS_VIEW, PERM_MERCHANDISE_REQUESTS_SUBMIT
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
 DOCUMENT_RELATIONSHIP_TYPES: frozenset[str] = frozenset({CLIENT_USER, CLIENT_MANAGER, DIJI_CS})
+# Merchandise is a customer-side request: Diji CS (internal staff) is excluded.
+MERCHANDISE_RELATIONSHIP_TYPES: frozenset[str] = frozenset({CLIENT_USER, CLIENT_MANAGER})
 
 SERVICE_BROCHURES = "brochures"
+SERVICE_MERCHANDISE = "merchandise"
 
 
 def _eligible_external_client_ids(db: Session, candidate_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
@@ -67,12 +70,42 @@ def document_eligible_client_ids(
     return _eligible_external_client_ids(db, related)
 
 
+def merchandise_eligible_client_ids(
+    db: Session, actor_scope: Scope, actor_permissions: PermissionSet, settings: Settings
+) -> set[uuid.UUID]:
+    """Clients the REAL signed-in user may submit merchandise requests for.
+    Callers must pass the actor's own scope/permissions (never a View-As
+    target's) and must refuse submission while View-As is active."""
+    if not settings.merchandise_requests_enabled or not actor_permissions.has(PERM_MERCHANDISE_REQUESTS_SUBMIT):
+        return set()
+    related = {
+        r.client_id
+        for r in actor_scope.client_relationships
+        if r.assignment_type in MERCHANDISE_RELATIONSHIP_TYPES
+    }
+    return _eligible_external_client_ids(db, related)
+
+
 def client_services_for_me(
-    db: Session, scope: Scope, permissions: PermissionSet, settings: Settings
+    db: Session,
+    scope: Scope,
+    permissions: PermissionSet,
+    settings: Settings,
+    *,
+    view_as_active: bool = False,
 ) -> dict[str, list[uuid.UUID]]:
-    """{service_key: sorted eligible client ids}; a service with no eligible client is omitted."""
+    """{service_key: sorted eligible client ids}; a service with no eligible client is omitted.
+
+    `scope`/`permissions` are the View-As-aware effective identity's. That is
+    right for read-only services (a previewing admin sees what the user sees);
+    submission services are never offered during View-As, since a request
+    must always be made by the real person."""
     out: dict[str, list[uuid.UUID]] = {}
     brochures = document_eligible_client_ids(db, scope, permissions, settings)
     if brochures:
         out[SERVICE_BROCHURES] = sorted(brochures, key=str)
+    if not view_as_active:
+        merchandise = merchandise_eligible_client_ids(db, scope, permissions, settings)
+        if merchandise:
+            out[SERVICE_MERCHANDISE] = sorted(merchandise, key=str)
     return out

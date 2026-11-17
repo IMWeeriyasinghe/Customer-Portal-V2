@@ -1,0 +1,333 @@
+"""
+Merchandise request lifecycle (v2.17.0) - every status transition lives here.
+
+Duplicate protection (no request may ever produce two HubSpot tickets):
+1. The browser generates one idempotency key per form instance; the column is
+   UNIQUE. A double-click, a retry or two concurrent submits of the same form
+   resolve to the same row (a concurrent duplicate INSERT hits the constraint
+   and re-reads the winner).
+2. A new HubSpot attempt is only ever started by an atomic claim:
+   UPDATE ... SET status='PENDING' WHERE id=:id AND status IN (<claimable>)
+   - only the request that wins rowcount==1 calls HubSpot.
+3. Ambiguous outcomes (timeout, 5xx, dropped connection, a PENDING row older
+   than the in-flight window) become UNCERTAIN and are NEVER retried
+   automatically. Reconciliation searches HubSpot for the portal reference:
+   found -> SUBMITTED; not found -> stays UNCERTAIN, because search is
+   eventually consistent and a negative result does not prove no ticket
+   exists. An administrator verifies in HubSpot and either links the ticket
+   or releases the request for a retry (FAILED) - both audited.
+
+A success outcome is only reported after HubSpot returned the ticket id
+(SUBMITTED), or when ticket creation is deliberately disabled for the
+environment (RECORDED_ONLY, which the UI words as "recorded, not sent").
+"""
+
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.integrations.hubspot.client import (
+    HubSpotAmbiguousOutcome,
+    HubSpotDefiniteFailure,
+    HubSpotError,
+    TicketDraft,
+    TicketTransport,
+)
+from app.models.client import Client
+from app.models.merchandise_request import (
+    STATUS_FAILED,
+    STATUS_PENDING,
+    STATUS_RECORDED_ONLY,
+    STATUS_SUBMITTED,
+    STATUS_UNCERTAIN,
+    MerchandiseRequest,
+)
+from app.models.user import User
+from app.services.audit import record_audit_event
+from app.services.display_name import resolve_display_name
+from app.services.merchandise_catalogue import MerchandiseItem
+
+logger = logging.getLogger(__name__)
+
+
+class MerchandiseConflict(Exception):
+    """Idempotency key reused for a different request (or by another user)."""
+
+
+@dataclass(frozen=True)
+class SubmitOutcome:
+    request: MerchandiseRequest
+    # True when this call created/attempted (201); False for a pure replay of
+    # an already-settled request (200).
+    created: bool
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseItem) -> TicketDraft:
+    submitted = _aware(req.created_at) or _now()
+    lines = [
+        "Merchandise request submitted through Customer Portal V2.",
+        "",
+        f"Portal reference: {req.reference}",
+        f"Client: {client_name}",
+        f"Item: {item.label}",
+        f"Requested by: {req.requester_name} <{req.requester_email}>",
+        f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
+        f"Environment: {req.environment}",
+        "",
+        "Comment:",
+        req.comment or "(none)",
+    ]
+    return TicketDraft(
+        reference=req.reference,
+        subject=f"[{req.reference}] Merchandise request — {item.label} — {client_name}",
+        content="\n".join(lines),
+    )
+
+
+def _audit(db: Session, actor_id: uuid.UUID, action: str, req: MerchandiseRequest, **details) -> None:
+    record_audit_event(
+        db,
+        actor_user_id=actor_id,
+        action=action,
+        correlation_id=str(req.id),
+        target_type="merchandise_request",
+        target_id=str(req.id),
+        details={
+            "reference": req.reference,
+            "client_id": str(req.client_id),
+            "item": req.item_key,
+            "status": req.status,
+            **details,
+        },
+        commit=False,
+    )
+
+
+def _claim(db: Session, req_id: uuid.UUID, from_statuses: tuple[str, ...]) -> bool:
+    """Atomically move a request into PENDING; only the winner may call HubSpot."""
+    result = db.execute(
+        update(MerchandiseRequest)
+        .where(MerchandiseRequest.id == req_id, MerchandiseRequest.status.in_(from_statuses))
+        .values(status=STATUS_PENDING, last_attempt_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return result.rowcount == 1
+
+
+def _attempt(
+    db: Session,
+    req: MerchandiseRequest,
+    *,
+    client_name: str,
+    item: MerchandiseItem,
+    transport: TicketTransport,
+    actor_id: uuid.UUID,
+) -> MerchandiseRequest:
+    """Run one ticket attempt for a request this caller has claimed (PENDING)."""
+    db.refresh(req)
+    req.attempt_count = (req.attempt_count or 0) + 1
+    req.last_attempt_at = _now()
+    db.commit()
+    try:
+        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item))
+    except HubSpotDefiniteFailure as exc:
+        req.status, req.last_error_code, req.last_error = STATUS_FAILED, exc.code, exc.message
+        _audit(db, actor_id, "merchandise_request.failed", req, error_code=exc.code)
+        db.commit()
+        logger.warning("merchandise %s: HubSpot definite failure (%s)", req.reference, exc.code)
+        return req
+    except HubSpotAmbiguousOutcome as exc:
+        req.status, req.last_error_code, req.last_error = STATUS_UNCERTAIN, exc.code, exc.message
+        _audit(db, actor_id, "merchandise_request.uncertain", req, error_code=exc.code)
+        db.commit()
+        logger.error(
+            "merchandise %s: HubSpot outcome UNKNOWN (%s) - needs reconciliation", req.reference, exc.code
+        )
+        return req
+    except Exception:  # an unexpected error is treated as ambiguous, never retried
+        req.status, req.last_error_code = STATUS_UNCERTAIN, "unexpected_error"
+        req.last_error = "An unexpected error occurred while contacting HubSpot."
+        _audit(db, actor_id, "merchandise_request.uncertain", req, error_code="unexpected_error")
+        db.commit()
+        logger.exception("merchandise %s: unexpected error during ticket creation", req.reference)
+        return req
+
+    now = _now()
+    if ticket_id is None:
+        req.status, req.submitted_at = STATUS_RECORDED_ONLY, now
+        req.last_error_code = req.last_error = None
+        _audit(db, actor_id, "merchandise_request.recorded", req, transport=transport.name)
+    else:
+        req.status, req.hubspot_ticket_id, req.submitted_at = STATUS_SUBMITTED, ticket_id, now
+        req.last_error_code = req.last_error = None
+        _audit(db, actor_id, "merchandise_request.submitted", req, hubspot_ticket_id=ticket_id)
+    db.commit()
+    return req
+
+
+def reconcile(
+    db: Session, req: MerchandiseRequest, *, transport: TicketTransport, actor_id: uuid.UUID
+) -> MerchandiseRequest:
+    """Look for an UNCERTAIN request's ticket. Found -> SUBMITTED; otherwise it
+    stays UNCERTAIN (a negative search is not proof that no ticket exists)."""
+    if req.status != STATUS_UNCERTAIN:
+        return req
+    try:
+        ticket_id = transport.find_ticket_by_reference(req.reference)
+    except HubSpotError as exc:
+        logger.warning("merchandise %s: reconcile search failed (%s)", req.reference, exc.code)
+        return req
+    req.reconciled_at = _now()
+    if ticket_id:
+        req.status, req.hubspot_ticket_id = STATUS_SUBMITTED, ticket_id
+        req.submitted_at = req.submitted_at or req.reconciled_at
+        req.last_error_code = req.last_error = None
+        _audit(db, actor_id, "merchandise_request.reconciled", req, hubspot_ticket_id=ticket_id)
+    db.commit()
+    return req
+
+
+def _expire_stale_pending(db: Session, req: MerchandiseRequest, settings: Settings, actor_id: uuid.UUID) -> None:
+    """A PENDING row past the in-flight window has an unknown outcome."""
+    started = _aware(req.last_attempt_at) or _aware(req.created_at)
+    if (
+        req.status == STATUS_PENDING
+        and started
+        and _now() - started > timedelta(seconds=settings.merchandise_inflight_seconds)
+    ):
+        req.status, req.last_error_code = STATUS_UNCERTAIN, "stale_pending"
+        req.last_error = "The request was interrupted before HubSpot's answer was received."
+        _audit(db, actor_id, "merchandise_request.uncertain", req, error_code="stale_pending")
+        db.commit()
+
+
+def submit_request(
+    db: Session,
+    *,
+    actor: User,
+    client: Client,
+    item: MerchandiseItem,
+    comment: str | None,
+    idempotency_key: uuid.UUID,
+    transport: TicketTransport,
+    settings: Settings,
+) -> SubmitOutcome:
+    existing = db.query(MerchandiseRequest).filter(MerchandiseRequest.idempotency_key == idempotency_key).first()
+    if existing is None:
+        req = MerchandiseRequest(
+            idempotency_key=idempotency_key,
+            client_id=client.id,
+            requester_user_id=actor.id,
+            requester_name=resolve_display_name(None, actor.display_name, None, None, actor.email)[:256],
+            requester_email=actor.email,
+            item_key=item.key,
+            comment=comment,
+            status=STATUS_PENDING,
+            attempt_count=0,
+            environment=settings.environment,
+            last_attempt_at=_now(),
+        )
+        db.add(req)
+        try:
+            db.commit()
+        except IntegrityError:
+            # A concurrent submit of the same form won the insert: replay it.
+            db.rollback()
+            existing = (
+                db.query(MerchandiseRequest).filter(MerchandiseRequest.idempotency_key == idempotency_key).one()
+            )
+        else:
+            return SubmitOutcome(
+                _attempt(db, req, client_name=client.name, item=item, transport=transport, actor_id=actor.id),
+                created=True,
+            )
+
+    # ---- replay of an existing key --------------------------------------
+    if existing.requester_user_id != actor.id or existing.client_id != client.id or existing.item_key != item.key:
+        raise MerchandiseConflict()
+    _expire_stale_pending(db, existing, settings, actor.id)
+    if existing.status == STATUS_UNCERTAIN:
+        reconcile(db, existing, transport=transport, actor_id=actor.id)
+        return SubmitOutcome(existing, created=False)
+    if existing.status == STATUS_FAILED and _claim(db, existing.id, (STATUS_FAILED,)):
+        return SubmitOutcome(
+            _attempt(db, existing, client_name=client.name, item=item, transport=transport, actor_id=actor.id),
+            created=True,
+        )
+    db.refresh(existing)
+    return SubmitOutcome(existing, created=False)
+
+
+def requests_in_last_hour(db: Session, user_id: uuid.UUID) -> int:
+    since = _now() - timedelta(hours=1)
+    return (
+        db.query(func.count(MerchandiseRequest.id))
+        .filter(MerchandiseRequest.requester_user_id == user_id, MerchandiseRequest.created_at >= since)
+        .scalar()
+        or 0
+    )
+
+
+def admin_release_for_retry(db: Session, req: MerchandiseRequest, *, actor_id: uuid.UUID, note: str) -> bool:
+    """An administrator confirmed in HubSpot that no ticket exists: allow the
+    requester to retry (UNCERTAIN -> FAILED). Atomic; audited."""
+    result = db.execute(
+        update(MerchandiseRequest)
+        .where(MerchandiseRequest.id == req.id, MerchandiseRequest.status == STATUS_UNCERTAIN)
+        .values(
+            status=STATUS_FAILED,
+            last_error_code="released_by_admin",
+            last_error="Confirmed by Dijital Team that no ticket was created; you can submit again.",
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    db.refresh(req)
+    _audit(db, actor_id, "merchandise_request.released_for_retry", req, note=note[:300])
+    db.commit()
+    return True
+
+
+def admin_link_ticket(
+    db: Session, req: MerchandiseRequest, *, actor_id: uuid.UUID, ticket_id: str, note: str
+) -> bool:
+    """An administrator found the ticket in HubSpot: record it (UNCERTAIN -> SUBMITTED)."""
+    result = db.execute(
+        update(MerchandiseRequest)
+        .where(MerchandiseRequest.id == req.id, MerchandiseRequest.status == STATUS_UNCERTAIN)
+        .values(
+            status=STATUS_SUBMITTED,
+            hubspot_ticket_id=ticket_id,
+            submitted_at=_now(),
+            reconciled_at=_now(),
+            last_error_code=None,
+            last_error=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    db.refresh(req)
+    _audit(db, actor_id, "merchandise_request.ticket_linked", req, hubspot_ticket_id=ticket_id, note=note[:300])
+    db.commit()
+    return True
