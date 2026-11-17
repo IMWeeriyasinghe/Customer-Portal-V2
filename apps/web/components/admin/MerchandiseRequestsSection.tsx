@@ -1,0 +1,240 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatDate } from "@/components/services/servicesShared";
+import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
+import { SkeletonTableRows } from "@/components/ui/Skeleton";
+import { api, ApiError, type AdminMerchandiseRequest, type AuthHeaders, type MerchandiseStatus } from "@/lib/api";
+
+const PAGE_SIZE = 25;
+const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
+  { value: "", label: "All statuses" },
+  { value: "UNCERTAIN", label: "Needs confirmation" },
+  { value: "SUBMITTED", label: "Submitted to HubSpot" },
+  { value: "RECORDED_ONLY", label: "Recorded only (HubSpot off)" },
+  { value: "FAILED", label: "Failed" },
+  { value: "PENDING", label: "In progress" },
+];
+const STATUS_STYLE: Record<MerchandiseStatus, string> = {
+  SUBMITTED: "bg-green-100 text-green-900",
+  RECORDED_ONLY: "bg-slate-100 text-slate-700",
+  UNCERTAIN: "bg-amber-100 text-amber-900",
+  FAILED: "bg-red-100 text-red-800",
+  PENDING: "bg-blue-100 text-blue-900",
+};
+
+/**
+ * Management → Merchandise Requests (merchandise_requests.view). A read-only
+ * log plus the reconciliation tools for requests whose HubSpot outcome is
+ * unknown (UNCERTAIN): search HubSpot again, link a ticket found manually, or -
+ * after confirming in HubSpot that none exists - release it for the requester
+ * to retry. Writes are disabled during View-As (the API refuses them too).
+ */
+export function MerchandiseRequestsSection({
+  headers,
+  active,
+  viewAsActive,
+}: {
+  headers: AuthHeaders;
+  active: boolean;
+  viewAsActive: boolean;
+}) {
+  const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<AdminMerchandiseRequest[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [resolving, setResolving] = useState<{ id: string; mode: "release" | "link" } | null>(null);
+  const [note, setNote] = useState("");
+  const [ticketId, setTicketId] = useState("");
+  const generation = useRef(0);
+
+  const load = useCallback(async () => {
+    if (!headers) return;
+    const mine = ++generation.current;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.listAdminMerchandiseRequests(headers, {
+        status: statusFilter || undefined,
+        page,
+        pageSize: PAGE_SIZE,
+      });
+      if (mine !== generation.current) return;
+      setItems(res.items);
+      setTotal(res.total);
+    } catch (err) {
+      if (mine === generation.current) {
+        setLoadError(err instanceof ApiError ? err.message : "The request log could not be loaded.");
+      }
+    } finally {
+      if (mine === generation.current) setLoading(false);
+    }
+  }, [headers, statusFilter, page]);
+
+  useEffect(() => {
+    if (active) void load();
+  }, [active, load]);
+
+  async function run(id: string, action: () => Promise<AdminMerchandiseRequest>, done: (r: AdminMerchandiseRequest) => string) {
+    setBusyId(id);
+    setNotice(null);
+    try {
+      const r = await action();
+      setNotice({ kind: "ok", text: done(r) });
+      setResolving(null);
+      setNote("");
+      setTicketId("");
+      await load();
+    } catch (err) {
+      setNotice({ kind: "error", text: err instanceof ApiError ? err.message : "The action failed." });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const border = { borderColor: "var(--dt-border-base)" };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+          Merchandise Requests
+        </h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Requests made through Client Services. &ldquo;Needs confirmation&rdquo; means HubSpot may or may not have
+          created the ticket; check HubSpot before releasing a request for retry, so no duplicate ticket is created.
+        </p>
+      </div>
+
+      {notice && (
+        <p
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={`rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      <select
+        aria-label="Filter by status"
+        value={statusFilter}
+        onChange={(e) => {
+          setStatusFilter(e.target.value as "" | MerchandiseStatus);
+          setPage(1);
+        }}
+        className="rounded-md border bg-white px-3 py-2 text-sm"
+        style={border}
+      >
+        {STATUSES.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={() => void load()} />
+      ) : loading && items.length === 0 ? (
+        <table className="w-full"><tbody><SkeletonTableRows columns={5} rows={3} /></tbody></table>
+      ) : items.length === 0 ? (
+        <EmptyState title="No merchandise requests found." />
+      ) : (
+        <ul className="space-y-2" aria-label="Merchandise requests" aria-busy={loading}>
+          {items.map((r) => {
+            const busy = busyId === r.id;
+            const label = STATUSES.find((s) => s.value === r.status)?.label ?? r.status;
+            return (
+              <li key={r.id} className="rounded-xl border bg-white p-4" style={border}>
+                <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="min-w-0 text-sm">
+                    <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                      <span className="font-mono">{r.reference}</span> · {r.item_label} · {r.client_name}
+                    </p>
+                    <p className="text-slate-600">
+                      {r.requester_name} &lt;{r.requester_email}&gt; · {formatDate(r.created_at)}
+                    </p>
+                    {r.comment && <p className="mt-1 text-slate-600">&ldquo;{r.comment}&rdquo;</p>}
+                    <p className="mt-1 text-xs text-slate-500">
+                      {r.hubspot_ticket_id ? `HubSpot ticket ${r.hubspot_ticket_id} · ` : ""}
+                      {r.attempt_count} attempt{r.attempt_count === 1 ? "" : "s"}
+                      {r.last_error ? ` · ${r.last_error}` : ""}
+                      {r.reconciled_at ? ` · last checked ${formatDate(r.reconciled_at)}` : ""}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 self-start rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[r.status]}`}>
+                    {label}
+                  </span>
+                </div>
+
+                {r.status === "UNCERTAIN" && (
+                  <div className="mt-3 border-t pt-3" style={border}>
+                    {resolving?.id === r.id ? (
+                      <div className="grid gap-2 sm:max-w-lg">
+                        {resolving.mode === "link" && (
+                          <>
+                            <label htmlFor={`ticket-${r.id}`} className="text-sm font-medium">HubSpot ticket id</label>
+                            <input id={`ticket-${r.id}`} inputMode="numeric" value={ticketId} onChange={(e) => setTicketId(e.target.value.replace(/\D/g, ""))} className="rounded-md border px-3 py-1.5 text-sm" style={border} />
+                          </>
+                        )}
+                        <label htmlFor={`note-${r.id}`} className="text-sm font-medium">
+                          {resolving.mode === "release" ? "How did you confirm no ticket exists?" : "Note"}
+                        </label>
+                        <input id={`note-${r.id}`} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} className="rounded-md border px-3 py-1.5 text-sm" style={border} />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busy || note.trim().length < 3 || (resolving.mode === "link" && !ticketId)}
+                            onClick={() =>
+                              void run(
+                                r.id,
+                                () =>
+                                  resolving.mode === "release"
+                                    ? api.releaseMerchandiseRequest(headers, r.id, note.trim())
+                                    : api.linkMerchandiseTicket(headers, r.id, ticketId, note.trim()),
+                                (x) => (resolving.mode === "release" ? `${x.reference} released - the requester can submit again.` : `${x.reference} linked to ticket ${x.hubspot_ticket_id}.`),
+                              )
+                            }
+                            className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                            style={{ background: "var(--dt-brand-orange)" }}
+                          >
+                            Confirm
+                          </button>
+                          <button type="button" onClick={() => setResolving(null)} className="rounded-md border px-3 py-1.5 text-sm" style={border}>Cancel</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={viewAsActive || busy} onClick={() => void run(r.id, () => api.reconcileMerchandiseRequest(headers, r.id), (x) => (x.status === "SUBMITTED" ? `${x.reference}: ticket ${x.hubspot_ticket_id} found.` : `${x.reference}: no ticket found yet - HubSpot search can lag; check HubSpot directly before releasing.`))} className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60" style={border}>
+                          {busy ? "Checking…" : "Check HubSpot again"}
+                        </button>
+                        <button type="button" disabled={viewAsActive || busy} onClick={() => setResolving({ id: r.id, mode: "link" })} className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60" style={border}>
+                          Link a ticket
+                        </button>
+                        <button type="button" disabled={viewAsActive || busy} onClick={() => setResolving({ id: r.id, mode: "release" })} className="rounded-md border border-red-200 px-3 py-1.5 text-sm text-red-800 disabled:opacity-60">
+                          No ticket exists - allow retry
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {pages > 1 && (
+        <nav aria-label="Pagination" className="flex items-center justify-between text-sm">
+          <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-50" style={border}>Previous</button>
+          <span>Page {page} of {pages} · {total} requests</span>
+          <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-50" style={border}>Next</button>
+        </nav>
+      )}
+    </div>
+  );
+}

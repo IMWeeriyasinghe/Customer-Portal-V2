@@ -131,3 +131,14 @@ export function ClientDocumentsIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Merchandise Requests - a gift box. */
+export function MerchandiseIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13" />
+      <path d="M12 8c-1.5-3-5-3.5-5-1.5S10 8 12 8zm0 0c1.5-3 5-3.5 5-1.5S14 8 12 8z" />
+    </svg>
+  );
+}

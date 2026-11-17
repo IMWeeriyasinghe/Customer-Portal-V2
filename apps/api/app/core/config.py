@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["dev", "test", "uat", "prod", "azure-dev"]
@@ -320,6 +320,34 @@ class Settings(BaseSettings):
     client_documents_dir: str = str(_API_ROOT / "data" / "client-documents")
     client_document_max_bytes: int = 20 * 1024 * 1024
 
+    # Merchandise requests -> HubSpot tickets (v2.17.0). Server-side only; the
+    # token never reaches a browser, a log line or an API response.
+    #   HUBSPOT_TRANSPORT=null    -> requests are recorded (RECORDED_ONLY), no
+    #                               HTTP call is ever made. The default, and
+    #                               the only value Dev may use unless
+    #                               HUBSPOT_ALLOW_IN_DEV is explicitly true.
+    #   HUBSPOT_TRANSPORT=hubspot -> POST /crm/v3/objects/tickets with the
+    #                               pipeline/stage below (fails closed at
+    #                               startup if any of them is missing).
+    merchandise_requests_enabled: bool = True
+    merchandise_disabled_items: str = ""
+    merchandise_max_requests_per_user_per_hour: int = 10
+    hubspot_transport: Literal["null", "hubspot"] = "null"
+    hubspot_allow_in_dev: bool = False
+    hubspot_api_base_url: str = "https://api.hubapi.com"
+    hubspot_access_token: SecretStr = SecretStr("")
+    hubspot_ticket_pipeline_id: str = ""
+    hubspot_ticket_stage_id: str = ""
+    hubspot_ticket_owner_id: str = ""
+    # Custom single-line-text ticket property holding the portal reference
+    # (MR-XXXXXXXX), used to reconcile an ambiguous outcome. Blank -> fall
+    # back to searching the subject, where the reference is also embedded.
+    hubspot_request_reference_property: str = "portal_request_reference"
+    hubspot_timeout_seconds: float = 10.0
+    # A PENDING request older than this is no longer "in progress" - its
+    # outcome is unknown and it is treated as UNCERTAIN (never blind-retried).
+    merchandise_inflight_seconds: int = 60
+
     # Whether a verified-complete sync automatically physically purges
     # confirmed-inactive (Inactive/Terminated) employee projections and
     # their dependent portal-cached records - the documented, approved
@@ -423,6 +451,24 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "CLIENT_DOCUMENTS_CONTAINER_NAME must be set and must differ from "
                     "AZURE_STORAGE_CONTAINER_NAME"
+                )
+        if self.hubspot_transport == "hubspot":
+            missing_hubspot = [
+                name
+                for name, value in (
+                    ("HUBSPOT_ACCESS_TOKEN", self.hubspot_access_token.get_secret_value()),
+                    ("HUBSPOT_TICKET_PIPELINE_ID", self.hubspot_ticket_pipeline_id),
+                    ("HUBSPOT_TICKET_STAGE_ID", self.hubspot_ticket_stage_id),
+                )
+                if not value
+            ]
+            if missing_hubspot:
+                raise ValueError("HUBSPOT_TRANSPORT=hubspot requires: " + ", ".join(missing_hubspot))
+            if self.environment in ("dev", "azure-dev", "test") and not self.hubspot_allow_in_dev:
+                # Dev must never create real tickets by accident.
+                raise ValueError(
+                    "HUBSPOT_TRANSPORT=hubspot is refused in a dev/test environment "
+                    "unless HUBSPOT_ALLOW_IN_DEV=true is set explicitly"
                 )
         return self
 

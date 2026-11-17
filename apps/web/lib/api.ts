@@ -259,6 +259,62 @@ export interface AdminClientDocument {
   file_replaced_at: string | null;
 }
 
+export interface MerchandiseItem {
+  key: string;
+  label: string;
+  description: string;
+}
+
+export interface MerchandiseCatalogue {
+  items: MerchandiseItem[];
+  eligible_clients: { id: string; name: string }[];
+  ticket_mode: "null" | "hubspot";
+}
+
+export type MerchandiseStatus = "PENDING" | "SUBMITTED" | "RECORDED_ONLY" | "FAILED" | "UNCERTAIN";
+
+export interface MerchandiseRequestResult {
+  id: string;
+  reference: string;
+  status: MerchandiseStatus;
+  client_id: string;
+  item_key: string;
+  item_label: string;
+  submitted_at: string | null;
+  created_at: string;
+  hubspot_ticket_id: string | null;
+  message: string;
+}
+
+export interface AdminMerchandiseRequest {
+  id: string;
+  reference: string;
+  status: MerchandiseStatus;
+  client_id: string;
+  client_name: string;
+  item_key: string;
+  item_label: string;
+  requester_name: string;
+  requester_email: string;
+  comment: string | null;
+  hubspot_ticket_id: string | null;
+  attempt_count: number;
+  last_error_code: string | null;
+  last_error: string | null;
+  environment: string;
+  created_at: string;
+  submitted_at: string | null;
+  last_attempt_at: string | null;
+  reconciled_at: string | null;
+}
+
+export interface AdminMerchandiseRequestPage {
+  items: AdminMerchandiseRequest[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface AdminClientDocumentPage {
   items: AdminClientDocument[];
   total: number;
@@ -367,7 +423,7 @@ export interface Me {
   client_services?: Partial<Record<ClientServiceKey, string[]>>;
 }
 
-export type ClientServiceKey = "brochures";
+export type ClientServiceKey = "brochures" | "merchandise";
 
 // Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
 export const PERMISSIONS = {
@@ -406,6 +462,8 @@ export const PERMISSIONS = {
   portalInvitationsTestDelivery: "portal_invitations.test_delivery",
   clientDocumentsView: "client_documents.view",
   clientDocumentsManage: "client_documents.manage",
+  merchandiseRequestsSubmit: "merchandise_requests.submit",
+  merchandiseRequestsView: "merchandise_requests.view",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -440,6 +498,8 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.portalInvitationsTestDelivery,
   // client_documents.view is a baseline key (every user) - never Management.
   PERMISSIONS.clientDocumentsManage,
+  // merchandise_requests.submit is baseline (every user) - never Management.
+  PERMISSIONS.merchandiseRequestsView,
 ];
 
 /** Client ids for a Client Service, or [] when the service isn't available to this identity. */
@@ -1872,6 +1932,36 @@ export const api = {
     apiFetch<PortalAnnouncementAdmin>(`/api/v1/admin/announcements/${id}`, auth, { method: "PATCH", body }),
   deleteAnnouncement: (auth: AuthHeaders, id: string) =>
     apiFetch<void>(`/api/v1/admin/announcements/${id}`, auth, { method: "DELETE" }),
+  // ---- Client Services: merchandise requests (v2.17.0) ----
+  getMerchandiseCatalogue: (auth: AuthHeaders) =>
+    apiFetch<MerchandiseCatalogue>("/api/v1/merchandise/catalogue", auth),
+  submitMerchandiseRequest: (
+    auth: AuthHeaders,
+    input: { client_id: string; item_key: string; comment?: string; idempotency_key: string },
+  ) => apiFetch<MerchandiseRequestResult>("/api/v1/merchandise/requests", auth, { method: "POST", body: input }),
+  listAdminMerchandiseRequests: (
+    auth: AuthHeaders,
+    opts: { status?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.status) p.set("status", opts.status);
+    if (opts.page) p.set("page", String(opts.page));
+    if (opts.pageSize) p.set("page_size", String(opts.pageSize));
+    const qs = p.toString();
+    return apiFetch<AdminMerchandiseRequestPage>(`/api/v1/admin/merchandise-requests${qs ? `?${qs}` : ""}`, auth);
+  },
+  reconcileMerchandiseRequest: (auth: AuthHeaders, id: string) =>
+    apiFetch<AdminMerchandiseRequest>(`/api/v1/admin/merchandise-requests/${id}/reconcile`, auth, { method: "POST" }),
+  releaseMerchandiseRequest: (auth: AuthHeaders, id: string, note: string) =>
+    apiFetch<AdminMerchandiseRequest>(`/api/v1/admin/merchandise-requests/${id}/release`, auth, {
+      method: "POST",
+      body: { note },
+    }),
+  linkMerchandiseTicket: (auth: AuthHeaders, id: string, hubspotTicketId: string, note: string) =>
+    apiFetch<AdminMerchandiseRequest>(`/api/v1/admin/merchandise-requests/${id}/link-ticket`, auth, {
+      method: "POST",
+      body: { hubspot_ticket_id: hubspotTicketId, note },
+    }),
   // ---- Client Services: brochures & documents (v2.16.0) ----
   listClientDocuments: (auth: AuthHeaders) => apiFetch<ClientDocumentGroup[]>("/api/v1/client-documents", auth),
   getClientDocumentBlob: (auth: AuthHeaders, id: string, disposition: "inline" | "attachment") =>

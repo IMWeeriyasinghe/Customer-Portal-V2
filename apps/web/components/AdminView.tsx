@@ -41,6 +41,7 @@ import { ClientDocumentsSection } from "./admin/ClientDocumentsSection";
 import { DataExplorerSection } from "./admin/DataExplorerSection";
 import { DerivedAccessSection } from "./admin/DerivedAccessSection";
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
+import { MerchandiseRequestsSection } from "./admin/MerchandiseRequestsSection";
 import {
   AccessIcon,
   AuditIcon,
@@ -49,6 +50,7 @@ import {
   DataExplorerIcon,
   ImpersonationIcon,
   InvitationsIcon,
+  MerchandiseIcon,
   OverviewIcon,
   SyncIcon,
   TeamAssignmentsIcon,
@@ -133,6 +135,12 @@ const ADMIN_CATEGORIES = [
     description: "Upload and manage the PDF brochures and documents each client sees in Client Services.",
   },
   {
+    id: "merchandise",
+    label: "Merchandise Requests",
+    shortLabel: "Merchandise",
+    description: "Merchandise requests from Client Services and their HubSpot ticket status, with tools to confirm uncertain ones.",
+  },
+  {
     id: "sync",
     label: "Data Synchronization",
     shortLabel: "Data Sync",
@@ -163,6 +171,7 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   audit: AuditIcon,
   explorer: DataExplorerIcon,
   documents: ClientDocumentsIcon,
+  merchandise: MerchandiseIcon,
 };
 
 const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
@@ -178,6 +187,7 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-audit": "audit",
   "admin-explorer": "explorer",
   "admin-client-documents": "documents",
+  "admin-merchandise": "merchandise",
 };
 
 // Each Management tab is shown only when the caller holds AT LEAST ONE of
@@ -219,6 +229,7 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
   explorer: [PERMISSIONS.dataExplorerView],
   documents: [PERMISSIONS.clientDocumentsManage],
+  merchandise: [PERMISSIONS.merchandiseRequestsView],
 };
 
 // Which sub-tab(s) of the "access" category an individual permission holder
@@ -1686,6 +1697,20 @@ export function AdminView() {
           headers={headers}
           active={activeCategory === SECTION_CATEGORY["admin-client-documents"]}
           canManage={hasPermission(me, PERMISSIONS.clientDocumentsManage)}
+          viewAsActive={Boolean(me?.viewing_as)}
+        />
+      </section>
+
+      {/* ---------------- Merchandise Requests ---------------- */}
+      <section
+        id="admin-merchandise"
+        hidden={activeCategory !== SECTION_CATEGORY["admin-merchandise"]}
+        role="tabpanel"
+        aria-labelledby="admin-tab-merchandise"
+      >
+        <MerchandiseRequestsSection
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-merchandise"]}
           viewAsActive={Boolean(me?.viewing_as)}
         />
       </section>

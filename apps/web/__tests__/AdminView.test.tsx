@@ -2619,9 +2619,10 @@ describe("AdminView", () => {
       const tabs = within(tablist).getAllByRole("tab");
       // Overview, Access & Relationships, Team Assignments, Portal
       // Invitations, Impersonation, Dashboard Content, Client Documents
-      // (v2.16.0), Data Synchronization, Data Explorer, Audit Log - all 10
-      // categories for a full Portal Administrator.
-      expect(tabs).toHaveLength(10);
+      // (v2.16.0), Merchandise Requests (v2.17.0), Data Synchronization,
+      // Data Explorer, Audit Log - all 11 categories for a full Portal
+      // Administrator.
+      expect(tabs).toHaveLength(11);
       // Exact visual/DOM/keyboard/screen-reader order (mgmt-ux-viewas item
       // 6) - this literal sequence is the contract, not just the count.
       expect(tabs.map((t) => t.getAttribute("aria-label"))).toEqual([
@@ -2632,6 +2633,7 @@ describe("AdminView", () => {
         "Impersonation",
         "Dashboard Content",
         "Client Documents",
+        "Merchandise Requests",
         "Data Synchronization",
         "Data Explorer",
         "Audit Log",

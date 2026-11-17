@@ -160,7 +160,9 @@ def read_me(
         roles=sorted(permission_set.roles),
         permissions=sorted(permission_set.permissions),
         app_session_id=getattr(request.state, "app_session_id", None),
-        client_services=client_services_for_me(db, scope, permission_set, settings),
+        client_services=client_services_for_me(
+            db, scope, permission_set, settings, view_as_active=active_view_as is not None
+        ),
     )
 
 
