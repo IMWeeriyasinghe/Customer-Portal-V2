@@ -4124,6 +4124,7 @@ _TARGET_TYPE_LABELS: dict[str, str] = {
     "team_member_exclusion": "Team member override",
     "portal_preassignment": "Pending access assignment",
     "portal_announcement": "Announcement",
+    "client_document": "Client document",
     "sync_run": "BambooHR sync run",
     "user_client_assignment": "Client assignment",
     "system": "System",

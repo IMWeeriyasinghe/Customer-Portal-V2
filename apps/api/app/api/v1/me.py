@@ -9,6 +9,7 @@ from app.api.deps import (
     get_permissions,
     get_scope,
 )
+from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.models.assignment import DIJI_CS
 from app.models.client import Client
@@ -18,6 +19,7 @@ from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.repositories.employees import distinct_current_client_ids_for_employees
 from app.repositories.tour_state import list_tour_states_for_user, upsert_tour_state
 from app.schemas.me import ClientRelationshipOut, MeOut, TourStateOut, TourStateUpdateIn, ViewingAsOut
+from app.services.client_services import client_services_for_me
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
@@ -66,6 +68,7 @@ def read_me(
     permission_set: PermissionSet = Depends(get_permissions),
     active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> MeOut:
     if scope.is_portal_admin:
         # compute_scope() deliberately leaves visible_client_ids/
@@ -157,6 +160,7 @@ def read_me(
         roles=sorted(permission_set.roles),
         permissions=sorted(permission_set.permissions),
         app_session_id=getattr(request.state, "app_session_id", None),
+        client_services=client_services_for_me(db, scope, permission_set, settings),
     )
 
 

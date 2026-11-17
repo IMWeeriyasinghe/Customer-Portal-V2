@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1 import admin as admin_router
 from app.api.v1 import calendar as calendar_router
+from app.api.v1 import client_documents as client_documents_router
 from app.api.v1 import dashboard as dashboard_router
 from app.api.v1 import data_explorer as data_explorer_router
 from app.api.v1 import dev as dev_router
@@ -174,7 +175,14 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    # A route may ADD directives (e.g. client documents send `sandbox`);
+    # frame-ancestors 'none' is always kept, so this only ever tightens.
+    route_csp = response.headers.get("Content-Security-Policy")
+    response.headers["Content-Security-Policy"] = (
+        f"{route_csp}; frame-ancestors 'none'"
+        if route_csp and "frame-ancestors" not in route_csp
+        else "frame-ancestors 'none'"
+    )
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -236,6 +244,8 @@ app.include_router(admin_router.router, prefix="/api/v1")
 app.include_router(invitations_router.router, prefix="/api/v1")
 app.include_router(data_explorer_router.router, prefix="/api/v1")
 app.include_router(dashboard_router.router, prefix="/api/v1")
+app.include_router(client_documents_router.router, prefix="/api/v1")
+app.include_router(client_documents_router.admin_router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")

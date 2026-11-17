@@ -10,6 +10,12 @@ export interface NavItem {
    * delegated Management role (Content Editor, Operations Manager, ...).
    */
   managementOnly?: boolean;
+  /**
+   * Shown only when /api/v1/me reports at least one Client Service the
+   * (View-As-aware) identity is eligible for. The API applies the same rule
+   * on every Client Services endpoint, so hiding here is cosmetic only.
+   */
+  clientServicesOnly?: boolean;
 }
 
 /**
@@ -27,6 +33,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/staff", label: "Assigned Team", icon: "👥" },
   { href: "/leave", label: "Leave", icon: "🏖️" },
   { href: "/calendar", label: "Calendar", icon: "📆" },
+  { href: "/services", label: "Client Services", icon: "🧰", clientServicesOnly: true },
   { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },
 ];
 

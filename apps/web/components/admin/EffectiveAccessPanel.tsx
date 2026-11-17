@@ -53,6 +53,7 @@ const AREA_META: { prefixes: string[]; label: string; unlocks: string }[] = [
   { prefixes: ["operational_audit.", "security_audit."], label: "Audit Log", unlocks: "read the portal's audit history" },
   { prefixes: ["portal_invitations."], label: "Portal Invitations", unlocks: "invite people to the portal and track rollout" },
   { prefixes: ["data_explorer."], label: "Data Explorer", unlocks: "browse the platform's underlying tables (read-only)" },
+  { prefixes: ["client_documents."], label: "Client Documents", unlocks: "upload and manage the PDF brochures each client sees in Client Services" },
 ];
 
 const BASELINE_GROUP = {

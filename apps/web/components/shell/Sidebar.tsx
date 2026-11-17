@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { hasAnyManagementPermission } from "@/lib/api";
+import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
@@ -15,6 +15,7 @@ const DATA_TOUR_BY_HREF: Record<string, string> = {
   "/staff": "nav-staff",
   "/leave": "nav-leave",
   "/calendar": "nav-calendar",
+  "/services": "nav-services",
   "/admin": "nav-management",
 };
 
@@ -28,7 +29,9 @@ export function Sidebar({
   const pathname = usePathname();
   const { me } = useMe();
   const showManagement = hasAnyManagementPermission(me);
-  const items = NAV_ITEMS.filter((item) => !item.managementOnly || showManagement);
+  const items = NAV_ITEMS.filter(
+    (item) => (!item.managementOnly || showManagement) && (!item.clientServicesOnly || hasAnyClientService(me)),
+  );
 
   return (
     <aside
