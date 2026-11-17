@@ -84,8 +84,13 @@ describe("EffectiveAccessPanel", () => {
     fireEvent.click(screen.getByText("Vera Viewer"));
     await waitFor(() => expect(screen.getByText(/Roles: org_wide_viewer/)).toBeInTheDocument());
 
-    // baseline (non-grantable) key is not shown as a card
-    expect(screen.queryByText("staff.view")).not.toBeInTheDocument();
+    // Uniform catalogue fix: a non-grantable key still renders as a card
+    // rather than disappearing - the catalogue shape must never vary per
+    // user. (ACCESS_BASE's effective_permissions already includes
+    // staff.view, so its control reads "Remove" here - what matters is
+    // that it is disabled, since there's no direct grant backing it.)
+    expect(screen.getByText("staff.view")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove staff.view")).toBeDisabled();
 
     // toggling opens an inline reason field (no window.prompt) + a preview
     fireEvent.click(screen.getByLabelText("Grant impersonation.use"));
@@ -182,5 +187,158 @@ describe("EffectiveAccessPanel", () => {
     await waitFor(() => expect(api.revokeUserPermission).toHaveBeenCalledWith(HEADERS, "u1", "impersonation.use"));
     expect(confirmSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  describe("uniform legacy permission catalogue", () => {
+    const CATALOGUE_WITH_LEGACY = {
+      permissions: [
+        ...CATALOGUE.permissions,
+        {
+          key: "team_assignments.manage",
+          description: "Manage team-scoped manager/employee assignments.",
+          granted_by_roles: [],
+          directly_grantable: false,
+        },
+      ],
+      roles: { portal_administrator: "Portal Administrator" },
+    };
+
+    it("shows the legacy card, disabled, for a user who never held it", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(CATALOGUE_WITH_LEGACY);
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+      await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+      fireEvent.click(screen.getByText("Vera Viewer"));
+      await waitFor(() => expect(screen.getByText("team_assignments.manage")).toBeInTheDocument());
+
+      expect(screen.getByText("Legacy · not newly grantable")).toBeInTheDocument();
+      expect(screen.getByText("Not historically held")).toBeInTheDocument();
+      expect(screen.getByLabelText("Grant team_assignments.manage")).toBeDisabled();
+      // Replacement permissions are surfaced so the admin knows what to grant instead.
+      expect(screen.getByText("team_assignments.manage_assignments")).toBeInTheDocument();
+    });
+
+    it("shows the legacy card as held + revocable for a user who historically holds it", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(CATALOGUE_WITH_LEGACY);
+      vi.mocked(api.getEffectiveAccess).mockResolvedValue({
+        ...ACCESS_BASE,
+        direct_permissions: ["team_assignments.manage"],
+        direct_grants: [
+          {
+            permission_key: "team_assignments.manage",
+            granted_by_label: null,
+            granted_at: "2026-09-01T00:00:00Z",
+            reason: "Automatic migration: translated from legacy team_assignments.manage grant (v2.10.0)",
+            revoked_at: null,
+            revoked_by_label: null,
+          },
+        ],
+        effective_permissions: ["dashboard.view", "staff.view", "team_assignments.manage"],
+      });
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+      await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+      fireEvent.click(screen.getByText("Vera Viewer"));
+      await waitFor(() => expect(screen.getByText("Legacy · not newly grantable")).toBeInTheDocument());
+
+      expect(screen.queryByText("Not historically held")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Remove team_assignments.manage")).toBeChecked();
+      expect(screen.getByLabelText("Remove team_assignments.manage")).not.toBeDisabled();
+
+      // Still revocable through the normal flow.
+      fireEvent.click(screen.getByLabelText("Remove team_assignments.manage"));
+      expect(screen.getByRole("button", { name: "Remove grant" })).toBeInTheDocument();
+    });
+  });
+
+  describe("catalogue classification", () => {
+    const FULL_CATALOGUE = {
+      permissions: [
+        { key: "staff.view", description: "View the Assigned Team", granted_by_roles: [], directly_grantable: false, is_baseline: true, not_grantable_reason: "baseline" as const, replaced_by: [] },
+        { key: "access_relationships.view", description: "View client relationships", granted_by_roles: [], directly_grantable: true, is_baseline: false, not_grantable_reason: null, replaced_by: [] },
+        { key: "access_effective.manage", description: "Grant or revoke one capability", granted_by_roles: [], directly_grantable: false, is_baseline: false, not_grantable_reason: "portal_administrator_only" as const, replaced_by: [] },
+        { key: "access.manage", description: "Legacy access", granted_by_roles: [], directly_grantable: false, is_baseline: false, not_grantable_reason: "legacy" as const, replaced_by: ["access_users.view", "access_lookup.view"] },
+        { key: "sync.view", description: "View sync history", granted_by_roles: ["portal_operations_manager"], directly_grantable: true, is_baseline: false, not_grantable_reason: null, replaced_by: [] },
+      ],
+      roles: { portal_administrator: "Portal Administrator" },
+    };
+
+    async function openFor(name: string) {
+      fireEvent.click(screen.getByRole("button", { name: /Effective access/i }));
+      await waitFor(() => expect(api.getPermissionCatalogue).toHaveBeenCalled());
+      fireEvent.click(screen.getByText(name));
+      await waitFor(() => expect(screen.getByText("staff.view")).toBeInTheDocument());
+    }
+
+    function cardKeys(container: HTMLElement): string[] {
+      return [...container.querySelectorAll(".font-mono")].map((n) => n.textContent ?? "").sort();
+    }
+
+    it("renders the identical card set for two users with different grants", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(FULL_CATALOGUE);
+      const users = [
+        USERS[0],
+        { id: "u3", email: "carla@example.com", display_name: "Carla Holder", is_active: true },
+      ];
+      vi.mocked(api.getEffectiveAccess).mockImplementation(async (_h, id) =>
+        id === "u3"
+          ? {
+              ...ACCESS_BASE,
+              user_id: "u3",
+              display_name: "Carla Holder",
+              direct_permissions: ["access.manage"],
+              direct_grants: [
+                { permission_key: "access.manage", granted_by_label: null, granted_at: "2026-09-01T00:00:00Z", reason: "legacy", revoked_at: null, revoked_by_label: null },
+              ],
+              effective_permissions: ["dashboard.view", "staff.view", "access.manage"],
+            }
+          : ACCESS_BASE,
+      );
+      const first = render(<EffectiveAccessPanel headers={HEADERS} users={users} canManage />);
+      await openFor("Vera Viewer");
+      const veraKeys = cardKeys(first.container);
+      first.unmount();
+
+      const second = render(<EffectiveAccessPanel headers={HEADERS} users={users} canManage />);
+      await openFor("Carla Holder");
+      await waitFor(() => expect(screen.getByLabelText("Remove access.manage")).toBeChecked());
+      expect(cardKeys(second.container)).toEqual(veraKeys);
+      expect(veraKeys).toEqual(FULL_CATALOGUE.permissions.map((p) => p.key).sort());
+    });
+
+    it("puts baseline keys in their own group, never offerable", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(FULL_CATALOGUE);
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      await openFor("Vera Viewer");
+      expect(screen.getByText("Baseline — every signed-in user")).toBeInTheDocument();
+      expect(screen.getByText("Baseline · held by every active user")).toBeInTheDocument();
+      const ctrl = screen.getByLabelText("Remove staff.view");
+      expect(ctrl).toBeDisabled();
+      expect(ctrl).toHaveAttribute("title", expect.stringMatching(/every active user/));
+      // No "replacement" wording on a baseline key.
+      expect(ctrl.getAttribute("title")).not.toMatch(/replacement/i);
+    });
+
+    it("labels Portal-Administrator-only and legacy keys by reason", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(FULL_CATALOGUE);
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      await openFor("Vera Viewer");
+      expect(screen.getByText("Portal Administrator role only")).toBeInTheDocument();
+      expect(screen.getByLabelText("Grant access_effective.manage")).toHaveAttribute(
+        "title",
+        expect.stringMatching(/Portal Administrator role/),
+      );
+      expect(screen.getByLabelText("Grant access.manage")).toHaveAttribute("title", expect.stringMatching(/replacement/));
+      // replacements come from the API's replaced_by
+      expect(screen.getByText("access_lookup.view")).toBeInTheDocument();
+    });
+
+    it("groups granular access_* keys under Access & Relationships, not Other", async () => {
+      vi.mocked(api.getPermissionCatalogue).mockResolvedValue(FULL_CATALOGUE);
+      render(<EffectiveAccessPanel headers={HEADERS} users={USERS} canManage />);
+      await openFor("Vera Viewer");
+      expect(screen.getByText("Access & Relationships")).toBeInTheDocument();
+      expect(screen.queryByText("Other")).not.toBeInTheDocument();
+    });
   });
 });

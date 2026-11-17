@@ -73,6 +73,7 @@ from app.models.preassignment_team_exclusion import (
     PortalPreassignmentTeamExclusion,
 )
 from app.models.rbac import (
+    BASELINE_PERMISSIONS,
     FIXED_GRANTABLE_ROLES,
     GRANTABLE_DIRECT_PERMISSIONS,
     LEGACY_NON_GRANTABLE_REPLACEMENTS,
@@ -3001,6 +3002,18 @@ _ROLES_GRANTING: dict[str, list[str]] = {
 }
 
 
+def _not_grantable_reason(key: str, grantable: set[str]) -> str | None:
+    """Why a catalogue key can't be newly granted to one user, so the
+    Effective Access panel can label it correctly instead of guessing."""
+    if key in grantable:
+        return None
+    if key in BASELINE_PERMISSIONS:
+        return "baseline"
+    if key in LEGACY_NON_GRANTABLE_REPLACEMENTS:
+        return "legacy"
+    return "portal_administrator_only"
+
+
 @router.get("/permission-catalogue", response_model=PermissionCatalogueOut)
 def get_permission_catalogue(
     admin: User = Depends(
@@ -3024,6 +3037,9 @@ def get_permission_catalogue(
                 description=description,
                 granted_by_roles=_ROLES_GRANTING.get(key, []),
                 directly_grantable=key in grantable,
+                is_baseline=key in BASELINE_PERMISSIONS,
+                not_grantable_reason=_not_grantable_reason(key, grantable),
+                replaced_by=list(LEGACY_NON_GRANTABLE_REPLACEMENTS.get(key, ())),
             )
             for key, description in PERMISSION_CATALOGUE.items()
         ],

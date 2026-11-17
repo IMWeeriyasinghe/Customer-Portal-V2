@@ -308,3 +308,171 @@ def test_permission_catalogue_lists_grantable_flags(rbac_seeded, client_factory)
     assert by_key["staff.view"]["directly_grantable"] is False
     assert "portal_operations_manager" in by_key["sync.view"]["granted_by_roles"]
     assert body["roles"]["portal_administrator"] == "Portal Administrator"
+
+
+# --------------------------------------------------------------------------- #
+# Uniform Effective Access catalogue (consistency fix)                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_permission_catalogue_is_identical_regardless_of_target_users_grants(rbac_seeded, client_factory):
+    """
+    The catalogue endpoint takes no user parameter and must never vary with
+    who happens to hold what - it is the single authoritative definition the
+    Effective Access UI renders for every selected user. Prove this by
+    comparing the catalogue before and after a legacy direct grant exists
+    for one specific user (the "Carla" scenario) - the set of catalogue
+    KEYS returned must be byte-for-byte identical either way, including the
+    legacy, non-grantable ones.
+    """
+    db = rbac_seeded["db"]
+    admin = client_factory("admin")
+
+    before = admin.get("/api/v1/admin/permission-catalogue").json()
+    before_keys = {p["key"] for p in before["permissions"]}
+    assert "team_assignments.manage" in before_keys, "legacy key must remain in the catalogue"
+
+    from app.repositories.rbac import grant_permission
+
+    carla = rbac_seeded["users"]["no_relationship"]
+    grant_permission(
+        db, user_id=carla.id, permission_key="team_assignments.manage",
+        granted_by_user_id=None, reason="Pre-existing legacy grant",
+    )
+    db.commit()
+
+    after = admin.get("/api/v1/admin/permission-catalogue").json()
+    after_keys = {p["key"] for p in after["permissions"]}
+    assert after_keys == before_keys
+
+    # directly_grantable is a catalogue-level flag, not a per-user one.
+    before_flags = {p["key"]: p["directly_grantable"] for p in before["permissions"]}
+    after_flags = {p["key"]: p["directly_grantable"] for p in after["permissions"]}
+    assert before_flags == after_flags
+    assert before_flags["team_assignments.manage"] is False
+
+
+def test_legacy_permission_still_visible_in_effective_access_for_non_holder(rbac_seeded, client_factory):
+    """
+    'Tarushi' (never held the legacy key) must still see it represented in
+    her own effective-access payload as NOT held, distinguishably from a
+    user who does hold it ('Carla') - the catalogue + per-user grant state
+    together must let the UI render the same card for both, differing only
+    in state. The backend already does this (direct_grants is simply empty
+    for Tarushi); this test pins that contract so a future regression is
+    caught at the API layer, independent of any frontend rendering choice.
+    """
+    db = rbac_seeded["db"]
+    admin = client_factory("admin")
+    tarushi = rbac_seeded["users"]["client_user_a"]
+    carla = rbac_seeded["users"]["no_relationship"]
+
+    from app.repositories.rbac import grant_permission
+
+    grant_permission(
+        db, user_id=carla.id, permission_key="team_assignments.manage",
+        granted_by_user_id=None, reason="Pre-existing legacy grant",
+    )
+    db.commit()
+
+    catalogue_keys = {
+        p["key"] for p in admin.get("/api/v1/admin/permission-catalogue").json()["permissions"]
+    }
+    assert "team_assignments.manage" in catalogue_keys
+
+    tarushi_access = admin.get(f"/api/v1/admin/users/{tarushi.id}/effective-access").json()
+    carla_access = admin.get(f"/api/v1/admin/users/{carla.id}/effective-access").json()
+
+    assert "team_assignments.manage" not in {g["permission_key"] for g in tarushi_access["direct_grants"]}
+    assert "team_assignments.manage" in {
+        g["permission_key"] for g in carla_access["direct_grants"] if g["revoked_at"] is None
+    }
+
+
+def test_legacy_permission_cannot_be_newly_granted_via_api(rbac_seeded, client_factory):
+    """Confirms the non-grantable guard for team_assignments.manage specifically
+    (access.manage's equivalent is already covered by test_legacy_permission_transition.py)."""
+    target = rbac_seeded["users"]["no_relationship"]
+    resp = client_factory("admin").post(
+        f"/api/v1/admin/users/{target.id}/permissions",
+        json={"permission_key": "team_assignments.manage", "reason": "trying to grant the legacy key"},
+    )
+    assert resp.status_code == 400
+
+
+def test_legacy_grant_is_still_revocable(rbac_seeded, client_factory):
+    db = rbac_seeded["db"]
+    target = rbac_seeded["users"]["no_relationship"]
+
+    from app.repositories.rbac import grant_permission
+
+    grant_permission(
+        db, user_id=target.id, permission_key="team_assignments.manage",
+        granted_by_user_id=None, reason="Pre-existing legacy grant",
+    )
+    db.commit()
+
+    r = client_factory("admin").delete(f"/api/v1/admin/users/{target.id}/permissions/team_assignments.manage")
+    assert r.status_code == 200, r.text
+    assert "team_assignments.manage" not in compute_permissions(db, target).permissions
+
+
+def test_granular_team_assignments_permissions_remain_independently_grantable(rbac_seeded, client_factory):
+    target = rbac_seeded["users"]["no_relationship"]
+    admin = client_factory("admin")
+    granular_keys = (
+        "team_assignments.view",
+        "team_assignments.manage_assignments",
+        "team_assignments.manage_exclusions",
+    )
+    for key in granular_keys:
+        resp = admin.post(
+            f"/api/v1/admin/users/{target.id}/permissions",
+            json={"permission_key": key, "reason": "granular grant"},
+        )
+        assert resp.status_code == 201, (key, resp.text)
+
+
+def test_admin_clients_stays_access_manage_only(client_factory, seeded):
+    """
+    Uniform-catalogue work must not widen GET /admin/clients: holders of the
+    granular access_relationships.* keys use /admin/clients/lookup instead.
+    """
+    from app.models.rbac import UserPermissionGrant
+
+    db = seeded["db"]
+    user = seeded["users"]["no_relationship"]
+    for key in ("access_relationships.view", "access_relationships.manage"):
+        db.add(UserPermissionGrant(user_id=user.id, permission_key=key, reason="test"))
+    db.commit()
+
+    c = client_factory("no_relationship")
+    assert c.get("/api/v1/admin/clients").status_code == 403
+    assert c.get("/api/v1/admin/clients/lookup").status_code == 200
+
+
+def test_permission_catalogue_classifies_non_grantable_keys(rbac_seeded, client_factory):
+    body = client_factory("admin").get("/api/v1/admin/permission-catalogue").json()
+    by_key = {p["key"]: p for p in body["permissions"]}
+
+    for key in ("dashboard.view", "staff.view", "leave.view", "calendar.view"):
+        assert by_key[key]["is_baseline"] is True
+        assert by_key[key]["not_grantable_reason"] == "baseline"
+
+    assert by_key["team_assignments.manage"]["not_grantable_reason"] == "legacy"
+    assert "team_assignments.view" in by_key["team_assignments.manage"]["replaced_by"]
+    assert by_key["access.manage"]["not_grantable_reason"] == "legacy"
+    assert by_key["access_effective.manage"]["not_grantable_reason"] == "portal_administrator_only"
+
+    assert by_key["sync.view"]["not_grantable_reason"] is None
+    assert by_key["sync.view"]["is_baseline"] is False
+    assert by_key["sync.view"]["replaced_by"] == []
+
+
+def test_baseline_permission_cannot_be_directly_granted(rbac_seeded, client_factory):
+    target = rbac_seeded["users"]["no_relationship"]
+    resp = client_factory("admin").post(
+        f"/api/v1/admin/users/{target.id}/permissions",
+        json={"permission_key": "leave.view", "reason": "baseline is implicit"},
+    )
+    assert resp.status_code == 400
