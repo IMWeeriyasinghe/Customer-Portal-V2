@@ -7,6 +7,7 @@ from app.models.audit import AuditEvent
 from app.models.audit_hold import AuditHold
 from app.models.audit_retention_config import AuditRetentionConfig
 from app.models.client import Client
+from app.models.client_document import ClientDocument
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 from app.models.derived_access import DerivedAccessGrant, DerivedAccessSuppression
 from app.models.derived_access_config import DerivedAccessConfig
@@ -30,6 +31,7 @@ __all__ = [
     "AuditHold",
     "AuditRetentionConfig",
     "Client",
+    "ClientDocument",
     "ClientManager",
     "DerivedAccessConfig",
     "DerivedAccessGrant",

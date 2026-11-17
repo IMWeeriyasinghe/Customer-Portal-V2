@@ -104,6 +104,12 @@ class MeOut(BaseModel):
     # stores it and sends it back as X-App-Session so an explicit sign-out
     # closes exactly this session. Never a secret.
     app_session_id: str | None = None
+    # Client Services the effective identity may use, keyed by service
+    # ("brochures"; "merchandise" from v2.17.0) -> eligible client ids.
+    # Computed by app/services/client_services.py - the same rule every
+    # Client Services endpoint enforces. A service absent here is not
+    # available; the frontend hides it but the backend still enforces.
+    client_services: dict[str, list[uuid.UUID]] = {}
 
 
 class TourStateOut(BaseModel):

@@ -309,6 +309,17 @@ class Settings(BaseSettings):
     azure_storage_account_name: str = ""
     azure_storage_container_name: str = ""
 
+    # Client Services brochures/documents (v2.16.0). A SEPARATE private store
+    # from the announcement media above, so GET /dashboard/media/{filename}
+    # (any authenticated user) can never reach a client's document: azure
+    # backend -> its own container in the same storage account; local
+    # backend -> its own directory. Only the authorization-checked
+    # /client-documents endpoints read from it.
+    client_documents_enabled: bool = True
+    client_documents_container_name: str = "portal-client-documents"
+    client_documents_dir: str = str(_API_ROOT / "data" / "client-documents")
+    client_document_max_bytes: int = 20 * 1024 * 1024
+
     # Whether a verified-complete sync automatically physically purges
     # confirmed-inactive (Inactive/Terminated) employee projections and
     # their dependent portal-cached records - the documented, approved
@@ -402,6 +413,16 @@ class Settings(BaseSettings):
             if missing_storage:
                 raise ValueError(
                     "CONTENT_STORAGE_BACKEND=azure requires: " + ", ".join(missing_storage)
+                )
+            if self.client_documents_enabled and (
+                not self.client_documents_container_name
+                or self.client_documents_container_name == self.azure_storage_container_name
+            ):
+                # Sharing the announcement container would let the
+                # any-authenticated-user media proxy serve client documents.
+                raise ValueError(
+                    "CLIENT_DOCUMENTS_CONTAINER_NAME must be set and must differ from "
+                    "AZURE_STORAGE_CONTAINER_NAME"
                 )
         return self
 

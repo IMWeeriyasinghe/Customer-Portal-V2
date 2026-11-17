@@ -71,11 +71,12 @@ def _valid_object_name(name: str) -> bool:
 class LocalContentStorage:
     """Local-dev/UAT filesystem backend - the original, unchanged on-disk behavior."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, root: str | None = None) -> None:
         self._settings = settings
+        self._root_dir = root
 
     def _root(self) -> Path:
-        root = Path(self._settings.announcement_media_dir)
+        root = Path(self._root_dir or self._settings.announcement_media_dir)
         root.mkdir(parents=True, exist_ok=True)
         return root
 
@@ -172,6 +173,19 @@ def get_storage(settings: Settings) -> ObjectStorage:
     if settings.content_storage_backend == "azure":
         return _cached_azure_storage(settings.azure_storage_account_name, settings.azure_storage_container_name)
     return LocalContentStorage(settings)
+
+
+def get_document_storage(settings: Settings) -> ObjectStorage:
+    """
+    The Client Services document store (v2.16.0) - deliberately NOT the
+    announcement store above: its own Azure container (same storage account,
+    same managed identity) or its own local directory. Nothing here is ever
+    reachable through MEDIA_URL_PREFIX; client documents are only streamed by
+    the authorization-checked /client-documents endpoints.
+    """
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(settings.azure_storage_account_name, settings.client_documents_container_name)
+    return LocalContentStorage(settings, root=settings.client_documents_dir)
 
 
 def save_upload(body: bytes, *, settings: Settings) -> str:

@@ -169,6 +169,103 @@ async function apiFetchPaged<T>(
   };
 }
 
+/** Multipart request with arbitrary fields + an optional file (POST or PUT). */
+async function apiMultipart<T>(
+  path: string,
+  auth: AuthHeaders,
+  method: "POST" | "PUT",
+  fields: Record<string, string | null | undefined>,
+  file?: File,
+): Promise<T> {
+  if (!auth) {
+    throw new ApiError(401, "Not signed in", "not_signed_in");
+  }
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) {
+    if (v != null) form.append(k, v);
+  }
+  if (file) form.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiBaseUrl}${path}`, { method, headers: { ...auth }, body: form });
+  } catch {
+    throw new ApiError(0, "Could not reach the API", "network_unavailable");
+  }
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") message = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response.json() as Promise<T>;
+}
+
+/** Authenticated binary GET (a plain <a href> cannot carry the bearer token). */
+export async function apiFetchBlob(path: string, auth: AuthHeaders): Promise<Blob> {
+  if (!auth) {
+    throw new ApiError(401, "Not signed in", "not_signed_in");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiBaseUrl}${path}`, { headers: { ...auth } });
+  } catch {
+    throw new ApiError(0, "Could not reach the API", "network_unavailable");
+  }
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") message = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response.blob();
+}
+
+export interface ClientDocument {
+  id: string;
+  title: string;
+  description: string | null;
+  uploaded_at: string;
+  updated_at: string;
+  size_bytes: number;
+}
+
+export interface ClientDocumentGroup {
+  client_id: string;
+  client_name: string;
+  documents: ClientDocument[];
+}
+
+export interface AdminClientDocument {
+  id: string;
+  client_id: string;
+  client_name: string;
+  title: string;
+  description: string | null;
+  original_filename: string;
+  size_bytes: number;
+  sha256: string;
+  uploaded_at: string;
+  updated_at: string;
+  uploaded_by_label: string | null;
+  updated_by_label: string | null;
+  file_replaced_at: string | null;
+}
+
+export interface AdminClientDocumentPage {
+  items: AdminClientDocument[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 /** Multipart upload, separate from apiFetch since that always JSON-encodes its body. */
 async function apiUpload<T>(path: string, auth: AuthHeaders, file: File): Promise<T> {
   if (!auth) {
@@ -263,7 +360,14 @@ export interface Me {
   // auditing resolved one. The SPA stores it and sends it back as
   // X-App-Session so signOut() ends exactly this session.
   app_session_id?: string | null;
+  // Client Services the (View-As-aware) identity may use: service key ->
+  // eligible client ids. Computed by the API with the exact rule its
+  // endpoints enforce; absent/empty = not available (hide it). Optional so
+  // an older API build still parses.
+  client_services?: Partial<Record<ClientServiceKey, string[]>>;
 }
+
+export type ClientServiceKey = "brochures";
 
 // Permission keys the UI gates on. Mirrors app/models/rbac.py's catalogue.
 export const PERMISSIONS = {
@@ -300,6 +404,8 @@ export const PERMISSIONS = {
   dataExplorerView: "data_explorer.view",
   portalInvitationsManage: "portal_invitations.manage",
   portalInvitationsTestDelivery: "portal_invitations.test_delivery",
+  clientDocumentsView: "client_documents.view",
+  clientDocumentsManage: "client_documents.manage",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -332,7 +438,18 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.dataExplorerView,
   PERMISSIONS.portalInvitationsManage,
   PERMISSIONS.portalInvitationsTestDelivery,
+  // client_documents.view is a baseline key (every user) - never Management.
+  PERMISSIONS.clientDocumentsManage,
 ];
+
+/** Client ids for a Client Service, or [] when the service isn't available to this identity. */
+export function clientServiceClientIds(me: Me | null | undefined, key: ClientServiceKey): string[] {
+  return me?.client_services?.[key] ?? [];
+}
+
+export function hasAnyClientService(me: Me | null | undefined): boolean {
+  return Object.values(me?.client_services ?? {}).some((ids) => (ids?.length ?? 0) > 0);
+}
 
 export interface TourState {
   tour_id: string;
@@ -1755,6 +1872,43 @@ export const api = {
     apiFetch<PortalAnnouncementAdmin>(`/api/v1/admin/announcements/${id}`, auth, { method: "PATCH", body }),
   deleteAnnouncement: (auth: AuthHeaders, id: string) =>
     apiFetch<void>(`/api/v1/admin/announcements/${id}`, auth, { method: "DELETE" }),
+  // ---- Client Services: brochures & documents (v2.16.0) ----
+  listClientDocuments: (auth: AuthHeaders) => apiFetch<ClientDocumentGroup[]>("/api/v1/client-documents", auth),
+  getClientDocumentBlob: (auth: AuthHeaders, id: string, disposition: "inline" | "attachment") =>
+    apiFetchBlob(`/api/v1/client-documents/${id}/content?disposition=${disposition}`, auth),
+  listAdminClientDocuments: (
+    auth: AuthHeaders,
+    opts: { clientId?: string; q?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.clientId) p.set("client_id", opts.clientId);
+    if (opts.q) p.set("q", opts.q);
+    if (opts.page) p.set("page", String(opts.page));
+    if (opts.pageSize) p.set("page_size", String(opts.pageSize));
+    const qs = p.toString();
+    return apiFetch<AdminClientDocumentPage>(`/api/v1/admin/client-documents${qs ? `?${qs}` : ""}`, auth);
+  },
+  listDocumentClients: (auth: AuthHeaders) =>
+    apiFetch<{ id: string; name: string }[]>("/api/v1/admin/client-documents/clients", auth),
+  getAdminClientDocumentBlob: (auth: AuthHeaders, id: string, disposition: "inline" | "attachment") =>
+    apiFetchBlob(`/api/v1/admin/client-documents/${id}/content?disposition=${disposition}`, auth),
+  uploadClientDocument: (
+    auth: AuthHeaders,
+    input: { clientId: string; title: string; description?: string; file: File },
+  ) =>
+    apiMultipart<AdminClientDocument>(
+      "/api/v1/admin/client-documents",
+      auth,
+      "POST",
+      { client_id: input.clientId, title: input.title, description: input.description ?? "" },
+      input.file,
+    ),
+  updateClientDocument: (auth: AuthHeaders, id: string, input: { title?: string; description?: string | null }) =>
+    apiFetch<AdminClientDocument>(`/api/v1/admin/client-documents/${id}`, auth, { method: "PATCH", body: input }),
+  replaceClientDocumentFile: (auth: AuthHeaders, id: string, file: File) =>
+    apiMultipart<AdminClientDocument>(`/api/v1/admin/client-documents/${id}/file`, auth, "PUT", {}, file),
+  deleteClientDocument: (auth: AuthHeaders, id: string) =>
+    apiFetch<void>(`/api/v1/admin/client-documents/${id}`, auth, { method: "DELETE" }),
   uploadAnnouncementMedia: (auth: AuthHeaders, file: File) =>
     apiUpload<{ url: string }>("/api/v1/admin/announcements/media", auth, file),
   uploadAnnouncementAttachment: (auth: AuthHeaders, file: File) =>

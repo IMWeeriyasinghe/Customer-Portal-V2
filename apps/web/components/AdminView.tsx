@@ -37,6 +37,7 @@ import { TeamAssignmentsSection } from "./admin/TeamAssignmentsSection";
 import { UsersSection } from "./admin/UsersSection";
 import { SyncSection } from "./admin/SyncSection";
 import { AuditHistorySection } from "./admin/AuditHistorySection";
+import { ClientDocumentsSection } from "./admin/ClientDocumentsSection";
 import { DataExplorerSection } from "./admin/DataExplorerSection";
 import { DerivedAccessSection } from "./admin/DerivedAccessSection";
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
@@ -44,6 +45,7 @@ import {
   AccessIcon,
   AuditIcon,
   ContentIcon,
+  ClientDocumentsIcon,
   DataExplorerIcon,
   ImpersonationIcon,
   InvitationsIcon,
@@ -125,6 +127,12 @@ const ADMIN_CATEGORIES = [
     description: "Manage the Dashboard hero carousel and news feed, including images and attachments.",
   },
   {
+    id: "documents",
+    label: "Client Documents",
+    shortLabel: "Documents",
+    description: "Upload and manage the PDF brochures and documents each client sees in Client Services.",
+  },
+  {
     id: "sync",
     label: "Data Synchronization",
     shortLabel: "Data Sync",
@@ -154,6 +162,7 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   impersonation: ImpersonationIcon,
   audit: AuditIcon,
   explorer: DataExplorerIcon,
+  documents: ClientDocumentsIcon,
 };
 
 const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
@@ -168,6 +177,7 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-sync": "sync",
   "admin-audit": "audit",
   "admin-explorer": "explorer",
+  "admin-client-documents": "documents",
 };
 
 // Each Management tab is shown only when the caller holds AT LEAST ONE of
@@ -208,6 +218,7 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   impersonation: [PERMISSIONS.impersonationUse],
   audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
   explorer: [PERMISSIONS.dataExplorerView],
+  documents: [PERMISSIONS.clientDocumentsManage],
 };
 
 // Which sub-tab(s) of the "access" category an individual permission holder
@@ -1662,6 +1673,21 @@ export function AdminView() {
             active={activeCategory === SECTION_CATEGORY["admin-audit"] && auditSubsection === "retention"}
           /></div>
         )}
+      </section>
+
+      {/* ---------------- Client Documents ---------------- */}
+      <section
+        id="admin-client-documents"
+        hidden={activeCategory !== SECTION_CATEGORY["admin-client-documents"]}
+        role="tabpanel"
+        aria-labelledby="admin-tab-documents"
+      >
+        <ClientDocumentsSection
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-client-documents"]}
+          canManage={hasPermission(me, PERMISSIONS.clientDocumentsManage)}
+          viewAsActive={Boolean(me?.viewing_as)}
+        />
       </section>
 
       {/* ---------------- Data Explorer ---------------- */}

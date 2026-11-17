@@ -50,6 +50,13 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "announcement.create": "dashboard_content",
     "announcement.update": "dashboard_content",
     "announcement.delete": "dashboard_content",
+    # Client Services documents (v2.16.0) - Dijital-managed content, grouped
+    # with the other managed content (announcements + their attachments).
+    "client_document.uploaded": "dashboard_content",
+    "client_document.updated": "dashboard_content",
+    "client_document.replaced": "dashboard_content",
+    "client_document.deleted": "dashboard_content",
+    "client_document.storage_cleanup_failed": "dashboard_content",
     # --- Users & Access (everything else - identity, roles, relationships,
     # preassignments, impersonation, derived-access grants/config, purge) ---
     "role.granted": "users_access",

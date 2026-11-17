@@ -15,7 +15,7 @@ import { formatTimestamp } from "@/lib/datetime";
 import { SkeletonBlock } from "../ui/Skeleton";
 
 export type AdminCategoryId =
-  | "overview" | "access" | "team" | "content" | "sync" | "invitations" | "impersonation" | "audit" | "explorer";
+  | "overview" | "access" | "team" | "content" | "documents" | "sync" | "invitations" | "impersonation" | "audit" | "explorer";
 
 /**
  * Deep-link from an Overview widget to a Management tab, optionally with a

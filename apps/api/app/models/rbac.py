@@ -100,6 +100,12 @@ PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
 PERM_PORTAL_INVITATIONS_MANAGE = "portal_invitations.manage"
 PERM_PORTAL_INVITATIONS_TEST_DELIVERY = "portal_invitations.test_delivery"
+# Client Services (v2.16.0). client_documents.view is a BASELINE capability:
+# it opens nothing by itself - which clients' documents a user may read is
+# decided per request from their own ACTIVE client relationships
+# (app/services/client_services.py), never from this key alone.
+PERM_CLIENT_DOCUMENTS_VIEW = "client_documents.view"
+PERM_CLIENT_DOCUMENTS_MANAGE = "client_documents.manage"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -110,6 +116,7 @@ BASELINE_PERMISSIONS: tuple[str, ...] = (
     PERM_STAFF_VIEW,
     PERM_LEAVE_VIEW,
     PERM_CALENDAR_VIEW,
+    PERM_CLIENT_DOCUMENTS_VIEW,
 )
 
 # key -> human description (used by the migration seed and seed_rbac_catalogue).
@@ -165,6 +172,13 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     PERM_PORTAL_INVITATIONS_MANAGE: (
         "Invite people to the portal and track rollout: select recipients, send single or controlled "
         "bulk invitations, preview the branded message, and see sent / failed / logged-in status."
+    ),
+    PERM_CLIENT_DOCUMENTS_VIEW: (
+        "View and download Client Services brochures and documents for clients the user has an "
+        "active Client User, Client Manager or Diji CS relationship with."
+    ),
+    PERM_CLIENT_DOCUMENTS_MANAGE: (
+        "Upload, rename, replace and remove client brochures and documents (Management → Client Documents)."
     ),
     PERM_PORTAL_INVITATIONS_TEST_DELIVERY: (
         "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "
