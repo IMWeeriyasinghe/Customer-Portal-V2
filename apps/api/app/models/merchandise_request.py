@@ -45,7 +45,13 @@ class MerchandiseRequest(UUIDPKMixin, TimestampMixin, Base):
     requester_name: Mapped[str] = mapped_column(Unicode(256))
     requester_email: Mapped[str] = mapped_column(String(320))
     item_key: Mapped[str] = mapped_column(String(64))
-    comment: Mapped[str | None] = mapped_column(Unicode(500), nullable=True)
+    # Free-text "additional details / special requirements" (size, colour,
+    # voucher value, delivery date, ... until structured fields exist).
+    comment: Mapped[str | None] = mapped_column(Unicode(2000), nullable=True)
+    # v2.17.2: positive whole number; 1 for rows recorded before it existed.
+    quantity: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    # v2.17.2: required for item_key == "other" only.
+    custom_item_name: Mapped[str | None] = mapped_column(Unicode(120), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_PENDING)
     hubspot_ticket_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)

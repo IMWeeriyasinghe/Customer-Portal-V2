@@ -269,6 +269,8 @@ export interface MerchandiseCatalogue {
   items: MerchandiseItem[];
   eligible_clients: { id: string; name: string }[];
   ticket_mode: "null" | "hubspot";
+  /** True during View-As: the form may be inspected but never submitted. */
+  read_only?: boolean;
 }
 
 export type MerchandiseStatus = "PENDING" | "SUBMITTED" | "RECORDED_ONLY" | "FAILED" | "UNCERTAIN";
@@ -280,6 +282,8 @@ export interface MerchandiseRequestResult {
   client_id: string;
   item_key: string;
   item_label: string;
+  quantity?: number;
+  custom_item_name?: string | null;
   submitted_at: string | null;
   created_at: string;
   hubspot_ticket_id: string | null;
@@ -297,6 +301,8 @@ export interface AdminMerchandiseRequest {
   requester_name: string;
   requester_email: string;
   comment: string | null;
+  quantity?: number;
+  custom_item_name?: string | null;
   hubspot_ticket_id: string | null;
   attempt_count: number;
   last_error_code: string | null;
@@ -421,6 +427,8 @@ export interface Me {
   // endpoints enforce; absent/empty = not available (hide it). Optional so
   // an older API build still parses.
   client_services?: Partial<Record<ClientServiceKey, string[]>>;
+  /** True during View-As: services are shown for inspection only (writes are refused server-side). */
+  client_services_read_only?: boolean;
 }
 
 export type ClientServiceKey = "brochures" | "merchandise";
@@ -1937,7 +1945,14 @@ export const api = {
     apiFetch<MerchandiseCatalogue>("/api/v1/merchandise/catalogue", auth),
   submitMerchandiseRequest: (
     auth: AuthHeaders,
-    input: { client_id: string; item_key: string; comment?: string; idempotency_key: string },
+    input: {
+      client_id: string;
+      item_key: string;
+      comment?: string;
+      quantity: number;
+      custom_item_name?: string;
+      idempotency_key: string;
+    },
   ) => apiFetch<MerchandiseRequestResult>("/api/v1/merchandise/requests", auth, { method: "POST", body: input }),
   listAdminMerchandiseRequests: (
     auth: AuthHeaders,

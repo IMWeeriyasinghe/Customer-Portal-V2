@@ -109,11 +109,21 @@ def test_only_client_users_and_managers_of_that_client_may_submit(
         assert fake.created == []
 
 
-def test_catalogue_lists_four_items_and_only_eligible_clients(client_factory, seeded, settings_override):
+def test_catalogue_lists_standard_items_plus_custom_and_only_eligible_clients(
+    client_factory, seeded, settings_override
+):
     body = client_factory("client_user_a").get("/api/v1/merchandise/catalogue").json()
-    assert [i["label"] for i in body["items"]] == ["T-Shirt", "Gift Voucher", "Gift Hamper", "Wellness Pack"]
+    assert [i["key"] for i in body["items"]] == [
+        "t_shirt",
+        "gift_voucher",
+        "gift_hamper",
+        "wellness_pack",
+        "other",
+    ]
+    assert [i["label"] for i in body["items"]][-1] == "Other / Custom Request"
     assert [c["name"] for c in body["eligible_clients"]] == ["Acme Corp"]
     assert body["ticket_mode"] == "null"
+    assert body["read_only"] is False
     assert client_factory("diji_cs_ab").get("/api/v1/merchandise/catalogue").status_code == 404
 
 
@@ -142,19 +152,151 @@ def test_unauthenticated_is_rejected(client_factory, seeded, settings_override):
 # --------------------------------------------------------------------------- #
 # View-As                                                                     #
 # --------------------------------------------------------------------------- #
-def test_view_as_can_never_submit_or_see_the_service(client_factory, seeded, fake, settings_override):
+def test_view_as_shows_the_service_read_only_but_can_never_submit(client_factory, seeded, fake, settings_override):
     admin = client_factory("admin")
     resp = admin.post(
         "/api/v1/admin/view-as",
         json={"target_user_id": str(seeded["users"]["client_user_a"].id), "reason": "QA"},
     )
     headers = {"X-View-As-Session": resp.json()["session_key"]}
-    assert _post(admin, _body(seeded["clients"]["a"].id), headers).status_code == 403
-    assert admin.get("/api/v1/merchandise/catalogue", headers=headers).status_code == 403
+    a = str(seeded["clients"]["a"].id)
     me = admin.get("/api/v1/me", headers=headers).json()
-    assert "merchandise" not in me["client_services"]
-    assert "brochures" in me["client_services"]  # read-only preview still works
+    assert me["client_services"]["merchandise"] == [a]  # same navigation as the customer
+    assert me["client_services"]["brochures"] == [a]
+    assert me["client_services_read_only"] is True
+    catalogue = admin.get("/api/v1/merchandise/catalogue", headers=headers)
+    assert catalogue.status_code == 200
+    assert catalogue.json()["read_only"] is True
+    assert [c["id"] for c in catalogue.json()["eligible_clients"]] == [a]
+    assert _post(admin, _body(seeded["clients"]["a"].id), headers).status_code == 403
+    assert _post(admin, _custom_body(seeded["clients"]["a"].id), headers).status_code == 403
+    assert seeded["db"].query(MerchandiseRequest).count() == 0
     assert fake.created == []
+    # Without View-As the admin (no relationship) still has no merchandise.
+    plain = admin.get("/api/v1/me")
+    assert plain.status_code == 200, plain.text
+    assert plain.json()["client_services_read_only"] is False
+    assert "merchandise" not in admin.get("/api/v1/me").json()["client_services"]
+
+
+def test_prospective_preview_shows_client_services_for_a_future_client_user(
+    client_factory, seeded, settings_override
+):
+    """v2.17.2 root cause: a PROSPECTIVE preview (never-signed-in Client
+    User/Manager) had an EMPTY permission set, so Client Services vanished.
+    It now gets the baseline keys the person will hold on first sign-in."""
+    from app.models.assignment import CLIENT_USER
+    from app.models.preassignment import STATUS_APPROVED, PortalPreassignment
+
+    db = seeded["db"]
+    db.add(
+        PortalPreassignment(
+            email="future.user@example.com",
+            email_normalized="future.user@example.com",
+            intended_role=CLIENT_USER,
+            client_id_hint=str(seeded["clients"]["a"].id),
+            status=STATUS_APPROVED,
+            mode="ADD",
+        )
+    )
+    db.commit()
+    admin = client_factory("admin")
+    resp = admin.post("/api/v1/admin/view-as", json={"target_email": "future.user@example.com", "reason": "QA"})
+    assert resp.status_code == 201, resp.text
+    headers = {"X-View-As-Session": resp.json()["session_key"]}
+    a = str(seeded["clients"]["a"].id)
+    me = admin.get("/api/v1/me", headers=headers).json()
+    assert me["permissions"] == []  # general capabilities are still not granted to a preview
+    assert me["client_services"] == {"brochures": [a], "merchandise": [a]}
+    assert me["client_services_read_only"] is True
+    assert admin.get("/api/v1/client-documents", headers=headers).status_code == 200
+    assert admin.get("/api/v1/merchandise/catalogue", headers=headers).json()["read_only"] is True
+    assert _post(admin, _body(seeded["clients"]["a"].id), headers).status_code == 403
+
+
+# --------------------------------------------------------------------------- #
+# Quantity and Other / Custom Request (v2.17.2)                               #
+# --------------------------------------------------------------------------- #
+def _custom_body(client_id, name="Branded umbrellas", details="Twenty navy umbrellas with our logo", **extra):
+    body = _body(client_id, item="other", comment=details)
+    body["custom_item_name"] = name
+    body.update(extra)
+    return body
+
+
+def test_standard_request_records_quantity(client_factory, seeded, fake, settings_override):
+    body = _body(seeded["clients"]["a"].id, item="t_shirt", comment="Sizes: 3x M, 2x L, navy")
+    body["quantity"] = 5
+    resp = _post(client_factory("client_user_a"), body)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["quantity"] == 5 and resp.json()["custom_item_name"] is None
+    row = seeded["db"].query(MerchandiseRequest).one()
+    assert row.quantity == 5 and row.comment == "Sizes: 3x M, 2x L, navy"
+    draft = fake.created[0]
+    assert "Quantity: 5" in draft.content and "Sizes: 3x M" in draft.content
+    assert f"Client ID: {seeded['clients']['a'].id}" in draft.content
+
+
+def test_quantity_defaults_to_one_and_must_be_a_positive_whole_number(
+    client_factory, seeded, fake, settings_override
+):
+    c = client_factory("client_user_a")
+    a = seeded["clients"]["a"].id
+    assert _post(c, _body(a)).json()["quantity"] == 1
+    for bad in (0, -1, 1.5, "two", 1001):
+        body = _body(a)
+        body["quantity"] = bad
+        assert _post(c, body).status_code == 422, bad
+
+
+def test_custom_request_is_recorded_with_name_and_description(client_factory, seeded, fake, settings_override):
+    resp = _post(client_factory("client_user_a"), _custom_body(seeded["clients"]["a"].id, quantity=20))
+    assert resp.status_code == 201, resp.text
+    out = resp.json()
+    assert out["item_key"] == "other" and out["item_label"] == "Other / Custom Request"
+    assert out["custom_item_name"] == "Branded umbrellas" and out["quantity"] == 20
+    draft = fake.created[0]
+    assert "Other / Custom Request: Branded umbrellas" in draft.subject
+    assert "Custom item: Branded umbrellas" in draft.content
+    assert "Quantity: 20" in draft.content and "Twenty navy umbrellas" in draft.content
+    log = client_factory("admin").get("/api/v1/admin/merchandise-requests").json()["items"][0]
+    assert log["custom_item_name"] == "Branded umbrellas" and log["quantity"] == 20
+
+
+@pytest.mark.parametrize(
+    ("name", "details"),
+    [
+        (None, "Twenty navy umbrellas"),
+        ("  ", "Twenty navy umbrellas"),
+        ("Umbrellas", None),
+        ("Umbrellas", "short"),
+    ],
+)
+def test_custom_request_requires_a_name_and_a_meaningful_description(
+    client_factory, seeded, fake, settings_override, name, details
+):
+    resp = _post(
+        client_factory("client_user_a"), _custom_body(seeded["clients"]["a"].id, name=name, details=details)
+    )
+    assert resp.status_code == 422
+    assert fake.created == []
+
+
+def test_custom_item_name_is_refused_for_standard_items(client_factory, seeded, fake, settings_override):
+    body = _body(seeded["clients"]["a"].id)
+    body["custom_item_name"] = "Something"
+    assert _post(client_factory("client_user_a"), body).status_code == 422
+
+
+def test_replaying_a_key_with_a_different_quantity_is_a_conflict(client_factory, seeded, fake, settings_override):
+    c = client_factory("client_user_a")
+    key = uuid.uuid4()
+    first = _body(seeded["clients"]["a"].id, key=key)
+    assert _post(c, first).status_code == 201
+    assert _post(c, first).status_code == 200  # identical replay -> original outcome
+    changed = dict(first, quantity=3)
+    assert _post(c, changed).status_code == 409
+    assert len(fake.created) == 1
 
 
 # --------------------------------------------------------------------------- #

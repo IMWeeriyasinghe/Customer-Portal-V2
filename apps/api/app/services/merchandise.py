@@ -78,6 +78,11 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
+def _item_title(req: MerchandiseRequest, item: MerchandiseItem) -> str:
+    base = f"{item.label}: {req.custom_item_name}" if req.custom_item_name else item.label
+    return f"{base} x {req.quantity}" if (req.quantity or 1) > 1 else base
+
+
 def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseItem) -> TicketDraft:
     submitted = _aware(req.created_at) or _now()
     lines = [
@@ -85,17 +90,20 @@ def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseIt
         "",
         f"Portal reference: {req.reference}",
         f"Client: {client_name}",
-        f"Item: {item.label}",
+        f"Client ID: {req.client_id}",
+        f"Item category: {item.label}",
+        *([f"Custom item: {req.custom_item_name}"] if req.custom_item_name else []),
+        f"Quantity: {req.quantity or 1}",
         f"Requested by: {req.requester_name} <{req.requester_email}>",
         f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
         f"Environment: {req.environment}",
         "",
-        "Comment:",
+        "Additional details / special requirements:",
         req.comment or "(none)",
     ]
     return TicketDraft(
         reference=req.reference,
-        subject=f"[{req.reference}] Merchandise request — {item.label} — {client_name}",
+        subject=f"[{req.reference}] Merchandise request — {_item_title(req, item)} — {client_name}",
         content="\n".join(lines),
     )
 
@@ -112,6 +120,7 @@ def _audit(db: Session, actor_id: uuid.UUID, action: str, req: MerchandiseReques
             "reference": req.reference,
             "client_id": str(req.client_id),
             "item": req.item_key,
+            "quantity": req.quantity,
             "status": req.status,
             **details,
         },
@@ -226,6 +235,8 @@ def submit_request(
     item: MerchandiseItem,
     comment: str | None,
     idempotency_key: uuid.UUID,
+    quantity: int = 1,
+    custom_item_name: str | None = None,
     transport: TicketTransport,
     settings: Settings,
 ) -> SubmitOutcome:
@@ -239,6 +250,8 @@ def submit_request(
             requester_email=actor.email,
             item_key=item.key,
             comment=comment,
+            quantity=quantity,
+            custom_item_name=custom_item_name,
             status=STATUS_PENDING,
             attempt_count=0,
             environment=settings.environment,
@@ -260,7 +273,13 @@ def submit_request(
             )
 
     # ---- replay of an existing key --------------------------------------
-    if existing.requester_user_id != actor.id or existing.client_id != client.id or existing.item_key != item.key:
+    if (
+        existing.requester_user_id != actor.id
+        or existing.client_id != client.id
+        or existing.item_key != item.key
+        or (existing.quantity or 1) != quantity
+        or (existing.custom_item_name or None) != custom_item_name
+    ):
         raise MerchandiseConflict()
     _expire_stale_pending(db, existing, settings, actor.id)
     if existing.status == STATUS_UNCERTAIN:

@@ -121,3 +121,28 @@ def test_delete_stored_media_never_touches_an_external_url_on_azure_backend(monk
     content_storage.delete_stored_media("https://cdn.example.com/photo.jpg", settings=_azure_settings())
 
     fake_container.delete_blob.assert_not_called()
+
+
+def test_document_storage_uses_its_own_container_with_dev_style_environment(monkeypatch):
+    """v2.17.2 regression: with CLIENT_DOCUMENTS_CONTAINER_NAME set in the
+    process environment (as on every App Service), building the document
+    store re-validated a fresh Settings() whose announcement container had
+    been overwritten with the document container -> ValidationError -> every
+    Dev upload returned 503."""
+    monkeypatch.setenv("CONTENT_STORAGE_BACKEND", "azure")
+    monkeypatch.setenv("AZURE_STORAGE_ACCOUNT_NAME", "stdtnextportaldev")
+    monkeypatch.setenv("AZURE_STORAGE_CONTAINER_NAME", "portal-announcements")
+    monkeypatch.setenv("CLIENT_DOCUMENTS_CONTAINER_NAME", "portal-client-documents")
+    fake_service_cls, _, _ = _install_fake_blob_sdk(monkeypatch)
+    settings = Settings(
+        content_storage_backend="azure",
+        azure_storage_account_name="stdtnextportaldev",
+        azure_storage_container_name="portal-announcements",
+        client_documents_container_name="portal-client-documents",
+    )
+
+    content_storage.get_document_storage(settings)
+    content_storage.get_storage(settings)
+
+    containers = [c.args[0] for c in fake_service_cls.return_value.get_container_client.call_args_list]
+    assert containers == ["portal-client-documents", "portal-announcements"]

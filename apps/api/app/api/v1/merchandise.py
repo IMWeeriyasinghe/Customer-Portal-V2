@@ -18,7 +18,14 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_no_active_view_as, require_permission
+from app.api.deps import (
+    get_active_view_as_session,
+    get_client_service_permissions,
+    get_current_user,
+    get_scope,
+    require_no_active_view_as,
+    require_permission,
+)
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.integrations.hubspot.client import TicketTransport, get_ticket_transport
@@ -34,6 +41,7 @@ from app.models.merchandise_request import (
 )
 from app.models.rbac import PERM_MERCHANDISE_REQUESTS_VIEW
 from app.models.user import User
+from app.models.view_as import ViewAsSession
 from app.schemas.merchandise import (
     AdminLinkTicketIn,
     AdminMerchandiseRequestOut,
@@ -54,9 +62,15 @@ from app.services.merchandise import (
     requests_in_last_hour,
     submit_request,
 )
-from app.services.merchandise_catalogue import MERCHANDISE_CATALOGUE, available_items, item_by_key
-from app.services.permissions import compute_permissions
-from app.services.scope import compute_scope
+from app.services.merchandise_catalogue import (
+    CUSTOM_DESCRIPTION_MIN_LENGTH,
+    CUSTOM_ITEM_KEY,
+    MERCHANDISE_CATALOGUE,
+    available_items,
+    item_by_key,
+)
+from app.services.permissions import PermissionSet, compute_permissions
+from app.services.scope import Scope, compute_scope
 
 router = APIRouter(prefix="/merchandise", tags=["client-services"])
 admin_router = APIRouter(prefix="/admin/merchandise-requests", tags=["admin", "client-services"])
@@ -112,6 +126,8 @@ def _out(req: MerchandiseRequest, settings: Settings) -> MerchandiseRequestOut:
         client_id=req.client_id,
         item_key=req.item_key,
         item_label=_LABELS.get(req.item_key, req.item_key),
+        quantity=req.quantity or 1,
+        custom_item_name=req.custom_item_name,
         submitted_at=req.submitted_at,
         created_at=req.created_at,
         hubspot_ticket_id=req.hubspot_ticket_id if req.status == STATUS_SUBMITTED else None,
@@ -125,12 +141,20 @@ def _out(req: MerchandiseRequest, settings: Settings) -> MerchandiseRequestOut:
 @router.get("/catalogue", response_model=MerchandiseCatalogueOut)
 def read_catalogue(
     actor: User = Depends(get_current_user),
-    _view_as_guard: None = Depends(require_no_active_view_as),
+    view_as: ViewAsSession | None = Depends(get_active_view_as_session),
+    effective_scope: Scope = Depends(get_scope),
+    effective_permissions: PermissionSet = Depends(get_client_service_permissions),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MerchandiseCatalogueOut:
+    """Read-only. During View-As the previewed customer's clients are shown
+    (read_only=True) so an administrator can inspect the form; submission
+    stays refused by create_merchandise_request (v2.17.2)."""
     _require_enabled(settings)
-    client_ids = _actor_client_ids(db, actor, settings)
+    if view_as is not None:
+        client_ids = merchandise_eligible_client_ids(db, effective_scope, effective_permissions, settings)
+    else:
+        client_ids = _actor_client_ids(db, actor, settings)
     if not client_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     clients = db.query(Client.id, Client.name).filter(Client.id.in_(client_ids)).order_by(Client.name).all()
@@ -141,6 +165,7 @@ def read_catalogue(
         ],
         eligible_clients=[MerchandiseClientOut(id=c.id, name=c.name) for c in clients],
         ticket_mode=settings.hubspot_transport,
+        read_only=view_as is not None,
     )
 
 
@@ -162,6 +187,23 @@ def create_merchandise_request(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown merchandise item.")
     client = db.query(Client).filter(Client.id == payload.client_id).one()
     comment = (payload.comment or "").strip() or None
+    custom_item_name = (payload.custom_item_name or "").strip() or None
+    if item.key == CUSTOM_ITEM_KEY:
+        if custom_item_name is None or len(custom_item_name) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Enter the name of the item you need.",
+            )
+        if comment is None or len(comment) < CUSTOM_DESCRIPTION_MIN_LENGTH:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Describe your request (at least {CUSTOM_DESCRIPTION_MIN_LENGTH} characters).",
+            )
+    elif custom_item_name is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A custom item name is only used for Other / Custom Request.",
+        )
 
     is_replay = (
         db.query(MerchandiseRequest.id)
@@ -184,6 +226,8 @@ def create_merchandise_request(
             client=client,
             item=item,
             comment=comment,
+            quantity=payload.quantity,
+            custom_item_name=custom_item_name,
             idempotency_key=payload.idempotency_key,
             transport=transport,
             settings=settings,
@@ -231,6 +275,8 @@ def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchan
             requester_name=r.requester_name,
             requester_email=r.requester_email,
             comment=r.comment,
+            quantity=r.quantity or 1,
+            custom_item_name=r.custom_item_name,
             hubspot_ticket_id=r.hubspot_ticket_id,
             attempt_count=r.attempt_count,
             last_error_code=r.last_error_code,

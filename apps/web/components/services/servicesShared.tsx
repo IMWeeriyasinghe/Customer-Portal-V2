@@ -29,7 +29,7 @@ export const CLIENT_SERVICES: readonly ClientServiceDefinition[] = [
   {
     key: "merchandise",
     title: "Merchandise Requests",
-    description: "Request standard merchandise - T-shirts, gift vouchers, gift hampers or wellness packs.",
+    description: "Request T-shirts, gift vouchers, gift hampers, wellness packs - or anything else as a custom request.",
     href: "/services/merchandise",
     icon: "🎁",
   },
