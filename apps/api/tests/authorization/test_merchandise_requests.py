@@ -343,6 +343,7 @@ def test_settings_refuse_live_hubspot_in_dev_without_explicit_opt_in():
         environment="test",
         hubspot_transport="hubspot",
         hubspot_allow_in_dev=True,
+        hubspot_test_tickets=True,
         hubspot_access_token="super-secret-token",
         hubspot_ticket_pipeline_id="1",
         hubspot_ticket_stage_id="2",
@@ -363,6 +364,53 @@ def test_success_returns_201_only_after_hubspot_confirms(client_factory, seeded,
     assert draft.reference in draft.subject
     assert "Gift Hamper" in draft.subject and "Acme Corp" in draft.subject
     assert "cu.a@example.com" in draft.content and "For the team offsite" in draft.content
+
+
+# --------------------------------------------------------------------------- #
+# v2.20.1 ticket format + test-ticket marking                                 #
+# --------------------------------------------------------------------------- #
+def test_ticket_subject_and_sections_follow_the_agreed_format(client_factory, seeded, fake, settings_override):
+    resp = _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id))
+    assert resp.status_code == 201
+    draft = fake.created[0]
+    ref = resp.json()["reference"]
+    assert draft.subject == f"Merchandise Request | Acme Corp | Gift Hamper | {ref}"
+    assert not draft.subject.startswith("[TEST")
+    lines = draft.content.splitlines()
+    for heading in ("REQUEST", "CLIENT COMPANY", "REQUESTER", "MERCHANDISE"):
+        assert heading in lines, heading
+    order = [lines.index(h) for h in ("REQUEST", "CLIENT COMPANY", "REQUESTER", "MERCHANDISE")]
+    assert order == sorted(order)
+    actor = seeded["users"]["client_user_a"]
+    assert f"Portal user ID: {actor.id}" in lines
+    assert f"Client ID: {seeded['clients']['a'].id}" in lines
+    assert f"Source: Customer Portal V2 (reconciliation reference {ref})" in lines
+    assert "Integration validation only" not in draft.content
+
+
+def test_test_ticket_mode_prefixes_subject_and_adds_banner(client_factory, seeded, fake, settings_override):
+    settings_override.hubspot_test_tickets = True
+    resp = _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id))
+    assert resp.status_code == 201
+    draft = fake.created[0]
+    assert draft.subject.startswith("[TEST - CUSTOMER PORTAL V2] Merchandise Request | Acme Corp | ")
+    assert draft.content.splitlines()[0] == "Integration validation only - not a real customer request."
+    assert len(fake.created) == 1
+
+
+@pytest.mark.parametrize("environment", ["test", "dev"])
+def test_live_transport_outside_prod_requires_test_ticket_marking(environment):
+    live = dict(
+        environment=environment,
+        hubspot_transport="hubspot",
+        hubspot_allow_in_dev=True,
+        hubspot_access_token="t",
+        hubspot_ticket_pipeline_id="1",
+        hubspot_ticket_stage_id="2",
+    )
+    with pytest.raises(ValueError, match="HUBSPOT_TEST_TICKETS"):
+        Settings(**live)
+    assert Settings(**live, hubspot_test_tickets=True).hubspot_test_tickets is True
 
 
 def test_replaying_the_same_key_never_creates_a_second_ticket(client_factory, seeded, fake, settings_override):

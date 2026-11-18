@@ -62,3 +62,44 @@ The API refuses to start with `HUBSPOT_TRANSPORT=hubspot` if the token, pipeline
 - `MERCHANDISE_REQUESTS_ENABLED=false` hides the service and returns 404 from its endpoints.
 - `HUBSPOT_TRANSPORT=null` keeps requests coming in but stops ticket creation.
 - `MERCHANDISE_DISABLED_ITEMS=gift_voucher,...` withdraws individual items.
+
+## Credential verification (2026-11-19, read-only)
+
+The shared private-app token (`hubspot-access-token`, now held in each portal
+vault and referenced by `HUBSPOT_ACCESS_TOKEN`) belongs to HubSpot portal
+**24039514** but is granted only `crm.objects.deals.read` and `oauth`.
+
+| Capability | Required scope | Granted | Read-only evidence | Status |
+|---|---|---|---|---|
+| Token accepted / account identity | any | yes | token-info 200, account-info 200 | PASS |
+| Create ticket | `tickets` | no | — (not attempted) | FAIL (missing scope) |
+| Read / search tickets (reconciliation) | `tickets` | no | 403 | FAIL |
+| List ticket pipelines and stages | `tickets` | no | 403 | FAIL |
+| Read ticket properties (`portal_request_reference`) | `tickets` / `crm.schemas.tickets.read` | no | 403 | FAIL |
+| Search / read companies | `crm.objects.companies.read` | no | 403 | FAIL |
+| Search / read contacts | `crm.objects.contacts.read` | no | 403 | FAIL |
+| List owners | `crm.objects.owners.read` | no | 403 | FAIL |
+| Ticket associations (write) | `tickets` + companies/contacts write | no | label read 200 but empty | FAIL |
+
+**Recommendation:** do not widen the shared token (it belongs to another
+Production integration). Create a dedicated Customer Portal private app in
+portal 24039514 with `tickets`, `crm.objects.companies.read`,
+`crm.objects.contacts.read` and `crm.objects.owners.read`, store its token
+under the same secret name in each portal vault, and repeat the read-only
+probe before any test ticket. Track tests in
+[HUBSPOT_TEST_TICKET_REGISTER.md](HUBSPOT_TEST_TICKET_REGISTER.md).
+
+## Test-ticket marking (v2.20.1)
+
+`HUBSPOT_TEST_TICKETS=true` prefixes every subject with
+`[TEST - CUSTOMER PORTAL V2]` and starts the content with
+`Integration validation only - not a real customer request.` The API refuses
+to start with `HUBSPOT_TRANSPORT=hubspot` in any environment other than
+`prod` unless this flag is set.
+
+Ticket subject: `Merchandise Request | {Client} | {Item} | {Portal reference}`.
+Content sections: REQUEST, CLIENT COMPANY, REQUESTER (name, email, portal
+user ID of the authenticated submitter), MERCHANDISE, ARTWORK (filename and
+in-portal location only), special requirements, source/reconciliation line.
+Company/Contact association is not implemented: the token cannot read either
+object, and V1 carries client and requester details in the ticket body.

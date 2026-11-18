@@ -1,0 +1,8 @@
+{
+  "_comment": "Non-secret, append-only ledger of every live HubSpot ticket-create attempt in the Customer Portal V2 controlled test exercise. Record an attempt (status INTENDED) BEFORE sending the POST. A timeout/ambiguous result becomes UNCERTAIN and counts against the limit until reconciled. Never reset. See HUBSPOT_TEST_TICKET_REGISTER.md.",
+  "exercise": "customer-portal-v2-hubspot-integration-validation",
+  "max_tickets_total": 2,
+  "counted_against_limit": 0,
+  "hubspot_portal_id": 24039514,
+  "attempts": []
+}
