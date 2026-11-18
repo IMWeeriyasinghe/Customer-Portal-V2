@@ -35,6 +35,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       reconcileMerchandiseRequest: vi.fn(),
       releaseMerchandiseRequest: vi.fn(),
       linkMerchandiseTicket: vi.fn(),
+      previewMerchandiseForm: vi.fn(),
     },
   };
 });
@@ -45,12 +46,13 @@ import { MerchandiseRequestsSection } from "@/components/admin/MerchandiseReques
 import { ServicesHub } from "@/components/services/ServicesHub";
 
 const ITEMS = [
-  { key: "t_shirt", label: "T-Shirt", description: "A branded T-shirt." },
-  { key: "gift_voucher", label: "Gift Voucher", description: "A voucher." },
-  { key: "gift_hamper", label: "Gift Hamper", description: "A hamper." },
-  { key: "wellness_pack", label: "Wellness Pack", description: "A pack." },
-  { key: "other", label: "Other / Custom Request", description: "Anything else." },
-];
+  { key: "t_shirt", label: "T-Shirt", description: "A branded T-shirt.", detail_fields: ["size", "colour", "design"] as const },
+  { key: "gift_voucher", label: "Gift Voucher", description: "A voucher.", detail_fields: ["value", "message", "delivery_date"] as const },
+  { key: "gift_hamper", label: "Gift Hamper", description: "A hamper.", detail_fields: ["value", "message", "delivery_date"] as const },
+  { key: "wellness_pack", label: "Wellness Pack", description: "A pack.", detail_fields: [] as const },
+  { key: "other", label: "Other / Custom Request", description: "Anything else.", detail_fields: [] as const },
+].map((i) => ({ ...i, detail_fields: [...i.detail_fields] }));
+
 const CATALOGUE = { items: ITEMS, eligible_clients: [{ id: "c-a", name: "Acme Corp" }], ticket_mode: "null" as const };
 
 function result(
@@ -101,7 +103,7 @@ describe("MerchandiseRequestView", () => {
     );
     render(<MerchandiseRequestView />);
     await pickHamper();
-    fireEvent.change(screen.getByLabelText(/Additional details/), { target: { value: "For the offsite" } });
+    fireEvent.change(screen.getByLabelText(/Special requirements/), { target: { value: "For the offsite" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("Request recorded");
@@ -178,17 +180,99 @@ describe("MerchandiseRequestView", () => {
     await screen.findByRole("status");
   });
 
-  it("is shown read-only while viewing as someone else and never submits", async () => {
-    mockViewing = { session_id: "s", target_display_name: "Carla Client" };
+  it("lets a View-As preview select items and fill fields locally, but never submits", async () => {
+    mockViewing = { session_id: "s", target_display_name: "Sanjeeva" };
     mockReadOnly = true;
     vi.mocked(api.getMerchandiseCatalogue).mockResolvedValue({ ...CATALOGUE, read_only: true });
     render(<MerchandiseRequestView />);
     await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
-    expect(screen.getByRole("note")).toHaveTextContent(/Preview only - you are viewing as Carla Client/);
-    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(screen.getByRole("note")).toHaveTextContent(/Preview only - you are viewing as Sanjeeva/);
+    expect(screen.getByText("Acme Corp")).toBeInTheDocument(); // previewed user's client scope
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeEnabled();
+    fireEvent.click(screen.getByRole("radio", { name: /T-Shirt/ }));
+    fireEvent.change(screen.getByLabelText("Size"), { target: { value: "L" } });
+    expect(screen.getByLabelText("Size")).toHaveValue("L");
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "3" } });
+    expect(screen.getByLabelText("Quantity")).toHaveValue(3);
     const submit = screen.getByRole("button", { name: "Submit request" });
     expect(submit).toBeDisabled();
     fireEvent.submit(screen.getByRole("form", { name: "Merchandise request" }));
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+  });
+
+  it("shows only the selected category's fields and resets them when the category changes", async () => {
+    render(<MerchandiseRequestView />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    const pick = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
+    pick(/T-Shirt/);
+    expect(screen.getByLabelText("Size")).toBeInTheDocument();
+    expect(screen.getByLabelText("Colour")).toBeInTheDocument();
+    expect(screen.getByLabelText("Design or design description")).toBeInTheDocument();
+    expect(screen.getByText(/Logo files can.t be attached yet/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Delivery date")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Colour"), { target: { value: "Navy" } });
+
+    pick(/Gift Voucher/);
+    expect(screen.queryByLabelText("Size")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Value (AUD)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toBeInTheDocument();
+    expect(screen.getByLabelText("Delivery date")).toBeInTheDocument();
+
+    pick(/Gift Hamper/);
+    expect(screen.getByLabelText("Value (AUD)")).toBeInTheDocument();
+
+    pick(/Wellness Pack/);
+    expect(screen.queryByLabelText("Value (AUD)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Size")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Quantity")).toBeInTheDocument();
+
+    pick(/Other \/ Custom Request/);
+    expect(screen.getByLabelText("Custom item name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Request description")).toBeInTheDocument();
+
+    pick(/T-Shirt/);
+    expect(screen.getByLabelText("Colour")).toHaveValue(""); // not carried over
+  });
+
+  it("sends only the selected category's non-empty details", async () => {
+    vi.mocked(api.submitMerchandiseRequest).mockResolvedValue(
+      result("RECORDED_ONLY", "ok", { item_key: "t_shirt", item_label: "T-Shirt", details: { size: "M", colour: "Navy" } }),
+    );
+    render(<MerchandiseRequestView />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    fireEvent.click(screen.getByRole("radio", { name: /T-Shirt/ }));
+    fireEvent.change(screen.getByLabelText("Size"), { target: { value: "M" } });
+    fireEvent.change(screen.getByLabelText("Colour"), { target: { value: " Navy " } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Navy");
+    expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1].details).toEqual({ size: "M", colour: "Navy" });
+  });
+
+  it("validates voucher value and delivery date before submitting", async () => {
+    render(<MerchandiseRequestView />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    fireEvent.click(screen.getByRole("radio", { name: /Gift Voucher/ }));
+    fireEvent.change(screen.getByLabelText("Value (AUD)"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a value between 0.01 and 100000");
+    fireEvent.change(screen.getByLabelText("Value (AUD)"), { target: { value: "50" } });
+    fireEvent.change(screen.getByLabelText("Delivery date"), { target: { value: "2001-01-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot be in the past");
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+  });
+
+  it("Management preview loads the catalogue without a customer relationship and never submits", async () => {
+    mockServices = {};
+    vi.mocked(api.previewMerchandiseForm).mockResolvedValue({ ...CATALOGUE, eligible_clients: [], read_only: true });
+    render(<MerchandiseRequestView preview />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    expect(api.getMerchandiseCatalogue).not.toHaveBeenCalled();
+    expect(screen.getByRole("note")).toHaveTextContent(/this is the form customers see/);
+    fireEvent.click(screen.getByRole("radio", { name: /Gift Hamper/ }));
+    expect(screen.getByLabelText("Message")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit request" })).toBeDisabled();
     expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
   });
 
@@ -261,7 +345,7 @@ describe("ServicesHub with merchandise", () => {
 const ADMIN_ROW = {
   id: "r1", reference: "MR-ABCD1234", status: "UNCERTAIN" as const, client_id: "c-a", client_name: "Acme Corp",
   item_key: "gift_hamper", item_label: "Gift Hamper", requester_name: "Client User", requester_email: "cu@example.com",
-  comment: "For the offsite", quantity: 3, custom_item_name: null, hubspot_ticket_id: null, attempt_count: 1, last_error_code: "timeout",
+  comment: "For the offsite", quantity: 3, custom_item_name: null, details: { size: "M", colour: "Navy" }, hubspot_ticket_id: null, attempt_count: 1, last_error_code: "timeout",
   last_error: "HubSpot did not respond in time.", environment: "azure-dev", created_at: "2026-11-18T00:00:00Z",
   submitted_at: null, last_attempt_at: null, reconciled_at: null,
 };
@@ -276,6 +360,9 @@ describe("MerchandiseRequestsSection", () => {
     await waitFor(() => expect(screen.getByText(/MR-ABCD1234/)).toBeInTheDocument());
     expect(screen.getByText("Needs confirmation", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByText(/Qty 3/)).toBeInTheDocument();
+    const dl = screen.getByLabelText("Request details");
+    expect(dl).toHaveTextContent("Size:M");
+    expect(dl).toHaveTextContent("Colour:Navy");
     fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "UNCERTAIN" } });
     await waitFor(() =>
       expect(api.listAdminMerchandiseRequests).toHaveBeenLastCalledWith(
@@ -322,5 +409,20 @@ describe("MerchandiseRequestsSection", () => {
     for (const name of ["Check HubSpot again", "Link a ticket"]) {
       expect(within(row).getByRole("button", { name })).toBeDisabled();
     }
+  });
+});
+
+describe("MerchandiseRequestsSection customer form preview", () => {
+  it("opens and closes a read-only preview of the customer form", async () => {
+    vi.mocked(api.listAdminMerchandiseRequests).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 25 });
+    vi.mocked(api.previewMerchandiseForm).mockResolvedValue({ ...CATALOGUE, eligible_clients: [], read_only: true });
+    render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
+    const btn = screen.getByRole("button", { name: "Preview customer form" });
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    expect(screen.getByRole("button", { name: "Submit request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Hide customer form preview" }));
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 });

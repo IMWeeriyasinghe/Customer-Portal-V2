@@ -218,14 +218,19 @@ def _json_safe_validation_errors(exc: RequestValidationError) -> list[dict]:
     in ctx["error"] - specifically, the actual exception instance a
     custom `field_validator` raised (e.g. `raise ValueError("...")`),
     which json.dumps cannot encode. Every other error field is already a
-    plain str/int, so only ctx["error"] needs stringifying.
+    plain str/int; ctx values that are not JSON scalars are stringified.
     """
     errors = []
     for error in exc.errors():
         error = dict(error)
         ctx = error.get("ctx")
-        if isinstance(ctx, dict) and "error" in ctx:
-            error["ctx"] = {**ctx, "error": str(ctx["error"])}
+        if isinstance(ctx, dict):
+            # ctx["error"] (an exception) and constraint values such as a
+            # Decimal `gt`/`le` bound are not JSON-encodable; anything that is
+            # not a plain JSON scalar is stringified.
+            error["ctx"] = {
+                k: v if isinstance(v, (str, int, float, bool)) or v is None else str(v) for k, v in ctx.items()
+            }
         errors.append(error)
     return errors
 

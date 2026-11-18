@@ -14,6 +14,7 @@ app/services/merchandise.py; HubSpot access in app/integrations/hubspot/.
 """
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
@@ -63,6 +64,7 @@ from app.services.merchandise import (
     submit_request,
 )
 from app.services.merchandise_catalogue import (
+    CATEGORY_DETAIL_FIELDS,
     CUSTOM_DESCRIPTION_MIN_LENGTH,
     CUSTOM_ITEM_KEY,
     MERCHANDISE_CATALOGUE,
@@ -97,6 +99,35 @@ def _actor_client_ids(db: Session, actor: User, settings: Settings) -> set[uuid.
     )
 
 
+def _normalised_details(item_key: str, payload: MerchandiseRequestIn) -> dict[str, str]:
+    """Validated category details as plain strings; {} when none supplied.
+    Fields the category does not accept are refused, never silently kept."""
+    if payload.details is None:
+        return {}
+    supplied = payload.details.model_dump(exclude_none=True)
+    supplied = {k: v for k, v in supplied.items() if not (isinstance(v, str) and v == "")}
+    allowed = set(CATEGORY_DETAIL_FIELDS.get(item_key, ()))
+    unexpected = sorted(set(supplied) - allowed)
+    if unexpected:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"These details do not apply to the selected item: {', '.join(unexpected)}.",
+        )
+    if "delivery_date" in supplied and supplied["delivery_date"] < datetime.now(UTC).date():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The delivery date cannot be in the past."
+        )
+    out: dict[str, str] = {}
+    for key, value in supplied.items():
+        if key == "value":
+            out[key] = f"{value:.2f}"
+        elif key == "delivery_date":
+            out[key] = value.isoformat()
+        else:
+            out[key] = str(value)
+    return out
+
+
 def _is_dev(settings: Settings) -> bool:
     return settings.environment in ("dev", "azure-dev", "test")
 
@@ -128,6 +159,7 @@ def _out(req: MerchandiseRequest, settings: Settings) -> MerchandiseRequestOut:
         item_label=_LABELS.get(req.item_key, req.item_key),
         quantity=req.quantity or 1,
         custom_item_name=req.custom_item_name,
+        details=req.details or {},
         submitted_at=req.submitted_at,
         created_at=req.created_at,
         hubspot_ticket_id=req.hubspot_ticket_id if req.status == STATUS_SUBMITTED else None,
@@ -160,7 +192,12 @@ def read_catalogue(
     clients = db.query(Client.id, Client.name).filter(Client.id.in_(client_ids)).order_by(Client.name).all()
     return MerchandiseCatalogueOut(
         items=[
-            MerchandiseItemOut(key=i.key, label=i.label, description=i.description)
+            MerchandiseItemOut(
+                key=i.key,
+                label=i.label,
+                description=i.description,
+                detail_fields=list(CATEGORY_DETAIL_FIELDS.get(i.key, ())),
+            )
             for i in available_items(settings)
         ],
         eligible_clients=[MerchandiseClientOut(id=c.id, name=c.name) for c in clients],
@@ -188,6 +225,7 @@ def create_merchandise_request(
     client = db.query(Client).filter(Client.id == payload.client_id).one()
     comment = (payload.comment or "").strip() or None
     custom_item_name = (payload.custom_item_name or "").strip() or None
+    details = _normalised_details(item.key, payload)
     if item.key == CUSTOM_ITEM_KEY:
         if custom_item_name is None or len(custom_item_name) < 2:
             raise HTTPException(
@@ -228,6 +266,7 @@ def create_merchandise_request(
             comment=comment,
             quantity=payload.quantity,
             custom_item_name=custom_item_name,
+            details=details,
             idempotency_key=payload.idempotency_key,
             transport=transport,
             settings=settings,
@@ -277,6 +316,7 @@ def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchan
             comment=r.comment,
             quantity=r.quantity or 1,
             custom_item_name=r.custom_item_name,
+            details=r.details or {},
             hubspot_ticket_id=r.hubspot_ticket_id,
             attempt_count=r.attempt_count,
             last_error_code=r.last_error_code,
@@ -296,6 +336,32 @@ def _admin_get(db: Session, request_id: uuid.UUID) -> MerchandiseRequest:
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
     return req
+
+
+@admin_router.get("/form-preview", response_model=MerchandiseCatalogueOut)
+def admin_preview_request_form(
+    admin: User = Depends(_view),
+    settings: Settings = Depends(get_settings),
+) -> MerchandiseCatalogueOut:
+    """Read-only preview of the customer form for Management users with no
+    client relationship of their own (v2.19.0). Catalogue only: no client is
+    listed and nothing can be submitted - submission still requires the REAL
+    actor's own Client User/Client Manager relationship."""
+    _require_enabled(settings)
+    return MerchandiseCatalogueOut(
+        items=[
+            MerchandiseItemOut(
+                key=i.key,
+                label=i.label,
+                description=i.description,
+                detail_fields=list(CATEGORY_DETAIL_FIELDS.get(i.key, ())),
+            )
+            for i in available_items(settings)
+        ],
+        eligible_clients=[],
+        ticket_mode=settings.hubspot_transport,
+        read_only=True,
+    )
 
 
 @admin_router.get("", response_model=AdminMerchandiseRequestPage)

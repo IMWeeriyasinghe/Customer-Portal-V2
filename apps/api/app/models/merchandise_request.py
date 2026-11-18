@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Unicode, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Unicode, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -52,6 +52,9 @@ class MerchandiseRequest(UUIDPKMixin, TimestampMixin, Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     # v2.17.2: required for item_key == "other" only.
     custom_item_name: Mapped[str | None] = mapped_column(Unicode(120), nullable=True)
+    # v2.19.0: validated category-specific details {field: plain-text value};
+    # NULL for rows recorded before it existed.
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_PENDING)
     hubspot_ticket_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)

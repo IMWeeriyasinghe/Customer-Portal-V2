@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useAuthContext } from "@/lib/AuthContext";
@@ -9,6 +9,7 @@ import {
   ApiError,
   clientServiceClientIds,
   type MerchandiseCatalogue,
+  type MerchandiseDetailField,
   type MerchandiseRequestResult,
 } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
@@ -19,6 +20,22 @@ const MAX_QUANTITY = 1000;
 const MAX_CUSTOM_NAME = 120;
 const CUSTOM_KEY = "other";
 const CUSTOM_MIN_DETAILS = 10;
+const TSHIRT_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "Mixed"];
+
+/** Labels/inputs for the optional category-specific fields the API lists per item. */
+const DETAIL_META: Record<MerchandiseDetailField, { label: string; hint?: string; max?: number }> = {
+  size: { label: "Size" },
+  colour: { label: "Colour", max: 60 },
+  design: { label: "Design or design description", hint: "Describe the design or where the logo goes.", max: 500 },
+  value: { label: "Value (AUD)", hint: "For example 50 or 75.50" },
+  message: { label: "Message", hint: "A message to include with the gift.", max: 500 },
+  delivery_date: { label: "Delivery date" },
+};
+
+function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -42,10 +59,11 @@ type Outcome =
  * double-click can never create a second HubSpot ticket; only "Submit another
  * request" (after a settled outcome) starts a new key.
  */
-export function MerchandiseRequestView() {
+export function MerchandiseRequestView({ preview = false }: { preview?: boolean } = {}) {
   const { headers } = useAuthContext();
   const { me, loading: meLoading } = useMe();
-  const eligible = clientServiceClientIds(me, "merchandise").length > 0;
+  // `preview` = Management's read-only form preview (no customer relationship needed).
+  const eligible = preview || clientServiceClientIds(me, "merchandise").length > 0;
 
   const [catalogue, setCatalogue] = useState<MerchandiseCatalogue | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -54,6 +72,7 @@ export function MerchandiseRequestView() {
   const [comment, setComment] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [customName, setCustomName] = useState("");
+  const [details, setDetails] = useState<Partial<Record<MerchandiseDetailField, string>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -64,8 +83,7 @@ export function MerchandiseRequestView() {
     if (!eligible || !headers) return;
     let cancelled = false;
     setLoadError(null);
-    api
-      .getMerchandiseCatalogue(headers)
+    (preview ? api.previewMerchandiseForm(headers) : api.getMerchandiseCatalogue(headers))
       .then((c) => {
         if (cancelled) return;
         setCatalogue(c);
@@ -77,7 +95,7 @@ export function MerchandiseRequestView() {
     return () => {
       cancelled = true;
     };
-  }, [eligible, headers]);
+  }, [eligible, headers, preview]);
 
   useEffect(() => {
     if (outcome) outcomeRef.current?.focus();
@@ -91,7 +109,13 @@ export function MerchandiseRequestView() {
     const qty = Number(quantity);
     if (!/^\d+$/.test(quantity.trim()) || qty < 1 || qty > MAX_QUANTITY)
       return setFormError(`Enter a quantity between 1 and ${MAX_QUANTITY}.`);
-    if (itemKey === CUSTOM_KEY) {
+    const v = details.value?.trim();
+    if (detailFields.includes("value") && v && !(/^\d+(\.\d{1,2})?$/.test(v) && Number(v) > 0 && Number(v) <= 100000))
+      return setFormError("Enter a value between 0.01 and 100000, with at most two decimal places.");
+    const dd = details.delivery_date?.trim();
+    if (detailFields.includes("delivery_date") && dd && dd < today())
+      return setFormError("The delivery date cannot be in the past.");
+        if (itemKey === CUSTOM_KEY) {
       if (customName.trim().length < 2) return setFormError("Enter the name of the item you need.");
       if (comment.trim().length < CUSTOM_MIN_DETAILS)
         return setFormError(`Describe your request (at least ${CUSTOM_MIN_DETAILS} characters).`);
@@ -105,6 +129,7 @@ export function MerchandiseRequestView() {
         comment: comment.trim() || undefined,
         quantity: qty,
         custom_item_name: itemKey === CUSTOM_KEY ? customName.trim() : undefined,
+        details: selectedDetails(),
         idempotency_key: keyRef.current,
       });
       setOutcome({ kind: result.status === "UNCERTAIN" ? "confirming" : "done", result });
@@ -138,7 +163,10 @@ export function MerchandiseRequestView() {
       setOutcome(null);
     }
     if (next.clientId !== undefined) setClientId(next.clientId);
-    if (next.itemKey !== undefined) setItemKey(next.itemKey);
+    if (next.itemKey !== undefined) {
+      setItemKey(next.itemKey);
+      setDetails({}); // never carry one category's details into another
+    }
     if (next.quantity !== undefined) setQuantity(next.quantity);
     if (next.customName !== undefined) setCustomName(next.customName);
   }
@@ -150,11 +178,23 @@ export function MerchandiseRequestView() {
     setComment("");
     setQuantity("1");
     setCustomName("");
+    setDetails({});
   }
 
-  const readOnly = Boolean(me?.client_services_read_only || catalogue?.read_only);
+  const readOnly = preview || Boolean(me?.client_services_read_only || catalogue?.read_only);
   const isCustom = itemKey === CUSTOM_KEY;
   const items = catalogue?.items ?? [];
+  const detailFields = items.find((i) => i.key === itemKey)?.detail_fields ?? [];
+
+  /** Only the selected category's non-empty fields are sent. */
+  function selectedDetails() {
+    const out: Partial<Record<MerchandiseDetailField, string>> = {};
+    for (const f of detailFields) {
+      const v = details[f]?.trim();
+      if (v) out[f] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
   const clients = catalogue?.eligible_clients ?? [];
   const selectedClientName = clients.find((c) => c.id === clientId)?.name;
   const border = { borderColor: "var(--dt-border-base)" };
@@ -206,6 +246,12 @@ export function MerchandiseRequestView() {
             </dd>
             <dt className="text-slate-500">Quantity</dt>
             <dd>{outcome.result.quantity ?? 1}</dd>
+            {Object.entries(outcome.result.details ?? {}).map(([k, v]) => (
+              <Fragment key={k}>
+                <dt className="text-slate-500">{DETAIL_META[k as MerchandiseDetailField]?.label ?? k}</dt>
+                <dd>{v}</dd>
+              </Fragment>
+            ))}
             {selectedClientName && (
               <>
                 <dt className="text-slate-500">Client</dt>
@@ -241,13 +287,23 @@ export function MerchandiseRequestView() {
           {readOnly && (
             <p
               role="note"
-              className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+              className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900"
             >
-              Preview only - you are viewing as {me?.viewing_as?.target_display_name || "another user"}. Requests can
-              only be submitted by the person themselves, so submitting is disabled.
+              {preview
+                ? "Preview only - this is the form customers see. You can try the fields, but nothing can be submitted from here."
+                : `Preview only - you are viewing as ${me?.viewing_as?.target_display_name || "another user"}. You can try the form, but requests can only be submitted by the person themselves.`}
             </p>
           )}
-          <fieldset disabled={readOnly} className="space-y-5">
+          {readOnly && clients.length === 1 && (
+            <p className="text-sm">
+              <span className="font-medium">Client:</span> {clients[0].name}
+            </p>
+          )}
+          {preview && (
+            <p className="text-sm text-slate-600">
+              Customers choose from the clients they hold a Client User or Client Manager relationship with.
+            </p>
+          )}
           {clients.length > 1 && (
             <div>
               <label htmlFor="mr-client" className="mb-1 block text-sm font-medium">
@@ -320,6 +376,51 @@ export function MerchandiseRequestView() {
             </div>
           )}
 
+          {detailFields.length > 0 && (
+            <fieldset className="space-y-3 rounded-xl border p-4" style={border}>
+              <legend className="px-1 text-sm font-medium">
+                {items.find((i) => i.key === itemKey)?.label} details (optional)
+              </legend>
+              {detailFields.map((f) => {
+                const meta = DETAIL_META[f];
+                const id = `mr-detail-${f}`;
+                const value = details[f] ?? "";
+                const set = (v: string) => setDetails((d) => ({ ...d, [f]: v }));
+                return (
+                  <div key={f}>
+                    <label htmlFor={id} className="mb-1 block text-sm font-medium">
+                      {meta.label}
+                    </label>
+                    {meta.hint && <p className="mb-1 text-xs text-slate-500">{meta.hint}</p>}
+                    {f === "size" ? (
+                      <select id={id} value={value} onChange={(e) => set(e.target.value)} className="rounded-md border bg-white px-3 py-2 text-sm" style={border}>
+                        <option value="">Not specified</option>
+                        {TSHIRT_SIZES.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    ) : f === "message" || f === "design" ? (
+                      <textarea id={id} value={value} maxLength={meta.max} rows={2} onChange={(e) => set(e.target.value)} className="w-full rounded-md border bg-white px-3 py-2 text-sm" style={border} />
+                    ) : f === "delivery_date" ? (
+                      <input id={id} type="date" min={today()} value={value} onChange={(e) => set(e.target.value)} className="rounded-md border bg-white px-3 py-2 text-sm" style={border} />
+                    ) : f === "value" ? (
+                      <input id={id} type="number" inputMode="decimal" min={0.01} step={0.01} value={value} onChange={(e) => set(e.target.value)} className="w-40 rounded-md border bg-white px-3 py-2 text-sm" style={border} />
+                    ) : (
+                      <input id={id} value={value} maxLength={meta.max} onChange={(e) => set(e.target.value)} className="w-full max-w-sm rounded-md border bg-white px-3 py-2 text-sm" style={border} />
+                    )}
+                  </div>
+                );
+              })}
+              {itemKey === "t_shirt" && (
+                <p className="text-xs text-slate-500">
+                  Logo files can&apos;t be attached yet - describe the logo above and Dijital Team will collect the file from you.
+                </p>
+              )}
+            </fieldset>
+          )}
+
           <div>
             <label htmlFor="mr-quantity" className="mb-1 block text-sm font-medium">
               Quantity
@@ -340,12 +441,12 @@ export function MerchandiseRequestView() {
 
           <div>
             <label htmlFor="mr-comment" className="mb-1 block text-sm font-medium">
-              {isCustom ? "Request description" : "Additional details / special requirements (optional)"}
+              {isCustom ? "Request description" : "Special requirements (optional)"}
             </label>
             <p id="mr-comment-hint" className="mb-1 text-xs text-slate-500">
               {isCustom
                 ? "Describe what you need - for example quantity breakdown, sizes, colours, logo or delivery date."
-                : "For example sizes, colours, design or logo notes, voucher or gift value, a message, or a delivery date."}
+                : "Anything else Dijital Team should know - for example a size breakdown or delivery instructions."}
             </p>
             <textarea
               id="mr-comment"
@@ -362,8 +463,6 @@ export function MerchandiseRequestView() {
               {comment.length}/{MAX_COMMENT}
             </p>
           </div>
-
-          </fieldset>
 
           {catalogue.ticket_mode === "null" && (
             <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">

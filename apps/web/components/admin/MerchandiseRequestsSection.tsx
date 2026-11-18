@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
@@ -15,6 +16,15 @@ const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
   { value: "FAILED", label: "Failed" },
   { value: "PENDING", label: "In progress" },
 ];
+const DETAIL_LABELS: Record<string, string> = {
+  size: "Size",
+  colour: "Colour",
+  design: "Design",
+  value: "Value (AUD)",
+  message: "Message",
+  delivery_date: "Delivery date",
+};
+
 const STATUS_STYLE: Record<MerchandiseStatus, string> = {
   SUBMITTED: "bg-green-100 text-green-900",
   RECORDED_ONLY: "bg-slate-100 text-slate-700",
@@ -50,6 +60,7 @@ export function MerchandiseRequestsSection({
   const [resolving, setResolving] = useState<{ id: string; mode: "release" | "link" } | null>(null);
   const [note, setNote] = useState("");
   const [ticketId, setTicketId] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
   const generation = useRef(0);
 
   const load = useCallback(async () => {
@@ -111,6 +122,23 @@ export function MerchandiseRequestsSection({
         </p>
       </div>
 
+      <div>
+        <button
+          type="button"
+          aria-expanded={showPreview}
+          onClick={() => setShowPreview((v) => !v)}
+          className="rounded-md border px-3 py-1.5 text-sm"
+          style={border}
+        >
+          {showPreview ? "Hide customer form preview" : "Preview customer form"}
+        </button>
+        {showPreview && (
+          <div className="mt-3 rounded-xl border bg-slate-50" style={border}>
+            <MerchandiseRequestView preview />
+          </div>
+        )}
+      </div>
+
       {notice && (
         <p
           role={notice.kind === "error" ? "alert" : "status"}
@@ -159,6 +187,16 @@ export function MerchandiseRequestsSection({
                     <p className="text-slate-600">
                       {r.requester_name} &lt;{r.requester_email}&gt; · {formatDate(r.created_at)}
                     </p>
+                    {r.details && Object.keys(r.details).length > 0 && (
+                      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600" aria-label="Request details">
+                        {Object.entries(r.details).map(([k, v]) => (
+                          <div key={k} className="flex gap-1">
+                            <dt className="font-medium">{DETAIL_LABELS[k] ?? k}:</dt>
+                            <dd>{v}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
                     {r.comment && <p className="mt-1 text-slate-600">&ldquo;{r.comment}&rdquo;</p>}
                     <p className="mt-1 text-xs text-slate-500">
                       {r.hubspot_ticket_id ? `HubSpot ticket ${r.hubspot_ticket_id} · ` : ""}

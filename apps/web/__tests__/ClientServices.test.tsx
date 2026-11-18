@@ -5,9 +5,10 @@ import { render, screen, waitFor, fireEvent, within } from "@testing-library/rea
 let mockServices: Record<string, string[]> | undefined = {};
 let mockViewing: unknown = null;
 let mockPermissions: string[] = [];
+let mockPath = "/services";
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/services",
+  usePathname: () => mockPath,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }));
 
@@ -102,7 +103,7 @@ describe("Client Services navigation", () => {
   it("is shown only when /me reports an eligible service", () => {
     mockServices = { brochures: ["c-a"] };
     const { unmount } = render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
+    expect(screen.getByRole("button", { name: /Client Services/ })).toHaveAttribute("aria-expanded", "true");
     unmount();
 
     mockServices = {};
@@ -407,52 +408,108 @@ describe("ClientDocumentsSection client picker", () => {
 
 // ---- v2.17.1: Client Services sub-navigation ------------------------------
 describe("Client Services sub-navigation", () => {
+  beforeEach(() => {
+    mockPath = "/services";
+  });
   const subLinks = () => {
     const list = screen.queryByRole("list", { name: "Client Services pages" });
     return list ? within(list).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]) : [];
   };
+  const toggle = () => screen.getByRole("button", { name: /Client Services/ });
 
-  it("lists both services under Client Services for a user eligible for both", () => {
+  it("lists the overview and both services for a user eligible for both", () => {
     mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
     expect(subLinks()).toEqual([
+      ["Overview", "/services"],
       ["Brochures & Documents", "/services/brochures"],
       ["Merchandise Requests", "/services/merchandise"],
     ]);
   });
 
   it("shows only the services the identity is eligible for", () => {
-    mockServices = { brochures: ["c-a"] }; // e.g. Diji CS, or any View-As preview
+    mockServices = { brochures: ["c-a"] };
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(subLinks()).toEqual([["Brochures & Documents", "/services/brochures"]]);
+    expect(subLinks()).toEqual([
+      ["Overview", "/services"],
+      ["Brochures & Documents", "/services/brochures"],
+    ]);
   });
+
+  it("is collapsed outside Client Services and toggles open and closed", () => {
+    mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
+    mockPath = "/leave";
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(subLinks()).toEqual([]);
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(subLinks()).toHaveLength(3);
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(subLinks()).toEqual([]);
+  });
+
+  it("is a real button controlling the list (keyboard Enter/Space activate it natively)", () => {
+    mockServices = { brochures: ["c-a"] };
+    mockPath = "/";
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    const btn = toggle();
+    expect(btn.tagName).toBe("BUTTON");
+    expect(btn).toHaveAttribute("type", "button");
+    const list = document.getElementById(btn.getAttribute("aria-controls") ?? "");
+    expect(list).not.toBeNull();
+    expect(list).toHaveAttribute("hidden");
+  });
+
+  it.each(["/services", "/services/brochures", "/services/merchandise"])(
+    "expands automatically on %s and highlights the active child",
+    (path) => {
+      mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
+      mockPath = path;
+      render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+      expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      const list = screen.getByRole("list", { name: "Client Services pages" });
+      const current = within(list)
+        .getAllByRole("link")
+        .filter((a) => a.getAttribute("aria-current") === "page")
+        .map((a) => a.getAttribute("href"));
+      expect(current).toEqual([path]);
+    },
+  );
 
   it("hides the whole section, sub-entries included, for an ineligible admin", () => {
     mockServices = {};
     mockPermissions = ["client_documents.manage", "merchandise_requests.view"];
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(screen.queryByRole("link", { name: /Client Services/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Client Services/ })).not.toBeInTheDocument();
     expect(subLinks()).toEqual([]);
+    mockPermissions = [];
   });
 
-  it("keeps the collapsed rail icon-only", () => {
+  it("keeps the collapsed rail icon-only, linking to the hub", () => {
     mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
     render(<Sidebar collapsed onToggleCollapse={() => {}} />);
-    expect(screen.getByRole("link", { name: /Client Services/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
     expect(subLinks()).toEqual([]);
   });
 
-  it("marks the hub as current on /services", () => {
-    mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
-    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("aria-current", "page");
-    const list = screen.getByRole("list", { name: "Client Services pages" });
-    within(list).getAllByRole("link").forEach((a) => expect(a).not.toHaveAttribute("aria-current"));
+  it("behaves the same in the mobile drawer", () => {
+    mockServices = { merchandise: ["c-a"] };
+    mockPath = "/calendar";
+    render(<MobileDrawer open onClose={() => {}} returnFocusRef={{ current: null }} />);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle());
+    expect(subLinks()).toEqual([
+      ["Overview", "/services"],
+      ["Merchandise Requests", "/services/merchandise"],
+    ]);
   });
 
-  it("renders the same sub-entries in the mobile drawer", () => {
+  it("auto-expands in the mobile drawer on a service route", () => {
     mockServices = { merchandise: ["c-a"] };
+    mockPath = "/services/merchandise";
     render(<MobileDrawer open onClose={() => {}} returnFocusRef={{ current: null }} />);
-    expect(subLinks()).toEqual([["Merchandise Requests", "/services/merchandise"]]);
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 });
