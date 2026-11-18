@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { MenuIcon } from "./icons";
-import { isNavItemActive, NAV_ITEMS } from "./navItems";
+import { isNavItemActive, isNavParentActive, NAV_ITEMS, visibleNavChildren } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
 const DATA_TOUR_BY_HREF: Record<string, string> = {
@@ -16,6 +16,8 @@ const DATA_TOUR_BY_HREF: Record<string, string> = {
   "/leave": "nav-leave",
   "/calendar": "nav-calendar",
   "/services": "nav-services",
+  "/services/brochures": "nav-services-brochures",
+  "/services/merchandise": "nav-services-merchandise",
   "/admin": "nav-management",
 };
 
@@ -61,12 +63,43 @@ export function Sidebar({
 
       <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto px-2 py-2">
         {items.map((item, index) => {
-          const active = isNavItemActive(pathname, item.href);
+          const active = isNavParentActive(pathname, item);
           const showDividerBefore = item.managementOnly && index > 0;
+          const children = collapsed ? [] : visibleNavChildren(item, me);
           return (
             <div key={item.href}>
               {showDividerBefore && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
               <NavLink item={item} active={active} collapsed={collapsed} />
+              {children.length > 0 && (
+                <ul aria-label={`${item.label} pages`} className="mt-1 flex flex-col gap-1">
+                  {children.map((child) => {
+                    const childActive = isNavItemActive(pathname, child.href);
+                    return (
+                      <li key={child.href}>
+                        <Link
+                          href={child.href}
+                          data-tour={DATA_TOUR_BY_HREF[child.href]}
+                          aria-current={childActive ? "page" : undefined}
+                          className="flex items-center rounded-full py-1.5 pr-3 pl-11 text-sm transition-colors focus-visible:outline-2"
+                          style={
+                            childActive
+                              ? {
+                                  background: "var(--dt-pill-active-bg)",
+                                  borderColor: "var(--dt-pill-active-border)",
+                                  color: "var(--dt-pill-active-text)",
+                                  border: "1px solid",
+                                  fontWeight: 600,
+                                }
+                              : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+                          }
+                        >
+                          {child.label}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           );
         })}

@@ -55,10 +55,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { clearResource } from "@/lib/useResource";
 import { NAV_ITEMS } from "@/components/shell/navItems";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { MobileDrawer } from "@/components/shell/MobileDrawer";
 import { ServicesHub } from "@/components/services/ServicesHub";
 import { BrochuresView } from "@/components/services/BrochuresView";
 import { ClientDocumentsSection } from "@/components/admin/ClientDocumentsSection";
@@ -223,6 +224,15 @@ function pdfFile(name = "brochure.pdf", size = 10) {
   return new File([new Uint8Array(size)], name, { type: "application/pdf" });
 }
 
+/** Choose an option in a Combobox (opens on focus; options select on mousedown). */
+async function pickCombo(name: string, option: string) {
+  const input = await screen.findByRole("combobox", { name });
+  fireEvent.focus(input);
+  fireEvent.click(input);
+  const listbox = await screen.findByRole("listbox", { name });
+  fireEvent.mouseDown(within(listbox).getByRole("option", { name: option }));
+}
+
 describe("ClientDocumentsSection", () => {
   beforeEach(() => {
     vi.mocked(api.listDocumentClients).mockResolvedValue([
@@ -241,10 +251,8 @@ describe("ClientDocumentsSection", () => {
     vi.mocked(api.uploadClientDocument).mockResolvedValue({ ...ADMIN_DOC, id: "d9", title: "New guide" });
     renderSection();
     await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
-    const uploadForm = screen.getByRole("form", { name: "Upload a client document" });
-    await waitFor(() => expect(within(uploadForm).getByRole("option", { name: "Beta Logistics" })).toBeInTheDocument());
-
-    fireEvent.change(screen.getByLabelText("Client"), { target: { value: "c-b" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Upload for client" })).not.toBeDisabled());
+    await pickCombo("Upload for client", "Beta Logistics");
     fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "New guide" } });
     fireEvent.change(screen.getByLabelText(/PDF file/), { target: { files: [pdfFile()] } });
     fireEvent.click(screen.getByRole("button", { name: "Upload document" }));
@@ -255,14 +263,15 @@ describe("ClientDocumentsSection", () => {
         expect.objectContaining({ clientId: "c-b", title: "New guide" }),
       ),
     );
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Uploaded “New guide”/));
+    expect(await screen.findByText(/Uploaded “New guide”/)).toHaveAttribute("role", "status");
     expect(api.listAdminClientDocuments).toHaveBeenCalledTimes(2);
   });
 
   it("pre-checks the file type and size before uploading", async () => {
     renderSection();
     await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Client"), { target: { value: "c-a" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Upload for client" })).not.toBeDisabled());
+    await pickCombo("Upload for client", "Acme Corp");
     fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "X" } });
     fireEvent.change(screen.getByLabelText(/PDF file/), { target: { files: [new File(["x"], "evil.exe", { type: "application/x-msdownload" })] } });
     fireEvent.click(screen.getByRole("button", { name: "Upload document" }));
@@ -278,7 +287,8 @@ describe("ClientDocumentsSection", () => {
     vi.mocked(api.uploadClientDocument).mockRejectedValue(new ApiError(400, "Only complete PDF files are accepted."));
     renderSection();
     await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Client"), { target: { value: "c-a" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Upload for client" })).not.toBeDisabled());
+    await pickCombo("Upload for client", "Acme Corp");
     fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "X" } });
     fireEvent.change(screen.getByLabelText(/PDF file/), { target: { files: [pdfFile()] } });
     fireEvent.click(screen.getByRole("button", { name: "Upload document" }));
@@ -325,11 +335,124 @@ describe("ClientDocumentsSection", () => {
       .mockResolvedValue({ items: [{ ...ADMIN_DOC, title: "Fresh" }], total: 1, page: 1, page_size: 25 });
     renderSection();
     await waitFor(() => expect(api.listAdminClientDocuments).toHaveBeenCalledTimes(1));
-    fireEvent.change(screen.getByLabelText("Filter by client"), { target: { value: "c-a" } });
+    await pickCombo("Filter by client", "Acme Corp");
     await waitFor(() => expect(screen.getByText("Fresh")).toBeInTheDocument());
     resolveFirst({ items: [{ ...ADMIN_DOC, title: "Stale" }], total: 1, page: 1, page_size: 25 });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText("Stale")).not.toBeInTheDocument();
     expect(screen.getByText("Fresh")).toBeInTheDocument();
+  });
+});
+
+// ---- v2.17.1: client picker states (a 500 used to render as an empty picker) ----
+describe("ClientDocumentsSection client picker", () => {
+  beforeEach(() => {
+    vi.mocked(api.listAdminClientDocuments).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 25 });
+  });
+  const renderSection = () =>
+    render(<ClientDocumentsSection headers={{ Authorization: "Bearer fake" }} active canManage viewAsActive={false} />);
+
+  it("loads the eligible clients into a searchable picker", async () => {
+    vi.mocked(api.listDocumentClients).mockResolvedValue([
+      { id: "c-a", name: "Acme Corp" },
+      { id: "c-b", name: "Beta Logistics" },
+    ]);
+    renderSection();
+    const input = await screen.findByRole("combobox", { name: "Upload for client" });
+    await waitFor(() => expect(input).not.toBeDisabled());
+    expect(input).toHaveAttribute("placeholder", "Search for a client…");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "beta" } });
+    const listbox = await screen.findByRole("listbox", { name: "Upload for client" });
+    expect(within(listbox).getAllByRole("option").map((o) => o.textContent)).toEqual(["Beta Logistics"]);
+  });
+
+  it("shows a loading state while the clients are fetched", async () => {
+    vi.mocked(api.listDocumentClients).mockImplementation(() => new Promise(() => {}));
+    renderSection();
+    const input = await screen.findByRole("combobox", { name: "Upload for client" });
+    expect(input).toBeDisabled();
+    expect(input).toHaveAttribute("placeholder", "Loading clients…");
+  });
+
+  it("explains a legitimately empty client list", async () => {
+    vi.mocked(api.listDocumentClients).mockResolvedValue([]);
+    renderSection();
+    expect(await screen.findByText("There are no active external clients to upload documents for.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Upload for client" })).toHaveAttribute("placeholder", "No eligible clients");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reports access denial instead of an empty picker", async () => {
+    vi.mocked(api.listDocumentClients).mockRejectedValue(new ApiError(403, "Forbidden"));
+    renderSection();
+    expect(await screen.findByRole("alert")).toHaveTextContent("You do not have permission to choose clients for documents.");
+    expect(screen.getByRole("combobox", { name: "Upload for client" })).toBeDisabled();
+  });
+
+  it("reports a server failure with a working retry", async () => {
+    vi.mocked(api.listDocumentClients)
+      .mockRejectedValueOnce(new ApiError(500, "Internal Server Error"))
+      .mockResolvedValue([{ id: "c-a", name: "Acme Corp" }]);
+    renderSection();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Internal Server Error");
+    expect(screen.getByRole("combobox", { name: "Upload for client" })).toHaveAttribute("placeholder", "Unable to load clients");
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(api.listDocumentClients).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Upload for client" })).not.toBeDisabled());
+  });
+});
+
+// ---- v2.17.1: Client Services sub-navigation ------------------------------
+describe("Client Services sub-navigation", () => {
+  const subLinks = () => {
+    const list = screen.queryByRole("list", { name: "Client Services pages" });
+    return list ? within(list).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]) : [];
+  };
+
+  it("lists both services under Client Services for a user eligible for both", () => {
+    mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    expect(subLinks()).toEqual([
+      ["Brochures & Documents", "/services/brochures"],
+      ["Merchandise Requests", "/services/merchandise"],
+    ]);
+  });
+
+  it("shows only the services the identity is eligible for", () => {
+    mockServices = { brochures: ["c-a"] }; // e.g. Diji CS, or any View-As preview
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    expect(subLinks()).toEqual([["Brochures & Documents", "/services/brochures"]]);
+  });
+
+  it("hides the whole section, sub-entries included, for an ineligible admin", () => {
+    mockServices = {};
+    mockPermissions = ["client_documents.manage", "merchandise_requests.view"];
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    expect(screen.queryByRole("link", { name: /Client Services/ })).not.toBeInTheDocument();
+    expect(subLinks()).toEqual([]);
+  });
+
+  it("keeps the collapsed rail icon-only", () => {
+    mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
+    render(<Sidebar collapsed onToggleCollapse={() => {}} />);
+    expect(screen.getByRole("link", { name: /Client Services/ })).toBeInTheDocument();
+    expect(subLinks()).toEqual([]);
+  });
+
+  it("marks the hub as current on /services", () => {
+    mockServices = { brochures: ["c-a"], merchandise: ["c-a"] };
+    render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
+    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("aria-current", "page");
+    const list = screen.getByRole("list", { name: "Client Services pages" });
+    within(list).getAllByRole("link").forEach((a) => expect(a).not.toHaveAttribute("aria-current"));
+  });
+
+  it("renders the same sub-entries in the mobile drawer", () => {
+    mockServices = { merchandise: ["c-a"] };
+    render(<MobileDrawer open onClose={() => {}} returnFocusRef={{ current: null }} />);
+    expect(subLinks()).toEqual([["Merchandise Requests", "/services/merchandise"]]);
   });
 });
