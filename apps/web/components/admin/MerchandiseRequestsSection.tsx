@@ -153,7 +153,8 @@ export function MerchandiseRequestsSection({
                 <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
                   <div className="min-w-0 text-sm">
                     <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                      <span className="font-mono">{r.reference}</span> · {r.item_label} · {r.client_name}
+                      <span className="font-mono">{r.reference}</span> · {r.item_label}
+                      {r.custom_item_name ? `: ${r.custom_item_name}` : ""} · Qty {r.quantity ?? 1} · {r.client_name}
                     </p>
                     <p className="text-slate-600">
                       {r.requester_name} &lt;{r.requester_email}&gt; · {formatDate(r.created_at)}

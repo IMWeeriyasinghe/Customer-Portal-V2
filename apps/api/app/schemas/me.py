@@ -110,6 +110,9 @@ class MeOut(BaseModel):
     # Client Services endpoint enforces. A service absent here is not
     # available; the frontend hides it but the backend still enforces.
     client_services: dict[str, list[uuid.UUID]] = {}
+    # True during View-As: services are shown for inspection, but submitting
+    # or modifying anything is refused server-side (v2.17.2).
+    client_services_read_only: bool = False
 
 
 class TourStateOut(BaseModel):

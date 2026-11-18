@@ -15,6 +15,7 @@ from app.core.security import (
 )
 from app.models.audit import AuditEvent
 from app.models.preassignment import STATUS_APPROVED, STATUS_PENDING, PortalPreassignment
+from app.models.rbac import BASELINE_PERMISSIONS
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.services.audit import record_audit_event
@@ -440,6 +441,26 @@ def get_permissions(
     if session is not None and session.target_kind == TARGET_KIND_PROSPECTIVE:
         return EMPTY_PERMISSION_SET
     return compute_permissions(db, effective_user)
+
+
+def get_client_service_permissions(
+    permissions: PermissionSet = Depends(get_permissions),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
+) -> PermissionSet:
+    """
+    Permissions used ONLY for Client Services *visibility/read* checks
+    (v2.17.2). Identical to get_permissions, except that a PROSPECTIVE
+    View-As preview is given the BASELINE keys - exactly what that person
+    will hold on first sign-in - instead of nothing, so previewing a
+    BambooHR-derived Client Manager shows the Client Services they will
+    actually get. Baseline keys never authorize on their own: eligibility
+    still requires an active relationship to an active external client (from
+    the preview's own data scope), and every write path stays refused during
+    View-As by require_no_active_view_as. Never use this for anything else.
+    """
+    if session is not None and session.target_kind == TARGET_KIND_PROSPECTIVE:
+        return PermissionSet(permissions=frozenset(BASELINE_PERMISSIONS))
+    return permissions
 
 
 def require_portal_admin(current_user: User = Depends(get_current_user)) -> User:

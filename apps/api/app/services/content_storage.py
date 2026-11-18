@@ -113,17 +113,20 @@ class AzureBlobContentStorage:
     the deployment doc/final report; this module cannot grant it itself).
     """
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings | None = None, *, account_name: str | None = None,
+                 container_name: str | None = None) -> None:
+        account_name = account_name or settings.azure_storage_account_name
+        container_name = container_name or settings.azure_storage_container_name
         # Imported lazily so azure-storage-blob/-identity are only ever
         # touched when the azure backend is actually selected - local dev
         # never needs a real network client constructed.
         from azure.identity import DefaultAzureCredential
         from azure.storage.blob import BlobServiceClient
 
-        account_url = f"https://{settings.azure_storage_account_name}.blob.core.windows.net"
+        account_url = f"https://{account_name}.blob.core.windows.net"
         credential = DefaultAzureCredential()
         service_client = BlobServiceClient(account_url=account_url, credential=credential)
-        self._container = service_client.get_container_client(settings.azure_storage_container_name)
+        self._container = service_client.get_container_client(container_name)
 
     def write(self, object_name: str, body: bytes) -> None:
         self._container.upload_blob(name=object_name, data=body, overwrite=True)
@@ -157,13 +160,14 @@ def _cached_azure_storage(account_name: str, container_name: str) -> AzureBlobCo
     life of the process, not one per request - DefaultAzureCredential
     already caches/refreshes its own token, but there's no reason to pay
     the client-construction cost on every upload/download/delete call.
+
+    Deliberately takes the names directly instead of building a Settings():
+    a fresh Settings() re-reads the process environment, and for the
+    document container that made azure_storage_container_name equal
+    CLIENT_DOCUMENTS_CONTAINER_NAME, tripping the "must differ" validator -
+    every Dev document upload returned 503 (v2.17.2 fix).
     """
-    settings = Settings(
-        azure_storage_account_name=account_name,
-        azure_storage_container_name=container_name,
-        content_storage_backend="azure",
-    )
-    return AzureBlobContentStorage(settings)
+    return AzureBlobContentStorage(account_name=account_name, container_name=container_name)
 
 
 def get_storage(settings: Settings) -> ObjectStorage:

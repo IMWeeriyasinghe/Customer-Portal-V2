@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent, within } from "@testing-library/rea
 
 let mockServices: Record<string, string[]> = {};
 let mockViewing: unknown = null;
+let mockReadOnly = false;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services/merchandise",
@@ -17,7 +18,7 @@ vi.mock("@/lib/MeContext", () => ({
       user_id: "u1", email: "cu@example.com", display_name: "Client User", is_portal_admin: false,
       client_relationships: [], visible_client_count: 1, represented_client_count: 1, visible_employee_count: 1,
       client_scope_kind: "client", is_business_partner: false, viewing_as: mockViewing, roles: [], permissions: [],
-      client_services: mockServices,
+      client_services: mockServices, client_services_read_only: mockReadOnly,
     },
     loading: false,
   }),
@@ -48,6 +49,7 @@ const ITEMS = [
   { key: "gift_voucher", label: "Gift Voucher", description: "A voucher." },
   { key: "gift_hamper", label: "Gift Hamper", description: "A hamper." },
   { key: "wellness_pack", label: "Wellness Pack", description: "A pack." },
+  { key: "other", label: "Other / Custom Request", description: "Anything else." },
 ];
 const CATALOGUE = { items: ITEMS, eligible_clients: [{ id: "c-a", name: "Acme Corp" }], ticket_mode: "null" as const };
 
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockServices = { merchandise: ["c-a"] };
   mockViewing = null;
+  mockReadOnly = false;
   vi.mocked(api.getMerchandiseCatalogue).mockResolvedValue(CATALOGUE);
 });
 
@@ -75,16 +78,18 @@ async function pickHamper() {
 }
 
 describe("MerchandiseRequestView", () => {
-  it("offers the four catalogue items and no client picker for a single client", async () => {
+  it("offers the four standard items plus Other / Custom Request and no client picker for a single client", async () => {
     render(<MerchandiseRequestView />);
-    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    expect(screen.getByRole("radio", { name: /Other \/ Custom Request/ })).toBeInTheDocument();
+    expect(screen.getByText(/most common requests/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
     expect(screen.getByText(/HubSpot submission is disabled in this environment/)).toBeInTheDocument();
   });
 
   it("requires an item before submitting", async () => {
     render(<MerchandiseRequestView />);
-    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose an item.");
     expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
@@ -96,15 +101,16 @@ describe("MerchandiseRequestView", () => {
     );
     render(<MerchandiseRequestView />);
     await pickHamper();
-    fireEvent.change(screen.getByLabelText(/Comment/), { target: { value: "For the offsite" } });
+    fireEvent.change(screen.getByLabelText(/Additional details/), { target: { value: "For the offsite" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("Request recorded");
     expect(status).toHaveTextContent("Request recorded in DEV — HubSpot submission is disabled.");
     expect(status).toHaveTextContent("MR-ABCD1234");
     expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1]).toMatchObject({
-      client_id: "c-a", item_key: "gift_hamper", comment: "For the offsite",
+      client_id: "c-a", item_key: "gift_hamper", comment: "For the offsite", quantity: 1,
     });
+    expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1].custom_item_name).toBeUndefined();
   });
 
   it("reuses the same idempotency key on retry and only rotates it for a new request", async () => {
@@ -172,12 +178,64 @@ describe("MerchandiseRequestView", () => {
     await screen.findByRole("status");
   });
 
-  it("is unavailable while viewing as someone else", () => {
-    mockServices = {};
-    mockViewing = { session_id: "s" };
+  it("is shown read-only while viewing as someone else and never submits", async () => {
+    mockViewing = { session_id: "s", target_display_name: "Carla Client" };
+    mockReadOnly = true;
+    vi.mocked(api.getMerchandiseCatalogue).mockResolvedValue({ ...CATALOGUE, read_only: true });
     render(<MerchandiseRequestView />);
-    expect(screen.getByText(/not available while viewing as someone else/)).toBeInTheDocument();
-    expect(api.getMerchandiseCatalogue).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    expect(screen.getByRole("note")).toHaveTextContent(/Preview only - you are viewing as Carla Client/);
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+    const submit = screen.getByRole("button", { name: "Submit request" });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: "Merchandise request" }));
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+  });
+
+  it("sends the quantity with a standard item", async () => {
+    vi.mocked(api.submitMerchandiseRequest).mockResolvedValue(result("RECORDED_ONLY", "ok", { quantity: 5 }));
+    render(<MerchandiseRequestView />);
+    await pickHamper();
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("5");
+    expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1]).toMatchObject({ quantity: 5 });
+  });
+
+  it("rejects a quantity that is not a positive whole number", async () => {
+    render(<MerchandiseRequestView />);
+    await pickHamper();
+    for (const bad of ["0", "1.5", ""]) {
+      fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: bad } });
+      fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a quantity between 1 and 1000.");
+    }
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+  });
+
+  it("requires a name and a meaningful description for a custom request, then sends both", async () => {
+    vi.mocked(api.submitMerchandiseRequest).mockResolvedValue(
+      result("RECORDED_ONLY", "ok", { item_key: "other", item_label: "Other / Custom Request", custom_item_name: "Umbrellas", quantity: 20 }),
+    );
+    render(<MerchandiseRequestView />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    fireEvent.click(screen.getByRole("radio", { name: /Other \/ Custom Request/ }));
+    const submit = () => fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the name of the item you need.");
+    fireEvent.change(screen.getByLabelText("Custom item name"), { target: { value: "Umbrellas" } });
+    fireEvent.change(screen.getByLabelText("Request description"), { target: { value: "short" } });
+    submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Describe your request (at least 10 characters).");
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Request description"), { target: { value: "Twenty navy umbrellas with logo" } });
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "20" } });
+    submit();
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Other / Custom Request: Umbrellas");
+    expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1]).toMatchObject({
+      item_key: "other", custom_item_name: "Umbrellas", comment: "Twenty navy umbrellas with logo", quantity: 20,
+    });
   });
 
   it("shows a client picker for multi-client users", async () => {
@@ -203,7 +261,7 @@ describe("ServicesHub with merchandise", () => {
 const ADMIN_ROW = {
   id: "r1", reference: "MR-ABCD1234", status: "UNCERTAIN" as const, client_id: "c-a", client_name: "Acme Corp",
   item_key: "gift_hamper", item_label: "Gift Hamper", requester_name: "Client User", requester_email: "cu@example.com",
-  comment: "For the offsite", hubspot_ticket_id: null, attempt_count: 1, last_error_code: "timeout",
+  comment: "For the offsite", quantity: 3, custom_item_name: null, hubspot_ticket_id: null, attempt_count: 1, last_error_code: "timeout",
   last_error: "HubSpot did not respond in time.", environment: "azure-dev", created_at: "2026-11-18T00:00:00Z",
   submitted_at: null, last_attempt_at: null, reconciled_at: null,
 };
@@ -217,6 +275,7 @@ describe("MerchandiseRequestsSection", () => {
     render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
     await waitFor(() => expect(screen.getByText(/MR-ABCD1234/)).toBeInTheDocument());
     expect(screen.getByText("Needs confirmation", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText(/Qty 3/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "UNCERTAIN" } });
     await waitFor(() =>
       expect(api.listAdminMerchandiseRequests).toHaveBeenLastCalledWith(

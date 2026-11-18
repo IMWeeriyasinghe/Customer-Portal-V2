@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import (
     get_active_view_as_session,
+    get_client_service_permissions,
     get_current_user,
     get_effective_user,
     get_permissions,
@@ -161,8 +162,13 @@ def read_me(
         permissions=sorted(permission_set.permissions),
         app_session_id=getattr(request.state, "app_session_id", None),
         client_services=client_services_for_me(
-            db, scope, permission_set, settings, view_as_active=active_view_as is not None
+            db,
+            scope,
+            get_client_service_permissions(permission_set, active_view_as),
+            settings,
+            view_as_active=active_view_as is not None,
         ),
+        client_services_read_only=active_view_as is not None,
     )
 
 

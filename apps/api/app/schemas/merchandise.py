@@ -21,12 +21,19 @@ class MerchandiseCatalogueOut(BaseModel):
     # "null" (ticket creation disabled - requests are only recorded) or
     # "hubspot". Lets the UI word the outcome honestly before submitting.
     ticket_mode: str
+    # True during View-As: the form is shown for inspection only and the
+    # submit endpoint refuses the request (v2.17.2).
+    read_only: bool = False
 
 
 class MerchandiseRequestIn(BaseModel):
     client_id: uuid.UUID
     item_key: str = Field(min_length=1, max_length=64)
-    comment: str | None = Field(default=None, max_length=500)
+    # Additional details / special requirements (free text).
+    comment: str | None = Field(default=None, max_length=2000)
+    quantity: int = Field(default=1, ge=1, le=1000)
+    # Required (and only accepted) for item_key "other".
+    custom_item_name: str | None = Field(default=None, max_length=120)
     idempotency_key: uuid.UUID
 
 
@@ -39,6 +46,8 @@ class MerchandiseRequestOut(BaseModel):
     client_id: uuid.UUID
     item_key: str
     item_label: str
+    quantity: int = 1
+    custom_item_name: str | None = None
     submitted_at: datetime | None = None
     created_at: datetime
     hubspot_ticket_id: str | None = None
@@ -56,6 +65,8 @@ class AdminMerchandiseRequestOut(BaseModel):
     requester_name: str
     requester_email: str
     comment: str | None = None
+    quantity: int = 1
+    custom_item_name: str | None = None
     hubspot_ticket_id: str | None = None
     attempt_count: int
     last_error_code: str | None = None

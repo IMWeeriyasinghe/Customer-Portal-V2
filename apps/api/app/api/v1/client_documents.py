@@ -43,7 +43,7 @@ from sqlalchemy import false, func, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_permissions,
+    get_client_service_permissions,
     get_scope,
     require_no_active_view_as,
     require_permission,
@@ -261,7 +261,7 @@ def _eligible_client_for_upload(db: Session, client_id: uuid.UUID) -> Client:
 def list_my_client_documents(
     client_id: uuid.UUID | None = Query(default=None, description="Limit to one eligible client"),
     scope: Scope = Depends(get_scope),
-    permissions: PermissionSet = Depends(get_permissions),
+    permissions: PermissionSet = Depends(get_client_service_permissions),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[ClientDocumentGroupOut]:
@@ -304,7 +304,7 @@ def read_my_client_document(
     document_id: uuid.UUID,
     disposition: str = Query(default="inline", pattern="^(inline|attachment)$"),
     scope: Scope = Depends(get_scope),
-    permissions: PermissionSet = Depends(get_permissions),
+    permissions: PermissionSet = Depends(get_client_service_permissions),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Response:

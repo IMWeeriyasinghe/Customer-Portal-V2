@@ -14,7 +14,11 @@ import {
 import { useMe } from "@/lib/MeContext";
 import { ServicesPageHeader } from "./servicesShared";
 
-const MAX_COMMENT = 500;
+const MAX_COMMENT = 2000;
+const MAX_QUANTITY = 1000;
+const MAX_CUSTOM_NAME = 120;
+const CUSTOM_KEY = "other";
+const CUSTOM_MIN_DETAILS = 10;
 
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -28,6 +32,11 @@ type Outcome =
   | { kind: "error"; message: string; retryable: boolean };
 
 /**
+ * One merchandise item type per request, with a quantity and free-text
+ * details. "Other / Custom Request" additionally needs a name and a
+ * meaningful description. During View-As the form is shown read-only and
+ * never submits (the API refuses it too).
+ *
  * One merchandise item per request. The idempotency key is generated once per
  * form instance and REUSED on "Try again" / "Check status", so a retry or a
  * double-click can never create a second HubSpot ticket; only "Submit another
@@ -43,6 +52,8 @@ export function MerchandiseRequestView() {
   const [clientId, setClientId] = useState("");
   const [itemKey, setItemKey] = useState("");
   const [comment, setComment] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [customName, setCustomName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -74,9 +85,17 @@ export function MerchandiseRequestView() {
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    if (submitting || !headers) return;
+    if (submitting || !headers || readOnly) return;
     if (!clientId) return setFormError("Choose the client this request is for.");
     if (!itemKey) return setFormError("Choose an item.");
+    const qty = Number(quantity);
+    if (!/^\d+$/.test(quantity.trim()) || qty < 1 || qty > MAX_QUANTITY)
+      return setFormError(`Enter a quantity between 1 and ${MAX_QUANTITY}.`);
+    if (itemKey === CUSTOM_KEY) {
+      if (customName.trim().length < 2) return setFormError("Enter the name of the item you need.");
+      if (comment.trim().length < CUSTOM_MIN_DETAILS)
+        return setFormError(`Describe your request (at least ${CUSTOM_MIN_DETAILS} characters).`);
+    }
     setFormError(null);
     setSubmitting(true);
     try {
@@ -84,6 +103,8 @@ export function MerchandiseRequestView() {
         client_id: clientId,
         item_key: itemKey,
         comment: comment.trim() || undefined,
+        quantity: qty,
+        custom_item_name: itemKey === CUSTOM_KEY ? customName.trim() : undefined,
         idempotency_key: keyRef.current,
       });
       setOutcome({ kind: result.status === "UNCERTAIN" ? "confirming" : "done", result });
@@ -111,13 +132,15 @@ export function MerchandiseRequestView() {
 
   // Changing WHAT is requested makes it a different request (new key); a plain
   // retry of the same selection keeps the key, so it can never duplicate.
-  function changeSelection(next: { clientId?: string; itemKey?: string }) {
+  function changeSelection(next: { clientId?: string; itemKey?: string; quantity?: string; customName?: string }) {
     if (outcome?.kind === "error") {
       keyRef.current = newKey();
       setOutcome(null);
     }
     if (next.clientId !== undefined) setClientId(next.clientId);
     if (next.itemKey !== undefined) setItemKey(next.itemKey);
+    if (next.quantity !== undefined) setQuantity(next.quantity);
+    if (next.customName !== undefined) setCustomName(next.customName);
   }
 
   function startAnother() {
@@ -125,8 +148,12 @@ export function MerchandiseRequestView() {
     setOutcome(null);
     setItemKey("");
     setComment("");
+    setQuantity("1");
+    setCustomName("");
   }
 
+  const readOnly = Boolean(me?.client_services_read_only || catalogue?.read_only);
+  const isCustom = itemKey === CUSTOM_KEY;
   const items = catalogue?.items ?? [];
   const clients = catalogue?.eligible_clients ?? [];
   const selectedClientName = clients.find((c) => c.id === clientId)?.name;
@@ -136,7 +163,7 @@ export function MerchandiseRequestView() {
     <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <ServicesPageHeader
         title="Merchandise Requests"
-        intro="Request a standard merchandise item. Dijital Team will be in touch to arrange the details."
+        intro="Request merchandise for your team. The options below are our most common requests - choose Other / Custom Request for anything else. Dijital Team will be in touch to arrange the details."
         breadcrumb={{ href: "/services", label: "Client Services" }}
       />
 
@@ -145,11 +172,7 @@ export function MerchandiseRequestView() {
       ) : !eligible ? (
         <EmptyState
           title="Merchandise Requests is not available for your account."
-          subtitle={
-            me?.viewing_as
-              ? "Requests can only be made by the person themselves - they are not available while viewing as someone else."
-              : "Requests can be made by Client Users and Client Managers of a client organisation."
-          }
+          subtitle="Requests can be made by Client Users and Client Managers of a client organisation."
         />
       ) : loadError ? (
         <ErrorState message={loadError} onRetry={() => window.location.reload()} />
@@ -177,7 +200,12 @@ export function MerchandiseRequestView() {
             <dt className="text-slate-500">Reference</dt>
             <dd className="font-mono">{outcome.result.reference}</dd>
             <dt className="text-slate-500">Item</dt>
-            <dd>{outcome.result.item_label}</dd>
+            <dd>
+              {outcome.result.item_label}
+              {outcome.result.custom_item_name ? `: ${outcome.result.custom_item_name}` : ""}
+            </dd>
+            <dt className="text-slate-500">Quantity</dt>
+            <dd>{outcome.result.quantity ?? 1}</dd>
             {selectedClientName && (
               <>
                 <dt className="text-slate-500">Client</dt>
@@ -209,7 +237,17 @@ export function MerchandiseRequestView() {
           </div>
         </div>
       ) : (
-        <form onSubmit={submit} className="space-y-5" aria-label="Merchandise request">
+        <form onSubmit={submit} noValidate className="space-y-5" aria-label="Merchandise request">
+          {readOnly && (
+            <p
+              role="note"
+              className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            >
+              Preview only - you are viewing as {me?.viewing_as?.target_display_name || "another user"}. Requests can
+              only be submitted by the person themselves, so submitting is disabled.
+            </p>
+          )}
+          <fieldset disabled={readOnly} className="space-y-5">
           {clients.length > 1 && (
             <div>
               <label htmlFor="mr-client" className="mb-1 block text-sm font-medium">
@@ -233,7 +271,7 @@ export function MerchandiseRequestView() {
           )}
 
           <fieldset>
-            <legend className="mb-2 text-sm font-medium">Item</legend>
+            <legend className="mb-2 text-sm font-medium">Item type</legend>
             <div role="radiogroup" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {items.map((item) => {
                 const selected = itemKey === item.key;
@@ -265,10 +303,50 @@ export function MerchandiseRequestView() {
             </div>
           </fieldset>
 
+          {isCustom && (
+            <div>
+              <label htmlFor="mr-custom-name" className="mb-1 block text-sm font-medium">
+                Custom item name
+              </label>
+              <input
+                id="mr-custom-name"
+                value={customName}
+                maxLength={MAX_CUSTOM_NAME}
+                required
+                onChange={(e) => changeSelection({ customName: e.target.value })}
+                className="w-full max-w-sm rounded-md border bg-white px-3 py-2 text-sm"
+                style={border}
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="mr-quantity" className="mb-1 block text-sm font-medium">
+              Quantity
+            </label>
+            <input
+              id="mr-quantity"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_QUANTITY}
+              step={1}
+              value={quantity}
+              onChange={(e) => changeSelection({ quantity: e.target.value })}
+              className="w-32 rounded-md border bg-white px-3 py-2 text-sm"
+              style={border}
+            />
+          </div>
+
           <div>
             <label htmlFor="mr-comment" className="mb-1 block text-sm font-medium">
-              Comment (optional)
+              {isCustom ? "Request description" : "Additional details / special requirements (optional)"}
             </label>
+            <p id="mr-comment-hint" className="mb-1 text-xs text-slate-500">
+              {isCustom
+                ? "Describe what you need - for example quantity breakdown, sizes, colours, logo or delivery date."
+                : "For example sizes, colours, design or logo notes, voucher or gift value, a message, or a delivery date."}
+            </p>
             <textarea
               id="mr-comment"
               value={comment}
@@ -277,12 +355,15 @@ export function MerchandiseRequestView() {
               onChange={(e) => setComment(e.target.value)}
               className="w-full rounded-md border bg-white px-3 py-2 text-sm"
               style={border}
-              aria-describedby="mr-comment-count"
+              required={isCustom}
+              aria-describedby="mr-comment-hint mr-comment-count"
             />
             <p id="mr-comment-count" className="mt-1 text-xs text-slate-500">
               {comment.length}/{MAX_COMMENT}
             </p>
           </div>
+
+          </fieldset>
 
           {catalogue.ticket_mode === "null" && (
             <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
@@ -298,7 +379,7 @@ export function MerchandiseRequestView() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || readOnly}
             className="rounded-md px-5 py-2 text-sm font-medium text-white disabled:opacity-60"
             style={{ background: "var(--dt-brand-orange)" }}
           >

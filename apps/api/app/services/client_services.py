@@ -97,16 +97,19 @@ def client_services_for_me(
 ) -> dict[str, list[uuid.UUID]]:
     """{service_key: sorted eligible client ids}; a service with no eligible client is omitted.
 
-    `scope`/`permissions` are the View-As-aware effective identity's. That is
-    right for read-only services (a previewing admin sees what the user sees);
-    submission services are never offered during View-As, since a request
-    must always be made by the real person."""
+    `scope`/`permissions` are the View-As-aware effective identity's, so an
+    administrator previewing a customer sees exactly the customer's Client
+    Services navigation - merchandise included (v2.17.2). Visibility is not
+    permission to act: while View-As is active /me also reports
+    client_services_read_only=True, and every submit/modify endpoint refuses
+    the request (require_no_active_view_as) and authorizes submissions on the
+    REAL actor's own relationships only (merchandise_eligible_client_ids)."""
+    del view_as_active  # visibility no longer differs; kept for call-site clarity
     out: dict[str, list[uuid.UUID]] = {}
     brochures = document_eligible_client_ids(db, scope, permissions, settings)
     if brochures:
         out[SERVICE_BROCHURES] = sorted(brochures, key=str)
-    if not view_as_active:
-        merchandise = merchandise_eligible_client_ids(db, scope, permissions, settings)
-        if merchandise:
-            out[SERVICE_MERCHANDISE] = sorted(merchandise, key=str)
+    merchandise = merchandise_eligible_client_ids(db, scope, permissions, settings)
+    if merchandise:
+        out[SERVICE_MERCHANDISE] = sorted(merchandise, key=str)
     return out
