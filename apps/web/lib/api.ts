@@ -259,10 +259,14 @@ export interface AdminClientDocument {
   file_replaced_at: string | null;
 }
 
+export type MerchandiseDetailField = "size" | "colour" | "design" | "value" | "message" | "delivery_date";
+
 export interface MerchandiseItem {
   key: string;
   label: string;
   description: string;
+  /** Optional category-specific fields this item accepts (v2.19.0). */
+  detail_fields?: MerchandiseDetailField[];
 }
 
 export interface MerchandiseCatalogue {
@@ -284,6 +288,7 @@ export interface MerchandiseRequestResult {
   item_label: string;
   quantity?: number;
   custom_item_name?: string | null;
+  details?: Record<string, string>;
   submitted_at: string | null;
   created_at: string;
   hubspot_ticket_id: string | null;
@@ -303,6 +308,7 @@ export interface AdminMerchandiseRequest {
   comment: string | null;
   quantity?: number;
   custom_item_name?: string | null;
+  details?: Record<string, string>;
   hubspot_ticket_id: string | null;
   attempt_count: number;
   last_error_code: string | null;
@@ -1943,6 +1949,9 @@ export const api = {
   // ---- Client Services: merchandise requests (v2.17.0) ----
   getMerchandiseCatalogue: (auth: AuthHeaders) =>
     apiFetch<MerchandiseCatalogue>("/api/v1/merchandise/catalogue", auth),
+  /** Management read-only preview of the customer form (catalogue only, no clients). */
+  previewMerchandiseForm: (auth: AuthHeaders) =>
+    apiFetch<MerchandiseCatalogue>("/api/v1/admin/merchandise-requests/form-preview", auth),
   submitMerchandiseRequest: (
     auth: AuthHeaders,
     input: {
@@ -1951,6 +1960,7 @@ export const api = {
       comment?: string;
       quantity: number;
       custom_item_name?: string;
+      details?: Partial<Record<MerchandiseDetailField, string>>;
       idempotency_key: string;
     },
   ) => apiFetch<MerchandiseRequestResult>("/api/v1/merchandise/requests", auth, { method: "POST", body: input }),

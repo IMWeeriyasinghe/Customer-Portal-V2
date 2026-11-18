@@ -6,7 +6,8 @@ import { useEffect, useRef } from "react";
 import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
-import { isNavItemActive, isNavParentActive, NAV_ITEMS, visibleNavChildren } from "./navItems";
+import { NavGroup } from "./NavGroup";
+import { isNavParentActive, NAV_ITEMS, visibleNavChildren } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
 const FOCUSABLE_SELECTOR =
@@ -122,55 +123,30 @@ export function MobileDrawer({
             return (
               <div key={item.href}>
                 {item.managementOnly && index > 0 && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
+                {children.length > 0 ? (
+                  <NavGroup item={item} childItems={children} pathname={pathname} />
+                ) : (
                 <Link
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className="flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2"
-                  style={
-                    active
-                      ? {
-                          background: "var(--dt-pill-active-bg)",
-                          borderColor: "var(--dt-pill-active-border)",
-                          color: "var(--dt-pill-active-text)",
-                          boxShadow: "var(--dt-nav-active-shadow)",
-                          border: "1px solid",
-                        }
-                      : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
-                  }
-                >
-                  <span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center text-base">
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
-                </Link>
-                {children.length > 0 && (
-                  <ul aria-label={`${item.label} pages`} className="mt-1 flex flex-col gap-1">
-                    {children.map((child) => {
-                      const childActive = isNavItemActive(pathname, child.href);
-                      return (
-                        <li key={child.href}>
-                          <Link
-                            href={child.href}
-                            aria-current={childActive ? "page" : undefined}
-                            className="flex items-center rounded-full py-2 pr-3 pl-11 text-sm transition-colors focus-visible:outline-2"
-                            style={
-                              childActive
-                                ? {
-                                    background: "var(--dt-pill-active-bg)",
-                                    borderColor: "var(--dt-pill-active-border)",
-                                    color: "var(--dt-pill-active-text)",
-                                    border: "1px solid",
-                                    fontWeight: 600,
-                                  }
-                                : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
-                            }
-                          >
-                            {child.label}
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className="flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2"
+                    style={
+                      active
+                        ? {
+                            background: "var(--dt-pill-active-bg)",
+                            borderColor: "var(--dt-pill-active-border)",
+                            color: "var(--dt-pill-active-text)",
+                            boxShadow: "var(--dt-nav-active-shadow)",
+                            border: "1px solid",
+                          }
+                        : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+                    }
+                  >
+                    <span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center text-base">
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                  </Link>
                 )}
               </div>
             );

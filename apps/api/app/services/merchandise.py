@@ -51,7 +51,7 @@ from app.models.merchandise_request import (
 from app.models.user import User
 from app.services.audit import record_audit_event
 from app.services.display_name import resolve_display_name
-from app.services.merchandise_catalogue import MerchandiseItem
+from app.services.merchandise_catalogue import DETAIL_LABELS, MerchandiseItem
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseIt
         f"Item category: {item.label}",
         *([f"Custom item: {req.custom_item_name}"] if req.custom_item_name else []),
         f"Quantity: {req.quantity or 1}",
+        *[f"{DETAIL_LABELS.get(k, k)}: {v}" for k, v in (req.details or {}).items()],
         f"Requested by: {req.requester_name} <{req.requester_email}>",
         f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
         f"Environment: {req.environment}",
@@ -121,6 +122,7 @@ def _audit(db: Session, actor_id: uuid.UUID, action: str, req: MerchandiseReques
             "client_id": str(req.client_id),
             "item": req.item_key,
             "quantity": req.quantity,
+            "details": dict(req.details or {}),
             "status": req.status,
             **details,
         },
@@ -237,6 +239,7 @@ def submit_request(
     idempotency_key: uuid.UUID,
     quantity: int = 1,
     custom_item_name: str | None = None,
+    details: dict[str, str] | None = None,
     transport: TicketTransport,
     settings: Settings,
 ) -> SubmitOutcome:
@@ -252,6 +255,7 @@ def submit_request(
             comment=comment,
             quantity=quantity,
             custom_item_name=custom_item_name,
+            details=details or None,
             status=STATUS_PENDING,
             attempt_count=0,
             environment=settings.environment,
@@ -279,6 +283,7 @@ def submit_request(
         or existing.item_key != item.key
         or (existing.quantity or 1) != quantity
         or (existing.custom_item_name or None) != custom_item_name
+        or (existing.details or {}) != (details or {})
     ):
         raise MerchandiseConflict()
     _expire_stale_pending(db, existing, settings, actor.id)

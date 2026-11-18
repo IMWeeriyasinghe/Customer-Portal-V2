@@ -35,6 +35,25 @@ MERCHANDISE_CATALOGUE: tuple[MerchandiseItem, ...] = (
 )
 
 CUSTOM_ITEM_KEY = "other"
+
+# Category-specific optional details (v2.19.0) - which MerchandiseDetailsIn
+# fields each category accepts. Anything else is rejected (422). Wellness Pack
+# and Other take none: no product attributes have been agreed for them.
+CATEGORY_DETAIL_FIELDS: dict[str, tuple[str, ...]] = {
+    "t_shirt": ("size", "colour", "design"),
+    "gift_voucher": ("value", "message", "delivery_date"),
+    "gift_hamper": ("value", "message", "delivery_date"),
+    "wellness_pack": (),
+    "other": (),
+}
+DETAIL_LABELS: dict[str, str] = {
+    "size": "Size",
+    "colour": "Colour",
+    "design": "Design",
+    "value": "Value (AUD)",
+    "message": "Message",
+    "delivery_date": "Delivery date",
+}
 CUSTOM_DESCRIPTION_MIN_LENGTH = 10
 MAX_QUANTITY = 1000
 

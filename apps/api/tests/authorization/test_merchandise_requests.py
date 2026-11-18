@@ -668,3 +668,134 @@ def test_admin_actions_refused_during_view_as(client_factory, seeded, fake, sett
 def test_null_transport_class_never_returns_a_ticket():
     assert NullTicketTransport().create_ticket(object()) is None
     assert NullTicketTransport().find_ticket_by_reference("MR-1") is None
+
+
+# --------------------------------------------------------------------------- #
+# Category-specific details (v2.19.0)                                         #
+# --------------------------------------------------------------------------- #
+def _details_body(client_id, item, details, **extra):
+    body = _body(client_id, item=item, comment="Please deliver to reception")
+    body["details"] = details
+    body.update(extra)
+    return body
+
+
+def test_catalogue_lists_the_detail_fields_for_each_category(client_factory, seeded, settings_override):
+    items = {
+        i["key"]: i["detail_fields"]
+        for i in client_factory("client_user_a").get("/api/v1/merchandise/catalogue").json()["items"]
+    }
+    assert items == {
+        "t_shirt": ["size", "colour", "design"],
+        "gift_voucher": ["value", "message", "delivery_date"],
+        "gift_hamper": ["value", "message", "delivery_date"],
+        "wellness_pack": [],
+        "other": [],
+    }
+
+
+def test_tshirt_details_are_persisted_shown_and_sent_to_hubspot(client_factory, seeded, fake, settings_override):
+    details = {"size": "M", "colour": "Navy", "design": "Front logo, white"}
+    resp = _post(
+        client_factory("client_user_a"), _details_body(seeded["clients"]["a"].id, "t_shirt", details, quantity=4)
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["details"] == details
+    row = seeded["db"].query(MerchandiseRequest).one()
+    assert row.details == details and row.status == "SUBMITTED"
+    content = fake.created[0].content
+    assert "Size: M" in content and "Colour: Navy" in content and "Design: Front logo, white" in content
+    assert "Quantity: 4" in content and "Please deliver to reception" in content
+    log = client_factory("admin").get("/api/v1/admin/merchandise-requests").json()["items"][0]
+    assert log["details"] == details
+    audit = seeded["db"].query(AuditEvent).filter(AuditEvent.action.like("merchandise_request.%")).all()
+    assert any((e.details or {}).get("details") == details for e in audit)
+
+
+def test_voucher_details_are_normalised(client_factory, seeded, fake, settings_override):
+    from datetime import UTC, datetime, timedelta
+
+    when = (datetime.now(UTC).date() + timedelta(days=10)).isoformat()
+    resp = _post(
+        client_factory("client_user_a"),
+        _details_body(
+            seeded["clients"]["a"].id,
+            "gift_voucher",
+            {"value": 50, "message": "Thank you!", "delivery_date": when},
+        ),
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["details"] == {"value": "50.00", "message": "Thank you!", "delivery_date": when}
+    assert "Value (AUD): 50.00" in fake.created[0].content
+
+
+@pytest.mark.parametrize(
+    ("item", "details"),
+    [
+        ("wellness_pack", {"size": "M"}),  # not agreed for this category
+        ("gift_voucher", {"colour": "Red"}),
+        ("t_shirt", {"value": 20}),
+        ("other", {"message": "hi"}),
+        ("t_shirt", {"size": "Huge"}),
+        ("t_shirt", {"logo_url": "https://evil.example/x.png"}),  # unknown key: never stored
+        ("gift_hamper", {"value": 0}),
+        ("gift_hamper", {"value": -5}),
+        ("gift_hamper", {"delivery_date": "2001-01-01"}),
+        ("t_shirt", {"design": "x" * 501}),
+    ],
+)
+def test_unrelated_or_invalid_details_are_rejected(client_factory, seeded, fake, settings_override, item, details):
+    body = _details_body(seeded["clients"]["a"].id, item, details)
+    if item == "other":
+        body["custom_item_name"] = "Umbrellas"
+        body["comment"] = "Twenty navy umbrellas"
+    assert _post(client_factory("client_user_a"), body).status_code == 422
+    assert fake.created == []
+    assert seeded["db"].query(MerchandiseRequest).count() == 0
+
+
+def test_blank_details_are_dropped_and_details_stay_optional(client_factory, seeded, fake, settings_override):
+    resp = _post(
+        client_factory("client_user_a"), _details_body(seeded["clients"]["a"].id, "t_shirt", {"colour": "  "})
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["details"] == {}
+    assert seeded["db"].query(MerchandiseRequest).one().details is None
+
+
+def test_existing_rows_without_details_still_serialise(client_factory, seeded, fake, settings_override):
+    assert _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id)).status_code == 201
+    row = seeded["db"].query(MerchandiseRequest).one()
+    row.details = None
+    seeded["db"].commit()
+    log = client_factory("admin").get("/api/v1/admin/merchandise-requests").json()["items"][0]
+    assert log["details"] == {} and log["quantity"] == 1
+
+
+def test_view_as_post_with_details_is_rejected_and_nothing_persists(
+    client_factory, seeded, fake, settings_override
+):
+    admin = client_factory("admin")
+    key = admin.post(
+        "/api/v1/admin/view-as",
+        json={"target_user_id": str(seeded["users"]["client_user_a"].id), "reason": "QA"},
+    ).json()["session_key"]
+    body = _details_body(seeded["clients"]["a"].id, "t_shirt", {"size": "L"})
+    assert _post(admin, body, {"X-View-As-Session": key}).status_code == 403
+    assert seeded["db"].query(MerchandiseRequest).count() == 0
+    assert fake.created == []
+
+
+def test_admin_form_preview_is_read_only_and_lists_no_clients(client_factory, seeded, fake, settings_override):
+    resp = client_factory("admin").get("/api/v1/admin/merchandise-requests/form-preview")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["read_only"] is True and body["eligible_clients"] == []
+    assert len(body["items"]) == 5
+    # Customers (no merchandise_requests.view) cannot use the Management preview.
+    assert (
+        client_factory("client_user_a").get("/api/v1/admin/merchandise-requests/form-preview").status_code == 403
+    )
+    # An admin with no relationship still cannot submit.
+    assert _post(client_factory("admin"), _body(seeded["clients"]["a"].id)).status_code == 404
+    assert seeded["db"].query(MerchandiseRequest).count() == 0
