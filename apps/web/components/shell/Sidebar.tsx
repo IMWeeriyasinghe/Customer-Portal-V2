@@ -7,8 +7,7 @@ import { createPortal } from "react-dom";
 import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { MenuIcon } from "./icons";
-import { NavGroup } from "./NavGroup";
-import { isNavItemActive, isNavParentActive, NAV_ITEMS, visibleNavChildren } from "./navItems";
+import { isNavItemActive, NAV_ITEMS } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
 const DATA_TOUR_BY_HREF: Record<string, string> = {
@@ -17,8 +16,6 @@ const DATA_TOUR_BY_HREF: Record<string, string> = {
   "/leave": "nav-leave",
   "/calendar": "nav-calendar",
   "/services": "nav-services",
-  "/services/brochures": "nav-services-brochures",
-  "/services/merchandise": "nav-services-merchandise",
   "/admin": "nav-management",
 };
 
@@ -64,23 +61,11 @@ export function Sidebar({
 
       <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto px-2 py-2">
         {items.map((item, index) => {
-          const active = isNavParentActive(pathname, item);
           const showDividerBefore = item.managementOnly && index > 0;
-          const children = collapsed ? [] : visibleNavChildren(item, me);
           return (
             <div key={item.href}>
               {showDividerBefore && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
-              {children.length > 0 ? (
-                <NavGroup
-                  item={item}
-                  childItems={children}
-                  pathname={pathname}
-                  dense
-                  dataTour={(href) => DATA_TOUR_BY_HREF[href]}
-                />
-              ) : (
-                <NavLink item={item} active={collapsed ? isNavItemActive(pathname, item.href) : active} collapsed={collapsed} />
-              )}
+              <NavLink item={item} active={isNavItemActive(pathname, item.href)} collapsed={collapsed} />
             </div>
           );
         })}
