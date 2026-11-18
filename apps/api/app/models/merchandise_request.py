@@ -55,6 +55,18 @@ class MerchandiseRequest(UUIDPKMixin, TimestampMixin, Base):
     # v2.19.0: validated category-specific details {field: plain-text value};
     # NULL for rows recorded before it existed.
     details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # v2.20.0 Branded Merchandise: the catalogue product/variant requested,
+    # plus an immutable snapshot (name, type, SKU, size, colour, measurements)
+    # taken at submission, so later catalogue edits never change what was
+    # asked for. NULL for every other category and for older rows (a historic
+    # "t_shirt" request keeps its own item_key and details).
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("merchandise_products.id"), nullable=True, index=True
+    )
+    variant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("merchandise_variants.id"), nullable=True, index=True
+    )
+    product_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_PENDING)
     hubspot_ticket_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)

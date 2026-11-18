@@ -320,6 +320,23 @@ class Settings(BaseSettings):
     client_documents_dir: str = str(_API_ROOT / "data" / "client-documents")
     client_document_max_bytes: int = 20 * 1024 * 1024
 
+    # Merchandise catalogue (v2.20.0). Two MORE private stores, separate from
+    # the announcement media and the client documents, so each has its own
+    # access policy and lifecycle: product photographs / size guides
+    # (Management-uploaded, shown to eligible customers) and customer branding
+    # artwork (confidential to the requesting client and Dijital staff). Only
+    # the authorization-checked merchandise endpoints read from them.
+    merchandise_images_container_name: str = "portal-merchandise-images"
+    merchandise_images_dir: str = str(_API_ROOT / "data" / "merchandise-images")
+    merchandise_image_max_bytes: int = 5 * 1024 * 1024
+    merchandise_image_max_dimension: int = 6000
+    merchandise_artwork_container_name: str = "portal-merchandise-artwork"
+    merchandise_artwork_dir: str = str(_API_ROOT / "data" / "merchandise-artwork")
+    merchandise_artwork_max_bytes: int = 10 * 1024 * 1024
+    # Unattached artwork (uploaded, request never submitted) older than this
+    # is removed by the scheduler's cleanup sweep.
+    merchandise_artwork_orphan_hours: int = 24
+
     # Merchandise requests -> HubSpot tickets (v2.17.0). Server-side only; the
     # token never reaches a browser, a log line or an API response.
     #   HUBSPOT_TRANSPORT=null    -> requests are recorded (RECORDED_ONLY), no
@@ -451,6 +468,17 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "CLIENT_DOCUMENTS_CONTAINER_NAME must be set and must differ from "
                     "AZURE_STORAGE_CONTAINER_NAME"
+                )
+            merch = [self.merchandise_images_container_name, self.merchandise_artwork_container_name]
+            others = {self.azure_storage_container_name, self.client_documents_container_name}
+            if self.merchandise_requests_enabled and (
+                not all(merch) or len(set(merch)) != 2 or set(merch) & others
+            ):
+                # Each store's authorization model is different; sharing a
+                # container would let one endpoint serve another's objects.
+                raise ValueError(
+                    "MERCHANDISE_IMAGES_CONTAINER_NAME and MERCHANDISE_ARTWORK_CONTAINER_NAME must be set, "
+                    "differ from each other and from the announcement and client-document containers"
                 )
         if self.hubspot_transport == "hubspot":
             missing_hubspot = [

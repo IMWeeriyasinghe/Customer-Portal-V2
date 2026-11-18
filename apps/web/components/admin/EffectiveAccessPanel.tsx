@@ -54,6 +54,7 @@ const AREA_META: { prefixes: string[]; label: string; unlocks: string }[] = [
   { prefixes: ["portal_invitations."], label: "Portal Invitations", unlocks: "invite people to the portal and track rollout" },
   { prefixes: ["data_explorer."], label: "Data Explorer", unlocks: "browse the platform's underlying tables (read-only)" },
   { prefixes: ["client_documents."], label: "Client Documents", unlocks: "upload and manage the PDF brochures each client sees in Client Services" },
+  { prefixes: ["merchandise_catalogue."], label: "Merchandise Catalogue", unlocks: "create, publish and maintain Branded Merchandise products, images, variants and measurements" },
   { prefixes: ["merchandise_requests."], label: "Merchandise Requests", unlocks: "see the merchandise request log and confirm requests whose HubSpot ticket is uncertain" },
 ];
 

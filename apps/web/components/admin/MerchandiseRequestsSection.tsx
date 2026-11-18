@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
-import { formatDate } from "@/components/services/servicesShared";
+import { formatDate, formatFileSize } from "@/components/services/servicesShared";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import { api, ApiError, type AdminMerchandiseRequest, type AuthHeaders, type MerchandiseStatus } from "@/lib/api";
@@ -24,6 +24,13 @@ const DETAIL_LABELS: Record<string, string> = {
   message: "Message",
   delivery_date: "Delivery date",
 };
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
 
 const STATUS_STYLE: Record<MerchandiseStatus, string> = {
   SUBMITTED: "bg-green-100 text-green-900",
@@ -107,6 +114,24 @@ export function MerchandiseRequestsSection({
     }
   }
 
+  async function downloadArtwork(r: AdminMerchandiseRequest) {
+    if (!r.artwork) return;
+    setNotice(null);
+    try {
+      const blob = await api.downloadMerchandiseArtwork(headers, r.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = r.artwork.original_filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (err) {
+      setNotice({ kind: "error", text: err instanceof ApiError ? err.message : "The artwork could not be downloaded." });
+    }
+  }
+
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const border = { borderColor: "var(--dt-border-base)" };
 
@@ -185,8 +210,45 @@ export function MerchandiseRequestsSection({
                       {r.custom_item_name ? `: ${r.custom_item_name}` : ""} · Qty {r.quantity ?? 1} · {r.client_name}
                     </p>
                     <p className="text-slate-600">
-                      {r.requester_name} &lt;{r.requester_email}&gt; · {formatDate(r.created_at)}
+                      {r.requester_name} &lt;{r.requester_email}&gt; · {formatDateTime(r.created_at)}
                     </p>
+                    {r.product_snapshot && (
+                      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600" aria-label="Product specification">
+                        {(
+                          [
+                            ["Product", r.product_snapshot.product_name],
+                            ["Type", r.product_snapshot.product_type],
+                            ["Option", r.product_snapshot.variant_label],
+                            ["Size", r.product_snapshot.size],
+                            ["Colour", r.product_snapshot.colour],
+                            ["SKU", r.product_snapshot.variant_sku || r.product_snapshot.product_sku],
+                            ...Object.entries(r.product_snapshot.measurements_cm ?? {}).map(([k, v]) => [k, `${v} cm`]),
+                          ] as [string, string | null | undefined][]
+                        )
+                          .filter(([, v]) => v)
+                          .map(([k, v]) => (
+                            <div key={k} className="flex gap-1">
+                              <dt className="font-medium">{k}:</dt>
+                              <dd>{v}</dd>
+                            </div>
+                          ))}
+                      </dl>
+                    )}
+                    {r.artwork && (
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-slate-600">
+                        <span>
+                          Artwork: {r.artwork.original_filename} ({formatFileSize(r.artwork.size_bytes)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void downloadArtwork(r)}
+                          className="rounded-md border px-2 py-0.5 text-xs font-medium"
+                          style={border}
+                        >
+                          Download artwork
+                        </button>
+                      </p>
+                    )}
                     {r.details && Object.keys(r.details).length > 0 && (
                       <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600" aria-label="Request details">
                         {Object.entries(r.details).map(([k, v]) => (

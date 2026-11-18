@@ -114,7 +114,7 @@ def test_catalogue_lists_standard_items_plus_custom_and_only_eligible_clients(
 ):
     body = client_factory("client_user_a").get("/api/v1/merchandise/catalogue").json()
     assert [i["key"] for i in body["items"]] == [
-        "t_shirt",
+        "branded_merchandise",
         "gift_voucher",
         "gift_hamper",
         "wellness_pack",
@@ -225,7 +225,7 @@ def _custom_body(client_id, name="Branded umbrellas", details="Twenty navy umbre
 
 
 def test_standard_request_records_quantity(client_factory, seeded, fake, settings_override):
-    body = _body(seeded["clients"]["a"].id, item="t_shirt", comment="Sizes: 3x M, 2x L, navy")
+    body = _body(seeded["clients"]["a"].id, item="wellness_pack", comment="Sizes: 3x M, 2x L, navy")
     body["quantity"] = 5
     resp = _post(client_factory("client_user_a"), body)
     assert resp.status_code == 201, resp.text
@@ -440,7 +440,9 @@ def test_concurrent_submits_of_one_form_create_one_ticket(tmp_path):
 def test_key_reused_for_a_different_request_is_refused(client_factory, seeded, fake, settings_override):
     key = uuid.uuid4()
     assert _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id, key=key)).status_code == 201
-    other_item = _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id, item="t_shirt", key=key))
+    other_item = _post(
+        client_factory("client_user_a"), _body(seeded["clients"]["a"].id, item="wellness_pack", key=key)
+    )
     assert other_item.status_code == 409
     other_user = _post(client_factory("manager_wide_a"), _body(seeded["clients"]["a"].id, key=key))
     assert other_user.status_code == 409
@@ -686,7 +688,7 @@ def test_catalogue_lists_the_detail_fields_for_each_category(client_factory, see
         for i in client_factory("client_user_a").get("/api/v1/merchandise/catalogue").json()["items"]
     }
     assert items == {
-        "t_shirt": ["size", "colour", "design"],
+        "branded_merchandise": [],
         "gift_voucher": ["value", "message", "delivery_date"],
         "gift_hamper": ["value", "message", "delivery_date"],
         "wellness_pack": [],
@@ -694,22 +696,40 @@ def test_catalogue_lists_the_detail_fields_for_each_category(client_factory, see
     }
 
 
-def test_tshirt_details_are_persisted_shown_and_sent_to_hubspot(client_factory, seeded, fake, settings_override):
+def test_tshirt_is_no_longer_offered_for_new_requests(client_factory, seeded, fake, settings_override):
     details = {"size": "M", "colour": "Navy", "design": "Front logo, white"}
-    resp = _post(
-        client_factory("client_user_a"), _details_body(seeded["clients"]["a"].id, "t_shirt", details, quantity=4)
+    resp = _post(client_factory("client_user_a"), _details_body(seeded["clients"]["a"].id, "t_shirt", details))
+    assert resp.status_code == 422
+    assert fake.created == [] and seeded["db"].query(MerchandiseRequest).count() == 0
+
+
+def test_historic_tshirt_requests_stay_readable_exactly_as_recorded(
+    client_factory, seeded, fake, settings_override
+):
+    """A pre-2.20.0 T-Shirt request keeps its key, label and details - it is
+    never re-mapped to a catalogue product."""
+    db = seeded["db"]
+    requester = seeded["users"]["client_user_a"]
+    details = {"size": "M", "colour": "Navy", "design": "Front logo, white"}
+    row = MerchandiseRequest(
+        idempotency_key=uuid.uuid4(),
+        client_id=seeded["clients"]["a"].id,
+        requester_user_id=requester.id,
+        requester_name="Historic Requester",
+        requester_email="historic@example.com",
+        item_key="t_shirt",
+        quantity=4,
+        details=details,
+        status="RECORDED_ONLY",
+        attempt_count=1,
+        environment="test",
     )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["details"] == details
-    row = seeded["db"].query(MerchandiseRequest).one()
-    assert row.details == details and row.status == "SUBMITTED"
-    content = fake.created[0].content
-    assert "Size: M" in content and "Colour: Navy" in content and "Design: Front logo, white" in content
-    assert "Quantity: 4" in content and "Please deliver to reception" in content
+    db.add(row)
+    db.commit()
     log = client_factory("admin").get("/api/v1/admin/merchandise-requests").json()["items"][0]
-    assert log["details"] == details
-    audit = seeded["db"].query(AuditEvent).filter(AuditEvent.action.like("merchandise_request.%")).all()
-    assert any((e.details or {}).get("details") == details for e in audit)
+    assert log["item_key"] == "t_shirt" and log["item_label"] == "T-Shirt"
+    assert log["details"] == details and log["quantity"] == 4
+    assert log["product_id"] is None and log["product_snapshot"] is None
 
 
 def test_voucher_details_are_normalised(client_factory, seeded, fake, settings_override):
@@ -734,14 +754,13 @@ def test_voucher_details_are_normalised(client_factory, seeded, fake, settings_o
     [
         ("wellness_pack", {"size": "M"}),  # not agreed for this category
         ("gift_voucher", {"colour": "Red"}),
-        ("t_shirt", {"value": 20}),
+        ("branded_merchandise", {"size": "M"}),  # options come from the variant
         ("other", {"message": "hi"}),
-        ("t_shirt", {"size": "Huge"}),
-        ("t_shirt", {"logo_url": "https://evil.example/x.png"}),  # unknown key: never stored
+        ("gift_voucher", {"logo_url": "https://evil.example/x.png"}),  # unknown key: never stored
         ("gift_hamper", {"value": 0}),
         ("gift_hamper", {"value": -5}),
         ("gift_hamper", {"delivery_date": "2001-01-01"}),
-        ("t_shirt", {"design": "x" * 501}),
+        ("gift_voucher", {"message": "x" * 501}),
     ],
 )
 def test_unrelated_or_invalid_details_are_rejected(client_factory, seeded, fake, settings_override, item, details):
@@ -756,7 +775,8 @@ def test_unrelated_or_invalid_details_are_rejected(client_factory, seeded, fake,
 
 def test_blank_details_are_dropped_and_details_stay_optional(client_factory, seeded, fake, settings_override):
     resp = _post(
-        client_factory("client_user_a"), _details_body(seeded["clients"]["a"].id, "t_shirt", {"colour": "  "})
+        client_factory("client_user_a"),
+        _details_body(seeded["clients"]["a"].id, "gift_voucher", {"message": "  "}),
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["details"] == {}
@@ -780,7 +800,7 @@ def test_view_as_post_with_details_is_rejected_and_nothing_persists(
         "/api/v1/admin/view-as",
         json={"target_user_id": str(seeded["users"]["client_user_a"].id), "reason": "QA"},
     ).json()["session_key"]
-    body = _details_body(seeded["clients"]["a"].id, "t_shirt", {"size": "L"})
+    body = _details_body(seeded["clients"]["a"].id, "gift_voucher", {"message": "Thanks"})
     assert _post(admin, body, {"X-View-As-Session": key}).status_code == 403
     assert seeded["db"].query(MerchandiseRequest).count() == 0
     assert fake.created == []

@@ -41,6 +41,7 @@ import { ClientDocumentsSection } from "./admin/ClientDocumentsSection";
 import { DataExplorerSection } from "./admin/DataExplorerSection";
 import { DerivedAccessSection } from "./admin/DerivedAccessSection";
 import { EffectiveAccessPanel } from "./admin/EffectiveAccessPanel";
+import { MerchandiseCatalogueSection } from "./admin/MerchandiseCatalogueSection";
 import { MerchandiseRequestsSection } from "./admin/MerchandiseRequestsSection";
 import {
   AccessIcon,
@@ -50,6 +51,7 @@ import {
   DataExplorerIcon,
   ImpersonationIcon,
   InvitationsIcon,
+  MerchandiseCatalogueIcon,
   MerchandiseIcon,
   OverviewIcon,
   SyncIcon,
@@ -135,6 +137,12 @@ const ADMIN_CATEGORIES = [
     description: "Upload and manage the PDF brochures and documents each client sees in Client Services.",
   },
   {
+    id: "catalogue",
+    label: "Merchandise Catalogue",
+    shortLabel: "Catalogue",
+    description: "Create, publish and maintain the Branded Merchandise products customers can request.",
+  },
+  {
     id: "merchandise",
     label: "Merchandise Requests",
     shortLabel: "Merchandise",
@@ -171,6 +179,7 @@ const ADMIN_CATEGORY_ICONS: Record<AdminCategoryId, (props: { className?: string
   audit: AuditIcon,
   explorer: DataExplorerIcon,
   documents: ClientDocumentsIcon,
+  catalogue: MerchandiseCatalogueIcon,
   merchandise: MerchandiseIcon,
 };
 
@@ -187,6 +196,7 @@ const SECTION_CATEGORY: Record<string, AdminCategoryId> = {
   "admin-audit": "audit",
   "admin-explorer": "explorer",
   "admin-client-documents": "documents",
+  "admin-catalogue": "catalogue",
   "admin-merchandise": "merchandise",
 };
 
@@ -229,6 +239,7 @@ const CATEGORY_PERMISSIONS: Record<Exclude<AdminCategoryId, "overview">, readonl
   audit: [PERMISSIONS.operationalAuditView, PERMISSIONS.securityAuditView],
   explorer: [PERMISSIONS.dataExplorerView],
   documents: [PERMISSIONS.clientDocumentsManage],
+  catalogue: [PERMISSIONS.merchandiseCatalogueView, PERMISSIONS.merchandiseCatalogueManage],
   merchandise: [PERMISSIONS.merchandiseRequestsView],
 };
 
@@ -1697,6 +1708,21 @@ export function AdminView() {
           headers={headers}
           active={activeCategory === SECTION_CATEGORY["admin-client-documents"]}
           canManage={hasPermission(me, PERMISSIONS.clientDocumentsManage)}
+          viewAsActive={Boolean(me?.viewing_as)}
+        />
+      </section>
+
+      {/* ---------------- Merchandise Catalogue ---------------- */}
+      <section
+        id="admin-catalogue"
+        hidden={activeCategory !== SECTION_CATEGORY["admin-catalogue"]}
+        role="tabpanel"
+        aria-labelledby="admin-tab-catalogue"
+      >
+        <MerchandiseCatalogueSection
+          headers={headers}
+          active={activeCategory === SECTION_CATEGORY["admin-catalogue"]}
+          canManage={hasPermission(me, PERMISSIONS.merchandiseCatalogueManage)}
           viewAsActive={Boolean(me?.viewing_as)}
         />
       </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useAuthContext } from "@/lib/AuthContext";
@@ -13,12 +13,14 @@ import {
   type MerchandiseRequestResult,
 } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
-import { ServicesPageHeader } from "./servicesShared";
+import { isRequestable, ProductCard, ProductDetail, resolveVariant } from "./merchandiseProducts";
+import { formatFileSize, ServicesPageHeader } from "./servicesShared";
 
 const MAX_COMMENT = 2000;
 const MAX_QUANTITY = 1000;
 const MAX_CUSTOM_NAME = 120;
 const CUSTOM_KEY = "other";
+const BRANDED_KEY = "branded_merchandise";
 const CUSTOM_MIN_DETAILS = 10;
 const TSHIRT_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "Mixed"];
 
@@ -73,29 +75,41 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
   const [quantity, setQuantity] = useState("1");
   const [customName, setCustomName] = useState("");
   const [details, setDetails] = useState<Partial<Record<MerchandiseDetailField, string>>>({});
+  const [productId, setProductId] = useState("");
+  const [option, setOption] = useState({ size: "", colour: "" });
+  const [artwork, setArtwork] = useState<{ id: string; name: string; size: number } | null>(null);
+  const [artworkBusy, setArtworkBusy] = useState(false);
+  const [artworkError, setArtworkError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const keyRef = useRef<string>(newKey());
   const outcomeRef = useRef<HTMLDivElement>(null);
 
+  const loadCatalogue = useCallback(
+    (isCancelled: () => boolean = () => false) => {
+      if (!eligible || !headers) return;
+      setLoadError(null);
+      (preview ? api.previewMerchandiseForm(headers) : api.getMerchandiseCatalogue(headers))
+        .then((c) => {
+          if (isCancelled()) return;
+          setCatalogue(c);
+          if (c.eligible_clients.length === 1) setClientId(c.eligible_clients[0].id);
+        })
+        .catch(() => {
+          if (!isCancelled()) setLoadError("The merchandise catalogue could not be loaded.");
+        });
+    },
+    [eligible, headers, preview],
+  );
+
   useEffect(() => {
-    if (!eligible || !headers) return;
     let cancelled = false;
-    setLoadError(null);
-    (preview ? api.previewMerchandiseForm(headers) : api.getMerchandiseCatalogue(headers))
-      .then((c) => {
-        if (cancelled) return;
-        setCatalogue(c);
-        if (c.eligible_clients.length === 1) setClientId(c.eligible_clients[0].id);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError("The merchandise catalogue could not be loaded.");
-      });
+    loadCatalogue(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [eligible, headers, preview]);
+  }, [loadCatalogue]);
 
   useEffect(() => {
     if (outcome) outcomeRef.current?.focus();
@@ -115,7 +129,14 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
     const dd = details.delivery_date?.trim();
     if (detailFields.includes("delivery_date") && dd && dd < today())
       return setFormError("The delivery date cannot be in the past.");
-        if (itemKey === CUSTOM_KEY) {
+    if (itemKey === BRANDED_KEY) {
+      if (!selectedProduct) return setFormError("Choose a product.");
+      if (!isRequestable(selectedProduct))
+        return setFormError("This product is currently unavailable. Choose another product, or use Other / Custom Request.");
+      if (!selectedVariant) return setFormError("Choose an available option for this product.");
+      if (artworkBusy) return setFormError("Wait for the artwork upload to finish.");
+    }
+    if (itemKey === CUSTOM_KEY) {
       if (customName.trim().length < 2) return setFormError("Enter the name of the item you need.");
       if (comment.trim().length < CUSTOM_MIN_DETAILS)
         return setFormError(`Describe your request (at least ${CUSTOM_MIN_DETAILS} characters).`);
@@ -130,6 +151,9 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
         quantity: qty,
         custom_item_name: itemKey === CUSTOM_KEY ? customName.trim() : undefined,
         details: selectedDetails(),
+        product_id: itemKey === BRANDED_KEY ? selectedProduct?.id : undefined,
+        variant_id: itemKey === BRANDED_KEY ? selectedVariant?.id : undefined,
+        artwork_id: itemKey === BRANDED_KEY ? artwork?.id : undefined,
         idempotency_key: keyRef.current,
       });
       setOutcome({ kind: result.status === "UNCERTAIN" ? "confirming" : "done", result });
@@ -139,6 +163,9 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
         // 409: still in progress (or the key was reused) -> check again.
         // 429: hourly limit. 0: network - outcome unknown, retry is safe (same key).
         const retryable = err.status === 502 || err.status === 409 || err.status === 0;
+        // The catalogue may have changed (a product/option became unavailable):
+        // refresh it so the page shows what can be requested now.
+        if (err.status === 409 && itemKey === BRANDED_KEY) loadCatalogue();
         setOutcome({
           kind: "error",
           message:
@@ -157,7 +184,14 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
 
   // Changing WHAT is requested makes it a different request (new key); a plain
   // retry of the same selection keeps the key, so it can never duplicate.
-  function changeSelection(next: { clientId?: string; itemKey?: string; quantity?: string; customName?: string }) {
+  function changeSelection(next: {
+    clientId?: string;
+    itemKey?: string;
+    quantity?: string;
+    customName?: string;
+    productId?: string;
+    option?: { size: string; colour: string };
+  }) {
     if (outcome?.kind === "error") {
       keyRef.current = newKey();
       setOutcome(null);
@@ -167,6 +201,11 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
       setItemKey(next.itemKey);
       setDetails({}); // never carry one category's details into another
     }
+    if (next.productId !== undefined) {
+      setProductId(next.productId);
+      setOption({ size: "", colour: "" });
+    }
+    if (next.option !== undefined) setOption(next.option);
     if (next.quantity !== undefined) setQuantity(next.quantity);
     if (next.customName !== undefined) setCustomName(next.customName);
   }
@@ -179,12 +218,49 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
     setQuantity("1");
     setCustomName("");
     setDetails({});
+    setProductId("");
+    setOption({ size: "", colour: "" });
+    setArtwork(null);
+  }
+
+  async function uploadArtwork(file: File | undefined) {
+    if (!file || !headers || readOnly) return;
+    setArtworkError(null);
+    if (!clientId) return setArtworkError("Choose the client first.");
+    const maxBytes = catalogue?.artwork_max_bytes ?? 0;
+    if (maxBytes && file.size > maxBytes) return setArtworkError(`The file exceeds the ${formatFileSize(maxBytes)} limit.`);
+    setArtworkBusy(true);
+    try {
+      const uploaded = await api.uploadMerchandiseArtwork(headers, clientId, file);
+      if (outcome?.kind === "error") {
+        keyRef.current = newKey();
+        setOutcome(null);
+      }
+      setArtwork({ id: uploaded.id, name: uploaded.original_filename, size: uploaded.size_bytes });
+    } catch (err) {
+      setArtworkError(err instanceof ApiError && err.message ? err.message : "The file could not be uploaded.");
+    } finally {
+      setArtworkBusy(false);
+    }
+  }
+
+  function removeArtwork() {
+    if (artwork && headers) void api.deleteMerchandiseArtwork(headers, artwork.id).catch(() => undefined);
+    if (outcome?.kind === "error") {
+      keyRef.current = newKey();
+      setOutcome(null);
+    }
+    setArtwork(null);
   }
 
   const readOnly = preview || Boolean(me?.client_services_read_only || catalogue?.read_only);
   const isCustom = itemKey === CUSTOM_KEY;
   const items = catalogue?.items ?? [];
   const detailFields = items.find((i) => i.key === itemKey)?.detail_fields ?? [];
+  const products = catalogue?.products ?? [];
+  const selectedProduct = products.find((p) => p.id === productId);
+  const selectedVariant = resolveVariant(selectedProduct, option.size, option.colour);
+  const isBranded = itemKey === BRANDED_KEY;
 
   /** Only the selected category's non-empty fields are sent. */
   function selectedDetails() {
@@ -203,7 +279,7 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
     <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <ServicesPageHeader
         title="Merchandise Requests"
-        intro="Request merchandise for your team. The options below are our most common requests - choose Other / Custom Request for anything else. Dijital Team will be in touch to arrange the details."
+        intro="Request merchandise for your team: choose from our branded products, gifts and wellness packs - or Other / Custom Request for anything else. Dijital Team will be in touch to arrange the details."
         breadcrumb={{ href: "/services", label: "Client Services" }}
       />
 
@@ -244,6 +320,20 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
               {outcome.result.item_label}
               {outcome.result.custom_item_name ? `: ${outcome.result.custom_item_name}` : ""}
             </dd>
+            {outcome.result.product_snapshot && (
+              <>
+                <dt className="text-slate-500">Product</dt>
+                <dd>{outcome.result.product_snapshot.product_name}</dd>
+                <dt className="text-slate-500">Option</dt>
+                <dd>{outcome.result.product_snapshot.variant_label}</dd>
+              </>
+            )}
+            {outcome.result.artwork && (
+              <>
+                <dt className="text-slate-500">Artwork</dt>
+                <dd>{outcome.result.artwork.original_filename}</dd>
+              </>
+            )}
             <dt className="text-slate-500">Quantity</dt>
             <dd>{outcome.result.quantity ?? 1}</dd>
             {Object.entries(outcome.result.details ?? {}).map(([k, v]) => (
@@ -376,6 +466,107 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
             </div>
           )}
 
+          {isBranded && (
+            <section aria-labelledby="mr-products-heading" className="space-y-4">
+              <h2 id="mr-products-heading" className="text-sm font-medium">
+                Choose a product
+              </h2>
+              {products.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-5 text-sm" style={border}>
+                  <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                    No branded products are available at the moment.
+                  </p>
+                  <p className="mt-1 text-slate-600">You can still ask for something specific as a custom request.</p>
+                  <button
+                    type="button"
+                    onClick={() => changeSelection({ itemKey: CUSTOM_KEY })}
+                    className="mt-3 rounded-md border bg-white px-3 py-1.5 text-sm font-medium"
+                    style={border}
+                  >
+                    Use Other / Custom Request
+                  </button>
+                </div>
+              ) : (
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Branded products">
+                  {products.map((p) => (
+                    <li key={p.id}>
+                      <ProductCard
+                        product={p}
+                        selected={p.id === productId}
+                        onSelect={() => changeSelection({ productId: p.id })}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {selectedProduct && (
+                <div className="rounded-xl border bg-white p-4" style={border}>
+                  <ProductDetail
+                    product={selectedProduct}
+                    size={option.size}
+                    colour={option.colour}
+                    onChange={(next) => changeSelection({ option: next })}
+                  />
+                  {!isRequestable(selectedProduct) && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                      <span className="text-slate-700">Need something like this? Describe it as a custom request.</span>
+                      <button
+                        type="button"
+                        onClick={() => changeSelection({ itemKey: CUSTOM_KEY })}
+                        className="rounded-md border bg-white px-3 py-1.5 font-medium"
+                        style={border}
+                      >
+                        Use Other / Custom Request
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {selectedProduct && isRequestable(selectedProduct) && (
+                <div>
+                  <label htmlFor="mr-artwork" className="mb-1 block text-sm font-medium">
+                    Branding artwork (optional)
+                  </label>
+                  <p id="mr-artwork-hint" className="mb-1 text-xs text-slate-500">
+                    Your logo or design as PNG, JPEG or PDF
+                    {catalogue.artwork_max_bytes ? `, up to ${formatFileSize(catalogue.artwork_max_bytes)}` : ""}. Only
+                    Dijital Team can see it.
+                  </p>
+                  {artwork ? (
+                    <p className="flex flex-wrap items-center gap-3 text-sm">
+                      <span>
+                        {artwork.name} ({formatFileSize(artwork.size)})
+                      </span>
+                      <button type="button" onClick={removeArtwork} className="text-red-700 underline-offset-2 hover:underline">
+                        Remove
+                      </button>
+                    </p>
+                  ) : (
+                    <input
+                      id="mr-artwork"
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
+                      disabled={readOnly || artworkBusy}
+                      aria-describedby="mr-artwork-hint"
+                      onChange={(e) => {
+                        void uploadArtwork(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                      className="block text-sm"
+                    />
+                  )}
+                  {artworkBusy && <p className="mt-1 text-xs text-slate-500">Uploading…</p>}
+                  {readOnly && <p className="mt-1 text-xs text-slate-500">Artwork can&apos;t be uploaded in preview.</p>}
+                  {artworkError && (
+                    <p role="alert" className="mt-1 text-sm text-red-700">
+                      {artworkError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           {detailFields.length > 0 && (
             <fieldset className="space-y-3 rounded-xl border p-4" style={border}>
               <legend className="px-1 text-sm font-medium">
@@ -413,11 +604,6 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
                   </div>
                 );
               })}
-              {itemKey === "t_shirt" && (
-                <p className="text-xs text-slate-500">
-                  Logo files can&apos;t be attached yet - describe the logo above and Dijital Team will collect the file from you.
-                </p>
-              )}
             </fieldset>
           )}
 
@@ -463,6 +649,32 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
               {comment.length}/{MAX_COMMENT}
             </p>
           </div>
+
+          {isBranded && selectedProduct && (
+            <section aria-label="Request summary" className="rounded-xl border bg-slate-50 p-4 text-sm" style={border}>
+              <h2 className="mb-2 font-medium">Review your request</h2>
+              <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1">
+                <dt className="text-slate-500">Product</dt>
+                <dd>{selectedProduct.name}</dd>
+                <dt className="text-slate-500">Option</dt>
+                <dd>
+                  {selectedVariant
+                    ? [selectedVariant.size, selectedVariant.colour].filter(Boolean).join(" / ") || "Standard"
+                    : "Not chosen yet"}
+                </dd>
+                <dt className="text-slate-500">Quantity</dt>
+                <dd>{quantity || "-"}</dd>
+                {selectedClientName && (
+                  <>
+                    <dt className="text-slate-500">Client</dt>
+                    <dd>{selectedClientName}</dd>
+                  </>
+                )}
+                <dt className="text-slate-500">Artwork</dt>
+                <dd>{artwork ? artwork.name : "None"}</dd>
+              </dl>
+            </section>
+          )}
 
           {catalogue.ticket_mode === "null" && (
             <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">

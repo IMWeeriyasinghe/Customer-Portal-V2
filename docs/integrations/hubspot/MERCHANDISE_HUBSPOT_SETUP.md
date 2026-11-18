@@ -26,6 +26,15 @@
    - An administrator then checks HubSpot directly and either **links** the ticket or **releases** the request for a
      retry. Both actions are audited.
 
+## Branded Merchandise ticket content (v2.20.0)
+For a Branded Merchandise request, the ticket text adds lines from the immutable product snapshot taken at submission:
+product name, product type, product SKU, variant (for example "M / Navy"), size, colour, variant SKU, the measurements in cm,
+quantity and special requirements.
+
+If the customer attached branding artwork, the ticket names the file and points staff to Customer Portal V2 → Management →
+Merchandise Requests (by `MR-` reference). It **never** contains a storage or SAS URL. Idempotency and reconciliation are
+unchanged.
+
 ## Required from the HubSpot administrator / Imaz / IT (blocks UAT and Prod)
 
 | # | Item | Notes |

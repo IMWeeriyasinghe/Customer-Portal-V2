@@ -57,6 +57,18 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "client_document.replaced": "dashboard_content",
     "client_document.deleted": "dashboard_content",
     "client_document.storage_cleanup_failed": "dashboard_content",
+    # Merchandise catalogue (v2.20.0) - Dijital-managed content, like documents.
+    "merchandise_product.created": "dashboard_content",
+    "merchandise_product.updated": "dashboard_content",
+    "merchandise_product.variants_updated": "dashboard_content",
+    "merchandise_product.published": "dashboard_content",
+    "merchandise_product.unpublished": "dashboard_content",
+    "merchandise_product.archived": "dashboard_content",
+    "merchandise_product.restored": "dashboard_content",
+    "merchandise_product.image_added": "dashboard_content",
+    "merchandise_product.image_replaced": "dashboard_content",
+    "merchandise_product.image_removed": "dashboard_content",
+    "merchandise_product.images_reordered": "dashboard_content",
     # Merchandise requests (v2.17.0): an outbound integration's execution
     # results -> operational, like sync runs.
     "merchandise_request.submitted": "sync_operations",

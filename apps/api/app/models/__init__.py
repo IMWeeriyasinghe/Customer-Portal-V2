@@ -16,6 +16,12 @@ from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 from app.models.mail_allowlist import MailRecipientAllowlist
 from app.models.mail_delivery_test import MailDeliveryTest
+from app.models.merchandise_catalogue import (
+    MerchandiseProduct,
+    MerchandiseProductImage,
+    MerchandiseRequestArtwork,
+    MerchandiseVariant,
+)
 from app.models.merchandise_request import MerchandiseRequest
 from app.models.preassignment import PortalPreassignment, PortalPreassignmentEmployeeAssignment
 from app.models.preassignment_team_exclusion import PortalPreassignmentTeamExclusion
@@ -47,7 +53,11 @@ __all__ = [
     "MailDeliveryTest",
     "MailRecipientAllowlist",
     "ManagerEmployeeAssignment",
+    "MerchandiseProduct",
+    "MerchandiseProductImage",
     "MerchandiseRequest",
+    "MerchandiseRequestArtwork",
+    "MerchandiseVariant",
     "Permission",
     "PortalAnnouncement",
     "PortalInvitation",
