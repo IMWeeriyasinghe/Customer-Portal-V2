@@ -39,7 +39,7 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import func
+from sqlalchemy import false, func, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -334,8 +334,8 @@ def admin_list_document_clients(
     rows = (
         db.query(Client.id, Client.name)
         .filter(
-            Client.is_active.is_(True),
-            Client.is_internal_bench.is_(False),
+            Client.is_active == true(),
+            Client.is_internal_bench == false(),
             Client.classification == "external",
         )
         .order_by(Client.name)

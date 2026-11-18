@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
-import { isNavItemActive, NAV_ITEMS } from "./navItems";
+import { isNavItemActive, isNavParentActive, NAV_ITEMS, visibleNavChildren } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
 const FOCUSABLE_SELECTOR =
@@ -117,7 +117,8 @@ export function MobileDrawer({
 
         <nav aria-label="Primary" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-4">
           {items.map((item, index) => {
-            const active = isNavItemActive(pathname, item.href);
+            const active = isNavParentActive(pathname, item);
+            const children = visibleNavChildren(item, me);
             return (
               <div key={item.href}>
                 {item.managementOnly && index > 0 && <hr className="my-2" style={{ borderColor: "var(--dt-border-base)" }} />}
@@ -142,6 +143,35 @@ export function MobileDrawer({
                   </span>
                   <span>{item.label}</span>
                 </Link>
+                {children.length > 0 && (
+                  <ul aria-label={`${item.label} pages`} className="mt-1 flex flex-col gap-1">
+                    {children.map((child) => {
+                      const childActive = isNavItemActive(pathname, child.href);
+                      return (
+                        <li key={child.href}>
+                          <Link
+                            href={child.href}
+                            aria-current={childActive ? "page" : undefined}
+                            className="flex items-center rounded-full py-2 pr-3 pl-11 text-sm transition-colors focus-visible:outline-2"
+                            style={
+                              childActive
+                                ? {
+                                    background: "var(--dt-pill-active-bg)",
+                                    borderColor: "var(--dt-pill-active-border)",
+                                    color: "var(--dt-pill-active-text)",
+                                    border: "1px solid",
+                                    fontWeight: 600,
+                                  }
+                                : { color: "var(--dt-text-secondary)", border: "1px solid transparent" }
+                            }
+                          >
+                            {child.label}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
             );
           })}

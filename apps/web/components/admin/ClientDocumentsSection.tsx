@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadName, formatDate, formatFileSize, openOrDownloadPdf } from "@/components/services/servicesShared";
+import { Combobox } from "@/components/ui/Combobox";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import { api, ApiError, type AdminClientDocument, type AuthHeaders } from "@/lib/api";
@@ -42,6 +43,9 @@ export function ClientDocumentsSection({
   viewAsActive: boolean;
 }) {
   const [clients, setClients] = useState<ClientOption[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [clientsError, setClientsError] = useState<string | null>(null);
+  const [clientsAttempt, setClientsAttempt] = useState(0);
   const [clientFilter, setClientFilter] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
@@ -92,13 +96,43 @@ export function ClientDocumentsSection({
     }
   }, [headers, clientFilter, q, page]);
 
+  // Clients a document may be uploaded for. A failure is shown (with a retry),
+  // never silently rendered as an empty picker - v2.16.0 hid a 500 that way.
   useEffect(() => {
     if (!active || !headers) return;
+    let cancelled = false;
+    setClientsLoading(true);
+    setClientsError(null);
     api
       .listDocumentClients(headers)
-      .then(setClients)
-      .catch(() => setClients([]));
-  }, [active, headers]);
+      .then((rows) => {
+        if (!cancelled) setClients(rows);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setClients([]);
+        setClientsError(
+          err instanceof ApiError && err.status === 403
+            ? "You do not have permission to choose clients for documents."
+            : errorText(err, "The client list could not be loaded."),
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setClientsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, headers, clientsAttempt]);
+
+  const clientOptions = clients.map((c) => ({ value: c.id, label: c.name }));
+  const clientPlaceholder = clientsLoading
+    ? "Loading clients…"
+    : clientsError
+      ? "Unable to load clients"
+      : clients.length === 0
+        ? "No eligible clients"
+        : "Search for a client…";
 
   useEffect(() => {
     if (!active) return;
@@ -245,13 +279,30 @@ export function ClientDocumentsSection({
       {canManage && (
         <form onSubmit={upload} className="grid gap-3 rounded-2xl border bg-white p-4 md:grid-cols-2" style={border} aria-label="Upload a client document">
           <div>
-            <label htmlFor="cd-client" className="mb-1 block text-sm font-medium">Client</label>
-            <select id="cd-client" value={upClient} onChange={(e) => setUpClient(e.target.value)} className={inputClass} style={border} disabled={writesDisabled}>
-              <option value="">Select a client…</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <span className="mb-1 block text-sm font-medium">Client</span>
+            <Combobox
+              label="Upload for client"
+              value={upClient}
+              onChange={setUpClient}
+              options={clientOptions}
+              placeholder={clientPlaceholder}
+              emptyMessage={clientsError ? "Unable to load clients" : "No matching active client"}
+              loading={clientsLoading}
+              disabled={writesDisabled || clientsLoading || !!clientsError}
+              menuWidth={360}
+              className="w-full"
+              showDropdownIndicator
+            />
+            {clientsError ? (
+              <p role="alert" className="mt-1 text-xs text-red-700">
+                {clientsError}{" "}
+                <button type="button" className="underline" onClick={() => setClientsAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </p>
+            ) : !clientsLoading && clients.length === 0 ? (
+              <p className="mt-1 text-xs text-slate-500">There are no active external clients to upload documents for.</p>
+            ) : null}
           </div>
           <div>
             <label htmlFor="cd-title" className="mb-1 block text-sm font-medium">Document name</label>
@@ -274,12 +325,18 @@ export function ClientDocumentsSection({
       )}
 
       <div className="flex flex-wrap gap-3">
-        <select aria-label="Filter by client" value={clientFilter} onChange={(e) => { setClientFilter(e.target.value); setPage(1); }} className="rounded-md border bg-white px-3 py-2 text-sm" style={border}>
-          <option value="">All clients</option>
-          {clients.map((c) => (
-            <option key={c.id} value={c.id}>{c.name}</option>
-          ))}
-        </select>
+        <Combobox
+          label="Filter by client"
+          value={clientFilter}
+          onChange={(v) => {
+            setClientFilter(v);
+            setPage(1);
+          }}
+          options={[{ value: "", label: "All clients" }, ...clientOptions]}
+          placeholder="All clients"
+          loading={clientsLoading}
+          menuWidth={360}
+        />
         <input aria-label="Search documents" placeholder="Search by name" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="rounded-md border bg-white px-3 py-2 text-sm" style={border} />
       </div>
 

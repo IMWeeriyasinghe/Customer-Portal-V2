@@ -1,3 +1,5 @@
+import { clientServiceClientIds, type ClientServiceKey, type Me } from "@/lib/api";
+
 export interface NavItem {
   href: string;
   label: string;
@@ -16,6 +18,18 @@ export interface NavItem {
    * on every Client Services endpoint, so hiding here is cosmetic only.
    */
   clientServicesOnly?: boolean;
+  /**
+   * Sub-entries rendered indented beneath this item (expanded sidebar and
+   * mobile drawer). Each is shown only when /api/v1/me reports that service
+   * for the identity - see visibleNavChildren().
+   */
+  children?: NavChild[];
+}
+
+export interface NavChild {
+  href: string;
+  label: string;
+  service: ClientServiceKey;
 }
 
 /**
@@ -33,7 +47,16 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/staff", label: "Assigned Team", icon: "👥" },
   { href: "/leave", label: "Leave", icon: "🏖️" },
   { href: "/calendar", label: "Calendar", icon: "📆" },
-  { href: "/services", label: "Client Services", icon: "🧰", clientServicesOnly: true },
+  {
+    href: "/services",
+    label: "Client Services",
+    icon: "🧰",
+    clientServicesOnly: true,
+    children: [
+      { href: "/services/brochures", label: "Brochures & Documents", service: "brochures" },
+      { href: "/services/merchandise", label: "Merchandise Requests", service: "merchandise" },
+    ],
+  },
   { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },
 ];
 
@@ -41,4 +64,14 @@ export function isNavItemActive(pathname: string | null, href: string): boolean 
   if (!pathname) return false;
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** A parent with sub-entries is "current" only on its own page; its children own their routes. */
+export function isNavParentActive(pathname: string | null, item: NavItem): boolean {
+  return item.children?.length ? pathname === item.href : isNavItemActive(pathname, item.href);
+}
+
+/** The sub-entries this identity may use (same /me eligibility the API enforces). */
+export function visibleNavChildren(item: NavItem, me: Me | null | undefined): NavChild[] {
+  return (item.children ?? []).filter((child) => clientServiceClientIds(me, child.service).length > 0);
 }
