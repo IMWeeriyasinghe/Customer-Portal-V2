@@ -13,10 +13,15 @@ The lifecycle (idempotency, atomic claims, ambiguous-outcome handling) lives in
 app/services/merchandise.py; HubSpot access in app/integrations/hubspot/.
 """
 
+import hashlib
+import logging
+import re
+import unicodedata
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -31,6 +36,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.integrations.hubspot.client import TicketTransport, get_ticket_transport
 from app.models.client import Client
+from app.models.merchandise_catalogue import MerchandiseRequestArtwork
 from app.models.merchandise_request import (
     MERCHANDISE_STATUSES,
     STATUS_FAILED,
@@ -54,7 +60,11 @@ from app.schemas.merchandise import (
     MerchandiseRequestIn,
     MerchandiseRequestOut,
 )
+from app.schemas.merchandise_catalogue import ArtworkOut
 from app.services.client_services import merchandise_eligible_client_ids
+from app.services.content_storage import get_merchandise_artwork_storage
+from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
+from app.services.image_sniff import sniff_image_content_type
 from app.services.merchandise import (
     MerchandiseConflict,
     admin_link_ticket,
@@ -64,12 +74,20 @@ from app.services.merchandise import (
     submit_request,
 )
 from app.services.merchandise_catalogue import (
+    BRANDED_ITEM_KEY,
     CATEGORY_DETAIL_FIELDS,
     CUSTOM_DESCRIPTION_MIN_LENGTH,
     CUSTOM_ITEM_KEY,
-    MERCHANDISE_CATALOGUE,
+    ITEM_LABELS,
+    RETIRED_ITEMS,
     available_items,
     item_by_key,
+)
+from app.services.merchandise_products import (
+    CatalogueUnavailable,
+    customer_products,
+    resolve_selection,
+    selection_snapshot,
 )
 from app.services.permissions import PermissionSet, compute_permissions
 from app.services.scope import Scope, compute_scope
@@ -77,7 +95,13 @@ from app.services.scope import Scope, compute_scope
 router = APIRouter(prefix="/merchandise", tags=["client-services"])
 admin_router = APIRouter(prefix="/admin/merchandise-requests", tags=["admin", "client-services"])
 
-_LABELS = {item.key: item.label for item in MERCHANDISE_CATALOGUE}
+logger = logging.getLogger(__name__)
+
+_LABELS = ITEM_LABELS
+# Customer branding artwork (Branded Merchandise): images or a PDF only.
+_ARTWORK_TYPES = ("image/png", "image/jpeg", PDF_CONTENT_TYPE)
+_ARTWORK_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", PDF_CONTENT_TYPE: ".pdf"}
+_MAX_UNATTACHED_ARTWORK_PER_USER = 10
 
 
 def get_transport(settings: Settings = Depends(get_settings)) -> TicketTransport:
@@ -149,7 +173,26 @@ def _message(req: MerchandiseRequest, settings: Settings) -> str:
     return f"Request {req.reference} could not be submitted. Please try again."
 
 
-def _out(req: MerchandiseRequest, settings: Settings) -> MerchandiseRequestOut:
+def _artwork_out(art: MerchandiseRequestArtwork | None) -> ArtworkOut | None:
+    if art is None:
+        return None
+    return ArtworkOut(
+        id=art.id,
+        original_filename=art.original_filename,
+        content_type=art.content_type,
+        size_bytes=art.size_bytes,
+    )
+
+
+def _artworks(db: Session, request_ids: list[uuid.UUID]) -> dict[uuid.UUID, MerchandiseRequestArtwork]:
+    if not request_ids:
+        return {}
+    rows = db.query(MerchandiseRequestArtwork).filter(MerchandiseRequestArtwork.request_id.in_(request_ids)).all()
+    return {a.request_id: a for a in rows}
+
+
+def _out(req: MerchandiseRequest, settings: Settings, db: Session | None = None) -> MerchandiseRequestOut:
+    artwork = _artworks(db, [req.id]).get(req.id) if db is not None else None
     return MerchandiseRequestOut(
         id=req.id,
         reference=req.reference,
@@ -160,6 +203,8 @@ def _out(req: MerchandiseRequest, settings: Settings) -> MerchandiseRequestOut:
         quantity=req.quantity or 1,
         custom_item_name=req.custom_item_name,
         details=req.details or {},
+        product_snapshot=req.product_snapshot or None,
+        artwork=_artwork_out(artwork),
         submitted_at=req.submitted_at,
         created_at=req.created_at,
         hubspot_ticket_id=req.hubspot_ticket_id if req.status == STATUS_SUBMITTED else None,
@@ -203,6 +248,9 @@ def read_catalogue(
         eligible_clients=[MerchandiseClientOut(id=c.id, name=c.name) for c in clients],
         ticket_mode=settings.hubspot_transport,
         read_only=view_as is not None,
+        products=customer_products(db),
+        artwork_max_bytes=settings.merchandise_artwork_max_bytes,
+        artwork_types=list(_ARTWORK_TYPES),
     )
 
 
@@ -219,7 +267,14 @@ def create_merchandise_request(
     _require_enabled(settings)
     if payload.client_id not in _actor_client_ids(db, actor, settings):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    replayed = (
+        db.query(MerchandiseRequest).filter(MerchandiseRequest.idempotency_key == payload.idempotency_key).first()
+    )
     item = item_by_key(payload.item_key, settings)
+    if item is None and replayed is not None and replayed.item_key == payload.item_key:
+        # A retry of a request recorded under a since-retired category (e.g.
+        # "t_shirt") must still settle exactly as originally recorded.
+        item = next((i for i in RETIRED_ITEMS if i.key == payload.item_key), None)
     if item is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown merchandise item.")
     client = db.query(Client).filter(Client.id == payload.client_id).one()
@@ -243,12 +298,54 @@ def create_merchandise_request(
             detail="A custom item name is only used for Other / Custom Request.",
         )
 
-    is_replay = (
-        db.query(MerchandiseRequest.id)
-        .filter(MerchandiseRequest.idempotency_key == payload.idempotency_key)
-        .first()
-        is not None
-    )
+    product_snapshot: dict | None = None
+    artwork: MerchandiseRequestArtwork | None = None
+    if item.key == BRANDED_ITEM_KEY:
+        if payload.product_id is None or payload.variant_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Choose a product and one of its options.",
+            )
+        same_selection = replayed is not None and (replayed.product_id, replayed.variant_id) == (
+            payload.product_id,
+            payload.variant_id,
+        )
+        if same_selection:
+            # Replaying the same form: the selection was validated (and
+            # snapshotted) when it was first recorded; a later catalogue change
+            # must not turn a retry into a refusal or a different request.
+            product_snapshot = replayed.product_snapshot
+        else:
+            try:
+                selection = resolve_selection(db, payload.product_id, payload.variant_id)
+            except CatalogueUnavailable as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message) from None
+            product_snapshot = selection_snapshot(selection)
+        if payload.artwork_id is not None:
+            artwork = (
+                db.query(MerchandiseRequestArtwork)
+                .filter(
+                    MerchandiseRequestArtwork.id == payload.artwork_id,
+                    MerchandiseRequestArtwork.uploaded_by_user_id == actor.id,
+                    MerchandiseRequestArtwork.client_id == client.id,
+                )
+                .first()
+            )
+            attached_elsewhere = artwork is not None and artwork.request_id is not None and (
+                replayed is None or artwork.request_id != replayed.id
+            )
+            if artwork is None or attached_elsewhere:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="The artwork file is no longer available. Please upload it again.",
+                )
+    elif payload.product_id is not None or payload.variant_id is not None or payload.artwork_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Products, options and artwork only apply to Branded Merchandise.",
+        )
+
+    is_replay = replayed is not None
     if (
         not is_replay
         and requests_in_last_hour(db, actor.id) >= settings.merchandise_max_requests_per_user_per_hour
@@ -267,6 +364,10 @@ def create_merchandise_request(
             quantity=payload.quantity,
             custom_item_name=custom_item_name,
             details=details,
+            product_id=payload.product_id if item.key == BRANDED_ITEM_KEY else None,
+            variant_id=payload.variant_id if item.key == BRANDED_ITEM_KEY else None,
+            product_snapshot=product_snapshot,
+            artwork=artwork,
             idempotency_key=payload.idempotency_key,
             transport=transport,
             settings=settings,
@@ -287,7 +388,149 @@ def create_merchandise_request(
         response.status_code = status.HTTP_202_ACCEPTED
     elif not outcome.created:
         response.status_code = status.HTTP_200_OK
-    return _out(req, settings)
+    return _out(req, settings, db)
+
+
+@router.post("/artwork", response_model=ArtworkOut, status_code=status.HTTP_201_CREATED)
+async def upload_artwork(
+    client_id: uuid.UUID = Form(...),
+    file: UploadFile = File(...),
+    actor: User = Depends(get_current_user),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ArtworkOut:
+    """Optional branding artwork for a Branded Merchandise request (PNG, JPEG
+    or PDF). Bound to the REAL uploader and one of their own eligible clients;
+    attached when the request is submitted. Stored privately in its own
+    container - never reachable through any catalogue endpoint."""
+    _require_enabled(settings)
+    if client_id not in _actor_client_ids(db, actor, settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    _sweep_orphaned_artwork(db, settings)
+    pending = (
+        db.query(MerchandiseRequestArtwork)
+        .filter(
+            MerchandiseRequestArtwork.uploaded_by_user_id == actor.id,
+            MerchandiseRequestArtwork.request_id.is_(None),
+        )
+        .count()
+    )
+    if pending >= _MAX_UNATTACHED_ARTWORK_PER_USER:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="You have several unsent artwork uploads. Submit or remove them before uploading more.",
+        )
+    limit = settings.merchandise_artwork_max_bytes
+    body = await file.read(limit + 1)
+    if len(body) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"The file exceeds the {limit // (1024 * 1024)} MB limit.",
+        )
+    if not body:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The file is empty.")
+    sniffed = sniff_image_content_type(body)
+    content_type = sniffed if sniffed in ("image/png", "image/jpeg") else None
+    if content_type is None and sniff_pdf(body):
+        content_type = PDF_CONTENT_TYPE
+    name = (file.filename or "").strip()
+    ext = name.lower()[name.rfind(".") :] if "." in name else ""
+    expected_ext = {"image/png": {".png"}, "image/jpeg": {".jpg", ".jpeg"}, PDF_CONTENT_TYPE: {".pdf"}}
+    if content_type is None or ext not in expected_ext[content_type]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Artwork must be a PNG, JPEG or PDF file.",
+        )
+    object_name = f"{uuid.uuid4().hex}{_ARTWORK_EXTENSIONS[content_type]}"
+    storage = get_merchandise_artwork_storage(settings)
+    try:
+        storage.write(object_name, body)
+    except Exception:
+        logger.exception("merchandise artwork write failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The file could not be stored right now. Please try again.",
+        ) from None
+    art = MerchandiseRequestArtwork(
+        client_id=client_id,
+        uploaded_by_user_id=actor.id,
+        original_filename=_safe_display_name(name),
+        storage_object_name=object_name,
+        content_type=content_type,
+        size_bytes=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+    )
+    db.add(art)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        storage.delete(object_name)
+        raise
+    return _artwork_out(art)
+
+
+@router.delete("/artwork/{artwork_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_artwork(
+    artwork_id: uuid.UUID,
+    actor: User = Depends(get_current_user),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Remove the uploader's own artwork before it is attached to a request."""
+    _require_enabled(settings)
+    art = (
+        db.query(MerchandiseRequestArtwork)
+        .filter(
+            MerchandiseRequestArtwork.id == artwork_id,
+            MerchandiseRequestArtwork.uploaded_by_user_id == actor.id,
+            MerchandiseRequestArtwork.request_id.is_(None),
+        )
+        .first()
+    )
+    if art is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artwork not found")
+    name = art.storage_object_name
+    db.delete(art)
+    db.commit()
+    _delete_artwork_object(name, settings)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _safe_display_name(name: str) -> str:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base).strip()
+    return (base or "artwork")[:255]
+
+
+def _delete_artwork_object(name: str, settings: Settings) -> None:
+    try:
+        get_merchandise_artwork_storage(settings).delete(name)
+    except Exception:  # an unreferenced object only; logged for cleanup
+        logger.exception("merchandise artwork cleanup failed (object %s)", name)
+
+
+def _sweep_orphaned_artwork(db: Session, settings: Settings, limit: int = 20) -> int:
+    """Orphan cleanup: artwork uploaded but never attached to a submitted
+    request is removed after MERCHANDISE_ARTWORK_ORPHAN_HOURS. Runs
+    opportunistically (bounded) on each upload - no scheduler dependency."""
+    cutoff = datetime.now(UTC) - timedelta(hours=settings.merchandise_artwork_orphan_hours)
+    rows = (
+        db.query(MerchandiseRequestArtwork)
+        .filter(MerchandiseRequestArtwork.request_id.is_(None), MerchandiseRequestArtwork.created_at < cutoff)
+        .limit(limit)
+        .all()
+    )
+    names = [r.storage_object_name for r in rows]
+    for r in rows:
+        db.delete(r)
+    if rows:
+        db.commit()
+        for n in names:
+            _delete_artwork_object(n, settings)
+    return len(rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -297,6 +540,7 @@ _view = require_permission(PERM_MERCHANDISE_REQUESTS_VIEW)
 
 
 def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchandiseRequestOut]:
+    artworks = _artworks(db, [r.id for r in rows])
     names = (
         dict(db.query(Client.id, Client.name).filter(Client.id.in_({r.client_id for r in rows})).all())
         if rows
@@ -317,6 +561,10 @@ def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchan
             quantity=r.quantity or 1,
             custom_item_name=r.custom_item_name,
             details=r.details or {},
+            product_id=r.product_id,
+            variant_id=r.variant_id,
+            product_snapshot=r.product_snapshot or None,
+            artwork=_artwork_out(artworks.get(r.id)),
             hubspot_ticket_id=r.hubspot_ticket_id,
             attempt_count=r.attempt_count,
             last_error_code=r.last_error_code,
@@ -341,6 +589,7 @@ def _admin_get(db: Session, request_id: uuid.UUID) -> MerchandiseRequest:
 @admin_router.get("/form-preview", response_model=MerchandiseCatalogueOut)
 def admin_preview_request_form(
     admin: User = Depends(_view),
+    db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MerchandiseCatalogueOut:
     """Read-only preview of the customer form for Management users with no
@@ -361,6 +610,9 @@ def admin_preview_request_form(
         eligible_clients=[],
         ticket_mode=settings.hubspot_transport,
         read_only=True,
+        products=customer_products(db),
+        artwork_max_bytes=settings.merchandise_artwork_max_bytes,
+        artwork_types=list(_ARTWORK_TYPES),
     )
 
 
@@ -388,6 +640,39 @@ def admin_list_requests(
         .all()
     )
     return AdminMerchandiseRequestPage(items=_admin_out(db, rows), total=total, page=page, page_size=page_size)
+
+
+@admin_router.get("/{request_id}/artwork")
+def admin_download_artwork(
+    request_id: uuid.UUID,
+    admin: User = Depends(_view),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Staff retrieval of a request's branding artwork (merchandise_requests.view).
+    Always a download (attachment), sandboxed, never cached."""
+    req = _admin_get(db, request_id)
+    art = _artworks(db, [req.id]).get(req.id)
+    body = get_merchandise_artwork_storage(settings).read(art.storage_object_name) if art else None
+    if art is None or body is None:
+        if art is not None:
+            logger.error("merchandise artwork %s: stored object missing", art.id)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artwork not found")
+    name = art.original_filename
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    ascii_name = re.sub(r"[^A-Za-z0-9._ ()-]", "_", ascii_name).strip() or "artwork"
+    return Response(
+        content=body,
+        media_type=art.content_type,
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "sandbox",
+        },
+    )
 
 
 @admin_router.post("/{request_id}/reconcile", response_model=AdminMerchandiseRequestOut)

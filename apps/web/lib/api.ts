@@ -275,6 +275,130 @@ export interface MerchandiseCatalogue {
   ticket_mode: "null" | "hubspot";
   /** True during View-As: the form may be inspected but never submitted. */
   read_only?: boolean;
+  /** v2.20.0: published Branded Merchandise products. */
+  products?: CatalogueProduct[];
+  artwork_max_bytes?: number;
+  artwork_types?: string[];
+}
+
+// ---- Branded Merchandise catalogue (v2.20.0) ----
+export type ProductStatus = "DRAFT" | "PUBLISHED" | "UNPUBLISHED" | "ARCHIVED";
+
+export interface ProductColour {
+  name: string;
+  hex?: string | null;
+}
+
+export interface ProductImage {
+  id: string;
+  kind: "photo" | "size_guide";
+  /** Authorization-checked app URL (fetch with auth headers). */
+  url: string;
+  alt_text: string | null;
+  width: number;
+  height: number;
+  size_bytes: number;
+  display_order: number;
+}
+
+export interface ProductVariant {
+  id: string;
+  size: string;
+  colour: string;
+  is_available: boolean;
+  sku?: string | null;
+  measurements?: Record<string, number> | null;
+  in_use?: boolean;
+}
+
+export interface CatalogueProduct {
+  id: string;
+  name: string;
+  product_type: string;
+  description: string | null;
+  status: ProductStatus;
+  is_available: boolean;
+  sizes: string[];
+  colours: ProductColour[];
+  measurement_fields: string[];
+  /** {size or "" for an unsized product: {field: centimetres}} */
+  measurements: Record<string, Record<string, number>>;
+  size_note: string | null;
+  images: ProductImage[];
+  size_guide: ProductImage | null;
+  variants: ProductVariant[];
+}
+
+export interface AdminProduct extends CatalogueProduct {
+  sku: string | null;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+  archived_at: string | null;
+  request_count: number;
+  publish_blockers: string[];
+}
+
+export interface AdminProductSummary {
+  id: string;
+  name: string;
+  product_type: string;
+  status: ProductStatus;
+  is_available: boolean;
+  primary_image: ProductImage | null;
+  variant_count: number;
+  available_variant_count: number;
+  display_order: number;
+  updated_at: string;
+}
+
+export interface AdminProductPage {
+  items: AdminProductSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ProductFieldsInput {
+  name?: string;
+  product_type?: string;
+  description?: string | null;
+  sku?: string | null;
+  is_available?: boolean;
+  display_order?: number;
+  sizes?: string[];
+  colours?: ProductColour[];
+  measurement_fields?: string[];
+  measurements?: Record<string, Record<string, number>>;
+  size_note?: string | null;
+}
+
+export interface VariantInput {
+  id?: string;
+  size: string;
+  colour: string;
+  is_available: boolean;
+  sku?: string | null;
+  measurements?: Record<string, number> | null;
+}
+
+export interface MerchandiseArtwork {
+  id: string;
+  original_filename: string;
+  content_type: string;
+  size_bytes: number;
+}
+
+export interface ProductSnapshot {
+  product_name: string;
+  product_type: string;
+  product_sku?: string | null;
+  variant_label: string;
+  size: string | null;
+  colour: string | null;
+  variant_sku?: string | null;
+  measurements_cm: Record<string, number>;
 }
 
 export type MerchandiseStatus = "PENDING" | "SUBMITTED" | "RECORDED_ONLY" | "FAILED" | "UNCERTAIN";
@@ -289,6 +413,8 @@ export interface MerchandiseRequestResult {
   quantity?: number;
   custom_item_name?: string | null;
   details?: Record<string, string>;
+  product_snapshot?: ProductSnapshot | null;
+  artwork?: MerchandiseArtwork | null;
   submitted_at: string | null;
   created_at: string;
   hubspot_ticket_id: string | null;
@@ -309,6 +435,10 @@ export interface AdminMerchandiseRequest {
   quantity?: number;
   custom_item_name?: string | null;
   details?: Record<string, string>;
+  product_id?: string | null;
+  variant_id?: string | null;
+  product_snapshot?: ProductSnapshot | null;
+  artwork?: MerchandiseArtwork | null;
   hubspot_ticket_id: string | null;
   attempt_count: number;
   last_error_code: string | null;
@@ -478,6 +608,8 @@ export const PERMISSIONS = {
   clientDocumentsManage: "client_documents.manage",
   merchandiseRequestsSubmit: "merchandise_requests.submit",
   merchandiseRequestsView: "merchandise_requests.view",
+  merchandiseCatalogueView: "merchandise_catalogue.view",
+  merchandiseCatalogueManage: "merchandise_catalogue.manage",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -514,6 +646,8 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.clientDocumentsManage,
   // merchandise_requests.submit is baseline (every user) - never Management.
   PERMISSIONS.merchandiseRequestsView,
+  PERMISSIONS.merchandiseCatalogueView,
+  PERMISSIONS.merchandiseCatalogueManage,
 ];
 
 /** Client ids for a Client Service, or [] when the service isn't available to this identity. */
@@ -1961,9 +2095,78 @@ export const api = {
       quantity: number;
       custom_item_name?: string;
       details?: Partial<Record<MerchandiseDetailField, string>>;
+      product_id?: string;
+      variant_id?: string;
+      artwork_id?: string;
       idempotency_key: string;
     },
   ) => apiFetch<MerchandiseRequestResult>("/api/v1/merchandise/requests", auth, { method: "POST", body: input }),
+  uploadMerchandiseArtwork: (auth: AuthHeaders, clientId: string, file: File) =>
+    apiMultipart<MerchandiseArtwork>("/api/v1/merchandise/artwork", auth, "POST", { client_id: clientId }, file),
+  deleteMerchandiseArtwork: (auth: AuthHeaders, id: string) =>
+    apiFetch<void>(`/api/v1/merchandise/artwork/${id}`, auth, { method: "DELETE" }),
+  downloadMerchandiseArtwork: (auth: AuthHeaders, requestId: string) =>
+    apiFetchBlob(`/api/v1/admin/merchandise-requests/${requestId}/artwork`, auth),
+  // ---- Management -> Merchandise Catalogue (v2.20.0) ----
+  listCatalogueProducts: (
+    auth: AuthHeaders,
+    opts: { q?: string; status?: string; includeArchived?: boolean; page?: number; pageSize?: number } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.q) p.set("q", opts.q);
+    if (opts.status) p.set("status", opts.status);
+    if (opts.includeArchived) p.set("include_archived", "true");
+    if (opts.page) p.set("page", String(opts.page));
+    if (opts.pageSize) p.set("page_size", String(opts.pageSize));
+    const qs = p.toString();
+    return apiFetch<AdminProductPage>(`/api/v1/admin/merchandise-catalogue/products${qs ? `?${qs}` : ""}`, auth);
+  },
+  getCatalogueProduct: (auth: AuthHeaders, id: string) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}`, auth),
+  previewCatalogueProduct: (auth: AuthHeaders, id: string) =>
+    apiFetch<CatalogueProduct[]>(`/api/v1/admin/merchandise-catalogue/preview?product_id=${encodeURIComponent(id)}`, auth),
+  createCatalogueProduct: (auth: AuthHeaders, input: ProductFieldsInput & { name: string; product_type: string }) =>
+    apiFetch<AdminProduct>("/api/v1/admin/merchandise-catalogue/products", auth, { method: "POST", body: input }),
+  updateCatalogueProduct: (auth: AuthHeaders, id: string, input: ProductFieldsInput) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}`, auth, { method: "PATCH", body: input }),
+  saveCatalogueVariants: (auth: AuthHeaders, id: string, variants: VariantInput[]) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/variants`, auth, {
+      method: "PUT",
+      body: { variants },
+    }),
+  changeCatalogueProductStatus: (
+    auth: AuthHeaders,
+    id: string,
+    action: "publish" | "unpublish" | "archive" | "restore",
+  ) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/status`, auth, {
+      method: "POST",
+      body: { action },
+    }),
+  uploadCatalogueImage: (auth: AuthHeaders, id: string, file: File, kind: "photo" | "size_guide", altText?: string) =>
+    apiMultipart<AdminProduct>(
+      `/api/v1/admin/merchandise-catalogue/products/${id}/images`,
+      auth,
+      "POST",
+      { kind, alt_text: altText ?? "" },
+      file,
+    ),
+  replaceCatalogueImage: (auth: AuthHeaders, id: string, imageId: string, file: File) =>
+    apiMultipart<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/images/${imageId}/file`, auth, "PUT", {}, file),
+  updateCatalogueImage: (auth: AuthHeaders, id: string, imageId: string, altText: string) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/images/${imageId}`, auth, {
+      method: "PATCH",
+      body: { alt_text: altText },
+    }),
+  reorderCatalogueImages: (auth: AuthHeaders, id: string, imageIds: string[]) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/images-order`, auth, {
+      method: "PUT",
+      body: { image_ids: imageIds },
+    }),
+  removeCatalogueImage: (auth: AuthHeaders, id: string, imageId: string) =>
+    apiFetch<AdminProduct>(`/api/v1/admin/merchandise-catalogue/products/${id}/images/${imageId}`, auth, {
+      method: "DELETE",
+    }),
   listAdminMerchandiseRequests: (
     auth: AuthHeaders,
     opts: { status?: string; page?: number; pageSize?: number } = {},

@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.merchandise_catalogue import ArtworkOut, CatalogueProductOut
+
 TSHIRT_SIZES = ("XS", "S", "M", "L", "XL", "2XL", "3XL", "Mixed")
 
 
@@ -46,6 +48,11 @@ class MerchandiseCatalogueOut(BaseModel):
     # True during View-As: the form is shown for inspection only and the
     # submit endpoint refuses the request (v2.17.2).
     read_only: bool = False
+    # v2.20.0: published Branded Merchandise products (customer projection).
+    products: list[CatalogueProductOut] = []
+    # Optional customer branding artwork upload limits (Branded Merchandise).
+    artwork_max_bytes: int = 0
+    artwork_types: list[str] = []
 
 
 class MerchandiseRequestIn(BaseModel):
@@ -57,6 +64,13 @@ class MerchandiseRequestIn(BaseModel):
     # Required (and only accepted) for item_key "other".
     custom_item_name: str | None = Field(default=None, max_length=120)
     details: MerchandiseDetailsIn | None = None
+    # Branded Merchandise (v2.20.0): required for that category, refused for
+    # every other. Re-validated at submission (published, available, variant
+    # belongs to the product).
+    product_id: uuid.UUID | None = None
+    variant_id: uuid.UUID | None = None
+    # Optional artwork previously uploaded by the same user for the same client.
+    artwork_id: uuid.UUID | None = None
     idempotency_key: uuid.UUID
 
 
@@ -72,6 +86,8 @@ class MerchandiseRequestOut(BaseModel):
     quantity: int = 1
     custom_item_name: str | None = None
     details: dict[str, str] = {}
+    product_snapshot: dict | None = None
+    artwork: ArtworkOut | None = None
     submitted_at: datetime | None = None
     created_at: datetime
     hubspot_ticket_id: str | None = None
@@ -92,6 +108,12 @@ class AdminMerchandiseRequestOut(BaseModel):
     quantity: int = 1
     custom_item_name: str | None = None
     details: dict[str, str] = {}
+    product_id: uuid.UUID | None = None
+    variant_id: uuid.UUID | None = None
+    # Frozen at submission - shown even if the product was later renamed,
+    # unpublished or archived.
+    product_snapshot: dict | None = None
+    artwork: ArtworkOut | None = None
     hubspot_ticket_id: str | None = None
     attempt_count: int
     last_error_code: str | None = None

@@ -112,6 +112,12 @@ PERM_CLIENT_DOCUMENTS_MANAGE = "client_documents.manage"
 # (app/services/client_services.py) - never from this key alone.
 PERM_MERCHANDISE_REQUESTS_SUBMIT = "merchandise_requests.submit"
 PERM_MERCHANDISE_REQUESTS_VIEW = "merchandise_requests.view"
+# Merchandise catalogue (v2.20.0) - Management only. .view lists products
+# and previews drafts exactly as customers would see them; .manage creates,
+# edits, uploads images, configures variants, publishes/unpublishes and
+# archives. Neither confers any customer relationship or submission right.
+PERM_MERCHANDISE_CATALOGUE_VIEW = "merchandise_catalogue.view"
+PERM_MERCHANDISE_CATALOGUE_MANAGE = "merchandise_catalogue.manage"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -193,6 +199,14 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     ),
     PERM_MERCHANDISE_REQUESTS_VIEW: (
         "View the merchandise request log and reconcile requests whose HubSpot ticket could not be confirmed."
+    ),
+    PERM_MERCHANDISE_CATALOGUE_VIEW: (
+        "View the Branded Merchandise catalogue in Management, including drafts, and preview products "
+        "as customers will see them."
+    ),
+    PERM_MERCHANDISE_CATALOGUE_MANAGE: (
+        "Create and edit Branded Merchandise products: photographs, size guides, sizes, colours, variants, "
+        "measurements, availability, publication and archiving (Management → Merchandise Catalogue)."
     ),
     PERM_PORTAL_INVITATIONS_TEST_DELIVERY: (
         "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "

@@ -40,6 +40,7 @@ from app.integrations.hubspot.client import (
     TicketTransport,
 )
 from app.models.client import Client
+from app.models.merchandise_catalogue import MerchandiseRequestArtwork
 from app.models.merchandise_request import (
     STATUS_FAILED,
     STATUS_PENDING,
@@ -79,11 +80,52 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 def _item_title(req: MerchandiseRequest, item: MerchandiseItem) -> str:
-    base = f"{item.label}: {req.custom_item_name}" if req.custom_item_name else item.label
+    snap = req.product_snapshot or {}
+    if snap.get("product_name"):
+        base = f"{item.label}: {snap['product_name']} ({snap.get('variant_label') or 'Standard'})"
+    else:
+        base = f"{item.label}: {req.custom_item_name}" if req.custom_item_name else item.label
     return f"{base} x {req.quantity}" if (req.quantity or 1) > 1 else base
 
 
-def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseItem) -> TicketDraft:
+def _product_lines(req: MerchandiseRequest) -> list[str]:
+    """Branded Merchandise specification, from the immutable snapshot."""
+    snap = req.product_snapshot or {}
+    if not snap.get("product_name"):
+        return []
+    lines = [f"Product: {snap['product_name']}", f"Product type: {snap.get('product_type') or '-'}"]
+    if snap.get("product_sku"):
+        lines.append(f"Product SKU: {snap['product_sku']}")
+    lines.append(f"Variant: {snap.get('variant_label') or 'Standard'}")
+    if snap.get("size"):
+        lines.append(f"Size: {snap['size']}")
+    if snap.get("colour"):
+        lines.append(f"Colour: {snap['colour']}")
+    if snap.get("variant_sku"):
+        lines.append(f"Variant SKU: {snap['variant_sku']}")
+    for label, value in (snap.get("measurements_cm") or {}).items():
+        lines.append(f"{label}: {value:g} cm")
+    return lines
+
+
+def _artwork_lines(req: MerchandiseRequest, artwork: MerchandiseRequestArtwork | None) -> list[str]:
+    """A reference only - never a storage URL: staff open the file from
+    Management → Merchandise Requests, where access is authorization-checked."""
+    if artwork is None:
+        return []
+    return [
+        f"Branding artwork: {artwork.original_filename} "
+        f"({artwork.size_bytes // 1024 or 1} KB, {artwork.content_type})"
+        f" - open it in Customer Portal V2 → Management → Merchandise Requests ({req.reference}).",
+    ]
+
+
+def _ticket_draft(
+    req: MerchandiseRequest,
+    client_name: str,
+    item: MerchandiseItem,
+    artwork: MerchandiseRequestArtwork | None = None,
+) -> TicketDraft:
     submitted = _aware(req.created_at) or _now()
     lines = [
         "Merchandise request submitted through Customer Portal V2.",
@@ -93,8 +135,10 @@ def _ticket_draft(req: MerchandiseRequest, client_name: str, item: MerchandiseIt
         f"Client ID: {req.client_id}",
         f"Item category: {item.label}",
         *([f"Custom item: {req.custom_item_name}"] if req.custom_item_name else []),
+        *_product_lines(req),
         f"Quantity: {req.quantity or 1}",
         *[f"{DETAIL_LABELS.get(k, k)}: {v}" for k, v in (req.details or {}).items()],
+        *_artwork_lines(req, artwork),
         f"Requested by: {req.requester_name} <{req.requester_email}>",
         f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
         f"Environment: {req.environment}",
@@ -123,6 +167,16 @@ def _audit(db: Session, actor_id: uuid.UUID, action: str, req: MerchandiseReques
             "item": req.item_key,
             "quantity": req.quantity,
             "details": dict(req.details or {}),
+            **(
+                {
+                    "product_id": str(req.product_id),
+                    "variant_id": str(req.variant_id),
+                    "product": (req.product_snapshot or {}).get("product_name"),
+                    "variant": (req.product_snapshot or {}).get("variant_label"),
+                }
+                if req.product_id
+                else {}
+            ),
             "status": req.status,
             **details,
         },
@@ -157,7 +211,10 @@ def _attempt(
     req.last_attempt_at = _now()
     db.commit()
     try:
-        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item))
+        artwork = (
+            db.query(MerchandiseRequestArtwork).filter(MerchandiseRequestArtwork.request_id == req.id).first()
+        )
+        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item, artwork))
     except HubSpotDefiniteFailure as exc:
         req.status, req.last_error_code, req.last_error = STATUS_FAILED, exc.code, exc.message
         _audit(db, actor_id, "merchandise_request.failed", req, error_code=exc.code)
@@ -240,6 +297,10 @@ def submit_request(
     quantity: int = 1,
     custom_item_name: str | None = None,
     details: dict[str, str] | None = None,
+    product_id: uuid.UUID | None = None,
+    variant_id: uuid.UUID | None = None,
+    product_snapshot: dict | None = None,
+    artwork: MerchandiseRequestArtwork | None = None,
     transport: TicketTransport,
     settings: Settings,
 ) -> SubmitOutcome:
@@ -256,6 +317,9 @@ def submit_request(
             quantity=quantity,
             custom_item_name=custom_item_name,
             details=details or None,
+            product_id=product_id,
+            variant_id=variant_id,
+            product_snapshot=product_snapshot,
             status=STATUS_PENDING,
             attempt_count=0,
             environment=settings.environment,
@@ -263,6 +327,9 @@ def submit_request(
         )
         db.add(req)
         try:
+            if artwork is not None:
+                db.flush()
+                artwork.request_id = req.id
             db.commit()
         except IntegrityError:
             # A concurrent submit of the same form won the insert: replay it.
@@ -284,6 +351,9 @@ def submit_request(
         or (existing.quantity or 1) != quantity
         or (existing.custom_item_name or None) != custom_item_name
         or (existing.details or {}) != (details or {})
+        or existing.product_id != product_id
+        or existing.variant_id != variant_id
+        or _attached_artwork_id(db, existing.id) != (artwork.id if artwork else None)
     ):
         raise MerchandiseConflict()
     _expire_stale_pending(db, existing, settings, actor.id)
@@ -297,6 +367,11 @@ def submit_request(
         )
     db.refresh(existing)
     return SubmitOutcome(existing, created=False)
+
+
+def _attached_artwork_id(db: Session, request_id: uuid.UUID) -> uuid.UUID | None:
+    row = db.query(MerchandiseRequestArtwork.id).filter(MerchandiseRequestArtwork.request_id == request_id).first()
+    return row[0] if row else None
 
 
 def requests_in_last_hour(db: Session, user_id: uuid.UUID) -> int:

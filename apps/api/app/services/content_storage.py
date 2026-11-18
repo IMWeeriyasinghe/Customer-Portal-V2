@@ -192,6 +192,29 @@ def get_document_storage(settings: Settings) -> ObjectStorage:
     return LocalContentStorage(settings, root=settings.client_documents_dir)
 
 
+def get_merchandise_image_storage(settings: Settings) -> ObjectStorage:
+    """Merchandise product photographs and size guides (v2.20.0): their own
+    private container/directory, streamed only by the merchandise image
+    endpoint (eligible customers for published products; catalogue
+    Management for everything)."""
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(
+            settings.azure_storage_account_name, settings.merchandise_images_container_name
+        )
+    return LocalContentStorage(settings, root=settings.merchandise_images_dir)
+
+
+def get_merchandise_artwork_storage(settings: Settings) -> ObjectStorage:
+    """Customer-supplied branding artwork (v2.20.0): confidential to the
+    uploading client and Dijital staff, so deliberately NOT the catalogue
+    image store - no catalogue endpoint can ever read it."""
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(
+            settings.azure_storage_account_name, settings.merchandise_artwork_container_name
+        )
+    return LocalContentStorage(settings, root=settings.merchandise_artwork_dir)
+
+
 def save_upload(body: bytes, *, settings: Settings) -> str:
     """
     Validates and stores one image, returning its served URL
