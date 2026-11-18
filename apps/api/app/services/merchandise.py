@@ -120,35 +120,57 @@ def _artwork_lines(req: MerchandiseRequest, artwork: MerchandiseRequestArtwork |
     ]
 
 
+TEST_TICKET_PREFIX = "[TEST - CUSTOMER PORTAL V2]"
+TEST_TICKET_BANNER = "Integration validation only - not a real customer request."
+
+
 def _ticket_draft(
     req: MerchandiseRequest,
     client_name: str,
     item: MerchandiseItem,
     artwork: MerchandiseRequestArtwork | None = None,
+    *,
+    test: bool = False,
 ) -> TicketDraft:
+    """Ticket text built only from the immutable request row. The requester
+    is the authenticated submitter recorded at submission - never a View-As
+    operator, administrator or the integration's service identity."""
     submitted = _aware(req.created_at) or _now()
     lines = [
+        *([TEST_TICKET_BANNER, ""] if test else []),
         "Merchandise request submitted through Customer Portal V2.",
         "",
+        "REQUEST",
         f"Portal reference: {req.reference}",
+        f"Environment: {req.environment}",
+        f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
+        "Request type: Merchandise request",
+        "",
+        "CLIENT COMPANY",
         f"Client: {client_name}",
         f"Client ID: {req.client_id}",
+        "",
+        "REQUESTER",
+        f"Requested by: {req.requester_name} <{req.requester_email}>",
+        f"Portal user ID: {req.requester_user_id}",
+        "",
+        "MERCHANDISE",
         f"Item category: {item.label}",
         *([f"Custom item: {req.custom_item_name}"] if req.custom_item_name else []),
         *_product_lines(req),
         f"Quantity: {req.quantity or 1}",
         *[f"{DETAIL_LABELS.get(k, k)}: {v}" for k, v in (req.details or {}).items()],
-        *_artwork_lines(req, artwork),
-        f"Requested by: {req.requester_name} <{req.requester_email}>",
-        f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
-        f"Environment: {req.environment}",
+        *(["", "ARTWORK", *_artwork_lines(req, artwork)] if artwork is not None else []),
         "",
         "Additional details / special requirements:",
         req.comment or "(none)",
+        "",
+        f"Source: Customer Portal V2 (reconciliation reference {req.reference})",
     ]
+    subject = f"Merchandise Request | {client_name} | {_item_title(req, item)} | {req.reference}"
     return TicketDraft(
         reference=req.reference,
-        subject=f"[{req.reference}] Merchandise request — {_item_title(req, item)} — {client_name}",
+        subject=f"{TEST_TICKET_PREFIX} {subject}" if test else subject,
         content="\n".join(lines),
     )
 
@@ -204,6 +226,7 @@ def _attempt(
     item: MerchandiseItem,
     transport: TicketTransport,
     actor_id: uuid.UUID,
+    test_tickets: bool = False,
 ) -> MerchandiseRequest:
     """Run one ticket attempt for a request this caller has claimed (PENDING)."""
     db.refresh(req)
@@ -214,7 +237,7 @@ def _attempt(
         artwork = (
             db.query(MerchandiseRequestArtwork).filter(MerchandiseRequestArtwork.request_id == req.id).first()
         )
-        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item, artwork))
+        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item, artwork, test=test_tickets))
     except HubSpotDefiniteFailure as exc:
         req.status, req.last_error_code, req.last_error = STATUS_FAILED, exc.code, exc.message
         _audit(db, actor_id, "merchandise_request.failed", req, error_code=exc.code)
@@ -339,7 +362,15 @@ def submit_request(
             )
         else:
             return SubmitOutcome(
-                _attempt(db, req, client_name=client.name, item=item, transport=transport, actor_id=actor.id),
+                _attempt(
+                    db,
+                    req,
+                    client_name=client.name,
+                    item=item,
+                    transport=transport,
+                    actor_id=actor.id,
+                    test_tickets=settings.hubspot_test_tickets,
+                ),
                 created=True,
             )
 
@@ -362,7 +393,15 @@ def submit_request(
         return SubmitOutcome(existing, created=False)
     if existing.status == STATUS_FAILED and _claim(db, existing.id, (STATUS_FAILED,)):
         return SubmitOutcome(
-            _attempt(db, existing, client_name=client.name, item=item, transport=transport, actor_id=actor.id),
+            _attempt(
+                db,
+                existing,
+                client_name=client.name,
+                item=item,
+                transport=transport,
+                actor_id=actor.id,
+                test_tickets=settings.hubspot_test_tickets,
+            ),
             created=True,
         )
     db.refresh(existing)

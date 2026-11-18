@@ -351,6 +351,11 @@ class Settings(BaseSettings):
     merchandise_max_requests_per_user_per_hour: int = 10
     hubspot_transport: Literal["null", "hubspot"] = "null"
     hubspot_allow_in_dev: bool = False
+    # Marks every ticket "[TEST - CUSTOMER PORTAL V2]" with an
+    # integration-validation banner. Required outside prod: the HubSpot
+    # credential is shared with a Production integration, so a DEV/UAT ticket
+    # must never be mistakable for a real customer request (v2.20.1).
+    hubspot_test_tickets: bool = False
     hubspot_api_base_url: str = "https://api.hubapi.com"
     hubspot_access_token: SecretStr = SecretStr("")
     hubspot_ticket_pipeline_id: str = ""
@@ -497,6 +502,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "HUBSPOT_TRANSPORT=hubspot is refused in a dev/test environment "
                     "unless HUBSPOT_ALLOW_IN_DEV=true is set explicitly"
+                )
+            if self.environment != "prod" and not self.hubspot_test_tickets:
+                raise ValueError(
+                    "HUBSPOT_TRANSPORT=hubspot outside prod requires HUBSPOT_TEST_TICKETS=true "
+                    "so tickets are marked as integration tests"
                 )
         return self
 
