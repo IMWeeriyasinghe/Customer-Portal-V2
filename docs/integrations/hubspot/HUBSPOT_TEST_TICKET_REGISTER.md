@@ -23,7 +23,7 @@ identity; see "Controlled live test" in MERCHANDISE_HUBSPOT_SETUP.md), the subje
 |---|---|
 | Tickets created | **0** |
 | Attempts counted against the limit | **0 of 2** |
-| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Still required before ticket 1: destination pipeline/stage decision, the `portal_request_reference` property with unique values, the v2.21.0 DEV deployment (which also loads the dedicated key), the setup check showing Ready, and explicit approval of the live test window (`HUBSPOT_LIVE_REQUESTERS` limited to one named tester) |
+| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Still required before ticket 1: destination pipeline/stage decision, the `portal_request_reference` property with unique values, the setup check showing Ready (v2.21.0 is deployed to DEV since 2026-11-20 and loads the dedicated key), and explicit approval of the live test window (`HUBSPOT_LIVE_REQUESTERS` limited to one named tester) |
 | HubSpot portal (hub) ID | 24039514 (STANDARD, Australia/Brisbane, na1) |
 
 ## 2026-11-20 update
@@ -35,6 +35,10 @@ owners (see MERCHANDISE_HUBSPOT_SETUP.md). No ticket was created; the counter re
 Later the same day, a pre-deployment re-check (GET requests and ticket searches only) found the pipelines unchanged,
 `portal_request_reference` still absent (404), and no existing ticket with an `MR-` reference or "Merchandise" in
 its subject. No ticket was created; the counter remains **0 of 2**.
+
+After the v2.21.0 DEV deployment (2026-11-20, `d72c8c2`): the deployed setup check, run read-only against live HubSpot,
+issued GET requests only; a ticket search again found no portal tickets. Ticket creation stays off
+(`HUBSPOT_TRANSPORT=null`). No ticket was created; the counter remains **0 of 2**.
 
 ## Why no ticket was created (2026-11-19)
 
