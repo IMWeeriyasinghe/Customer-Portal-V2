@@ -453,7 +453,7 @@ export interface AdminMerchandiseRequest {
 /** v2.21.0 read-only HubSpot configuration check (never includes the credential). */
 export interface HubSpotCheckItem {
   check: string;
-  status: "PASS" | "FAIL" | "NOT_CONFIGURED";
+  status: "PASS" | "WARN" | "FAIL" | "NOT_CONFIGURED";
   detail: string;
 }
 
@@ -462,6 +462,10 @@ export interface HubSpotCheck {
   transport: string;
   test_tickets: boolean;
   link_records: boolean;
+  /** Named requesters allowed to create live tickets outside prod (0 = no restriction). */
+  live_requesters: number;
+  /** True only when every required check passes. */
+  ready: boolean;
   checked_at: string;
   checks: HubSpotCheckItem[];
 }

@@ -18,9 +18,11 @@ from app.integrations.hubspot.client import (
     LINK_NO_CONTACT,
     LINK_NO_MATCH,
     LINK_SKIPPED,
+    READY_REQUIRED_CHECKS,
     HubSpotTicketTransport,
     NullTicketTransport,
     check_hubspot_configuration,
+    hubspot_ready,
 )
 
 TOKEN = "pat-na1-not-a-real-token-0000"
@@ -32,6 +34,7 @@ def _settings(**overrides) -> Settings:
         hubspot_transport="hubspot",
         hubspot_allow_in_dev=True,
         hubspot_test_tickets=True,
+        hubspot_live_requesters="tester@example.com",
         hubspot_access_token=TOKEN,
         hubspot_ticket_pipeline_id="0",
         hubspot_ticket_stage_id="1",
@@ -200,14 +203,23 @@ PIPELINE = {
 }
 
 
+REF_PROPERTY = {
+    "name": "portal_request_reference",
+    "type": "string",
+    "fieldType": "text",
+    "hasUniqueValue": True,
+    "calculated": False,
+    "modificationMetadata": {"readOnlyValue": False},
+}
+REF_ROUTE = ("GET", "/crm/v3/properties/tickets/portal_request_reference")
+
+
 def _check_routes(replace=None):
     routes = {
         ("GET", "/account-info/v3/details"): httpx.Response(200, json={"portalId": 24039514}),
         ("GET", "/crm/v3/pipelines/tickets/0"): httpx.Response(200, json=PIPELINE),
         ("GET", "/crm/v3/owners/77"): httpx.Response(200, json={"id": "77"}),
-        ("GET", "/crm/v3/properties/tickets/portal_request_reference"): httpx.Response(
-            200, json={"name": "portal_request_reference", "hasUniqueValue": True}
-        ),
+        ("GET", "/crm/v3/properties/tickets/portal_request_reference"): httpx.Response(200, json=REF_PROPERTY),
     }
     routes.update(replace or {})
     return routes
@@ -313,3 +325,130 @@ def test_check_closes_the_client_it_creates(monkeypatch):
     res = {c["check"]: c for c in check_hubspot_configuration(_settings())}
     assert res["credential"]["status"] == "PASS"
     assert len(made) == 1 and made[0].is_closed
+
+
+# --------------------------------------------------------------------------- #
+# Reference property: existing vs. actually enforcing unique values          #
+# --------------------------------------------------------------------------- #
+def _ref_check(**prop_overrides):
+    prop = {**REF_PROPERTY, **prop_overrides}
+    rec = Recorder(_check_routes({REF_ROUTE: httpx.Response(200, json=prop)}))
+    res = _run_check(rec, hubspot_expected_portal_id="24039514")
+    return res, list(res.values())
+
+
+def test_unique_single_line_text_property_passes_and_is_ready():
+    res, checks = _ref_check()
+    assert res["reference_property"]["status"] == "PASS"
+    assert "unique values enforced" in res["reference_property"]["detail"]
+    assert hubspot_ready(checks) is True
+
+
+def test_existing_but_non_unique_property_is_a_warning_and_not_ready():
+    res, checks = _ref_check(hasUniqueValue=False)
+    assert res["reference_property"]["status"] == "WARN"
+    assert "does NOT require unique values" in res["reference_property"]["detail"]
+    assert "unique values enforced" not in res["reference_property"]["detail"]
+    assert hubspot_ready(checks) is False
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"type": "number", "fieldType": "number"}, "not single-line"),
+        ({"type": "string", "fieldType": "textarea"}, "not single-line"),
+        ({"type": "enumeration", "fieldType": "select"}, "not single-line"),
+        ({"calculated": True}, "read-only or calculated"),
+        ({"modificationMetadata": {"readOnlyValue": True}}, "read-only or calculated"),
+    ],
+)
+def test_unusable_property_fails_even_when_unique(overrides, expected):
+    res, checks = _ref_check(**overrides)
+    assert res["reference_property"]["status"] == "FAIL" and expected in res["reference_property"]["detail"]
+    assert hubspot_ready(checks) is False
+
+
+def test_missing_property_and_blank_setting_are_not_ready():
+    rec = Recorder(_check_routes({REF_ROUTE: httpx.Response(404, json={"category": "OBJECT_NOT_FOUND"})}))
+    checks = list(_run_check(rec, hubspot_expected_portal_id="24039514").values())
+    assert hubspot_ready(checks) is False
+    rec = Recorder(_check_routes())
+    res = _run_check(rec, hubspot_expected_portal_id="24039514", hubspot_request_reference_property="")
+    assert res["reference_property"]["status"] == "NOT_CONFIGURED"
+    assert hubspot_ready(list(res.values())) is False
+
+
+def test_unpinned_portal_is_reported_and_not_ready():
+    res = _run_check(Recorder(_check_routes()))
+    assert res["portal"]["status"] == "NOT_CONFIGURED"
+    assert hubspot_ready(list(res.values())) is False
+
+
+def test_ready_requires_every_required_check_and_a_non_failing_owner():
+    ok = [{"check": n, "status": "PASS", "detail": ""} for n in READY_REQUIRED_CHECKS]
+    assert hubspot_ready([*ok, {"check": "owner", "status": "NOT_CONFIGURED", "detail": ""}]) is True
+    assert hubspot_ready([*ok, {"check": "owner", "status": "FAIL", "detail": ""}]) is False
+    for name in READY_REQUIRED_CHECKS:
+        for status in ("WARN", "FAIL", "NOT_CONFIGURED"):
+            changed = [dict(c, status=status) if c["check"] == name else c for c in ok]
+            owner = [{"check": "owner", "status": "PASS", "detail": ""}]
+            assert hubspot_ready(changed + owner) is False, (name, status)
+
+
+# --------------------------------------------------------------------------- #
+# Live-requester allowlist (controlled testing)                              #
+# --------------------------------------------------------------------------- #
+LIVE = dict(
+    hubspot_transport="hubspot",
+    hubspot_allow_in_dev=True,
+    hubspot_test_tickets=True,
+    hubspot_access_token="t",
+    hubspot_ticket_pipeline_id="1",
+    hubspot_ticket_stage_id="2",
+)
+PROD_BASE = dict(
+    environment="prod",
+    database_url="mssql+pyodbc://@s.database.windows.net/db?driver=ODBC+Driver+18+for+SQL+Server",
+    entra_tenant_id="11111111-1111-1111-1111-111111111111",
+    entra_api_audience="api://22222222-2222-2222-2222-222222222222",
+    entra_allowed_issuers="https://login.microsoftonline.com/tenant/v2.0",
+    portal_public_url="https://customerportal.dijitalteam.com",
+)
+
+
+@pytest.mark.parametrize("environment", ["test", "dev"])
+def test_live_transport_outside_prod_requires_named_requesters(environment):
+    with pytest.raises(ValueError, match="HUBSPOT_LIVE_REQUESTERS"):
+        Settings(environment=environment, **LIVE)
+    with pytest.raises(ValueError, match="HUBSPOT_LIVE_REQUESTERS"):
+        Settings(environment=environment, **LIVE, hubspot_live_requesters=" , ")
+    s = Settings(environment=environment, **LIVE, hubspot_live_requesters="tester@example.com")
+    assert s.hubspot_live_requester_emails == {"tester@example.com"}
+
+
+def test_allowlist_matching_is_exact_and_case_insensitive():
+    s = Settings(environment="test", **LIVE, hubspot_live_requesters=" Tester@Example.com ,second@example.com")
+    assert s.hubspot_requester_allowed("tester@example.com") is True
+    assert s.hubspot_requester_allowed("TESTER@EXAMPLE.COM ") is True
+    assert s.hubspot_requester_allowed("second@example.com") is True
+    assert s.hubspot_requester_allowed("other@example.com") is False
+    assert s.hubspot_requester_allowed("tester@example.com.evil") is False
+    assert s.hubspot_requester_allowed("") is False
+    assert s.hubspot_requester_allowed(None) is False
+
+
+def test_no_allowlist_means_no_restriction():
+    assert Settings(environment="test").hubspot_requester_allowed("anyone@example.com") is True
+
+
+def test_allowlist_is_refused_in_prod_and_prod_needs_none():
+    with pytest.raises(ValueError, match="refused in prod"):
+        Settings(**PROD_BASE, hubspot_live_requesters="tester@example.com")
+    prod = Settings(
+        **PROD_BASE,
+        hubspot_transport="hubspot",
+        hubspot_access_token="t",
+        hubspot_ticket_pipeline_id="1",
+        hubspot_ticket_stage_id="2",
+    )
+    assert prod.hubspot_requester_allowed("customer@example.com") is True

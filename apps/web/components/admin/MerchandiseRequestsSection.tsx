@@ -361,6 +361,7 @@ const CHECK_LABELS: Record<string, string> = {
 
 const CHECK_STATUS: Record<HubSpotCheckItem["status"], { text: string; cls: string }> = {
   PASS: { text: "Pass", cls: "bg-green-100 text-green-900" },
+  WARN: { text: "Needs attention", cls: "bg-amber-100 text-amber-900" },
   FAIL: { text: "Fail", cls: "bg-red-100 text-red-800" },
   NOT_CONFIGURED: { text: "Not configured", cls: "bg-slate-200 text-slate-700" },
 };
@@ -423,6 +424,14 @@ function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
             </span>
             {result.test_tickets ? " · tickets marked as tests" : ""}
             {" · "}Contact/Company linking: {result.link_records ? "on" : "off"}
+            {result.live_requesters > 0
+              ? ` · live tickets limited to ${result.live_requesters} named requester${result.live_requesters === 1 ? "" : "s"}`
+              : ""}
+          </p>
+          <p className={`mt-1 text-sm font-medium ${result.ready ? "text-green-800" : "text-amber-900"}`}>
+            {result.ready
+              ? "Ready: every required check passed."
+              : "Not ready for live tickets: resolve the items below that are not marked Pass."}
           </p>
           <ul className="mt-2 divide-y rounded-lg border" style={border}>
             {result.checks.map((c) => (

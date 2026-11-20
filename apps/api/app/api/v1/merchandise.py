@@ -34,7 +34,12 @@ from app.api.deps import (
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.integrations.hubspot.client import TicketTransport, check_hubspot_configuration, get_ticket_transport
+from app.integrations.hubspot.client import (
+    TicketTransport,
+    check_hubspot_configuration,
+    get_ticket_transport,
+    hubspot_ready,
+)
 from app.models.client import Client
 from app.models.merchandise_catalogue import MerchandiseRequestArtwork
 from app.models.merchandise_request import (
@@ -253,7 +258,9 @@ def read_catalogue(
             for i in available_items(settings)
         ],
         eligible_clients=[MerchandiseClientOut(id=c.id, name=c.name) for c in clients],
-        ticket_mode=settings.hubspot_transport,
+        # A requester outside HUBSPOT_LIVE_REQUESTERS is recorded only, so the
+        # form tells them so (v2.21.0).
+        ticket_mode=settings.hubspot_transport if settings.hubspot_requester_allowed(actor.email) else "null",
         read_only=view_as is not None,
         products=customer_products(db),
         artwork_max_bytes=settings.merchandise_artwork_max_bytes,
@@ -638,13 +645,16 @@ def admin_hubspot_check(
     live ticket creation is switched on.
     """
     _require_enabled(settings)
+    checks = checker()
     return HubSpotCheckOut(
         environment=settings.environment,
         transport=settings.hubspot_transport,
         test_tickets=settings.hubspot_test_tickets,
         link_records=settings.hubspot_link_records,
+        live_requesters=len(settings.hubspot_live_requester_emails),
+        ready=hubspot_ready(checks),
         checked_at=datetime.now(UTC),
-        checks=[HubSpotCheckItemOut(**c) for c in checker()],
+        checks=[HubSpotCheckItemOut(**c) for c in checks],
     )
 
 

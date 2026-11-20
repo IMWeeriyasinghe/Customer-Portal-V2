@@ -36,6 +36,7 @@ from app.integrations.hubspot.client import (
     HubSpotAmbiguousOutcome,
     HubSpotDefiniteFailure,
     HubSpotError,
+    RequesterNotAllowedTransport,
     TicketDraft,
     TicketTransport,
 )
@@ -351,6 +352,10 @@ def submit_request(
     transport: TicketTransport,
     settings: Settings,
 ) -> SubmitOutcome:
+    if not settings.hubspot_requester_allowed(actor.email):
+        # v2.21.0 controlled testing: only named requesters may create a live
+        # ticket outside prod; everyone else is recorded only.
+        transport = RequesterNotAllowedTransport()
     existing = db.query(MerchandiseRequest).filter(MerchandiseRequest.idempotency_key == idempotency_key).first()
     if existing is None:
         req = MerchandiseRequest(

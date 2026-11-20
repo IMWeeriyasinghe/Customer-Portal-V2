@@ -114,6 +114,13 @@ class NullTicketTransport:
         return LinkResult()
 
 
+class RequesterNotAllowedTransport(NullTicketTransport):
+    """v2.21.0: used instead of the live transport for a requester who is not
+    on HUBSPOT_LIVE_REQUESTERS - the request is recorded only, never sent."""
+
+    name = "null_requester_not_allowed"
+
+
 class HubSpotTicketTransport:
     name = "hubspot"
 
@@ -304,11 +311,25 @@ def _check(name: str, status: str, detail: str) -> dict[str, str]:
     return {"check": name, "status": status, "detail": detail}
 
 
+# Checks that must PASS before live ticket creation is switched on. The owner
+# is optional (unassigned tickets are allowed) but must not FAIL.
+READY_REQUIRED_CHECKS = ("credential", "portal", "pipeline", "stage", "reference_property")
+
+
+def hubspot_ready(checks: list[dict[str, str]]) -> bool:
+    by_name = {c["check"]: c["status"] for c in checks}
+    return all(by_name.get(name) == "PASS" for name in READY_REQUIRED_CHECKS) and by_name.get("owner") in (
+        "PASS",
+        "NOT_CONFIGURED",
+    )
+
+
 def check_hubspot_configuration(settings: Settings, *, http: httpx.Client | None = None) -> list[dict[str, str]]:
     """
     Read-only verification for Management, using the application's own
     configured credential (never returned). GET requests only - nothing is
-    created, updated or deleted. Status per check: PASS / FAIL / NOT_CONFIGURED.
+    created, updated or deleted. Status per check: PASS / WARN / FAIL /
+    NOT_CONFIGURED; see hubspot_ready() for what must pass before go-live.
     """
     if not settings.hubspot_access_token.get_secret_value():
         return [_check("credential", "NOT_CONFIGURED", "HUBSPOT_ACCESS_TOKEN is not set.")]
@@ -348,6 +369,12 @@ def _run_checks(settings: Settings, client: httpx.Client) -> list[dict[str, str]
                 "portal",
                 "PASS" if ok else "FAIL",
                 f"Expected portal {settings.hubspot_expected_portal_id}, credential belongs to {portal}.",
+            )
+        )
+    else:
+        results.append(
+            _check(
+                "portal", "NOT_CONFIGURED", "Set HUBSPOT_EXPECTED_PORTAL_ID to pin the expected HubSpot account."
             )
         )
 
@@ -396,14 +423,42 @@ def _run_checks(settings: Settings, client: httpx.Client) -> list[dict[str, str]
     if prop:
         resp = get(f"/crm/v3/properties/tickets/{prop}")
         if resp is not None and resp.status_code == 200:
-            unique = bool(resp.json().get("hasUniqueValue"))
-            results.append(
-                _check(
-                    "reference_property",
-                    "PASS",
-                    f"Ticket property '{prop}' exists" + (" (unique values enforced)." if unique else "."),
+            meta = resp.json()
+            if meta.get("type") != "string" or meta.get("fieldType") != "text":
+                results.append(
+                    _check(
+                        "reference_property",
+                        "FAIL",
+                        f"Ticket property '{prop}' is {meta.get('type')}/{meta.get('fieldType')}, not single-line "
+                        "text - the MR- reference would be rejected.",
+                    )
                 )
-            )
+            elif meta.get("calculated") or (meta.get("modificationMetadata") or {}).get("readOnlyValue"):
+                results.append(
+                    _check(
+                        "reference_property",
+                        "FAIL",
+                        f"Ticket property '{prop}' is read-only or calculated - the portal cannot set it.",
+                    )
+                )
+            elif not meta.get("hasUniqueValue"):
+                results.append(
+                    _check(
+                        "reference_property",
+                        "WARN",
+                        f"Ticket property '{prop}' exists but does NOT require unique values - tickets would be "
+                        "created, but HubSpot would not block a duplicate reference. Recreate it with "
+                        "'Require unique values' before the first live ticket.",
+                    )
+                )
+            else:
+                results.append(
+                    _check(
+                        "reference_property",
+                        "PASS",
+                        f"Ticket property '{prop}' exists, single-line text, unique values enforced.",
+                    )
+                )
         else:
             results.append(
                 _check(
@@ -416,7 +471,10 @@ def _run_checks(settings: Settings, client: httpx.Client) -> list[dict[str, str]
     else:
         results.append(
             _check(
-                "reference_property", "NOT_CONFIGURED", "Reconciliation searches by the reference in the subject."
+                "reference_property",
+                "NOT_CONFIGURED",
+                "HUBSPOT_REQUEST_REFERENCE_PROPERTY is blank - reconciliation falls back to the subject and "
+                "HubSpot cannot block a duplicate reference.",
             )
         )
     return results

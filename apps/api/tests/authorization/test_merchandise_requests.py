@@ -348,6 +348,7 @@ def test_settings_refuse_live_hubspot_in_dev_without_explicit_opt_in():
         hubspot_transport="hubspot",
         hubspot_allow_in_dev=True,
         hubspot_test_tickets=True,
+        hubspot_live_requesters="tester@example.com",
         hubspot_access_token="super-secret-token",
         hubspot_ticket_pipeline_id="1",
         hubspot_ticket_stage_id="2",
@@ -414,7 +415,8 @@ def test_live_transport_outside_prod_requires_test_ticket_marking(environment):
     )
     with pytest.raises(ValueError, match="HUBSPOT_TEST_TICKETS"):
         Settings(**live)
-    assert Settings(**live, hubspot_test_tickets=True).hubspot_test_tickets is True
+    marked = Settings(**live, hubspot_test_tickets=True, hubspot_live_requesters="tester@example.com")
+    assert marked.hubspot_test_tickets is True
 
 
 def test_replaying_the_same_key_never_creates_a_second_ticket(client_factory, seeded, fake, settings_override):
@@ -990,6 +992,7 @@ def test_hubspot_check_for_log_viewers(client_factory, seeded, settings_override
     assert resp.status_code == 200
     body = resp.json()
     assert body["transport"] == "null" and body["test_tickets"] is False and body["link_records"] is True
+    assert body["live_requesters"] == 0 and body["ready"] is False
     assert [c["status"] for c in body["checks"]] == ["PASS", "NOT_CONFIGURED"]
     assert checker == [1]
 
@@ -1010,3 +1013,68 @@ def test_hubspot_check_never_returns_the_credential(client_factory, seeded, chec
     finally:
         app.dependency_overrides.pop(get_settings, None)
     assert resp.status_code == 200 and "super-secret-token" not in resp.text
+
+
+# --------------------------------------------------------------------------- #
+# v2.21.0 live-requester allowlist: unrelated users never create live tickets #
+# --------------------------------------------------------------------------- #
+@pytest.fixture()
+def live_for_cu_a():
+    settings = Settings(
+        environment="test",
+        hubspot_transport="hubspot",
+        hubspot_allow_in_dev=True,
+        hubspot_test_tickets=True,
+        hubspot_access_token="t",
+        hubspot_ticket_pipeline_id="1",
+        hubspot_ticket_stage_id="2",
+        hubspot_live_requesters="CU.A@example.com",
+        merchandise_max_requests_per_user_per_hour=10,
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+    yield settings
+    app.dependency_overrides.pop(get_settings, None)
+
+
+def _recorded_events(seeded):
+    return [e for e in seeded["db"].query(AuditEvent).all() if e.action == "merchandise_request.recorded"]
+
+
+def test_unlisted_requester_is_recorded_only_and_never_reaches_hubspot(
+    client_factory, seeded, fake, live_for_cu_a
+):
+    resp = _post(client_factory("manager_wide_a"), _body(seeded["clients"]["a"].id))
+    assert resp.status_code == 201 and resp.json()["status"] == "RECORDED_ONLY"
+    assert resp.json()["hubspot_ticket_id"] is None
+    assert "HubSpot submission is disabled" in resp.json()["message"]
+    assert fake.created == [] and fake.searches == []
+    (event,) = _recorded_events(seeded)
+    assert event.details["transport"] == "null_requester_not_allowed"
+
+
+def test_named_requester_reaches_the_live_transport(client_factory, seeded, fake, live_for_cu_a):
+    resp = _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id))
+    assert resp.status_code == 201 and resp.json()["status"] == "SUBMITTED"
+    assert len(fake.created) == 1 and fake.created[0].subject.startswith("[TEST - CUSTOMER PORTAL V2]")
+
+
+def test_unlisted_requester_retrying_a_failed_form_is_still_recorded_only(
+    client_factory, seeded, fake, live_for_cu_a
+):
+    key = uuid.uuid4()
+    body = _body(seeded["clients"]["a"].id, key=key)
+    first = _post(client_factory("manager_wide_a"), body)
+    again = _post(client_factory("manager_wide_a"), body)
+    assert first.json()["status"] == again.json()["status"] == "RECORDED_ONLY"
+    assert fake.created == []
+
+
+def test_catalogue_tells_each_requester_whether_a_ticket_will_be_created(client_factory, seeded, live_for_cu_a):
+    named = client_factory("client_user_a").get("/api/v1/merchandise/catalogue").json()
+    other = client_factory("manager_wide_a").get("/api/v1/merchandise/catalogue").json()
+    assert named["ticket_mode"] == "hubspot" and other["ticket_mode"] == "null"
+
+
+def test_hubspot_check_reports_the_number_of_named_requesters(client_factory, seeded, live_for_cu_a, checker):
+    body = client_factory("admin").get("/api/v1/admin/merchandise-requests/hubspot-check").json()
+    assert body["live_requesters"] == 1 and "CU.A@example.com".lower() not in str(body).lower()

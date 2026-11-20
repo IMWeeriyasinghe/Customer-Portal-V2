@@ -39,13 +39,13 @@ unchanged.
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | Private-app access token, **one per environment** | Scope `tickets` (create plus search). Stored only in Key Vault (`hubspot-access-token`) and referenced by the API setting `HUBSPOT_ACCESS_TOKEN`. Never in code, logs or tickets. |
+| 1 | Service Key / private-app token, **one per environment** | Scopes `crm.objects.tickets.read`/`.write`, `crm.objects.contacts.read`, `crm.objects.companies.read`, `crm.objects.owners.read`, `crm.schemas.tickets.read` (DEV: done 2026-11-20). Stored only in Key Vault (`hubspot-access-token`) and referenced by the API setting `HUBSPOT_ACCESS_TOKEN`. Never in code, logs or tickets. |
 | 2 | Ticket pipeline id | `HUBSPOT_TICKET_PIPELINE_ID` |
 | 3 | Initial stage id | `HUBSPOT_TICKET_STAGE_ID` |
 | 4 | Routing owner (optional) | `HUBSPOT_TICKET_OWNER_ID` (numeric owner id) |
-| 5 | Custom ticket property `portal_request_reference` (single-line text) | Used for reliable reconciliation. If it can't be created, set `HUBSPOT_REQUEST_REFERENCE_PROPERTY=` (blank); search then falls back to the reference embedded in the subject. |
+| 5 | Custom ticket property `portal_request_reference` (single-line text, **unique values**) | See the administrator steps below. Without it every create is rejected; with it but without unique values the setup check reports "Needs attention" and not ready. |
 | 6 | **Isolated UAT destination** | A HubSpot test account, or a pipeline nobody works operationally, so UAT tickets never reach the real queue. |
-| 7 | Confirmation that no company/contact association is needed for routing in V1 | V1 sends client and requester details in the ticket body only. |
+| 7 | Confirmation that no workflow on the chosen pipeline emails the associated contact | v2.21.0 associates the requester's Contact/Company (exact matches only). |
 | 8 | Who receives the first Prod verification ticket | For the go-live check. |
 
 ## Activation per environment (each step needs approval)
@@ -53,10 +53,12 @@ unchanged.
 | Env | Settings | Gate |
 |---|---|---|
 | Dev | `HUBSPOT_TRANSPORT=null` (default) | Done. Dev refuses `hubspot` unless `HUBSPOT_ALLOW_IN_DEV=true`. |
-| UAT | `HUBSPOT_TRANSPORT=hubspot` plus the token (Key Vault reference), pipeline, stage and reference property for the **UAT test destination** | Gate 6: internal requesters only, at least 3 test tickets including a forced-timeout case. |
+| UAT | `HUBSPOT_TRANSPORT=hubspot` plus the token (Key Vault reference), pipeline, stage, reference property, `HUBSPOT_TEST_TICKETS=true` and `HUBSPOT_LIVE_REQUESTERS` (the named UAT testers) for the **UAT test destination** | Gate 6: internal requesters only, at least 3 test tickets including a forced-timeout case. |
 | Prod | Same, with the approved production values. Deploy with `MERCHANDISE_REQUESTS_ENABLED=false`, then enable after approval. | Gate 7: one first-ticket verification, then 24 h monitoring. |
 
-The API refuses to start with `HUBSPOT_TRANSPORT=hubspot` if the token, pipeline or stage is missing (fail-closed).
+The API refuses to start with `HUBSPOT_TRANSPORT=hubspot` if the token, pipeline or stage is missing, or —
+outside prod — if `HUBSPOT_TEST_TICKETS` is not true or `HUBSPOT_LIVE_REQUESTERS` is empty (fail-closed).
+`HUBSPOT_LIVE_REQUESTERS` is refused in prod.
 
 **Kill switches** (no deploy needed):
 - `MERCHANDISE_REQUESTS_ENABLED=false` hides the service and returns 404 from its endpoints.
@@ -104,8 +106,7 @@ Ticket subject: `Merchandise Request | {Client} | {Item} | {Portal reference}`.
 Content sections: REQUEST, CLIENT COMPANY, REQUESTER (name, email, portal
 user ID of the authenticated submitter), MERCHANDISE, ARTWORK (filename and
 in-portal location only), special requirements, source/reconciliation line.
-Company/Contact association is not implemented: the token cannot read either
-object, and V1 carries client and requester details in the ticket body.
+(Superseded: v2.21.0 adds Contact/Company association — see below.)
 
 ## Dedicated Service Key verification (2026-11-20, read-only)
 
@@ -193,7 +194,9 @@ create (HTTP 400) until it does. The portal key deliberately cannot create prope
 
 (Menu labels may differ slightly as HubSpot updates its UI; what matters is the internal name, the
 single-line text type and unique values.) Then, in Management → Merchandise Requests → **Check
-HubSpot setup**, the reference property line should read "PASS — … exists (unique values enforced)".
+HubSpot setup**, the reference property line should read "Pass — … exists, single-line text, unique values
+enforced". "Needs attention" means unique values were not ticked: delete and recreate the property before any
+ticket uses it.
 
 Effect: HubSpot itself rejects a second ticket with the same reference — a server-side duplicate guard
 on top of the portal's idempotency key and claim — and reconciliation searches the property exactly.
@@ -221,8 +224,99 @@ missing, ambiguous or failed link never changes the request status or causes a r
 ### Setup check (v2.21.0)
 
 Management → Merchandise Requests → **Check HubSpot setup** (`GET
-/api/v1/admin/merchandise-requests/hubspot-check`, `merchandise_requests.view`) verifies, with the
-environment's own credential and GET requests only: credential/portal (set
-`HUBSPOT_EXPECTED_PORTAL_ID=24039514` to pin it), pipeline, stage (must belong to the pipeline and be
-open), owner and reference property. Works while `HUBSPOT_TRANSPORT=null` — run it in each environment
-before enabling ticket creation, and as the post-deploy smoke check.
+/api/v1/admin/merchandise-requests/hubspot-check`, `merchandise_requests.view`). It uses the
+environment's own credential, sends GET requests only, never returns the credential, and works while
+`HUBSPOT_TRANSPORT=null` — run it before enabling ticket creation and as the post-deploy smoke check.
+
+| Check | PASS when | Otherwise |
+|---|---|---|
+| Credential | HubSpot accepts the token | FAIL (remaining checks are skipped) |
+| HubSpot account | portal equals `HUBSPOT_EXPECTED_PORTAL_ID` | FAIL on mismatch; Not configured if unset |
+| Ticket pipeline | `HUBSPOT_TICKET_PIPELINE_ID` exists and is readable | FAIL / Not configured |
+| Initial stage | stage belongs to that pipeline and is an open stage | FAIL / Not configured |
+| Default owner | owner exists | FAIL; Not configured (optional — tickets unassigned) |
+| Reference property | exists, **single-line text**, writable, **unique values** | **Needs attention** (WARN) if it exists without unique values; FAIL if missing, another type, read-only or calculated; Not configured if the setting is blank |
+
+**Ready** is shown only when credential, account, pipeline, stage and reference property are all PASS
+and the owner is PASS or Not configured. A property without unique values is never reported as ready.
+In DEV, a PASS on the pipeline also proves the API has loaded the dedicated Service Key — the old shared
+token cannot read ticket pipelines.
+
+### Controlled live test — who can create a ticket (v2.21.0)
+
+Only the merchandise **submit** endpoint creates tickets (reconcile only searches; Link ticket only
+stores an id). While the live transport is on outside prod, the API applies `HUBSPOT_LIVE_REQUESTERS`:
+
+- a request from a listed email (exact, case-insensitive) goes to HubSpot, marked as a test;
+- a request from **anyone else is recorded only** (`RECORDED_ONLY`, audit transport
+  `null_requester_not_allowed`), is never sent later, and the requester sees "HubSpot submission is
+  disabled" — on the form beforehand and in the result;
+- the API will not start with the live transport outside prod unless the list is non-empty, so an
+  unrestricted window cannot be configured by mistake; the setup check shows how many requesters are
+  listed (never the emails).
+
+The list does not limit how many tickets the listed tester creates: the 2-ticket ceiling is enforced by
+the procedure below (one submission, ledger entry first, window closed immediately).
+
+**Tester:** a signed-in DEV user with a real Client User or Client Manager relationship (internal staff
+roles cannot submit). Use an internal staff mailbox given a Client User relationship to an internal or
+test client in DEV, so the Contact/Company association, if any, attaches to an internal HubSpot record
+and the ticket never appears on a real customer's timeline. If that email has no HubSpot Contact, the
+ticket is still created and the link is recorded as `no_match` (association write then remains
+unverified).
+
+### DEV configuration checklist
+
+Every step changes Azure settings and needs explicit approval. Each settings change restarts the API:
+poll `/api/v1/version` and the setup check instead of waiting a fixed time, and never run a settings
+change while a deployment is in progress.
+
+**A. Prerequisites (no Azure change)**
+
+- [ ] HubSpot admin has created the merchandise pipeline and sent the pipeline id and the initial
+      ("New") stage id.
+- [ ] HubSpot admin has created `portal_request_reference` exactly as above and confirmed no workflow on
+      the pipeline emails the associated contact.
+- [ ] v2.21.0 is merged and deployed to DEV (`/api/v1/version` shows 2.21.0 with the expected commit).
+- [ ] The tester's email and portal Client relationship are agreed.
+- [ ] Ledger: `counted_against_limit` is still 0 (re-read before continuing).
+
+**B. Destination settings — transport stays `null` (one settings change)**
+
+| Setting | Value |
+|---|---|
+| `HUBSPOT_TRANSPORT` | `null` (unchanged) |
+| `HUBSPOT_ACCESS_TOKEN` | unchanged versionless Key Vault reference (`kv-dt-next-portal-dev/hubspot-access-token`) |
+| `HUBSPOT_EXPECTED_PORTAL_ID` | `24039514` |
+| `HUBSPOT_TICKET_PIPELINE_ID` | id from the HubSpot admin |
+| `HUBSPOT_TICKET_STAGE_ID` | initial stage id from the HubSpot admin |
+| `HUBSPOT_TICKET_OWNER_ID` | only if a default owner was chosen |
+| `HUBSPOT_REQUEST_REFERENCE_PROPERTY` | not set (default `portal_request_reference`) |
+| `HUBSPOT_LINK_RECORDS` | not set (default `true`) |
+
+- [ ] Check HubSpot setup shows **Ready**, ticket creation "off". Stop here if anything else.
+
+**C. Test window (separate approval; one settings change)**
+
+| Setting | Value |
+|---|---|
+| `HUBSPOT_LIVE_REQUESTERS` | the single tester email |
+| `HUBSPOT_TEST_TICKETS` | `true` |
+| `HUBSPOT_ALLOW_IN_DEV` | `true` |
+| `HUBSPOT_TRANSPORT` | `hubspot` |
+
+- [ ] `ENABLE_BAMBOO_SYNC_WRITES=false` and `BAMBOO_SYNC_SCHEDULER_ENABLED=false` unchanged.
+- [ ] Check HubSpot setup: **Ready**, ticket creation "on", tickets marked as tests, limited to 1 named
+      requester.
+- [ ] Ledger and register: attempt 1 recorded as `INTENDED` **before** the tester submits.
+- [ ] Tester submits **one** clearly labelled request (e.g. comment "Integration validation only").
+- [ ] Record the outcome and HubSpot ticket id; read the ticket back (subject prefix, pipeline/stage,
+      reference property, associations). `UNCERTAIN` counts against the limit — reconcile, never resubmit.
+
+**D. Close the window immediately (one settings change)**
+
+- [ ] `HUBSPOT_TRANSPORT=null`; remove `HUBSPOT_ALLOW_IN_DEV` and `HUBSPOT_LIVE_REQUESTERS`
+      (`HUBSPOT_TEST_TICKETS=true` may stay).
+- [ ] Check HubSpot setup shows ticket creation "off"; `/api/v1/version` healthy.
+- [ ] Update the register, the ledger and `docs/releases/ENVIRONMENT_RELEASES.md`. Do not delete the
+      test ticket.
