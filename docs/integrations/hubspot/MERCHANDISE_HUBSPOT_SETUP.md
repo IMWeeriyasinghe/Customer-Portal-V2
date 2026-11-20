@@ -52,9 +52,9 @@ unchanged.
 
 | Env | Settings | Gate |
 |---|---|---|
-| Dev | `HUBSPOT_TRANSPORT=null` (default) | Done. Dev refuses `hubspot` unless `HUBSPOT_ALLOW_IN_DEV=true`. |
-| UAT | `HUBSPOT_TRANSPORT=hubspot` plus the token (Key Vault reference), pipeline, stage, reference property, `HUBSPOT_TEST_TICKETS=true` and `HUBSPOT_LIVE_REQUESTERS` (the named UAT testers) for the **UAT test destination** | Gate 6: internal requesters only, at least 3 test tickets including a forced-timeout case. |
-| Prod | Same, with the approved production values. Deploy with `MERCHANDISE_REQUESTS_ENABLED=false`, then enable after approval. | Gate 7: one first-ticket verification, then 24 h monitoring. |
+| Dev | `HUBSPOT_TRANSPORT=null` (default) | Live only for the approved controlled test window (checklist below). Dev refuses `hubspot` unless `HUBSPOT_ALLOW_IN_DEV=true`. |
+| UAT | `HUBSPOT_TRANSPORT=hubspot` plus the token (Key Vault reference), pipeline, stage, reference property, `HUBSPOT_TEST_TICKETS=true` and `HUBSPOT_LIVE_REQUESTERS` (the named UAT testers) for the **UAT test destination** | Gate 6: internal named requesters only. Business acceptance runs with `HUBSPOT_TRANSPORT=null` (requests recorded only); any live UAT ticket needs its own approval and counts against the **2-ticket limit**. Timeout / uncertain-outcome handling is covered by mocked automated tests, never by live tickets. |
+| Prod | Same, with the approved production values. Deploy with `MERCHANDISE_REQUESTS_ENABLED=false`, then enable after approval. | Gate 7: go-live verification without a synthetic ticket where possible (setup check Ready, first genuine request observed, 24 h monitoring). A Prod test ticket, if approved, counts against the 2-ticket limit. |
 
 The API refuses to start with `HUBSPOT_TRANSPORT=hubspot` if the token, pipeline or stage is missing, or —
 outside prod — if `HUBSPOT_TEST_TICKETS` is not true or `HUBSPOT_LIVE_REQUESTERS` is empty (fail-closed).
@@ -258,6 +258,11 @@ stores an id). While the live transport is on outside prod, the API applies `HUB
 The list does not limit how many tickets the listed tester creates: the 2-ticket ceiling is enforced by
 the procedure below (one submission, ledger entry first, window closed immediately).
 
+**Two-ticket limit — applies across DEV, UAT and Production combined, including failed and uncertain
+attempts.** Every create attempt is an entry in the ledger, whatever its outcome. The plan uses **one**
+attempt (DEV); the second is a reserve that needs its own explicit approval, its own `INTENDED` entry
+and a fresh window. Nothing in UAT or Production may use it without that approval.
+
 **Tester:** a signed-in DEV user with a real Client User or Client Manager relationship (internal staff
 roles cannot submit). Use an internal staff mailbox given a Client User relationship to an internal or
 test client in DEV, so the Contact/Company association, if any, attaches to an internal HubSpot record
@@ -312,6 +317,10 @@ change while a deployment is in progress.
 - [ ] Tester submits **one** clearly labelled request (e.g. comment "Integration validation only").
 - [ ] Record the outcome and HubSpot ticket id; read the ticket back (subject prefix, pipeline/stage,
       reference property, associations). `UNCERTAIN` counts against the limit — reconcile, never resubmit.
+- [ ] If the result is `FAILED`, the tester must **not** press Submit again (the portal allows a retry of
+      the same form, which would be attempt 2): close the window (step D) and report; a second attempt
+      needs separate approval.
+- [ ] The tester submits nothing else while the window is open.
 
 **D. Close the window immediately (one settings change)**
 
