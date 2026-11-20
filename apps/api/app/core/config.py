@@ -361,6 +361,19 @@ class Settings(BaseSettings):
     hubspot_ticket_pipeline_id: str = ""
     hubspot_ticket_stage_id: str = ""
     hubspot_ticket_owner_id: str = ""
+    # v2.21.0: when set, the Management HubSpot check confirms the credential
+    # belongs to this portal (guards against a wrong-account key).
+    hubspot_expected_portal_id: str = ""
+    # v2.21.0: best-effort Contact/Company association after a ticket is
+    # created (exact single matches only; nothing is ever created).
+    hubspot_link_records: bool = True
+    hubspot_link_timeout_seconds: float = 5.0
+    # v2.21.0: comma-separated requester emails allowed to create LIVE tickets.
+    # Outside prod it is required whenever HUBSPOT_TRANSPORT=hubspot, so a
+    # controlled test can never be triggered by an unrelated user: anyone not
+    # listed is recorded only, exactly as with HUBSPOT_TRANSPORT=null. Refused
+    # in prod. Empty = no restriction (only reachable in prod or with null).
+    hubspot_live_requesters: str = ""
     # Custom single-line-text ticket property holding the portal reference
     # (MR-XXXXXXXX), used to reconcile an ambiguous outcome. Blank -> fall
     # back to searching the subject, where the reference is also embedded.
@@ -508,7 +521,23 @@ class Settings(BaseSettings):
                     "HUBSPOT_TRANSPORT=hubspot outside prod requires HUBSPOT_TEST_TICKETS=true "
                     "so tickets are marked as integration tests"
                 )
+            if self.environment != "prod" and not self.hubspot_live_requester_emails:
+                raise ValueError(
+                    "HUBSPOT_TRANSPORT=hubspot outside prod requires HUBSPOT_LIVE_REQUESTERS "
+                    "(the named test requesters) so no other user can create a live ticket"
+                )
+        if self.environment == "prod" and self.hubspot_live_requester_emails:
+            raise ValueError("HUBSPOT_LIVE_REQUESTERS is a test-only control and is refused in prod")
         return self
+
+    @property
+    def hubspot_live_requester_emails(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in self.hubspot_live_requesters.split(",") if e.strip())
+
+    def hubspot_requester_allowed(self, email: str | None) -> bool:
+        """False only when a live-requester allowlist applies and `email` is not on it."""
+        allowed = self.hubspot_live_requester_emails
+        return not allowed or (email or "").strip().lower() in allowed
 
 
 @lru_cache

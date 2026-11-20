@@ -132,6 +132,28 @@ class AdminMerchandiseRequestPage(BaseModel):
     page_size: int
 
 
+class HubSpotCheckItemOut(BaseModel):
+    check: str
+    status: Literal["PASS", "WARN", "FAIL", "NOT_CONFIGURED"]
+    detail: str
+
+
+class HubSpotCheckOut(BaseModel):
+    """v2.21.0 read-only HubSpot configuration check (never includes the credential)."""
+
+    environment: str
+    transport: str
+    test_tickets: bool
+    link_records: bool
+    # Number of named requesters allowed to create live tickets outside prod
+    # (0 = no restriction). Emails are not returned.
+    live_requesters: int
+    # True only when every required check passes (see hubspot_ready).
+    ready: bool
+    checked_at: datetime
+    checks: list[HubSpotCheckItemOut]
+
+
 class AdminResolveIn(BaseModel):
     note: str = Field(min_length=3, max_length=300)
 

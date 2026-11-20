@@ -36,6 +36,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       releaseMerchandiseRequest: vi.fn(),
       linkMerchandiseTicket: vi.fn(),
       previewMerchandiseForm: vi.fn(),
+      checkHubSpotSetup: vi.fn(),
     },
   };
 });
@@ -391,6 +392,54 @@ describe("MerchandiseRequestsSection", () => {
     await waitFor(() =>
       expect(api.releaseMerchandiseRequest).toHaveBeenCalledWith({ Authorization: "Bearer fake" }, "r1", "Checked the pipeline"),
     );
+  });
+
+  it("runs the read-only HubSpot setup check and shows each result", async () => {
+    vi.mocked(api.checkHubSpotSetup).mockResolvedValue({
+      environment: "azure-dev", transport: "null", test_tickets: true, link_records: true, live_requesters: 0, ready: false,
+      checked_at: "2026-11-20T10:00:00Z",
+      checks: [
+        { check: "credential", status: "PASS", detail: "Authenticated to HubSpot portal 24039514." },
+        { check: "pipeline", status: "NOT_CONFIGURED", detail: "HUBSPOT_TICKET_PIPELINE_ID is not set." },
+        { check: "reference_property", status: "FAIL", detail: "Ticket property 'portal_request_reference' does not exist." },
+      ],
+    });
+    render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
+    expect(api.checkHubSpotSetup).not.toHaveBeenCalled(); // never automatic
+    fireEvent.click(screen.getByRole("button", { name: "Check HubSpot setup" }));
+    const panel = await screen.findByRole("region", { name: "HubSpot setup" });
+    await waitFor(() => expect(within(panel).getByText("Ticket pipeline")).toBeInTheDocument());
+    expect(panel).toHaveTextContent("off (requests are recorded only)");
+    expect(panel).toHaveTextContent("tickets marked as tests");
+    expect(within(panel).getByText("Pass")).toBeInTheDocument();
+    expect(within(panel).getByText("Not configured")).toBeInTheDocument();
+    expect(within(panel).getByText("Fail")).toBeInTheDocument();
+    expect(api.checkHubSpotSetup).toHaveBeenCalledWith({ Authorization: "Bearer fake" });
+  });
+
+  it("never reports a non-unique reference property as ready", async () => {
+    vi.mocked(api.checkHubSpotSetup).mockResolvedValue({
+      environment: "azure-dev", transport: "hubspot", test_tickets: true, link_records: true, live_requesters: 1, ready: false,
+      checked_at: "2026-11-21T10:00:00Z",
+      checks: [
+        { check: "credential", status: "PASS", detail: "Authenticated to HubSpot portal 24039514." },
+        { check: "reference_property", status: "WARN", detail: "exists but does NOT require unique values" },
+      ],
+    });
+    render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Check HubSpot setup" }));
+    const panel = await screen.findByRole("region", { name: "HubSpot setup" });
+    await waitFor(() => expect(within(panel).getByText("Needs attention")).toBeInTheDocument());
+    expect(panel).toHaveTextContent("Not ready for live tickets");
+    expect(panel).not.toHaveTextContent("Ready: every required check passed.");
+    expect(panel).toHaveTextContent("live tickets limited to 1 named requester");
+  });
+
+  it("reports a failed HubSpot setup check", async () => {
+    vi.mocked(api.checkHubSpotSetup).mockRejectedValue(new ApiError(403, "Forbidden"));
+    render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Check HubSpot setup" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Forbidden");
   });
 
   it("links a ticket found manually", async () => {

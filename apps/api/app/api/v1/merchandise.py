@@ -34,7 +34,12 @@ from app.api.deps import (
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.integrations.hubspot.client import TicketTransport, get_ticket_transport
+from app.integrations.hubspot.client import (
+    TicketTransport,
+    check_hubspot_configuration,
+    get_ticket_transport,
+    hubspot_ready,
+)
 from app.models.client import Client
 from app.models.merchandise_catalogue import MerchandiseRequestArtwork
 from app.models.merchandise_request import (
@@ -54,6 +59,8 @@ from app.schemas.merchandise import (
     AdminMerchandiseRequestOut,
     AdminMerchandiseRequestPage,
     AdminResolveIn,
+    HubSpotCheckItemOut,
+    HubSpotCheckOut,
     MerchandiseCatalogueOut,
     MerchandiseClientOut,
     MerchandiseItemOut,
@@ -107,6 +114,11 @@ _MAX_UNATTACHED_ARTWORK_PER_USER = 10
 def get_transport(settings: Settings = Depends(get_settings)) -> TicketTransport:
     """Overridable in tests; production picks null/hubspot from settings."""
     return get_ticket_transport(settings)
+
+
+def get_hubspot_checker(settings: Settings = Depends(get_settings)):
+    """Overridable in tests (never reaches HubSpot there)."""
+    return lambda: check_hubspot_configuration(settings)
 
 
 def _require_enabled(settings: Settings) -> None:
@@ -246,7 +258,9 @@ def read_catalogue(
             for i in available_items(settings)
         ],
         eligible_clients=[MerchandiseClientOut(id=c.id, name=c.name) for c in clients],
-        ticket_mode=settings.hubspot_transport,
+        # A requester outside HUBSPOT_LIVE_REQUESTERS is recorded only, so the
+        # form tells them so (v2.21.0).
+        ticket_mode=settings.hubspot_transport if settings.hubspot_requester_allowed(actor.email) else "null",
         read_only=view_as is not None,
         products=customer_products(db),
         artwork_max_bytes=settings.merchandise_artwork_max_bytes,
@@ -613,6 +627,34 @@ def admin_preview_request_form(
         products=customer_products(db),
         artwork_max_bytes=settings.merchandise_artwork_max_bytes,
         artwork_types=list(_ARTWORK_TYPES),
+    )
+
+
+@admin_router.get("/hubspot-check", response_model=HubSpotCheckOut)
+def admin_hubspot_check(
+    admin: User = Depends(_view),
+    settings: Settings = Depends(get_settings),
+    checker=Depends(get_hubspot_checker),
+) -> HubSpotCheckOut:
+    """
+    v2.21.0: read-only verification of this environment's HubSpot setup with
+    the application's own credential - account, ticket pipeline and stage,
+    owner and reference property. GET requests only: never creates, updates
+    or deletes anything in HubSpot, and never returns the credential. Works
+    while HUBSPOT_TRANSPORT=null, so a destination can be verified before
+    live ticket creation is switched on.
+    """
+    _require_enabled(settings)
+    checks = checker()
+    return HubSpotCheckOut(
+        environment=settings.environment,
+        transport=settings.hubspot_transport,
+        test_tickets=settings.hubspot_test_tickets,
+        link_records=settings.hubspot_link_records,
+        live_requesters=len(settings.hubspot_live_requester_emails),
+        ready=hubspot_ready(checks),
+        checked_at=datetime.now(UTC),
+        checks=[HubSpotCheckItemOut(**c) for c in checks],
     )
 
 

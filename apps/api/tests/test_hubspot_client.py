@@ -25,6 +25,7 @@ DRAFT = TicketDraft(
 def _settings(**overrides) -> Settings:
     base = dict(
         environment="test", hubspot_transport="hubspot", hubspot_allow_in_dev=True, hubspot_test_tickets=True,
+        hubspot_live_requesters="tester@example.com",
         hubspot_access_token=TOKEN, hubspot_ticket_pipeline_id="111", hubspot_ticket_stage_id="222",
     )
     base.update(overrides)

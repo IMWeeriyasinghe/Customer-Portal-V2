@@ -450,6 +450,26 @@ export interface AdminMerchandiseRequest {
   reconciled_at: string | null;
 }
 
+/** v2.21.0 read-only HubSpot configuration check (never includes the credential). */
+export interface HubSpotCheckItem {
+  check: string;
+  status: "PASS" | "WARN" | "FAIL" | "NOT_CONFIGURED";
+  detail: string;
+}
+
+export interface HubSpotCheck {
+  environment: string;
+  transport: string;
+  test_tickets: boolean;
+  link_records: boolean;
+  /** Named requesters allowed to create live tickets outside prod (0 = no restriction). */
+  live_requesters: number;
+  /** True only when every required check passes. */
+  ready: boolean;
+  checked_at: string;
+  checks: HubSpotCheckItem[];
+}
+
 export interface AdminMerchandiseRequestPage {
   items: AdminMerchandiseRequest[];
   total: number;
@@ -2178,6 +2198,8 @@ export const api = {
     const qs = p.toString();
     return apiFetch<AdminMerchandiseRequestPage>(`/api/v1/admin/merchandise-requests${qs ? `?${qs}` : ""}`, auth);
   },
+  checkHubSpotSetup: (auth: AuthHeaders) =>
+    apiFetch<HubSpotCheck>("/api/v1/admin/merchandise-requests/hubspot-check", auth),
   reconcileMerchandiseRequest: (auth: AuthHeaders, id: string) =>
     apiFetch<AdminMerchandiseRequest>(`/api/v1/admin/merchandise-requests/${id}/reconcile`, auth, { method: "POST" }),
   releaseMerchandiseRequest: (auth: AuthHeaders, id: string, note: string) =>

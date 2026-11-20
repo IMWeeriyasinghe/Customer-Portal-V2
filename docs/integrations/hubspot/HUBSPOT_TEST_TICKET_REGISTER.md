@@ -12,7 +12,8 @@ against the limit, and must be reconciled by a reference search before any
 further create. The ledger is never reset.
 
 No credentials, Authorization headers or real customer data are recorded here.
-Test tickets use synthetic identities, the subject prefix
+Test tickets use clearly labelled test content and an internal staff tester (never a customer
+identity; see "Controlled live test" in MERCHANDISE_HUBSPOT_SETUP.md), the subject prefix
 `[TEST - CUSTOMER PORTAL V2]` and the first line
 `Integration validation only - not a real customer request.`
 
@@ -22,8 +23,18 @@ Test tickets use synthetic identities, the subject prefix
 |---|---|
 | Tickets created | **0** |
 | Attempts counted against the limit | **0 of 2** |
-| Exercise state | **Blocked before Phase E**: the shared credential has no ticket scopes (see below) |
+| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Still required before ticket 1: destination pipeline/stage decision, the `portal_request_reference` property with unique values, the v2.21.0 DEV deployment (which also loads the dedicated key), the setup check showing Ready, and explicit approval of the live test window (`HUBSPOT_LIVE_REQUESTERS` limited to one named tester) |
 | HubSpot portal (hub) ID | 24039514 (STANDARD, Australia/Brisbane, na1) |
+
+## 2026-11-20 update
+
+A dedicated Service Key (Customer Portal V2 - Merchandise Integration) replaced the shared token in the
+DEV vault only. Read-only verification passed for tickets, pipelines, properties, contacts, companies and
+owners (see MERCHANDISE_HUBSPOT_SETUP.md). No ticket was created; the counter remains **0 of 2**.
+
+Later the same day, a pre-deployment re-check (GET requests and ticket searches only) found the pipelines unchanged,
+`portal_request_reference` still absent (404), and no existing ticket with an `MR-` reference or "Merchandise" in
+its subject. No ticket was created; the counter remains **0 of 2**.
 
 ## Why no ticket was created (2026-11-19)
 
