@@ -144,18 +144,65 @@ process memory only, never printed or written.
 
 There is no dedicated Merchandise pipeline and no isolated test pipeline. **The destination
 (pipeline, initial stage, optional owner) is a business decision and is not configured.**
+Re-checked read-only 2026-11-20 (secret version `b046f9eb…`): unchanged; 0 tickets carry an `MR-`
+reference or "Merchandise" in the subject.
+
+### Recommended destination: a dedicated "Branded Merchandise Requests" pipeline
+
+A dedicated pipeline is not technically required — any open stage works — but it is recommended:
+
+- **No unintended customer emails.** The portal links each ticket to the requester's Contact. Any
+  HubSpot workflow, SLA or auto-reply attached to an existing pipeline (e.g. Customer Support) could
+  then email that customer. The portal's key cannot read workflows (`automation` is not granted), so
+  this cannot be ruled out from the portal side; a new pipeline has no workflows until someone adds
+  them.
+- **Clean reporting.** Merchandise requests are fulfilment orders, not support cases; mixing them into
+  Customer Support would distort its queue, SLA and reporting.
+- **Safe controlled test.** The single DEV test ticket lands somewhere isolated and easy to find.
+- **Back of House Internal Requests is not suitable as-is** — its stage states are inconsistent (see
+  table above).
+
+Suggested stages (HubSpot admin's choice): **New** (open — the portal's initial stage) → In Progress →
+Waiting on Client → Ordered → **Completed** (closed). After creating it, send the pipeline id and the
+New stage id; they go into `HUBSPOT_TICKET_PIPELINE_ID` / `HUBSPOT_TICKET_STAGE_ID` and the setup check
+confirms them. Pipeline creation is subject to the HubSpot subscription's pipeline limit (the portal
+already has four ticket pipelines). Fallback if a new pipeline is not possible: Customer Support
+Requests Pipeline (`0`) / New/Open (`1`), after the admin confirms no workflow on it emails the
+associated contact.
 
 ### Reference property — required before enabling ticket creation
 
 `HUBSPOT_REQUEST_REFERENCE_PROPERTY` defaults to `portal_request_reference`, which **does not exist** in
-the portal; HubSpot would reject every ticket create (HTTP 400). Either:
+the portal (re-checked 2026-11-20: HTTP 404 `OBJECT_NOT_FOUND`); HubSpot would reject every ticket
+create (HTTP 400) until it does. The portal key deliberately cannot create properties
+(`crm.schemas.tickets.write` not granted).
 
-1. **Recommended:** a HubSpot admin creates a ticket property — internal name
-   `portal_request_reference`, label "Portal Request Reference", single-line text, **"Require unique
-   values" on**. HubSpot then rejects a second ticket with the same reference (a server-side duplicate
-   guard on top of the portal's idempotency), and reconciliation searches it exactly; or
-2. set `HUBSPOT_REQUEST_REFERENCE_PROPERTY=` (empty): the reference stays in the subject and body and
-   reconciliation searches the subject instead (less precise).
+**HubSpot administrator steps (recommended option):**
+
+1. In HubSpot, click the **Settings** (gear) icon → **Data Management** → **Properties**.
+2. Choose the **Ticket** object (object selector at the top), then click **Create property**.
+3. **Label:** `Portal Request Reference`. HubSpot derives an internal name from the label — open its
+   internal-name option and make sure it is **exactly** `portal_request_reference` (lower case,
+   underscores). The internal name cannot be changed after creation.
+4. **Group:** Ticket information. **Description:** "Customer Portal V2 merchandise request reference
+   (MR-XXXXXXXX). Set by the portal; do not edit."
+5. **Field type:** Single-line text.
+6. **Rules:** tick **Require unique values for this property**. HubSpot only offers this while the
+   property is being created, so it must be set now. Leave "Show in forms" off.
+7. Click **Create**.
+
+(Menu labels may differ slightly as HubSpot updates its UI; what matters is the internal name, the
+single-line text type and unique values.) Then, in Management → Merchandise Requests → **Check
+HubSpot setup**, the reference property line should read "PASS — … exists (unique values enforced)".
+
+Effect: HubSpot itself rejects a second ticket with the same reference — a server-side duplicate guard
+on top of the portal's idempotency key and claim — and reconciliation searches the property exactly.
+If an operator ever wrongly releases an uncertain request whose ticket did exist, the retry is
+rejected and recorded as failed rather than creating a duplicate; the operator then uses **Link
+ticket**.
+
+Alternative: set `HUBSPOT_REQUEST_REFERENCE_PROPERTY=` (empty). The reference stays in the subject and
+body and reconciliation searches the subject instead (less precise; no server-side duplicate guard).
 
 ### Contact / Company association (v2.21.0)
 

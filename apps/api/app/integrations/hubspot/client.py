@@ -310,18 +310,29 @@ def check_hubspot_configuration(settings: Settings, *, http: httpx.Client | None
     configured credential (never returned). GET requests only - nothing is
     created, updated or deleted. Status per check: PASS / FAIL / NOT_CONFIGURED.
     """
-    results: list[dict[str, str]] = []
     if not settings.hubspot_access_token.get_secret_value():
         return [_check("credential", "NOT_CONFIGURED", "HUBSPOT_ACCESS_TOKEN is not set.")]
-    client = http or httpx.Client(
+    if http is not None:
+        return _run_checks(settings, http)
+    with httpx.Client(
         base_url=settings.hubspot_api_base_url.rstrip("/"), timeout=httpx.Timeout(settings.hubspot_timeout_seconds)
-    )
+    ) as client:
+        return _run_checks(settings, client)
+
+
+def _run_checks(settings: Settings, client: httpx.Client) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
     headers = {"Authorization": f"Bearer {settings.hubspot_access_token.get_secret_value()}"}
 
     def get(path: str) -> httpx.Response | None:
+        # A transport error, or a 200 whose body is not JSON, is reported as
+        # "no response" rather than surfacing as a server error.
         try:
-            return client.get(path, headers=headers)
-        except httpx.HTTPError:
+            resp = client.get(path, headers=headers)
+            if resp.status_code == 200:
+                resp.json()
+            return resp
+        except (httpx.HTTPError, ValueError):
             return None
 
     acct = get("/account-info/v3/details")

@@ -290,3 +290,26 @@ def test_check_network_error_is_reported_not_raised():
     rec = Recorder(_check_routes({("GET", "/account-info/v3/details"): httpx.ConnectError("down")}))
     res = _run_check(rec)
     assert res["credential"]["status"] == "FAIL" and "no response" in res["credential"]["detail"]
+
+
+@pytest.mark.parametrize("route", [("GET", "/account-info/v3/details"), ("GET", "/crm/v3/pipelines/tickets/0")])
+def test_check_non_json_success_is_reported_not_raised(route):
+    rec = Recorder(_check_routes({route: httpx.Response(200, text="<html>proxy page</html>")}))
+    res = _run_check(rec)
+    failed = "credential" if route[1].startswith("/account") else "pipeline"
+    assert res[failed]["status"] == "FAIL" and "no response" in res[failed]["detail"]
+
+
+def test_check_closes_the_client_it_creates(monkeypatch):
+    rec = Recorder(_check_routes())
+    made: list[httpx.Client] = []
+    real_client = httpx.Client
+
+    def factory(**kwargs):
+        made.append(real_client(transport=httpx.MockTransport(rec), **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(httpx, "Client", factory)
+    res = {c["check"]: c for c in check_hubspot_configuration(_settings())}
+    assert res["credential"]["status"] == "PASS"
+    assert len(made) == 1 and made[0].is_closed

@@ -31,6 +31,10 @@ A dedicated Service Key (Customer Portal V2 - Merchandise Integration) replaced 
 DEV vault only. Read-only verification passed for tickets, pipelines, properties, contacts, companies and
 owners (see MERCHANDISE_HUBSPOT_SETUP.md). No ticket was created; the counter remains **0 of 2**.
 
+Later the same day, a pre-deployment re-check (GET requests and ticket searches only) found the pipelines unchanged,
+`portal_request_reference` still absent (404), and no existing ticket with an `MR-` reference or "Merchandise" in
+its subject. No ticket was created; the counter remains **0 of 2**.
+
 ## Why no ticket was created (2026-11-19)
 
 Read-only verification found that the HubSpot private-app token stored in
