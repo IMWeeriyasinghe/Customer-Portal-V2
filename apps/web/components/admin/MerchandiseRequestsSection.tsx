@@ -5,7 +5,15 @@ import { MerchandiseRequestView } from "@/components/services/MerchandiseRequest
 import { formatDate, formatFileSize } from "@/components/services/servicesShared";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
-import { api, ApiError, type AdminMerchandiseRequest, type AuthHeaders, type MerchandiseStatus } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type AdminMerchandiseRequest,
+  type AuthHeaders,
+  type HubSpotCheck,
+  type HubSpotCheckItem,
+  type MerchandiseStatus,
+} from "@/lib/api";
 
 const PAGE_SIZE = 25;
 const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
@@ -146,6 +154,8 @@ export function MerchandiseRequestsSection({
           created the ticket; check HubSpot before releasing a request for retry, so no duplicate ticket is created.
         </p>
       </div>
+
+      <HubSpotCheckPanel headers={headers} />
 
       <div>
         <button
@@ -337,5 +347,96 @@ export function MerchandiseRequestsSection({
         </nav>
       )}
     </div>
+  );
+}
+
+const CHECK_LABELS: Record<string, string> = {
+  credential: "Credential",
+  portal: "HubSpot account",
+  pipeline: "Ticket pipeline",
+  stage: "Initial stage",
+  owner: "Default owner",
+  reference_property: "Reference property",
+};
+
+const CHECK_STATUS: Record<HubSpotCheckItem["status"], { text: string; cls: string }> = {
+  PASS: { text: "Pass", cls: "bg-green-100 text-green-900" },
+  FAIL: { text: "Fail", cls: "bg-red-100 text-red-800" },
+  NOT_CONFIGURED: { text: "Not configured", cls: "bg-slate-200 text-slate-700" },
+};
+
+/**
+ * v2.21.0: read-only check of this environment's HubSpot setup using the
+ * API's own credential. Never creates anything in HubSpot - it only reads
+ * the account, pipeline, stage, owner and reference property.
+ */
+function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
+  const [result, setResult] = useState<HubSpotCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const border = { borderColor: "var(--dt-border-base)" };
+
+  async function runCheck() {
+    setChecking(true);
+    setError(null);
+    try {
+      setResult(await api.checkHubSpotSetup(headers));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The HubSpot check could not be run.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="hubspot-check-title" className="rounded-xl border p-4" style={border}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id="hubspot-check-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            HubSpot setup
+          </h3>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Read-only check of the HubSpot account, ticket pipeline, stage and reference property. Nothing is created.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void runCheck()}
+          disabled={checking}
+          className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60"
+          style={border}
+        >
+          {checking ? "Checking…" : "Check HubSpot setup"}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          {error}
+        </p>
+      )}
+      {result && (
+        <div className="mt-3" role="status">
+          <p className="text-sm text-slate-600">
+            Ticket creation:{" "}
+            <span className="font-medium">
+              {result.transport === "hubspot" ? "on" : "off (requests are recorded only)"}
+            </span>
+            {result.test_tickets ? " · tickets marked as tests" : ""}
+            {" · "}Contact/Company linking: {result.link_records ? "on" : "off"}
+          </p>
+          <ul className="mt-2 divide-y rounded-lg border" style={border}>
+            {result.checks.map((c) => (
+              <li key={c.check} className="flex flex-wrap items-start gap-3 px-3 py-2 text-sm">
+                <span className={`inline-flex min-w-[7rem] justify-center rounded-full px-2 py-0.5 text-xs font-semibold ${CHECK_STATUS[c.status].cls}`}>
+                  {CHECK_STATUS[c.status].text}
+                </span>
+                <span className="font-medium">{CHECK_LABELS[c.check] ?? c.check}</span>
+                <span className="text-slate-600">{c.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }

@@ -22,8 +22,14 @@ Test tickets use synthetic identities, the subject prefix
 |---|---|
 | Tickets created | **0** |
 | Attempts counted against the limit | **0 of 2** |
-| Exercise state | **Blocked before Phase E**: the shared credential has no ticket scopes (see below) |
+| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Still required before ticket 1: destination pipeline/stage decision, the `portal_request_reference` property (or disabling it), a DEV Key Vault reference refresh, and explicit approval of the live test |
 | HubSpot portal (hub) ID | 24039514 (STANDARD, Australia/Brisbane, na1) |
+
+## 2026-11-20 update
+
+A dedicated Service Key (Customer Portal V2 - Merchandise Integration) replaced the shared token in the
+DEV vault only. Read-only verification passed for tickets, pipelines, properties, contacts, companies and
+owners (see MERCHANDISE_HUBSPOT_SETUP.md). No ticket was created; the counter remains **0 of 2**.
 
 ## Why no ticket was created (2026-11-19)
 

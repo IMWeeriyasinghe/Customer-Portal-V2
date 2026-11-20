@@ -270,7 +270,29 @@ def _attempt(
         req.last_error_code = req.last_error = None
         _audit(db, actor_id, "merchandise_request.submitted", req, hubspot_ticket_id=ticket_id)
     db.commit()
+    if ticket_id is not None:
+        _link_records(db, req, transport=transport, actor_id=actor_id)
     return req
+
+
+def _link_records(
+    db: Session, req: MerchandiseRequest, *, transport: TicketTransport, actor_id: uuid.UUID
+) -> None:
+    """
+    v2.21.0: best-effort HubSpot Contact/Company association, strictly AFTER
+    the ticket id is committed. Never changes the request's status and never
+    raises - a missing or failed link is recorded for staff, not retried.
+    """
+    link = getattr(transport, "link_records", None)
+    if link is None:
+        return
+    try:
+        result = link(req.hubspot_ticket_id, req.requester_email)
+        _audit(db, actor_id, "merchandise_request.hubspot_linked", req, **result.as_audit())
+        db.commit()
+    except Exception:  # noqa: BLE001 - the ticket already exists; never surface a link problem as a failure
+        db.rollback()
+        logger.warning("merchandise %s: HubSpot record linking skipped after an error", req.reference)
 
 
 def reconcile(
@@ -292,6 +314,8 @@ def reconcile(
         req.last_error_code = req.last_error = None
         _audit(db, actor_id, "merchandise_request.reconciled", req, hubspot_ticket_id=ticket_id)
     db.commit()
+    if ticket_id:
+        _link_records(db, req, transport=transport, actor_id=actor_id)
     return req
 
 

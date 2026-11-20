@@ -63,7 +63,10 @@ The API refuses to start with `HUBSPOT_TRANSPORT=hubspot` if the token, pipeline
 - `HUBSPOT_TRANSPORT=null` keeps requests coming in but stops ticket creation.
 - `MERCHANDISE_DISABLED_ITEMS=gift_voucher,...` withdraws individual items.
 
-## Credential verification (2026-11-19, read-only)
+## Credential verification (2026-11-19, read-only) — superseded
+
+> Superseded on 2026-11-20 by the dedicated Service Key (next section). Kept for history: the
+> shared Zapier-replacement token below is no longer used by Customer Portal DEV.
 
 The shared private-app token (`hubspot-access-token`, now held in each portal
 vault and referenced by `HUBSPOT_ACCESS_TOKEN`) belongs to HubSpot portal
@@ -103,3 +106,76 @@ user ID of the authenticated submitter), MERCHANDISE, ARTWORK (filename and
 in-portal location only), special requirements, source/reconciliation line.
 Company/Contact association is not implemented: the token cannot read either
 object, and V1 carries client and requester details in the ticket body.
+
+## Dedicated Service Key verification (2026-11-20, read-only)
+
+A dedicated HubSpot Service Key, **Customer Portal V2 - Merchandise Integration**, was created in
+portal 24039514 and stored as a new version of `kv-dt-next-portal-dev/hubspot-access-token` (version
+`b046f9eb…`; the previous version is kept enabled). UAT and Production vaults still hold the old
+shared token and are unchanged. The App Service reference is versionless, so DEV picks the new version
+up at its next Key Vault reference refresh (restart, settings change, explicit refresh, or the ~24 h
+platform refresh).
+
+Verified with GET/search calls only (no record created, updated or deleted); the key was read into
+process memory only, never printed or written.
+
+| Capability | Scope | Result |
+|---|---|---|
+| Token / account (portal 24039514, AUD, Australia/Brisbane) | — | PASS |
+| Granted scopes | `crm.objects.tickets.read/write`, `crm.objects.companies.read`, `crm.objects.contacts.read`, `crm.objects.owners.read`, `crm.schemas.tickets.read` | PASS (exactly as requested) |
+| List ticket pipelines and stages | tickets read | PASS |
+| Read ticket properties | `crm.schemas.tickets.read` | PASS |
+| Read / search tickets (reconciliation) | tickets read | PASS (0 existing `CUSTOMER PORTAL V2` tickets) |
+| Read / search contacts by email | contacts read | PASS |
+| Read / search companies | companies read | PASS |
+| List owners | owners read | PASS (49 owners) |
+| Ticket→Contact / Ticket→Company association types | — | PASS (types 16, 339; 26 = Primary) |
+| Create ticket / create association | tickets write | NOT VERIFIED — requires the approved controlled test |
+| Create the reference property | `crm.schemas.tickets.write` | NOT GRANTED (intentionally) — a HubSpot admin creates it |
+
+### Ticket pipelines (for the destination decision)
+
+| Pipeline (id) | Open stages (id) | Notes |
+|---|---|---|
+| Customer Support Requests Pipeline (`0`) | New/Open (`1`), Assigned Tickets (`2`), Waiting for Customer (`3`), Waiting on Back of House (`1458526034`) | Closed: Solved/Closed (`4`) |
+| Customer Onboarding Pipeline (`737779344`) | Getting Started with Onboarding - Kick Off (`1073748060`), Team Member Setup (`1086782540`) | Closed: Onboarding Complete |
+| Team Members Onboarding Pipeline (`794686321`) | Pre-Onboarding, Onboarding, Post-Onboarding | Closed: Complete |
+| Back of House Internal Requests (`920131362`) | New (`1403890481`), Assigned (`1403890483`), Waiting (`1403743870`) | HubSpot marks **In Progress** as a closed state and **Completed/Closed** as open — looks misconfigured; confirm with the HubSpot admin before using it |
+
+There is no dedicated Merchandise pipeline and no isolated test pipeline. **The destination
+(pipeline, initial stage, optional owner) is a business decision and is not configured.**
+
+### Reference property — required before enabling ticket creation
+
+`HUBSPOT_REQUEST_REFERENCE_PROPERTY` defaults to `portal_request_reference`, which **does not exist** in
+the portal; HubSpot would reject every ticket create (HTTP 400). Either:
+
+1. **Recommended:** a HubSpot admin creates a ticket property — internal name
+   `portal_request_reference`, label "Portal Request Reference", single-line text, **"Require unique
+   values" on**. HubSpot then rejects a second ticket with the same reference (a server-side duplicate
+   guard on top of the portal's idempotency), and reconciliation searches it exactly; or
+2. set `HUBSPOT_REQUEST_REFERENCE_PROPERTY=` (empty): the reference stays in the subject and body and
+   reconciliation searches the subject instead (less precise).
+
+### Contact / Company association (v2.21.0)
+
+After a ticket id is recorded (and after reconciliation finds one), the portal links the ticket to:
+
+- the HubSpot **Contact** whose email equals the actual requester's verified email — only when exactly
+  one Contact matches;
+- that Contact's **Company** — only when the Contact has exactly one associated Company.
+
+The portal client name is never used to guess a Company; Contacts and Companies are never created; a
+missing, ambiguous or failed link never changes the request status or causes a retry. Each outcome
+(`linked`, `no_match`, `ambiguous`, `no_contact`, `failed`, `skipped`) is in the audit event
+`merchandise_request.hubspot_linked` so staff can add the link in HubSpot. Disable with
+`HUBSPOT_LINK_RECORDS=false`.
+
+### Setup check (v2.21.0)
+
+Management → Merchandise Requests → **Check HubSpot setup** (`GET
+/api/v1/admin/merchandise-requests/hubspot-check`, `merchandise_requests.view`) verifies, with the
+environment's own credential and GET requests only: credential/portal (set
+`HUBSPOT_EXPECTED_PORTAL_ID=24039514` to pin it), pipeline, stage (must belong to the pipeline and be
+open), owner and reference property. Works while `HUBSPOT_TRANSPORT=null` — run it in each environment
+before enabling ticket creation, and as the post-deploy smoke check.

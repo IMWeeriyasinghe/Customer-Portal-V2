@@ -78,6 +78,7 @@ AUDIT_ACTION_CATEGORY: dict[str, AuditCategory] = {
     "merchandise_request.reconciled": "sync_operations",
     "merchandise_request.released_for_retry": "sync_operations",
     "merchandise_request.ticket_linked": "sync_operations",
+    "merchandise_request.hubspot_linked": "sync_operations",
     # --- Users & Access (everything else - identity, roles, relationships,
     # preassignments, impersonation, derived-access grants/config, purge) ---
     "role.granted": "users_access",

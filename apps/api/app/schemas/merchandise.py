@@ -132,6 +132,23 @@ class AdminMerchandiseRequestPage(BaseModel):
     page_size: int
 
 
+class HubSpotCheckItemOut(BaseModel):
+    check: str
+    status: Literal["PASS", "FAIL", "NOT_CONFIGURED"]
+    detail: str
+
+
+class HubSpotCheckOut(BaseModel):
+    """v2.21.0 read-only HubSpot configuration check (never includes the credential)."""
+
+    environment: str
+    transport: str
+    test_tickets: bool
+    link_records: bool
+    checked_at: datetime
+    checks: list[HubSpotCheckItemOut]
+
+
 class AdminResolveIn(BaseModel):
     note: str = Field(min_length=3, max_length=300)
 

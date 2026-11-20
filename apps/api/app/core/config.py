@@ -361,6 +361,13 @@ class Settings(BaseSettings):
     hubspot_ticket_pipeline_id: str = ""
     hubspot_ticket_stage_id: str = ""
     hubspot_ticket_owner_id: str = ""
+    # v2.21.0: when set, the Management HubSpot check confirms the credential
+    # belongs to this portal (guards against a wrong-account key).
+    hubspot_expected_portal_id: str = ""
+    # v2.21.0: best-effort Contact/Company association after a ticket is
+    # created (exact single matches only; nothing is ever created).
+    hubspot_link_records: bool = True
+    hubspot_link_timeout_seconds: float = 5.0
     # Custom single-line-text ticket property holding the portal reference
     # (MR-XXXXXXXX), used to reconcile an ambiguous outcome. Blank -> fall
     # back to searching the subject, where the reference is also embedded.
