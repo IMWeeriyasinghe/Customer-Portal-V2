@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { Me } from "@/lib/api";
 
 let mockMe: Me | null = null;
+let mockWhatsNewUnread = 0;
+let mockToursBadge = false;
 
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
@@ -15,8 +17,14 @@ vi.mock("@/lib/MeContext", () => ({
   useMe: () => ({ me: mockMe, loading: false }),
 }));
 
+vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
+  useWhatsNew: () => ({ unreadCount: mockWhatsNewUnread, readOnly: false, acknowledge: vi.fn() }),
+}));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 vi.mock("@/lib/tours/TourRuntimeContext", () => ({
-  useTourRuntime: () => ({ eligibleTours: [], hasBadge: false, replay: vi.fn() }),
+  useTourRuntime: () => ({ eligibleTours: [], hasBadge: mockToursBadge, replay: vi.fn() }),
 }));
 
 import { UserMenu } from "@/components/shell/UserMenu";
@@ -93,5 +101,45 @@ describe("UserMenu role label (Dev derived-access UX corrections, Task 3)", () =
     render(<UserMenu />);
     expect(screen.getByText("Test Person")).toBeInTheDocument();
     expect(screen.queryByText(/Business Partner|Client Manager|Diji CS|Client User|Portal Admin/)).not.toBeInTheDocument();
+  });
+});
+
+describe("UserMenu unified Help indicator (2.22.0)", () => {
+  beforeEach(() => {
+    mockMe = baseMe({});
+    mockWhatsNewUnread = 0;
+    mockToursBadge = false;
+  });
+
+  function openMenu() {
+    render(<UserMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "User menu" }));
+  }
+
+  it("lists What's New and the User Guide under Help even with no tours", () => {
+    openMenu();
+    expect(screen.getByRole("group", { name: "Help" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /What's New/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "User Guide" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Guided Tours/ })).toBeNull();
+  });
+
+  it("shows no indicator when nothing is new", () => {
+    openMenu();
+    expect(screen.queryAllByRole("status", { name: "New in Help" })).toHaveLength(0);
+  });
+
+  it("lights one Help indicator for unread announcements and labels the source", () => {
+    mockWhatsNewUnread = 2;
+    render(<UserMenu />);
+    expect(screen.getAllByRole("status", { name: "New in Help" })).toHaveLength(1); // on the avatar, menu closed
+    fireEvent.click(screen.getByRole("button", { name: "User menu" }));
+    expect(screen.getByRole("menuitem", { name: /What's New\s*2 new/ })).toBeInTheDocument();
+  });
+
+  it("lights the same indicator for an unacknowledged release tour", () => {
+    mockToursBadge = true;
+    render(<UserMenu />);
+    expect(screen.getAllByRole("status", { name: "New in Help" })).toHaveLength(1);
   });
 });

@@ -72,3 +72,14 @@ export function resolveEligibleTours(me: Me | null | undefined, allTours: readon
     return isWithinWhatsNewWindow(t.releasedAt, now) || recentDates.has(t.releasedAt);
   });
 }
+
+/**
+ * Whether a viewer may run a tour at all, ignoring the What's New recency
+ * window: its applicability gate passes and at least one step survives
+ * the step-level permission filter. Used for manual launches (What's New
+ * "Show me", a restored breadcrumb) so an aged-out release tour can still
+ * be replayed by someone eligible - and never by anyone else.
+ */
+export function canLaunchTour(me: Me | null | undefined, tour: TourDefinition): boolean {
+  return evaluateTourApplicability(me, tour.applicability) && resolveTourSteps(me, tour).length > 0;
+}

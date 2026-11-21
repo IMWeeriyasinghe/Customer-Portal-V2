@@ -108,7 +108,7 @@ export const RELEASE_2_14_0_PRODUCT_TOURS_HELP: TourDefinition = {
       route: "/",
       target: "user-menu-product-tours",
       heading: "Where to find it",
-      body: "Open your profile menu and choose \"Product Tours / Help\" - every guided tour and User Guide section you're eligible for, grouped by area. Completing or skipping a tour only stops it being auto-offered again; it stays here permanently for replay.",
+      body: "Open your profile menu and look under Help: What's New, Guided Tours and the User Guide - everything you're eligible for, grouped by area. Completing or skipping a tour only stops it being auto-offered again; it stays here permanently for replay.",
       placement: "bottom",
       learnMoreSectionId: "product-tours-help",
     },

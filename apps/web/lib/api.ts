@@ -687,6 +687,42 @@ export interface TourState {
   updated_at: string;
 }
 
+// What's New (2.22.0). Already filtered server-side to the effective
+// viewer's access - never carries applicability rules or client ids.
+export interface WhatsNewFeature {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  icon: string;
+  route: string | null;
+  tour_id: string | null;
+  doc_section_id: string | null;
+  is_read: boolean;
+  is_new: boolean;
+}
+
+export interface WhatsNewRelease {
+  id: string;
+  version: string;
+  title: string;
+  summary: string;
+  // ISO date this release reached the current environment, or null when not recorded.
+  released_on: string | null;
+  features: WhatsNewFeature[];
+}
+
+export interface WhatsNewResponse {
+  releases: WhatsNewRelease[];
+  unread_count: number;
+  read_only: boolean;
+}
+
+export interface WhatsNewAckResponse {
+  acknowledged: string[];
+  unread_count: number;
+}
+
 export function hasPermission(me: Me | null | undefined, key: string): boolean {
   return !!me?.permissions?.includes(key);
 }
@@ -1838,6 +1874,9 @@ export const api = {
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
   listMyTourStates: (auth: AuthHeaders) => apiFetch<TourState[]>("/api/v1/me/tours", auth),
+  getWhatsNew: (auth: AuthHeaders) => apiFetch<WhatsNewResponse>("/api/v1/me/whats-new", auth),
+  ackWhatsNew: (auth: AuthHeaders, body: { announcement_ids?: string[]; all?: boolean }) =>
+    apiFetch<WhatsNewAckResponse>("/api/v1/me/whats-new/ack", auth, { method: "POST", body }),
   updateMyTourState: (
     auth: AuthHeaders,
     tourId: string,

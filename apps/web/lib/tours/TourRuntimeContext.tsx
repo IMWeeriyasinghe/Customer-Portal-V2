@@ -7,7 +7,7 @@ import { useAuthContext } from "../AuthContext";
 import { useMe } from "../MeContext";
 import { useResource } from "../useResource";
 import { ALL_TOURS } from "./definitions";
-import { resolveEligibleTours, resolveTourSteps } from "./predicate";
+import { canLaunchTour as canLaunchTourFor, resolveEligibleTours, resolveTourSteps } from "./predicate";
 import { hasUnacknowledgedReleaseTour, pickOnboardingTour, resolveStatus, shouldAutoOffer } from "./state";
 import type { TourDefinition, TourStep } from "./types";
 
@@ -30,6 +30,8 @@ interface TourRuntimeValue {
   skip: () => void;
   maybeLater: () => void;
   replay: (tourId: string) => void;
+  /** Whether this viewer may run the tour at all (What's New "Show me"). */
+  canLaunchTour: (tourId: string) => boolean;
 }
 
 const TourRuntimeContext = createContext<TourRuntimeValue | null>(null);
@@ -118,7 +120,13 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
 
   const activeTour: ActiveTour | null = useMemo(() => {
     if (!activeTourId) return null;
-    const tour = eligibleTours.find((t) => t.tour_id === activeTourId) ?? ALL_TOURS.find((t) => t.tour_id === activeTourId);
+    // A tour outside the recency window may still be replayed (e.g. from
+    // What's New), but only when the viewer passes its applicability gate -
+    // a stored breadcrumb or a replay() call can never run a tour this
+    // viewer is not eligible for.
+    const tour =
+      eligibleTours.find((t) => t.tour_id === activeTourId) ??
+      ALL_TOURS.find((t) => t.tour_id === activeTourId && canLaunchTourFor(me, t));
     if (!tour) return null;
     const steps = resolveTourSteps(me, tour);
     if (steps.length === 0) return null;
@@ -229,6 +237,14 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
 
   const hasBadge = useMemo(() => hasUnacknowledgedReleaseTour(eligibleTours, tourStates), [eligibleTours, tourStates]);
 
+  const canLaunchTour = useCallback(
+    (tourId: string) => {
+      const tour = ALL_TOURS.find((t) => t.tour_id === tourId);
+      return !!tour && canLaunchTourFor(me, tour);
+    },
+    [me],
+  );
+
   const value: TourRuntimeValue = {
     eligibleTours,
     tourStates,
@@ -240,6 +256,7 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
     skip,
     maybeLater,
     replay,
+    canLaunchTour,
   };
 
   return <TourRuntimeContext.Provider value={value}>{children}</TourRuntimeContext.Provider>;

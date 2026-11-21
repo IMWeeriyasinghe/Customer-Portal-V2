@@ -133,7 +133,8 @@ def test_rerun_is_a_noop_and_single_head(scratch_db):
     perms = _q(scratch_db, "SELECT COUNT(*) FROM permissions WHERE [key] LIKE 'merchandise_catalogue.%'")
     assert perms[0][0] == 2
     heads = _alembic("heads", db_path=scratch_db)
-    assert heads.stdout.strip().splitlines() == [f"{_THIS} (head)"]
+    # Single head, whichever revision it is (later migrations build on this one).
+    assert heads.stdout.count("(head)") == 1, heads.stdout
 
 
 def test_downgrade_roundtrip_when_empty(scratch_db):

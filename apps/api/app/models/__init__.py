@@ -1,4 +1,5 @@
 from app.models.announcement import PortalAnnouncement
+from app.models.announcement_read import UserAnnouncementRead
 from app.models.assignment import (
     ManagerEmployeeAssignment,
     UserClientAssignment,
@@ -69,6 +70,7 @@ __all__ = [
     "SyncRun",
     "TeamMemberExclusion",
     "User",
+    "UserAnnouncementRead",
     "UserClientAssignment",
     "UserPermissionGrant",
     "UserRole",
