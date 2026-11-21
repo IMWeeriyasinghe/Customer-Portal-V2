@@ -76,7 +76,7 @@ describe("Sidebar What's New entry", () => {
     setUnread(["a", "b"]);
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
     expect(screen.getByRole("link", { name: "What's New, 2 new updates" })).toBeInTheDocument();
-    expect(screen.getByTestId("whats-new-nav-badge")).toHaveTextContent("New");
+    expect(screen.getByTestId("whats-new-nav-badge")).toHaveTextContent("2 New");
   });
 
   it("keeps the link but drops the badge once acknowledged", () => {

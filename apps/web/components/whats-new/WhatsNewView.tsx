@@ -8,7 +8,16 @@ import { useMe } from "@/lib/MeContext";
 import { ALL_DOC_SECTIONS } from "@/lib/docs/sections";
 import { resolveEligibleDocSections } from "@/lib/docs/filter";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
-import { formatReleaseDate, resolveFeatureActions, splitReleases } from "@/lib/whatsNew/actions";
+import {
+  CATEGORY_LABEL,
+  type FeatureItem,
+  formatReleaseDate,
+  highlightSegments,
+  newForYou,
+  resolveFeatureActions,
+  searchFeatures,
+  splitReleases,
+} from "@/lib/whatsNew/actions";
 import { ReadTracker } from "@/lib/whatsNew/readTracker";
 import { useWhatsNew } from "@/lib/whatsNew/useWhatsNew";
 import { EmptyState, ErrorState } from "../ui/EmptyState";
@@ -20,21 +29,17 @@ import { WhatsNewIcon } from "./WhatsNewIcon";
 const PRIMARY_BTN = "dt-btn dt-btn-branded dt-btn-branded--strong text-sm";
 const SECONDARY_BTN = "dt-btn border border-slate-300 bg-white text-sm text-slate-700";
 
-const CATEGORY_LABEL: Record<string, string> = {
-  "client-services": "Client Services",
-  leave: "Leave",
-  "team-access": "Team & Access",
-  management: "Management",
-  help: "Help",
-};
-
 /**
  * /whats-new - Chrome-style release announcements. Everything shown comes
  * from one server response that is already filtered to the viewer's
- * effective access, so the featured release, history, actions and "New"
- * pills always agree. Opening the page never marks anything read; a card
- * is acknowledged only once it has genuinely been on screen (ReadTracker),
- * or via "Mark all as read".
+ * effective access, so New for You, the featured release, history, search
+ * results, actions and "New" pills always agree with the sidebar badge.
+ *
+ * Read state: opening the page never marks anything read; a card is
+ * acknowledged only once it has genuinely been on screen (ReadTracker), or
+ * via "Mark all as read". Search results never acknowledge anything.
+ * New for You lists unread announcements first; a card shown there is not
+ * repeated in the featured release or history below.
  */
 export function WhatsNewView() {
   const { me } = useMe();
@@ -62,9 +67,21 @@ export function WhatsNewView() {
     };
   }, [tracker]);
 
-  const { featured, previous } = useMemo(() => splitReleases(data?.releases ?? []), [data]);
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 150);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const releases = useMemo(() => data?.releases ?? [], [data]);
+  const fresh = useMemo(() => newForYou(releases), [releases]);
+  const freshIds = useMemo(() => new Set(fresh.map((i) => i.feature.id)), [fresh]);
+  const { featured, previous } = useMemo(() => splitReleases(releases), [releases]);
+  const results = useMemo(() => (debounced ? searchFeatures(releases, debounced) : []), [releases, debounced]);
 
   const cardProps = { readOnly, canLaunchTour, visibleDocIds, tracker };
+  const searching = debounced.length > 0;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
@@ -84,6 +101,40 @@ export function WhatsNewView() {
         )}
       </header>
 
+      <div role="search" className="relative mt-4">
+        <label htmlFor="whats-new-search" className="sr-only">
+          Search updates, features or releases
+        </label>
+        <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--dt-text-muted)" }}>
+          <WhatsNewIcon name="search" size={16} />
+        </span>
+        <input
+          id="whats-new-search"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQuery("");
+          }}
+          placeholder="Search updates, features or releases..."
+          autoComplete="off"
+          className="dt-control w-full [&::-webkit-search-cancel-button]:appearance-none"
+          // Inline so it wins over .dt-control's own padding-inline: room for the icon and Clear.
+          style={{ paddingLeft: "2.25rem", paddingRight: "4.5rem" }}
+          aria-controls="whats-new-results"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium hover:bg-[var(--dt-surface-50)]"
+            style={{ color: "var(--dt-text-secondary)" }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
       {readOnly && (
         <p
           className="mt-4 rounded-md border px-3 py-2 text-sm"
@@ -93,7 +144,7 @@ export function WhatsNewView() {
         </p>
       )}
 
-      <div className="mt-6">
+      <div className="mt-6" id="whats-new-results">
         {loading && !data ? (
           <div className="space-y-4" aria-busy="true" aria-label="Loading updates">
             <SkeletonCard className="h-48" />
@@ -101,11 +152,16 @@ export function WhatsNewView() {
           </div>
         ) : error && !data ? (
           <ErrorState message="We couldn't load the latest updates right now." onRetry={() => void refetch()} />
+        ) : searching ? (
+          <SearchResults query={debounced} results={results} {...cardProps} />
         ) : !featured ? (
           <EmptyState title="No updates to show yet" subtitle="New features for you will appear here when they're released." />
         ) : (
           <>
-            <FeaturedRelease release={featured} {...cardProps} />
+            {fresh.length > 0 && <NewForYou items={fresh} unread={unreadCount} {...cardProps} />}
+            <div className={fresh.length > 0 ? "mt-10" : ""}>
+              <FeaturedRelease release={featured} hiddenIds={freshIds} {...cardProps} />
+            </div>
             {previous.length > 0 && (
               <section aria-labelledby="whats-new-previous" className="mt-10">
                 <h2 id="whats-new-previous" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
@@ -113,7 +169,7 @@ export function WhatsNewView() {
                 </h2>
                 <div className="mt-3 space-y-3">
                   {previous.map((r) => (
-                    <PreviousRelease key={r.id} release={r} {...cardProps} />
+                    <PreviousRelease key={r.id} release={r} hiddenIds={freshIds} {...cardProps} />
                   ))}
                 </div>
               </section>
@@ -122,6 +178,73 @@ export function WhatsNewView() {
         )}
       </div>
     </div>
+  );
+}
+
+function NewForYou({ items, unread, ...ctx }: { items: FeatureItem[]; unread: number } & CardContext) {
+  return (
+    <section
+      aria-labelledby="whats-new-for-you"
+      data-testid="whats-new-for-you"
+      className="overflow-hidden rounded-2xl border"
+      style={{ borderColor: "rgba(241, 89, 42, 0.35)", background: "var(--dt-surface-white)", boxShadow: "var(--dt-shadow-card)" }}
+    >
+      <div className="h-1.5" style={{ background: "var(--dt-gradient-brand)" }} aria-hidden="true" />
+      <div className="px-5 py-6 sm:px-8 sm:py-7">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="whats-new-for-you" className="text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+            New for You
+          </h2>
+          {unread > 0 && (
+            <span
+              className="rounded-full px-2 py-0.5 text-xs font-semibold"
+              style={{ background: "var(--dt-status-danger-bg)", color: "var(--dt-brand-orange)" }}
+            >
+              {unread} unread
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+          Updates you haven&apos;t seen yet, newest first.
+        </p>
+        <ul className="mt-5 grid gap-4 sm:grid-cols-2">
+          {items.map(({ feature, release }) => (
+            <li key={feature.id}>
+              <FeatureCard feature={feature} release={release} prominent {...ctx} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function SearchResults({ query, results, ...ctx }: { query: string; results: FeatureItem[] } & CardContext) {
+  return (
+    <section aria-labelledby="whats-new-search-results" data-testid="whats-new-search-results">
+      <h2 id="whats-new-search-results" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Search results
+      </h2>
+      <p className="mt-1 text-sm" role="status" style={{ color: "var(--dt-text-muted)" }}>
+        {results.length === 0
+          ? `No updates match "${query}".`
+          : `${results.length} ${results.length === 1 ? "update matches" : "updates match"} "${query}".`}
+      </p>
+      {results.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState title="No matching updates" subtitle="Try a feature name, an area such as Leave, or a version like 2.20." />
+        </div>
+      ) : (
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          {results.map(({ feature, release }) => (
+            <li key={feature.id}>
+              {/* Search results never acknowledge anything. */}
+              <FeatureCard feature={feature} release={release} query={query} trackReads={false} {...ctx} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -147,7 +270,13 @@ function ReleaseMeta({ release }: { release: WhatsNewRelease }) {
   );
 }
 
-function FeaturedRelease({ release, ...ctx }: { release: WhatsNewRelease } & CardContext) {
+function FeaturedRelease({
+  release,
+  hiddenIds,
+  ...ctx
+}: { release: WhatsNewRelease; hiddenIds: ReadonlySet<string> } & CardContext) {
+  const shown = release.features.filter((f) => !hiddenIds.has(f.id));
+  const inNewForYou = release.features.length - shown.length;
   return (
     <section
       aria-labelledby="whats-new-featured"
@@ -171,25 +300,40 @@ function FeaturedRelease({ release, ...ctx }: { release: WhatsNewRelease } & Car
             {release.summary}
           </p>
         )}
-        <ul className="mt-6 grid gap-4 sm:grid-cols-2">
-          {release.features.map((f) => (
-            <li key={f.id}>
-              <FeatureCard feature={f} prominent {...ctx} />
-            </li>
-          ))}
-        </ul>
+        {inNewForYou > 0 && (
+          <p className="mt-4 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            {shown.length === 0
+              ? "This release's updates are shown in New for You above."
+              : `${inNewForYou} more ${inNewForYou === 1 ? "update is" : "updates are"} shown in New for You above.`}
+          </p>
+        )}
+        {shown.length > 0 && (
+          <ul className="mt-6 grid gap-4 sm:grid-cols-2">
+            {shown.map((f) => (
+              <li key={f.id}>
+                <FeatureCard feature={f} prominent {...ctx} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </section>
   );
 }
 
-function PreviousRelease({ release, ...ctx }: { release: WhatsNewRelease } & CardContext) {
-  const unread = release.features.filter((f) => f.is_new).length;
+function PreviousRelease({
+  release,
+  hiddenIds,
+  ...ctx
+}: { release: WhatsNewRelease; hiddenIds: ReadonlySet<string> } & CardContext) {
+  // Unread cards live in New for You; history starts collapsed so expanding
+  // it is a deliberate choice, and only cards then actually on screen count.
+  const shown = release.features.filter((f) => !hiddenIds.has(f.id));
+  const inNewForYou = release.features.length - shown.length;
   return (
     <details
       className="group rounded-xl border"
       style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)" }}
-      open={unread > 0}
     >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <span className="min-w-0">
@@ -199,20 +343,29 @@ function PreviousRelease({ release, ...ctx }: { release: WhatsNewRelease } & Car
           <ReleaseMeta release={release} />
         </span>
         <span className="flex shrink-0 items-center gap-2 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-          {unread > 0 && <NewPill />}
+          {inNewForYou > 0 && <NewPill />}
           {release.features.length} {release.features.length === 1 ? "update" : "updates"}
           <span aria-hidden="true" className="transition-transform group-open:rotate-90">
             ›
           </span>
         </span>
       </summary>
-      <ul className="grid gap-3 border-t px-4 py-4 sm:grid-cols-2 sm:px-5" style={{ borderColor: "var(--dt-border-base)" }}>
-        {release.features.map((f) => (
-          <li key={f.id}>
-            <FeatureCard feature={f} {...ctx} />
-          </li>
-        ))}
-      </ul>
+      <div className="border-t px-4 py-4 sm:px-5" style={{ borderColor: "var(--dt-border-base)" }}>
+        {inNewForYou > 0 && (
+          <p className="mb-3 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+            {inNewForYou} {inNewForYou === 1 ? "update" : "updates"} from this release {inNewForYou === 1 ? "is" : "are"} shown in New for You above.
+          </p>
+        )}
+        {shown.length > 0 && (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {shown.map((f) => (
+              <li key={f.id}>
+                <FeatureCard feature={f} {...ctx} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </details>
   );
 }
@@ -228,14 +381,41 @@ function NewPill() {
   );
 }
 
+function Highlighted({ text, query }: { text: string; query?: string }) {
+  if (!query) return <>{text}</>;
+  return (
+    <>
+      {highlightSegments(text, query).map((seg, i) =>
+        seg.match ? (
+          <mark key={i} className="rounded-sm px-0.5" style={{ background: "var(--dt-status-danger-bg)", color: "inherit" }}>
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function FeatureCard({
   feature,
+  release,
+  query,
+  trackReads = true,
   prominent = false,
   readOnly,
   canLaunchTour,
   visibleDocIds,
   tracker,
-}: { feature: WhatsNewFeature; prominent?: boolean } & CardContext) {
+}: {
+  feature: WhatsNewFeature;
+  /** When set, the card shows which release it belongs to (New for You, search). */
+  release?: WhatsNewRelease;
+  query?: string;
+  trackReads?: boolean;
+  prominent?: boolean;
+} & CardContext) {
   const router = useRouter();
   const { replay } = useTourRuntime();
   const ref = useRef<HTMLDivElement>(null);
@@ -243,7 +423,7 @@ function FeatureCard({
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || !tracker || readOnly || !feature.is_new || typeof IntersectionObserver === "undefined") return;
+    if (!el || !tracker || !trackReads || readOnly || !feature.is_new || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) tracker.observe(feature.id, e.isIntersecting ? e.intersectionRatio : 0);
@@ -255,7 +435,7 @@ function FeatureCard({
       io.disconnect();
       tracker.observe(feature.id, 0);
     };
-  }, [tracker, readOnly, feature.id, feature.is_new]);
+  }, [tracker, trackReads, readOnly, feature.id, feature.is_new]);
 
   return (
     <div
@@ -274,16 +454,23 @@ function FeatureCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--dt-text-muted)" }}>
-              {CATEGORY_LABEL[feature.category] ?? feature.category}
+              <Highlighted text={CATEGORY_LABEL[feature.category] ?? feature.category} query={query} />
             </span>
             {feature.is_new && <NewPill />}
           </div>
           <h3 className="mt-0.5 text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
-            {feature.title}
+            <Highlighted text={feature.title} query={query} />
           </h3>
           <p className="mt-1 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
-            {feature.description}
+            <Highlighted text={feature.description} query={query} />
           </p>
+          {release && (
+            <p className="mt-1.5 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              <Highlighted text={release.title} query={query} /> <span aria-hidden="true">·</span> v
+              <Highlighted text={release.version} query={query} />
+              {formatReleaseDate(release.released_on) && <> · {formatReleaseDate(release.released_on)}</>}
+            </p>
+          )}
         </div>
       </div>
       {(actions.showMeTourId || actions.openRoute || actions.learnMoreSectionId) && (

@@ -14,21 +14,22 @@ still enforces its own authorization independently.
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from app.core.config import Settings
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
-from app.whats_new.catalogue import RELEASES
+from app.whats_new.catalogue import NOTIFICATION_BASELINE_VERSION, RELEASES
 from app.whats_new.types import Applicability, EnvKey, Feature, Release
 
-# Same recency rule the frontend's release tours use
-# (apps/web/lib/tours/releaseLifecycle.ts WHATS_NEW_WINDOW_DAYS): an
-# announcement can only count as "new" while its release is recent, or when
-# it belongs to the newest release the viewer can see. Older announcements
-# stay browsable but never light the notification, so existing users are
-# not suddenly shown the whole history as unread.
-NEW_WINDOW_DAYS = 14
+# "New" (unread, counted in the badge) is decided by publication, never by
+# elapsed time (2.24.0): an announcement in a release newer than
+# NOTIFICATION_BASELINE_VERSION stays unread for a user until that user
+# acknowledges it - there is no expiry window. Releases at or below the
+# baseline were in the catalogue before notifications existed; they stay
+# browsable but never count as unread, so existing users are not suddenly
+# shown the whole history as new. Never raise the baseline to silence a
+# release, and never reuse an announcement id to re-trigger one.
 
 # Tour ids and Help section ids referenced by the catalogue live in the
 # frontend definitions; apps/web/__tests__/whatsNew.catalogueSync.test.ts
@@ -159,14 +160,12 @@ def visible_releases(
             )
         )
 
-    # "New" eligibility, computed on the viewer's own visible list: the
-    # newest visible release, plus any visible release inside the window.
-    today = now.date()
-    cutoff = today - timedelta(days=NEW_WINDOW_DAYS)
+    # "New" eligibility: published after the notification baseline. `now` is
+    # deliberately unused for this - time passing never clears unread state.
+    baseline = _version_tuple(NOTIFICATION_BASELINE_VERSION)
     result: list[VisibleRelease] = []
-    for index, vr in enumerate(out):
-        recent = vr.available_on is not None and cutoff <= vr.available_on <= today
-        can_be_new = index == 0 or recent
+    for vr in out:
+        can_be_new = _version_tuple(vr.release.version) > baseline
         result.append(
             VisibleRelease(
                 release=vr.release,

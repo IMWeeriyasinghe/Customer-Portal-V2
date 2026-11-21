@@ -34,7 +34,7 @@ export function whatsNewKey(me: Me | null | undefined): string {
 export function applyAcknowledged(prev: WhatsNewResponse, ids: ReadonlySet<string>): WhatsNewResponse {
   const releases = prev.releases.map((r) => ({
     ...r,
-    features: r.features.map((f) => (ids.has(f.id) ? { ...f, is_read: true, is_new: false } : f)),
+    features: r.features.map((f) => (ids.has(f.id) ? { ...f, is_read: true, is_new: false, just_read: f.is_new || f.just_read } : f)),
   }));
   const unread_count = releases.reduce((n, r) => n + r.features.filter((f) => f.is_new).length, 0);
   return { ...prev, releases, unread_count };

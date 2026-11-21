@@ -13,6 +13,8 @@ const MANAGER = "manager.wide.a@acme.example";
 const DIJI_CS = "cs.ab@dijitalteam.example";
 const MANAGER_B = "manager.team.b@beta.example";
 const MANAGER_B_EMPTY = "manager.empty.b@beta.example";
+const REVOKED = "revoked@example.com";
+const ORPHAN = "orphan@example.com";
 
 async function skipAutoOfferedTours(page: Page) {
   // Onboarding / recent release tours may be auto-offered to a fresh identity.
@@ -104,7 +106,8 @@ test.describe("What's New", () => {
   test("Client User sees client-facing cards only, with working actions", async ({ page }) => {
     await signIn(page, CLIENT_USER);
     await openWhatsNew(page);
-    await expect(page.getByTestId("whats-new-feature-wn-2.20.0-branded-merchandise")).toBeVisible();
+    // Present (in the collapsed release history since 2.24.0), not merely hidden by CSS for other roles.
+    await expect(page.getByTestId("whats-new-feature-wn-2.20.0-branded-merchandise")).toHaveCount(1);
     await expect(page.getByTestId("whats-new-feature-wn-2.20.0-catalogue-management")).toHaveCount(0);
     await expect(page.getByTestId("whats-new-feature-wn-2.13.0-entra-match")).toHaveCount(0);
 
@@ -238,7 +241,7 @@ test.describe("What's New discoverability (2.23.0)", () => {
     const sidebar = page.getByRole("complementary", { name: "Sidebar" });
     const entry = sidebar.getByRole("link", { name: /^What's New, \d+ new updates?$/ });
     await expect(entry).toBeVisible();
-    await expect(sidebar.getByTestId("whats-new-nav-badge")).toHaveText("New");
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).toHaveText(/^\d+ New$/);
     // On desktop the sidebar badge carries What's New; the avatar dot stays hidden (no tours pending).
     await expect(page.getByRole("button", { name: "User menu" }).getByRole("status")).toBeHidden();
 
@@ -257,12 +260,13 @@ test.describe("What's New discoverability (2.23.0)", () => {
   });
 
   test("dismissing the Dashboard card keeps announcements unread and survives a reload", async ({ page }) => {
-    await signIn(page, DIJI_CS);
-    const before = await apiWhatsNew(page, DIJI_CS);
+    const BP = "bp@dijitalteam.example"; // not used by any other test, so nothing has been read yet
+    await signIn(page, BP);
+    const before = await apiWhatsNew(page, BP);
     expect(before.unread_count).toBeGreaterThan(0);
     await page.getByRole("button", { name: "Dismiss What's New card" }).click();
     await expect(page.getByTestId("whats-new-discovery-card")).toHaveCount(0);
-    expect((await apiWhatsNew(page, DIJI_CS)).unread_count).toBe(before.unread_count);
+    expect((await apiWhatsNew(page, BP)).unread_count).toBe(before.unread_count);
     await page.reload();
     await expect(page.getByRole("button", { name: "User menu" })).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId("whats-new-discovery-card")).toHaveCount(0);
@@ -291,8 +295,51 @@ test.describe("What's New discoverability on mobile", () => {
     await page.getByRole("button", { name: "Open navigation" }).click();
     const drawer = page.getByRole("dialog", { name: "Navigation" });
     await expect(drawer.getByRole("link", { name: /^What's New, \d+ new updates?$/ })).toBeVisible();
-    await expect(drawer.getByTestId("whats-new-nav-badge")).toHaveText("New");
+    await expect(drawer.getByTestId("whats-new-nav-badge")).toHaveText(/^\d+ New$/);
     await drawer.getByRole("link", { name: /^What's New/ }).click();
     await expect(page).toHaveURL(/\/whats-new$/);
+  });
+});
+
+test.describe("New for You and search (2.24.0)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("New for You leads the page with the unread announcements, and the badge shows the count", async ({ page }) => {
+    await signIn(page, ORPHAN);
+    const api = await apiWhatsNew(page, ORPHAN);
+    expect(api.unread_count).toBeGreaterThan(0);
+    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).toHaveText(`${api.unread_count} New`);
+    await openWhatsNew(page);
+    const forYou = page.getByTestId("whats-new-for-you");
+    await expect(forYou).toBeVisible();
+    await expect(forYou.getByText(`${api.unread_count} unread`)).toBeVisible();
+    await expect(forYou.getByTestId("whats-new-feature-wn-2.24.0-search-and-new-for-you")).toBeVisible();
+    // Not repeated in the featured release below.
+    await expect(page.getByTestId("whats-new-feature-wn-2.24.0-search-and-new-for-you")).toHaveCount(1);
+  });
+
+  test("search finds history by title, category and version, navigates, and never acknowledges", async ({ page }) => {
+    const who = REVOKED;
+    await signIn(page, who);
+    // Look at the page only through the search box: nothing may become read.
+    const before = await apiWhatsNew(page, who);
+    await page.goto("/whats-new");
+    const box = page.getByRole("searchbox", { name: "Search updates, features or releases" });
+    await box.fill("leave");
+    const results = page.getByTestId("whats-new-search-results");
+    await expect(results.getByTestId("whats-new-feature-wn-2.15.0-leave-balances")).toBeVisible();
+    await expect(results.locator("mark").first()).toBeVisible();
+    await box.fill("2.24");
+    await expect(results.getByTestId("whats-new-feature-wn-2.24.0-search-and-new-for-you")).toBeVisible();
+    await page.waitForTimeout(3500); // longer than dwell + flush
+    expect((await apiWhatsNew(page, who)).unread_count).toBe(before.unread_count);
+    await box.fill("no such update anywhere");
+    await expect(page.getByText("No matching updates")).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(box).toHaveValue("");
+    await box.fill("leave");
+    await results.getByTestId("whats-new-feature-wn-2.15.0-leave-balances").getByRole("button", { name: "Open" }).click();
+    await expect(page).toHaveURL(/\/leave$/);
   });
 });

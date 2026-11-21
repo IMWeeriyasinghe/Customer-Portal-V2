@@ -154,11 +154,69 @@ describe("WhatsNewView", () => {
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
   });
 
-  it("opens previous releases that still have new items", () => {
-    setData([release("2.0.0", [feature("a")]), release("1.0.0", [feature("b", { is_new: true })]), release("0.9.0", [feature("c")])]);
+  it("shows New for You first, newest first, without repeating those cards below", () => {
+    setData([
+      release("2.24.0", [feature("n1", { is_new: true })], "2026-11-21"),
+      release("2.22.0", [feature("n2", { is_new: true }), feature("h1")]),
+      release("2.20.0", [feature("h2")]),
+    ]);
     const { container } = render(<WhatsNewView />);
-    const details = container.querySelectorAll("details");
-    expect(details[0]).toHaveAttribute("open");
-    expect(details[1]).not.toHaveAttribute("open");
+    const forYou = screen.getByTestId("whats-new-for-you");
+    expect(within(forYou).getByText("2 unread")).toBeInTheDocument();
+    const order = within(forYou).getAllByTestId(/whats-new-feature-/).map((el) => el.getAttribute("data-testid"));
+    expect(order).toEqual(["whats-new-feature-n1", "whats-new-feature-n2"]);
+    // Each card is rendered exactly once on the page.
+    for (const id of ["n1", "n2", "h1", "h2"]) expect(screen.getAllByTestId(`whats-new-feature-${id}`)).toHaveLength(1);
+    expect(within(screen.getByTestId("whats-new-featured")).getByText(/shown in New for You above/)).toBeInTheDocument();
+    // New for You sits before the featured release.
+    const html = container.innerHTML;
+    expect(html.indexOf("whats-new-for-you")).toBeLessThan(html.indexOf("whats-new-featured"));
+    // History is collapsed: expanding it is a deliberate choice.
+    container.querySelectorAll("details").forEach((d) => expect(d).not.toHaveAttribute("open"));
+  });
+
+  it("hides New for You when nothing is unread", () => {
+    setData([release("2.24.0", [feature("a")]), release("2.22.0", [feature("b")])]);
+    render(<WhatsNewView />);
+    expect(screen.queryByTestId("whats-new-for-you")).toBeNull();
+    expect(screen.getByTestId("whats-new-feature-a")).toBeInTheDocument();
+  });
+
+  it("search filters the authorized list as you type, highlights matches, and never acknowledges", async () => {
+    setData([
+      release("2.24.0", [feature("s", { title: "Search updates", is_new: true })]),
+      release("2.20.0", [feature("m", { title: "Branded catalogue", route: "/services/merchandise" })]),
+    ]);
+    render(<WhatsNewView />);
+    const box = screen.getByRole("searchbox", { name: "Search updates, features or releases" });
+    fireEvent.change(box, { target: { value: "branded" } });
+    const results = await screen.findByTestId("whats-new-search-results");
+    expect(within(results).getByText("1 update matches \"branded\".")).toBeInTheDocument();
+    expect(within(results).getByTestId("whats-new-feature-m")).toBeInTheDocument();
+    expect(within(results).queryByTestId("whats-new-feature-s")).toBeNull();
+    expect(within(results).getByText("Branded").tagName).toBe("MARK");
+    fireEvent.click(within(results).getByRole("button", { name: "Open" }));
+    expect(push).toHaveBeenCalledWith("/services/merchandise");
+    expect(acknowledge).not.toHaveBeenCalled();
+  });
+
+  it("search shows a helpful empty state and can be cleared", async () => {
+    setData([release("2.24.0", [feature("s", { is_new: true })])]);
+    render(<WhatsNewView />);
+    const box = screen.getByRole("searchbox", { name: "Search updates, features or releases" });
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(await screen.findByText("No matching updates")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(box).toHaveValue("");
+    expect(await screen.findByTestId("whats-new-for-you")).toBeInTheDocument();
+  });
+
+  it("search matches release versions", async () => {
+    setData([release("2.24.0", [feature("s")]), release("2.15.0", [feature("l", { title: "Leave balances" })])]);
+    render(<WhatsNewView />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search updates, features or releases" }), { target: { value: "2.15" } });
+    const results = await screen.findByTestId("whats-new-search-results");
+    expect(within(results).getByTestId("whats-new-feature-l")).toBeInTheDocument();
+    expect(within(results).queryByTestId("whats-new-feature-s")).toBeNull();
   });
 });

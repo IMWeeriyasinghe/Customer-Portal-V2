@@ -700,6 +700,8 @@ export interface WhatsNewFeature {
   doc_section_id: string | null;
   is_read: boolean;
   is_new: boolean;
+  /** Client-only: acknowledged during this visit, kept in "New for You" until the next load. */
+  just_read?: boolean;
 }
 
 export interface WhatsNewRelease {
