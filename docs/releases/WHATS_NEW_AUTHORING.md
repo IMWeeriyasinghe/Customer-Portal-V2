@@ -29,6 +29,9 @@ Release(
 ),
 ```
 
+Because notifications follow publication, a new release's announcements appear as **New** for
+every eligible user as soon as that release is deployed to their environment.
+
 `available_on` holds the date the release reached each environment. **Only add a date that is
 recorded** in `ENVIRONMENT_RELEASES.md` or a release tag. A missing environment shows the version
 without a date. The running release also picks up that environment's `RELEASE_DATE` setting
@@ -108,9 +111,29 @@ Shipping the release (VERSION bump + deploy) is what publishes it in an environm
 
 ## How "New" works
 
-An announcement can count as new only if its release is the newest one **that viewer** can see,
-or reached this environment within the last 14 days. Older announcements stay browsable but
-never light the Help dot. A card becomes read when it has been at least half on screen for one
-second in a visible tab, or on **Mark all as read**. View-As shows the target's announcements
-with nothing new and can't acknowledge anything. Reading an announcement never touches tour
+Unread ("New", counted in the sidebar badge and listed under **New for You**) is decided by
+**publication, never by elapsed time**:
+
+- `NOTIFICATION_BASELINE_VERSION` in `catalogue.py` is fixed at **2.21.0**, the release before
+  What's New existed. Announcements in releases at or below it are browse-only history and
+  never count as unread, so existing users don't get a backlog.
+- Every announcement in a **newer** release counts as unread for each user who can see it, until
+  that user acknowledges it. Nothing expires after a number of days, and the state persists across
+  sessions and devices (`user_announcement_reads`).
+- **Never raise the baseline** to silence a release, and **never reuse or rename an id** to
+  re-trigger one. A new release simply adds new ids.
+- A user who later gains access to a post-baseline feature sees it as unread. Losing access
+  removes it from the list and from the count.
+
+An announcement is acknowledged only when its card has been at least half on screen for one second
+in a visible tab, or through **Mark all as read**. Search results, collapsed release history and the
+Dashboard card's dismiss button never acknowledge anything. View-As shows the target's
+announcements with nothing new and can't acknowledge. Reading an announcement never touches tour
 state, and the reverse is also true.
+
+## Page layout
+
+`/whats-new` shows **New for You** (unread, newest first) above the latest release. A card shown
+there isn't repeated below. A search box filters the user's own, already-authorized list by
+feature title, description, category, release title, summary and version. No search index exists
+server-side.

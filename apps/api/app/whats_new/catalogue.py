@@ -15,6 +15,12 @@ recorded it is left out, never guessed:
 - 2.14.0: tags uat-2026-10-14 / prod-2026-10-14; Dev date not recorded.
 - 2.15.0: Dev+UAT+Prod on 2026-11-16.
 - 2.16.0-2.20.0: Dev only, 2026-11-18. Not yet promoted.
+- 2.22.0: Dev only, 2026-11-21 (tag dev-2.22.0). 2.24.0: not yet recorded
+  anywhere - the running environment's RELEASE_DATE supplies it there.
+
+Notifications: only releases newer than NOTIFICATION_BASELINE_VERSION count
+as unread (see app/whats_new/service.py). Everything up to 2.21.0 was in the
+catalogue before notifications existed and is browse-only history.
 
 How to add a release: see docs/releases/WHATS_NEW_AUTHORING.md.
 """
@@ -36,10 +42,54 @@ from app.models.rbac import (
 from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
 from app.whats_new.types import Applicability, Feature, Release
 
+# Releases at or below this version never count as unread. Fixed forever at
+# the release before What's New shipped; new releases are simply newer.
+NOTIFICATION_BASELINE_VERSION = "2.21.0"
+
 _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.24.0",
+        title="Search What's New",
+        summary="Find any update in seconds, and see what's new for you first.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.24.0-search-and-new-for-you",
+                title="Search updates and see what's new for you",
+                description=(
+                    "Search every update available to you by feature, release or version, and find your unread "
+                    "updates together at the top of What's New."
+                ),
+                category="help",
+                icon="search",
+                route="/whats-new",
+                doc_section_id="product-tours-help",
+            ),
+        ),
+    ),
+    Release(
+        version="2.22.0",
+        title="What's New",
+        summary="One place to discover the latest improvements to the features you use.",
+        available_on={"dev": date(2026, 11, 21)},
+        features=(
+            Feature(
+                id="wn-2.22.0-whats-new",
+                title="Discover what's new",
+                description=(
+                    "What's New shows the latest improvements to the features you can use, with a shortcut to try "
+                    "each one. Find it in the sidebar or under Help."
+                ),
+                category="help",
+                icon="sparkle",
+                route="/whats-new",
+                doc_section_id="product-tours-help",
+            ),
+        ),
+    ),
     Release(
         version="2.20.0",
         title="Branded Merchandise catalogue",

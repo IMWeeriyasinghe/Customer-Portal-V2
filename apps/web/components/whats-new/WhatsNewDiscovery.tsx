@@ -21,7 +21,7 @@ export function WhatsNewNavBadge({ collapsed }: { collapsed: boolean }) {
       <span
         data-testid="whats-new-nav-badge"
         aria-hidden="true"
-        className="absolute left-7 top-1.5 h-2 w-2 rounded-full ring-2 ring-white"
+        className="absolute left-7 top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-white"
         style={{ background: "var(--dt-brand-orange)" }}
       />
     );
@@ -33,7 +33,7 @@ export function WhatsNewNavBadge({ collapsed }: { collapsed: boolean }) {
       className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
       style={{ background: "var(--dt-status-danger-bg)", color: "var(--dt-brand-orange)" }}
     >
-      New
+      {unreadCount > 99 ? "99+" : unreadCount} New
     </span>
   );
 }

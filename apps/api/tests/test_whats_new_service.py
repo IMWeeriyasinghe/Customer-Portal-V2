@@ -7,8 +7,8 @@ from datetime import UTC, date, datetime
 from app.core.config import Settings
 from app.services.permissions import PermissionSet
 from app.services.scope import ClientRelationship, Scope
-from app.whats_new.catalogue import RELEASES
-from app.whats_new.service import NEW_WINDOW_DAYS, applies, visible_releases
+from app.whats_new.catalogue import NOTIFICATION_BASELINE_VERSION, RELEASES
+from app.whats_new.service import applies, visible_releases
 from app.whats_new.types import Applicability, Feature, Release
 
 CLIENT_A = uuid.uuid4()
@@ -104,44 +104,66 @@ def test_drafts_only_show_locally():
 
 
 def test_featured_is_the_newest_release_this_viewer_can_see():
-    releases = [_rel("2.0.0", _f("admin-only", is_portal_admin=True)), _rel("1.0.0", _f("everyone"))]
+    releases = [_rel("9.0.0", _f("admin-only", is_portal_admin=True)), _rel("8.0.0", _f("everyone"))]
     common = {
         "permissions": _perms(),
         "client_services": {},
-        "settings": _settings(),
+        "settings": _settings(app_version="9.0.0"),
         "now": datetime.now(UTC),
         "releases": releases,
     }
     user = visible_releases(scope=_scope(), **common)
-    assert [r.release.version for r in user] == ["1.0.0"]
-    assert user[0].features[0].can_be_new  # newest visible is always new-eligible
+    assert [r.release.version for r in user] == ["8.0.0"]
     admin = visible_releases(scope=_scope(admin=True), **common)
-    assert [r.release.version for r in admin] == ["2.0.0", "1.0.0"]
+    assert [r.release.version for r in admin] == ["9.0.0", "8.0.0"]
 
 
-def test_only_recent_or_newest_releases_can_be_new():
-    now = datetime(2026, 12, 31, tzinfo=UTC)
+def test_only_releases_after_the_baseline_can_be_new():
     releases = [
-        _rel("3.0.0", _f("newest"), on={"dev": date(2026, 6, 1)}),
-        _rel("2.0.0", _f("old"), on={"dev": date(2026, 5, 1)}),
-        _rel("1.0.0", _f("undated")),
+        _rel("9.0.0", _f("after")),
+        _rel(NOTIFICATION_BASELINE_VERSION, _f("at-baseline")),
+        _rel("1.0.0", _f("history")),
     ]
-    out = visible_releases(
-        scope=_scope(), permissions=_perms(), client_services={}, settings=_settings(), now=now, releases=releases
-    )
-    flags = {vr.release.version: vr.features[0].can_be_new for vr in out}
-    assert flags == {"3.0.0": True, "2.0.0": False, "1.0.0": False}
-
-    recent_now = datetime(2026, 5, 1 + NEW_WINDOW_DAYS, tzinfo=UTC)
     out = visible_releases(
         scope=_scope(),
         permissions=_perms(),
         client_services={},
         settings=_settings(),
-        now=recent_now,
-        releases=releases[1:],
+        now=datetime.now(UTC),
+        releases=releases,
     )
-    assert out[0].features[0].can_be_new
+    flags = {vr.release.version: vr.features[0].can_be_new for vr in out}
+    assert flags == {"9.0.0": True, NOTIFICATION_BASELINE_VERSION: False, "1.0.0": False}
+
+
+def test_new_eligibility_never_expires_with_time():
+    releases = [_rel("9.0.0", _f("after"), on={"dev": date(2026, 1, 1)}), _rel("9.1.0", _f("newer"))]
+    for now in (
+        datetime(2026, 1, 2, tzinfo=UTC),
+        datetime(2027, 6, 1, tzinfo=UTC),
+        datetime(2030, 1, 1, tzinfo=UTC),
+    ):
+        out = visible_releases(
+            scope=_scope(),
+            permissions=_perms(),
+            client_services={},
+            settings=_settings(),
+            now=now,
+            releases=releases,
+        )
+        assert all(vf.can_be_new for vr in out for vf in vr.features), now
+
+
+def test_baseline_is_fixed_before_whats_new_and_history_is_browse_only():
+    assert NOTIFICATION_BASELINE_VERSION == "2.21.0"
+
+    def v(x):
+        return tuple(int(p) for p in x.split("."))
+
+    history = [r for r in RELEASES if v(r.version) <= v(NOTIFICATION_BASELINE_VERSION)]
+    published_after = [r for r in RELEASES if v(r.version) > v(NOTIFICATION_BASELINE_VERSION)]
+    assert {r.version for r in history} >= {"2.10.0", "2.15.0", "2.20.0"}
+    assert {r.version for r in published_after} >= {"2.22.0", "2.24.0"}
 
 
 def test_running_release_uses_release_date_setting_only_for_itself():

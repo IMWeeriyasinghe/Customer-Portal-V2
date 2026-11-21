@@ -25,7 +25,14 @@ CLIENT_FACING = {
     "wn-2.17.0-merchandise-requests",
     "wn-2.16.0-brochures",
 }
-EVERYONE = {"wn-2.15.0-leave-balances", "wn-2.14.0-tours-and-guide"}
+EVERYONE = {
+    "wn-2.15.0-leave-balances",
+    "wn-2.14.0-tours-and-guide",
+    "wn-2.22.0-whats-new",
+    "wn-2.24.0-search-and-new-for-you",
+}
+# Published after the notification baseline (2.21.0): the only ids that can count as unread today.
+POST_BASELINE = {"wn-2.22.0-whats-new", "wn-2.24.0-search-and-new-for-you"}
 MANAGEMENT = {
     "wn-2.20.0-catalogue-management",
     "wn-2.18.0-view-as-client-services",
@@ -40,7 +47,7 @@ MANAGEMENT = {
 
 @pytest.fixture()
 def settings_override():
-    holder = {"settings": Settings(environment="test", app_version="2.22.0", hubspot_transport="null")}
+    holder = {"settings": Settings(environment="test", app_version="2.24.0", hubspot_transport="null")}
     app.dependency_overrides[get_settings] = lambda: holder["settings"]
     yield holder
     app.dependency_overrides.pop(get_settings, None)
@@ -141,7 +148,7 @@ def test_revoked_permission_removes_the_announcement(client_factory, seeded, set
 
 def test_feature_flag_off_hides_the_announcements(client_factory, settings_override):
     settings_override["settings"] = Settings(
-        environment="test", app_version="2.22.0", hubspot_transport="null", merchandise_requests_enabled=False
+        environment="test", app_version="2.24.0", hubspot_transport="null", merchandise_requests_enabled=False
     )
     ids = _ids(_get(client_factory("client_user_a")))
     assert not ids & {i for i in CLIENT_FACING if "merchandise" in i}
@@ -283,3 +290,48 @@ def test_ack_body_is_bounded(client_factory, settings_override):
         "/api/v1/me/whats-new/ack", json={"announcement_ids": [f"x{i}" for i in range(201)]}
     )
     assert r.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Publication baseline and persistence (2.24.0)                               #
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("user_key", ["client_user_a", "manager_wide_a", "diji_cs_ab", "admin", "no_relationship"])
+def test_only_post_baseline_announcements_are_unread_for_existing_users(
+    client_factory, settings_override, user_key
+):
+    body = _get(client_factory(user_key))
+    new_ids = {f["id"] for r in body["releases"] for f in r["features"] if f["is_new"]}
+    assert new_ids == POST_BASELINE
+    assert body["unread_count"] == len(POST_BASELINE)
+    # The whole history is still browsable, just never counted.
+    assert len(_ids(body)) > len(POST_BASELINE)
+
+
+def test_unread_state_survives_time_passing_and_later_sessions(client_factory, settings_override, monkeypatch):
+    import app.api.v1.me as me_module
+
+    class _Future:
+        @staticmethod
+        def now(tz=None):
+            from datetime import UTC, datetime
+
+            return datetime(2030, 1, 1, tzinfo=UTC)
+
+    monkeypatch.setattr(me_module, "datetime", _Future)
+    # A "later login" is just another request: nothing time-based clears unread.
+    for _ in range(2):
+        assert _get(client_factory("client_user_a"))["unread_count"] == len(POST_BASELINE)
+
+
+def test_unread_counts_are_per_user(client_factory, settings_override):
+    c = client_factory("client_user_a")
+    c.post("/api/v1/me/whats-new/ack", json={"announcement_ids": ["wn-2.22.0-whats-new"]})
+    assert _get(c)["unread_count"] == 1
+    assert _get(client_factory("manager_wide_a"))["unread_count"] == len(POST_BASELINE)
+
+
+def test_acknowledging_history_does_not_change_the_unread_count(client_factory, settings_override):
+    c = client_factory("client_user_a")
+    r = c.post("/api/v1/me/whats-new/ack", json={"announcement_ids": ["wn-2.15.0-leave-balances"]})
+    assert r.status_code == 200
+    assert r.json()["unread_count"] == len(POST_BASELINE)

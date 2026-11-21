@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Me, WhatsNewFeature, WhatsNewRelease, WhatsNewResponse } from "@/lib/api";
-import { formatReleaseDate, resolveFeatureActions, splitReleases } from "@/lib/whatsNew/actions";
+import { formatReleaseDate, highlightSegments, newForYou, resolveFeatureActions, searchFeatures, splitReleases } from "@/lib/whatsNew/actions";
 import { FLUSH_DELAY_MS, ReadTracker, SEEN_DWELL_MS } from "@/lib/whatsNew/readTracker";
 import { applyAcknowledged, whatsNewKey } from "@/lib/whatsNew/useWhatsNew";
 import { canLaunchTour } from "@/lib/tours/predicate";
@@ -49,7 +49,8 @@ describe("resolveFeatureActions", () => {
 
   it("shows Show me only when the tour can be launched", () => {
     const f = feature({ tour_id: "t1", route: "/x" });
-    expect(resolveFeatureActions(f, () => true, docs)).toEqual({ showMeTourId: "t1", learnMoreSectionId: null, openRoute: null });
+    // 2.24.0: Open is offered alongside Show me, so results can go straight to the feature.
+    expect(resolveFeatureActions(f, () => true, docs)).toEqual({ showMeTourId: "t1", learnMoreSectionId: null, openRoute: "/x" });
     // Not launchable: no broken Show me; the page link is offered instead.
     expect(resolveFeatureActions(f, () => false, docs)).toEqual({ showMeTourId: null, learnMoreSectionId: null, openRoute: "/x" });
   });
@@ -59,8 +60,10 @@ describe("resolveFeatureActions", () => {
     expect(resolveFeatureActions(feature({ doc_section_id: "entra-match" }), () => false, docs).learnMoreSectionId).toBeNull();
   });
 
-  it("never offers an absolute or external route", () => {
+  it("never offers an absolute, protocol-relative or same-page route", () => {
     expect(resolveFeatureActions(feature({ route: "https://evil.example" }), () => false, docs).openRoute).toBeNull();
+    expect(resolveFeatureActions(feature({ route: "//evil.example" }), () => false, docs).openRoute).toBeNull();
+    expect(resolveFeatureActions(feature({ route: "/whats-new" }), () => false, docs).openRoute).toBeNull();
   });
 
   it("offers no actions at all when none apply", () => {
@@ -208,5 +211,56 @@ describe("ReadTracker", () => {
     vi.advanceTimersByTime(10_000);
     expect(flushed).toEqual([["a"]]);
     vi.useRealTimers();
+  });
+});
+
+describe("New for You and search helpers (2.24.0)", () => {
+  const rel = (version: string, title: string, summary: string, features: WhatsNewFeature[]): WhatsNewRelease => ({
+    id: version,
+    version,
+    title,
+    summary,
+    released_on: null,
+    features,
+  });
+  const data = [
+    rel("2.24.0", "Search What's New", "Find any update", [feature({ id: "s", title: "Search updates", category: "help", is_new: true })]),
+    rel("2.20.0", "Branded Merchandise", "Photos and sizes", [
+      feature({ id: "m", title: "Branded catalogue", description: "Choose sizes and colours", category: "client-services", is_new: false }),
+    ]),
+    rel("2.15.0", "Clearer leave balances", "Hours", [feature({ id: "l", title: "Accrued leave", category: "leave", is_new: true })]),
+  ];
+
+  it("New for You lists unread items newest first, and keeps items read during this visit", () => {
+    expect(newForYou(data).map((i) => i.feature.id)).toEqual(["s", "l"]);
+    const read = data.map((r) => ({ ...r, features: r.features.map((f) => (f.id === "s" ? { ...f, is_new: false, just_read: true } : f)) }));
+    expect(newForYou(read).map((i) => i.feature.id)).toEqual(["s", "l"]);
+  });
+
+  it("searches title, description, category, release title/summary and version, case-insensitively", () => {
+    const ids = (q: string) => searchFeatures(data, q).map((i) => i.feature.id);
+    expect(ids("BRANDED")).toEqual(["m"]);
+    expect(ids("colours")).toEqual(["m"]);
+    expect(ids("client services")).toEqual(["m"]);
+    expect(ids("leave")).toEqual(["l"]);
+    expect(ids("photos")).toEqual(["m"]);
+    expect(ids("2.15")).toEqual(["l"]);
+    expect(ids("v2.24.0")).toEqual(["s"]);
+    expect(ids("update")).toEqual(["s"]);
+    expect(ids("nothing-like-this")).toEqual([]);
+    expect(ids("   ")).toEqual([]);
+  });
+
+  it("returns matches newest first and requires every term", () => {
+    expect(searchFeatures(data, "a").map((i) => i.release.version)).toEqual(["2.24.0", "2.20.0", "2.15.0"]);
+    expect(searchFeatures(data, "branded leave")).toEqual([]);
+  });
+
+  it("highlights matches case-insensitively and treats regex characters literally", () => {
+    expect(highlightSegments("Branded catalogue", "BRAND")).toEqual([
+      { text: "Brand", match: true },
+      { text: "ed catalogue", match: false },
+    ]);
+    expect(highlightSegments("v2.20.0 (beta)", "(beta)").filter((s) => s.match)).toEqual([{ text: "(beta)", match: true }]);
   });
 });
