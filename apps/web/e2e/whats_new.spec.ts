@@ -11,6 +11,8 @@ const ADMIN = "admin@dijitalteam.example";
 const CLIENT_USER = "client.user.a@acme.example";
 const MANAGER = "manager.wide.a@acme.example";
 const DIJI_CS = "cs.ab@dijitalteam.example";
+const MANAGER_B = "manager.team.b@beta.example";
+const MANAGER_B_EMPTY = "manager.empty.b@beta.example";
 
 async function skipAutoOfferedTours(page: Page) {
   // Onboarding / recent release tours may be auto-offered to a fresh identity.
@@ -87,7 +89,9 @@ test.describe("What's New", () => {
   test("Help shows one indicator and links to What's New and the User Guide", async ({ page }) => {
     await signIn(page, MANAGER);
     const menu = page.getByRole("button", { name: "User menu" });
-    await expect(menu.getByRole("status", { name: "New in Help" })).toHaveCount(1);
+    // 2.23.0: on desktop the sidebar badge is the single What's New indicator; the avatar dot stays hidden.
+    await expect(page.getByRole("complementary", { name: "Sidebar" }).getByTestId("whats-new-nav-badge")).toBeVisible();
+    await expect(menu.getByRole("status", { name: "New in Help" })).toHaveCount(0);
     await menu.click();
     const help = page.getByRole("group", { name: "Help" });
     await expect(help.getByRole("menuitem", { name: /What's New/ })).toBeVisible();
@@ -223,5 +227,72 @@ test.describe("What's New on mobile", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
     await page.screenshot({ path: "test-results/whats-new-mobile.png", fullPage: true });
+  });
+});
+
+test.describe("What's New discoverability (2.23.0)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("sidebar entry with New badge, collapsed dot, and the Dashboard card", async ({ page }) => {
+    await signIn(page, MANAGER_B);
+    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+    const entry = sidebar.getByRole("link", { name: /^What's New, \d+ new updates?$/ });
+    await expect(entry).toBeVisible();
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).toHaveText("New");
+    // On desktop the sidebar badge carries What's New; the avatar dot stays hidden (no tours pending).
+    await expect(page.getByRole("button", { name: "User menu" }).getByRole("status")).toBeHidden();
+
+    const card = page.getByTestId("whats-new-discovery-card");
+    await expect(card).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).toBeVisible();
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).not.toHaveText("New");
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+
+    await entry.click();
+    await expect(page).toHaveURL(/\/whats-new$/);
+    await expect(sidebar.getByRole("link", { name: /^What's New/ })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("dismissing the Dashboard card keeps announcements unread and survives a reload", async ({ page }) => {
+    await signIn(page, DIJI_CS);
+    const before = await apiWhatsNew(page, DIJI_CS);
+    expect(before.unread_count).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Dismiss What's New card" }).click();
+    await expect(page.getByTestId("whats-new-discovery-card")).toHaveCount(0);
+    expect((await apiWhatsNew(page, DIJI_CS)).unread_count).toBe(before.unread_count);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "User menu" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("whats-new-discovery-card")).toHaveCount(0);
+    // The badge still reflects the unread announcements; dismissing the card is not acknowledging.
+    await expect(page.getByRole("complementary", { name: "Sidebar" }).getByTestId("whats-new-nav-badge")).toBeVisible();
+  });
+
+  test("after Mark all as read the badge and card disappear but the entry remains", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await openWhatsNew(page);
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "User menu" })).toBeVisible({ timeout: 15000 });
+    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+    await expect(sidebar.getByRole("link", { name: "What's New" })).toBeVisible();
+    await expect(sidebar.getByTestId("whats-new-nav-badge")).toHaveCount(0);
+    await expect(page.getByTestId("whats-new-discovery-card")).toHaveCount(0);
+  });
+});
+
+test.describe("What's New discoverability on mobile", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the mobile menu includes What's New with its badge", async ({ page }) => {
+    await signIn(page, MANAGER_B_EMPTY);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const drawer = page.getByRole("dialog", { name: "Navigation" });
+    await expect(drawer.getByRole("link", { name: /^What's New, \d+ new updates?$/ })).toBeVisible();
+    await expect(drawer.getByTestId("whats-new-nav-badge")).toHaveText("New");
+    await drawer.getByRole("link", { name: /^What's New/ }).click();
+    await expect(page).toHaveURL(/\/whats-new$/);
   });
 });

@@ -133,7 +133,16 @@ export function UserMenu() {
       >
         <span className="relative inline-flex">
           <Avatar name={name || "?"} photoUrl={photoUrl} size="sm" />
-          {helpHasNews && <HelpDot className="absolute -right-0.5 -top-0.5 ring-2 ring-white" label="New in Help" />}
+          {/* One indicator per state on any screen: on desktop the sidebar's What's New
+              badge carries announcements, so here they only light the dot below lg
+              (sidebar hidden); unacknowledged tours light it everywhere. */}
+          {toursHaveNews ? (
+            <HelpDot className="absolute -right-0.5 -top-0.5 ring-2 ring-white" label="New in Help" />
+          ) : (
+            whatsNewUnread > 0 && (
+              <HelpDot className="absolute -right-0.5 -top-0.5 ring-2 ring-white lg:hidden" label="New in Help" />
+            )
+          )}
         </span>
         <span className="hidden text-left sm:block">
           <span className="block text-sm font-medium leading-tight" style={{ color: "var(--dt-text-primary)" }}>

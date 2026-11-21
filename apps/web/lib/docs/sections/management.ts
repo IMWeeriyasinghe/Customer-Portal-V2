@@ -161,12 +161,13 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
     category: "getting-started",
     keywords: ["guided tour", "replay tour", "whats new", "what's new", "help menu", "product tours", "release notes"],
     content: [
-      "Open your profile menu and look under Help. What's New lists recent improvements to the features you can use, newest first. Guided Tours lists every tour you're eligible for, grouped by category. User Guide opens this guide.",
+      "What's New has its own entry in the sidebar (and in the mobile menu), and is also under Help in your profile menu. It lists recent improvements to the features you can use, newest first. Guided Tours lists every tour you're eligible for, grouped by category. User Guide opens this guide.",
+      "When there are updates you haven't seen yet, a small Discover What's New card appears on the Dashboard. Dismissing the card only hides it - your updates stay unread until you view them - and it comes back when something new is released for you.",
       "What's New only ever shows features you actually have access to. Where a feature has a tour, Show me starts it; where it has a User Guide section, Learn more opens it.",
       "Completing or skipping a tour only ever stops it from being auto-offered again - it stays available permanently for replay, and this User Guide is always available regardless of any tour's status.",
     ],
     notes: [
-      "One small dot on your profile picture and on Help means something is new. Inside Help, What's New and Guided Tours each say which one it is.",
+      "A small New badge on What's New in the sidebar means there are updates you haven't seen. A dot on your profile picture means a guided tour is waiting (on small screens, where the sidebar is hidden, it also covers What's New). Inside Help, What's New and Guided Tours each say which one it is.",
       "An update is marked as read once you've actually looked at it on the What's New page, or when you choose Mark all as read. Reading an update never completes a tour, and completing a tour never marks an update as read.",
     ],
     images: [{ src: "/docs/screenshots/product-tours-library.png", alt: "Guided Tours menu panel", caption: "Guided Tours" }],
