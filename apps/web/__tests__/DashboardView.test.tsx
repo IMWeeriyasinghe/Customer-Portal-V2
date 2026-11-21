@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
 
+vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
+  useWhatsNew: () => ({ data: undefined, unreadCount: 0, readOnly: false, acknowledge: vi.fn() }),
+}));
+
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
     headers: { Authorization: "Bearer fake-token" },

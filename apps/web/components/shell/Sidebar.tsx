@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
+import { WhatsNewNavBadge, useWhatsNewNavLabel } from "../whats-new/WhatsNewDiscovery";
 import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
@@ -16,6 +17,7 @@ const DATA_TOUR_BY_HREF: Record<string, string> = {
   "/leave": "nav-leave",
   "/calendar": "nav-calendar",
   "/services": "nav-services",
+  "/whats-new": "nav-whats-new",
   "/admin": "nav-management",
 };
 
@@ -104,6 +106,8 @@ function NavLink({
     setTooltipPos({ top: rect.top + rect.height / 2, left: rect.right + 8 });
   };
   const hideTooltip = () => setTooltipPos(null);
+  const whatsNewLabel = useWhatsNewNavLabel(item.label);
+  const accessibleLabel = item.whatsNew ? whatsNewLabel : undefined;
 
   return (
     <Link
@@ -113,6 +117,7 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       aria-describedby={collapsed ? tooltipId : undefined}
       title={collapsed ? item.label : undefined}
+      aria-label={accessibleLabel}
       onMouseEnter={showTooltip}
       onMouseLeave={hideTooltip}
       onFocus={showTooltip}
@@ -152,6 +157,7 @@ function NavLink({
             document.body,
           )
         : <span className="truncate">{item.label}</span>}
+      {item.whatsNew && <WhatsNewNavBadge collapsed={collapsed} />}
     </Link>
   );
 }

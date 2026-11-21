@@ -16,6 +16,8 @@ export interface NavItem {
    * on every Client Services endpoint, so hiding here is cosmetic only.
    */
   clientServicesOnly?: boolean;
+  /** The What's New entry (2.23.0): always shown to signed-in users, with a "New" badge while unread announcements exist. */
+  whatsNew?: boolean;
 }
 
 /**
@@ -36,6 +38,8 @@ export const NAV_ITEMS: NavItem[] = [
   // A single link: individual services are reached through the /services
   // hub cards, and the item stays highlighted on every /services/* route.
   { href: "/services", label: "Client Services", icon: "🧰", clientServicesOnly: true },
+  // Last item of the main group, before the Management divider.
+  { href: "/whats-new", label: "What's New", icon: "✨", whatsNew: true },
   { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },
 ];
 

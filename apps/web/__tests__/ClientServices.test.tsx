@@ -7,6 +7,10 @@ let mockViewing: unknown = null;
 let mockPermissions: string[] = [];
 let mockPath = "/services";
 
+vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
+  useWhatsNew: () => ({ data: undefined, unreadCount: 0, readOnly: false, acknowledge: vi.fn() }),
+}));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPath,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -97,7 +101,9 @@ describe("Client Services navigation", () => {
   it("sits after Calendar and before Management", () => {
     const hrefs = NAV_ITEMS.map((i) => i.href);
     expect(hrefs.indexOf("/services")).toBe(hrefs.indexOf("/calendar") + 1);
-    expect(hrefs.indexOf("/admin")).toBe(hrefs.indexOf("/services") + 1);
+    // 2.23.0: What's New closes the main group, between Client Services and Management.
+    expect(hrefs.indexOf("/whats-new")).toBe(hrefs.indexOf("/services") + 1);
+    expect(hrefs.indexOf("/admin")).toBe(hrefs.indexOf("/whats-new") + 1);
   });
 
   it("is shown only when /me reports an eligible service", () => {
