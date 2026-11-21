@@ -156,16 +156,20 @@ export const MANAGEMENT_SECTIONS: readonly DocSection[] = [
   },
   {
     id: "product-tours-help",
-    title: "Product Tours / Help",
-    summary: "Replay guided tours and browse this User Guide at any time.",
+    title: "Help menu: What's New and Guided Tours",
+    summary: "See what's new, replay guided tours and browse this User Guide at any time.",
     category: "getting-started",
-    keywords: ["guided tour", "replay tour", "whats new", "help menu"],
+    keywords: ["guided tour", "replay tour", "whats new", "what's new", "help menu", "product tours", "release notes"],
     content: [
-      "Product Tours / Help, in the user menu, lists every guided tour and User Guide section you're currently eligible for, grouped by category - a category with nothing eligible in it simply doesn't appear.",
-      "Completing or skipping a tour only ever stops it from being auto-offered again - it stays available here permanently for replay, and this User Guide is always available regardless of any tour's status.",
+      "Open your profile menu and look under Help. What's New lists recent improvements to the features you can use, newest first. Guided Tours lists every tour you're eligible for, grouped by category. User Guide opens this guide.",
+      "What's New only ever shows features you actually have access to. Where a feature has a tour, Show me starts it; where it has a User Guide section, Learn more opens it.",
+      "Completing or skipping a tour only ever stops it from being auto-offered again - it stays available permanently for replay, and this User Guide is always available regardless of any tour's status.",
     ],
-    notes: ["A small badge lights up on this menu entry when a new What's New tour hasn't been acknowledged yet - it clears the moment you start, skip, or complete that tour."],
-    images: [{ src: "/docs/screenshots/product-tours-library.png", alt: "Product Tours menu panel", caption: "Product Tours / Help" }],
+    notes: [
+      "One small dot on your profile picture and on Help means something is new. Inside Help, What's New and Guided Tours each say which one it is.",
+      "An update is marked as read once you've actually looked at it on the What's New page, or when you choose Mark all as read. Reading an update never completes a tour, and completing a tour never marks an update as read.",
+    ],
+    images: [{ src: "/docs/screenshots/product-tours-library.png", alt: "Guided Tours menu panel", caption: "Guided Tours" }],
     sortOrder: 10,
   },
 ];

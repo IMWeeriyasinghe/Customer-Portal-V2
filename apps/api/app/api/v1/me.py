@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy import true
 from sqlalchemy.orm import Session
@@ -9,6 +11,7 @@ from app.api.deps import (
     get_effective_user,
     get_permissions,
     get_scope,
+    require_no_active_view_as,
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
@@ -17,14 +20,23 @@ from app.models.client import Client
 from app.models.employee import Employee
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
+from app.repositories.announcement_reads import mark_announcements_read, read_announcement_ids
 from app.repositories.employees import distinct_current_client_ids_for_employees
 from app.repositories.tour_state import list_tour_states_for_user, upsert_tour_state
 from app.schemas.me import ClientRelationshipOut, MeOut, TourStateOut, TourStateUpdateIn, ViewingAsOut
+from app.schemas.whats_new import (
+    WhatsNewAckIn,
+    WhatsNewAckOut,
+    WhatsNewFeatureOut,
+    WhatsNewOut,
+    WhatsNewReleaseOut,
+)
 from app.services.client_services import client_services_for_me
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 from app.services.user_sessions import end_session
+from app.whats_new.service import VisibleRelease, visible_feature_ids, visible_releases
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -240,3 +252,111 @@ def update_my_tour_state(
         completed_at=row.completed_at,
         updated_at=row.updated_at,
     )
+
+
+def _visible_whats_new(
+    db: Session,
+    scope: Scope,
+    permission_set: PermissionSet,
+    active_view_as: ViewAsSession | None,
+    settings: Settings,
+) -> list[VisibleRelease]:
+    """The single applicability result every What's New surface reads from."""
+    return visible_releases(
+        scope=scope,
+        permissions=permission_set,
+        client_services=client_services_for_me(
+            db,
+            scope,
+            get_client_service_permissions(permission_set, active_view_as),
+            settings,
+            view_as_active=active_view_as is not None,
+        ),
+        settings=settings,
+        now=datetime.now(UTC),
+    )
+
+
+def _unread_count(releases: list[VisibleRelease], read_ids: set[str]) -> int:
+    return sum(1 for vr in releases for vf in vr.features if vf.can_be_new and vf.feature.id not in read_ids)
+
+
+@router.get("/whats-new", response_model=WhatsNewOut)
+def read_whats_new(
+    real_user: User = Depends(get_current_user),
+    scope: Scope = Depends(get_scope),
+    permission_set: PermissionSet = Depends(get_permissions),
+    active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> WhatsNewOut:
+    """
+    Release announcements filtered server-side by the EFFECTIVE identity's
+    access (View-As-aware, like /me) - an announcement the viewer cannot use
+    is never returned, so it cannot be reached by URL or query manipulation.
+
+    Read state is the REAL user's own and is not applied during View-As:
+    a preview shows the target's announcements with nothing marked new, and
+    never reads or writes either person's acknowledgements.
+    """
+    releases = _visible_whats_new(db, scope, permission_set, active_view_as, settings)
+    read_only = active_view_as is not None
+    read_ids = set() if read_only else read_announcement_ids(db, user_id=real_user.id)
+    return WhatsNewOut(
+        releases=[
+            WhatsNewReleaseOut(
+                id=vr.release.id,
+                version=vr.release.version,
+                title=vr.release.title,
+                summary=vr.release.summary,
+                released_on=vr.available_on,
+                features=[
+                    WhatsNewFeatureOut(
+                        id=vf.feature.id,
+                        title=vf.feature.title,
+                        description=vf.feature.description,
+                        category=vf.feature.category,
+                        icon=vf.feature.icon,
+                        route=vf.feature.route,
+                        tour_id=vf.feature.tour_id,
+                        doc_section_id=vf.feature.doc_section_id,
+                        is_read=vf.feature.id in read_ids,
+                        is_new=(not read_only) and vf.can_be_new and vf.feature.id not in read_ids,
+                    )
+                    for vf in vr.features
+                ],
+            )
+            for vr in releases
+        ],
+        unread_count=0 if read_only else _unread_count(releases, read_ids),
+        read_only=read_only,
+    )
+
+
+@router.post(
+    "/whats-new/ack",
+    response_model=WhatsNewAckOut,
+    dependencies=[Depends(require_no_active_view_as)],
+)
+def acknowledge_whats_new(
+    body: WhatsNewAckIn,
+    real_user: User = Depends(get_current_user),
+    scope: Scope = Depends(get_scope),
+    permission_set: PermissionSet = Depends(get_permissions),
+    active_view_as: ViewAsSession | None = Depends(get_active_view_as_session),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> WhatsNewAckOut:
+    """
+    Marks announcements read for the REAL signed-in user only (no user id
+    is accepted from the request). Only ids currently visible to the caller
+    are recorded; anything else is ignored without saying whether it exists.
+    Refused during View-As, so a preview can never acknowledge on anyone's
+    behalf. Never touches tour state.
+    """
+    releases = _visible_whats_new(db, scope, permission_set, active_view_as, settings)
+    allowed = visible_feature_ids(releases)
+    wanted = allowed if body.all else allowed.intersection(body.announcement_ids)
+    mark_announcements_read(db, user_id=real_user.id, announcement_ids=wanted)
+    read_ids = read_announcement_ids(db, user_id=real_user.id)
+    return WhatsNewAckOut(acknowledged=sorted(wanted), unread_count=_unread_count(releases, read_ids))

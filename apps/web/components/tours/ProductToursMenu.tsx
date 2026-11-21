@@ -18,19 +18,6 @@ const CATEGORY_LABEL: Record<TourCategory, string> = {
   management: "Management",
 };
 
-/** The small lit dot shown on the "Product Tours" trigger in UserMenu. */
-export function ProductToursBadgeDot() {
-  const { hasBadge } = useTourRuntime();
-  if (!hasBadge) return null;
-  return (
-    <span
-      aria-hidden="true"
-      className="ml-auto inline-block h-2 w-2 rounded-full"
-      style={{ background: "var(--dt-danger, #dc2626)" }}
-    />
-  );
-}
-
 /**
  * Grouped, permanently-available learning/help library - rendered inside
  * UserMenu's dropdown. Two resource kinds per category: Guided Tours

@@ -32,7 +32,7 @@ async function selectDevIdentity(page: Page, email: string) {
  */
 async function startTourViaReplay(page: Page) {
   await page.getByRole("button", { name: "User menu" }).click();
-  await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+  await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
   await page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ }).click();
 }
 
@@ -120,7 +120,7 @@ test.describe("Tour card computed-style regression - position must be fixed", ()
     await page.setViewportSize({ width: 1366, height: 768 });
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("button", { name: "User menu" }).click();
-    await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+    await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
     await page.getByRole("menuitem", { name: /Entra Directory Match/ }).click();
     await expect(page).toHaveURL(/\/admin\?tab=invitations/);
     await assertDialogFixedAndOnscreen(page, 1366, 768);
@@ -270,7 +270,7 @@ test.describe("Visual evidence - fix verification screenshots", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("button", { name: "User menu" }).click();
-    await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+    await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
     await page.getByRole("menuitem", { name: /Entra Directory Match/ }).click();
     await expect(page).toHaveURL(/\/admin\?tab=invitations/);
     await waitForTourCard(page);

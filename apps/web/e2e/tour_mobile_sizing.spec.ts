@@ -28,7 +28,7 @@ async function startTourThenResize(page: Page, width: number, height: number) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await selectDevIdentity(page, ADMIN);
   await page.getByRole("button", { name: "User menu" }).click();
-  await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+  await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
   await page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ }).click();
   await expect(page.getByRole("dialog")).toBeVisible({ timeout: 5000 });
   await page.setViewportSize({ width, height });

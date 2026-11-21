@@ -20,7 +20,7 @@ async function selectDevIdentity(page: Page, email: string) {
 
 async function startTourViaReplay(page: Page) {
   await page.getByRole("button", { name: "User menu" }).click();
-  await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+  await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
   await page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ }).click();
 }
 

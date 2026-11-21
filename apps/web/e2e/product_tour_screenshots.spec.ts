@@ -207,7 +207,7 @@ test.describe("Product Tours library", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await selectDevIdentity(page, ADMIN);
     await page.getByRole("button", { name: "User menu" }).click();
-    await page.getByRole("menuitem", { name: /Product Tours/ }).click();
+    await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
     await expect(page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ })).toBeVisible({ timeout: 5000 });
     await captureGuideScreenshot(page, "public/docs/screenshots/product-tours-library.png");
   });
