@@ -263,12 +263,23 @@ attempts.** Every create attempt is an entry in the ledger, whatever its outcome
 attempt (DEV); the second is a reserve that needs its own explicit approval, its own `INTENDED` entry
 and a fresh window. Nothing in UAT or Production may use it without that approval.
 
-**Tester:** a signed-in DEV user with a real Client User or Client Manager relationship (internal staff
-roles cannot submit). Use an internal staff mailbox given a Client User relationship to an internal or
-test client in DEV, so the Contact/Company association, if any, attaches to an internal HubSpot record
-and the ticket never appears on a real customer's timeline. If that email has no HubSpot Contact, the
-ticket is still created and the link is recorded as `no_match` (association write then remains
-unverified).
+**Tester (verified against the code, v2.24.0):**
+
+- `merchandise_requests.submit` is a **baseline** permission: every active portal user has it; no role
+  grant is needed.
+- The tester needs an **active Client User or Client Manager relationship** (directly or via the
+  portal's assignment screens) to a client that is **active, `classification = external` and not the
+  internal bench** (`app/services/client_services.py`). Internal clients such as Dijital Team are
+  **not eligible** — the client will be a real external client, named in the ticket body, which is
+  why every DEV ticket is marked `[TEST - CUSTOMER PORTAL V2]`.
+- The tester must be signed in as themselves — **View-As refuses submission**.
+- Use an **internal staff mailbox** (a Dijital Team person). The Contact/Company link is derived from the
+  tester's *own* email: it links the tester's HubSpot Contact and that Contact's single Company (normally
+  Dijital Team), never the portal client, so nothing attaches to a customer's timeline. Before the window,
+  a read-only Contact search confirms the tester's email matches **exactly one** HubSpot Contact with
+  **exactly one** Company; otherwise the link is recorded as `no_match` / `ambiguous` and the association
+  write stays unverified.
+- The same email goes into `HUBSPOT_LIVE_REQUESTERS` (exact, case-insensitive).
 
 ### DEV configuration checklist
 
@@ -301,7 +312,26 @@ change while a deployment is in progress.
 
 - [ ] Check HubSpot setup shows **Ready**, ticket creation "off". Stop here if anything else.
 
-**C. Test window (separate approval; one settings change)**
+Status 2026-11-23: **A** done except the tester, **B** applied and verified READY (pipeline
+`969201557`, stage `1496796294`; see the release log).
+
+**C. One-ticket test window (separate approval)**
+
+*Before opening the window*
+
+- [ ] Ledger re-read: `counted_against_limit` = 0, `attempts` empty.
+- [ ] HubSpot admin has confirmed in writing: no account-wide ticket workflow ("all pipelines" /
+      "ticket created") emails or texts the contact; feedback / satisfaction surveys sent "when a ticket
+      is closed" exclude Branded Merchandise Requests; SLA and assignment notifications are internal only.
+      (The portal key cannot read workflows or surveys.)
+- [ ] Tester named and eligible (see **Tester** above); read-only Contact search: exactly one Contact,
+      exactly one Company.
+- [ ] Read-only verification (`tmp/hubspot-tools/verify_destination.py`) still READY; Management →
+      Merchandise Requests → **Check HubSpot setup** shows **Ready** for a signed-in admin.
+- [ ] Baseline taken: HubSpot ticket count in pipeline `969201557` = 0.
+- [ ] `ENABLE_BAMBOO_SYNC_WRITES=false`, `BAMBOO_SYNC_SCHEDULER_ENABLED=false`, no deployment in progress.
+
+*Open the window (one settings change)*
 
 | Setting | Value |
 |---|---|
@@ -310,22 +340,60 @@ change while a deployment is in progress.
 | `HUBSPOT_ALLOW_IN_DEV` | `true` |
 | `HUBSPOT_TRANSPORT` | `hubspot` |
 
-- [ ] `ENABLE_BAMBOO_SYNC_WRITES=false` and `BAMBOO_SYNC_SCHEDULER_ENABLED=false` unchanged.
-- [ ] Check HubSpot setup: **Ready**, ticket creation "on", tickets marked as tests, limited to 1 named
-      requester.
-- [ ] Ledger and register: attempt 1 recorded as `INTENDED` **before** the tester submits.
-- [ ] Tester submits **one** clearly labelled request (e.g. comment "Integration validation only").
-- [ ] Record the outcome and HubSpot ticket id; read the ticket back (subject prefix, pipeline/stage,
-      reference property, associations). `UNCERTAIN` counts against the limit — reconcile, never resubmit.
-- [ ] If the result is `FAILED`, the tester must **not** press Submit again (the portal allows a retry of
-      the same form, which would be attempt 2): close the window (step D) and report; a second attempt
-      needs separate approval.
-- [ ] The tester submits nothing else while the window is open.
+- [ ] Wait for the restart by polling `/api/v1/version` and health, then the container log; Check HubSpot
+      setup shows ticket creation **on**, tickets marked as tests, limited to **1** named requester.
+- [ ] Ledger + register: attempt 1 written as `INTENDED` (time, tester, environment) **before** submitting.
 
-**D. Close the window immediately (one settings change)**
+*The single submission*
 
-- [ ] `HUBSPOT_TRANSPORT=null`; remove `HUBSPOT_ALLOW_IN_DEV` and `HUBSPOT_LIVE_REQUESTERS`
-      (`HUBSPOT_TEST_TICKETS=true` may stay).
-- [ ] Check HubSpot setup shows ticket creation "off"; `/api/v1/version` healthy.
-- [ ] Update the register, the ledger and `docs/releases/ENVIRONMENT_RELEASES.md`. Do not delete the
-      test ticket.
+- [ ] Tester opens Client Services → Merchandise, chooses the eligible client and one item, comment
+      `Integration validation only - Customer Portal V2`, presses **Submit once**, and then submits
+      **nothing else** — no second form, no retry, no back-and-resubmit. (A new form has a new
+      idempotency key, so a second press after success would create ticket 2.)
+- [ ] Result shown: `SUBMITTED` with a reference `MR-XXXXXXXX` → go to the close step **immediately**.
+      `UNCERTAIN` → do not resubmit; an admin reconciles (search only) after closing. `FAILED` → do not
+      resubmit; close and report (a retry would be attempt 2 and needs separate approval).
+
+*Close the window immediately* — see **Rollback** below (the same steps).
+
+*Verify (read-only, after closing)*
+
+- [ ] **Ticket created:** exactly **1** ticket in pipeline `969201557`; subject
+      `[TEST - CUSTOMER PORTAL V2] Merchandise Request | {Client} | {Item} | MR-XXXXXXXX`; content starts
+      with the integration-validation banner and has the REQUEST / CLIENT COMPANY / REQUESTER /
+      MERCHANDISE / ARTWORK sections.
+- [ ] **Pipeline / stage:** `hs_pipeline` = `969201557`, `hs_pipeline_stage` = `1496796294` (New, open);
+      owner unassigned unless an owner was configured.
+- [ ] **Unique reference:** `portal_request_reference` = the portal's `MR-XXXXXXXX`; a HubSpot search on
+      that property returns **exactly 1** ticket; the portal request row shows the same `hubspot_ticket_id`.
+- [ ] **Associations:** the ticket is associated with the tester's Contact (type 16) and that Contact's
+      Company (type 339); audit event `merchandise_request.hubspot_linked` records `linked` / `linked`
+      (or the exact reason — `no_match`, `ambiguous`, `failed` — which is reported, not retried).
+- [ ] **Duplicate prevention:** exactly one `merchandise_request.submitted` audit event and
+      `attempt_count = 1` for the request; HubSpot ticket count in the pipeline went 0 → 1; no other
+      request rows from the tester during the window. HubSpot's unique-value rejection itself is **not**
+      exercised live (it would need a second create) — it is covered by the verified property setting
+      and the mocked tests.
+- [ ] **No external email:** the tester and the HubSpot admin confirm no email reached the Contact.
+- [ ] Ledger + register: attempt 1 → `CREATED` (or `FAILED` / `UNCERTAIN`) with the HubSpot ticket id;
+      release log updated. **Do not delete the test ticket**; move it to Completed only if the admin has
+      confirmed the closed-ticket survey exclusion.
+
+**D. Rollback — stop HubSpot ticket sending immediately**
+
+Use at the end of the window, or at once if anything unexpected happens (wrong pipeline, an email to a
+customer, an unexpected second ticket, any error):
+
+1. **Tell the tester to stop submitting** — the switch-off below restarts the API, and the old process
+   can keep serving for about 1–2 minutes until the new one is up.
+2. One settings change on the DEV API: `HUBSPOT_TRANSPORT=null`, and remove `HUBSPOT_ALLOW_IN_DEV` and
+   `HUBSPOT_LIVE_REQUESTERS` (`HUBSPOT_TEST_TICKETS=true` may stay). From then on every request is
+   recorded only.
+3. If ticket creation must stop **and** the service should disappear: also `MERCHANDISE_REQUESTS_ENABLED=false`
+   (the endpoints return 404).
+4. Confirm the restart (version + health polling and a new process in the container log), then Check
+   HubSpot setup shows ticket creation **off**.
+5. Never delete or bulk-edit tickets in HubSpot as a "rollback"; record what happened in the ledger,
+   register and release log, and report.
+
+Re-opening a window (attempt 2) needs its own explicit approval.

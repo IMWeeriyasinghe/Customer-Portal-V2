@@ -23,8 +23,18 @@ identity; see "Controlled live test" in MERCHANDISE_HUBSPOT_SETUP.md), the subje
 |---|---|
 | Tickets created | **0** |
 | Attempts counted against the limit | **0 of 2** |
-| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Still required before ticket 1: destination pipeline/stage decision, the `portal_request_reference` property with unique values, the setup check showing Ready (v2.21.0 is deployed to DEV since 2026-11-20 and loads the dedicated key), and explicit approval of the live test window (`HUBSPOT_LIVE_REQUESTERS` limited to one named tester) |
+| Exercise state | **Awaiting approval.** Dedicated Service Key verified read-only on 2026-11-20 (all reads PASS). Destination configured and verified READY on DEV (2026-11-23: pipeline `969201557` Branded Merchandise Requests, initial stage `1496796294` New, `portal_request_reference` unique single-line text). Still required before ticket 1: HubSpot admin's written confirmation of account-wide email safety (workflows, closed-ticket surveys, SLA/assignment notifications), a named eligible internal tester, and explicit approval of the one-ticket window (`HUBSPOT_LIVE_REQUESTERS` limited to that tester) |
 | HubSpot portal (hub) ID | 24039514 (STANDARD, Australia/Brisbane, na1) |
+
+## 2026-11-23 update
+
+The HubSpot administrator created the **Branded Merchandise Requests** ticket pipeline (`969201557`) with stages
+New `1496796294` (open), In Progress `1499071515`, Waiting on Client `1496796295`, Ordered `1496796296` (open) and
+Completed `1496796297` (closed), and the ticket property `portal_request_reference` (single-line text, unique values,
+writable). Read-only verification (GET only) returned READY. The DEV API now has `HUBSPOT_EXPECTED_PORTAL_ID`,
+`HUBSPOT_TICKET_PIPELINE_ID` and `HUBSPOT_TICKET_STAGE_ID` set; `HUBSPOT_TRANSPORT` stays `null`. Ticket searches
+(pipeline `969201557`, `MR-` subject, `portal_request_reference` present) all returned 0. No ticket was created;
+the counter remains **0 of 2**.
 
 ## 2026-11-20 update
 
