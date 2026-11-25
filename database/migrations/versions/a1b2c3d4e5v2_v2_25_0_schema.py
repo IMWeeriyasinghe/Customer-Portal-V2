@@ -211,21 +211,41 @@ def upgrade() -> None:
     # ------------------------------------------------------------------
     # RBAC: merchandise_requests.manage permission
     # ------------------------------------------------------------------
+    # SQLite uses 'key' unquoted; Azure SQL requires [key] — both dialects accept
+    # the same column name here since SQLite doesn't reserve 'key'.
     op.execute(sa.text(
-        "INSERT INTO permissions (key, description) "
-        "SELECT 'merchandise_requests.manage', "
-        "'Configure merchandise request settings: HubSpot default owner and notification recipients.' "
+        "INSERT INTO permissions (id, key, description, created_at, updated_at) "
+        "SELECT lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-4'||"
+        "substr(lower(hex(randomblob(2))),2)||'-'||"
+        "substr('89ab',abs(random())%4+1,1)||substr(lower(hex(randomblob(2))),2)||'-'||"
+        "lower(hex(randomblob(6))), "
+        "'merchandise_requests.manage', "
+        "'Configure merchandise request settings: HubSpot default owner and notification recipients.', "
+        "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP "
         "WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE key='merchandise_requests.manage');"
+    ) if is_sqlite else sa.text(
+        "INSERT INTO permissions (id, [key], description, created_at, updated_at) "
+        "SELECT NEWID(), 'merchandise_requests.manage', "
+        "'Configure merchandise request settings: HubSpot default owner and notification recipients.', "
+        "GETUTCDATE(), GETUTCDATE() "
+        "WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE [key]='merchandise_requests.manage');"
     ))
-    # Grant to portal_administrator role (same as merchandise_requests.view)
+    # Grant to portal_administrator role
     op.execute(sa.text(
-        "INSERT INTO role_permissions (role_key, permission_key) "
-        "SELECT r.key, 'merchandise_requests.manage' "
-        "FROM roles r "
-        "WHERE r.key='portal_administrator' "
+        "INSERT INTO role_permissions (role_id, permission_id, created_at, updated_at) "
+        "SELECT r.id, p.id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP "
+        "FROM roles r, permissions p "
+        "WHERE r.key='portal_administrator' AND p.key='merchandise_requests.manage' "
         "AND NOT EXISTS ("
-        "  SELECT 1 FROM role_permissions rp "
-        "  WHERE rp.role_key='portal_administrator' AND rp.permission_key='merchandise_requests.manage'"
+        "  SELECT 1 FROM role_permissions rp WHERE rp.role_id=r.id AND rp.permission_id=p.id"
+        ");"
+    ) if is_sqlite else sa.text(
+        "INSERT INTO role_permissions (role_id, permission_id, created_at, updated_at) "
+        "SELECT r.id, p.id, GETUTCDATE(), GETUTCDATE() "
+        "FROM roles r CROSS JOIN permissions p "
+        "WHERE r.[key]='portal_administrator' AND p.[key]='merchandise_requests.manage' "
+        "AND NOT EXISTS ("
+        "  SELECT 1 FROM role_permissions rp WHERE rp.role_id=r.id AND rp.permission_id=p.id"
         ");"
     ))
 
