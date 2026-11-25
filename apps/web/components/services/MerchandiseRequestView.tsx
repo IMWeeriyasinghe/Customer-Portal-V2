@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useAuthContext } from "@/lib/AuthContext";
@@ -10,13 +11,288 @@ import {
   clientServiceClientIds,
   type MerchandiseCatalogue,
   type MerchandiseDetailField,
+  type MerchandiseMyRequestOut,
   type MerchandiseRequestResult,
 } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { isRequestable, ProductCard, ProductDetail, resolveVariant } from "./merchandiseProducts";
-import { formatFileSize, ServicesPageHeader } from "./servicesShared";
+import { formatDate, formatFileSize, ServicesPageHeader } from "./servicesShared";
 
 const MAX_COMMENT = 2000;
+
+// --- My Requests helpers ---
+
+const STAGE_LABEL: Record<string, string> = {
+  New: "Received",
+  "In Progress": "In Progress",
+  "Waiting on Client": "Waiting on You",
+  Ordered: "Ordered",
+  Completed: "Completed",
+};
+
+const STAGE_DOT: Record<string, string> = {
+  New: "bg-blue-500",
+  "In Progress": "bg-yellow-500",
+  "Waiting on Client": "bg-orange-500",
+  Ordered: "bg-teal-500",
+  Completed: "bg-green-500",
+};
+
+function customerLabel(r: MerchandiseMyRequestOut): string {
+  if (r.fulfilment_stage_name) return STAGE_LABEL[r.fulfilment_stage_name] ?? r.fulfilment_stage_name;
+  return "Processing";
+}
+
+function stageDotClass(r: MerchandiseMyRequestOut): string {
+  if (r.fulfilment_stage_name) return STAGE_DOT[r.fulfilment_stage_name] ?? "bg-grey-400";
+  return "bg-gray-400";
+}
+
+function MyRequestCard({
+  r,
+  onView,
+}: {
+  r: MerchandiseMyRequestOut;
+  onView: (id: string) => void;
+}) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  const label = customerLabel(r);
+  const dot = stageDotClass(r);
+  const title = [r.item_display_name, r.product_name, r.variant_description].filter(Boolean).join(" — ");
+  return (
+    <li className="flex gap-3 rounded-xl border bg-white p-4" style={border}>
+      {r.product_thumbnail_url ? (
+        <img
+          src={r.product_thumbnail_url}
+          alt=""
+          className="h-10 w-10 shrink-0 rounded-md object-cover"
+        />
+      ) : (
+        <div className="h-10 w-10 shrink-0 rounded-md bg-slate-100" />
+      )}
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{title}</p>
+        <p className="text-slate-600">{r.client_name} · Qty {r.quantity}</p>
+        <p className="text-slate-500">{r.reference} · {formatDate(r.created_at)}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <span className="flex items-center gap-1.5 text-slate-700">
+            <span className={`inline-block h-2 w-2 rounded-full ${dot}`} />
+            {label}
+          </span>
+          {r.fulfilment_synced_label && (
+            <span className="text-xs text-slate-400">{r.fulfilment_synced_label}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => onView(r.id)}
+            className="text-xs font-medium underline-offset-2 hover:underline"
+            style={{ color: "var(--dt-brand-orange)" }}
+          >
+            View details →
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function MyRequestDetail({
+  r,
+  onBack,
+}: {
+  r: MerchandiseMyRequestOut;
+  onBack: () => void;
+}) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  const label = customerLabel(r);
+  const dot = stageDotClass(r);
+  return (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={onBack}
+        className="text-sm font-medium underline-offset-2 hover:underline"
+        style={{ color: "var(--dt-brand-orange)" }}
+      >
+        ← Back to My Requests
+      </button>
+      <div className="rounded-xl border bg-white p-5" style={border}>
+        <div className="flex gap-4">
+          {r.product_thumbnail_url ? (
+            <img
+              src={r.product_thumbnail_url}
+              alt=""
+              className="h-20 w-20 shrink-0 rounded-lg object-cover"
+            />
+          ) : (
+            <div className="h-20 w-20 shrink-0 rounded-lg bg-slate-100" />
+          )}
+          <div className="text-sm">
+            <p className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+              {[r.item_display_name, r.product_name, r.variant_description].filter(Boolean).join(" — ")}
+            </p>
+            <p className="text-slate-600">{r.client_name} · Qty {r.quantity}</p>
+            <p className="mt-1 font-mono text-slate-500">{r.reference}</p>
+            <p className="text-xs text-slate-400">Submitted {formatDate(r.created_at)}</p>
+          </div>
+        </div>
+        <div className="mt-4 flex items-center gap-2">
+          <span className={`inline-block h-2.5 w-2.5 rounded-full ${dot}`} />
+          <span className="text-sm font-medium">{label}</span>
+          {r.fulfilment_synced_label && (
+            <span className="text-xs text-slate-400">· {r.fulfilment_synced_label}</span>
+          )}
+        </div>
+        {(r.comment || r.has_artwork || r.custom_item_name) && (
+          <dl className="mt-3 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
+            {r.custom_item_name && (
+              <>
+                <dt className="text-slate-500">Item name</dt>
+                <dd>{r.custom_item_name}</dd>
+              </>
+            )}
+            {r.comment && (
+              <>
+                <dt className="text-slate-500">Notes</dt>
+                <dd className="text-slate-700">{r.comment}</dd>
+              </>
+            )}
+            {r.has_artwork && (
+              <>
+                <dt className="text-slate-500">Artwork</dt>
+                <dd>Attached</dd>
+              </>
+            )}
+          </dl>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MyRequestsTab({ headers }: { headers: NonNullable<ReturnType<typeof useAuthContext>["headers"]> }) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  const [items, setItems] = useState<MerchandiseMyRequestOut[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadMore, setLoadMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "in_progress" | "completed">("all");
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailItem, setDetailItem] = useState<MerchandiseMyRequestOut | null>(null);
+
+  const fetchPage = useCallback(
+    async (cursor?: string | null) => {
+      try {
+        const res = await api.getMyMerchandiseRequests(headers, { cursor: cursor ?? undefined, limit: 20 });
+        setItems((prev) => (cursor ? [...prev, ...res.items] : res.items));
+        setNextCursor(res.next_cursor);
+      } catch {
+        setError("Your requests could not be loaded.");
+      } finally {
+        setLoading(false);
+        setLoadMore(false);
+      }
+    },
+    [headers],
+  );
+
+  useEffect(() => {
+    setLoading(true);
+    void fetchPage(null);
+  }, [fetchPage]);
+
+  async function handleLoadMore() {
+    if (!nextCursor) return;
+    setLoadMore(true);
+    await fetchPage(nextCursor);
+  }
+
+  async function openDetail(id: string) {
+    const local = items.find((i) => i.id === id);
+    if (local) {
+      setDetailItem(local);
+      setDetailId(id);
+      return;
+    }
+    try {
+      const r = await api.getMyMerchandiseRequest(headers, id);
+      setDetailItem(r);
+      setDetailId(id);
+    } catch {
+      // fall back: show from list
+    }
+  }
+
+  if (detailId && detailItem) {
+    return <MyRequestDetail r={detailItem} onBack={() => { setDetailId(null); setDetailItem(null); }} />;
+  }
+
+  const filtered = items.filter((r) => {
+    if (search && !r.reference.toLowerCase().includes(search.toLowerCase()) && !r.item_display_name.toLowerCase().includes(search.toLowerCase())) return false;
+    if (statusFilter === "in_progress") {
+      const label = customerLabel(r);
+      return label !== "Completed" && label !== "Processing";
+    }
+    if (statusFilter === "completed") return customerLabel(r) === "Completed";
+    return true;
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="search"
+          placeholder="Search by reference or item…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="rounded-md border bg-white px-3 py-1.5 text-sm"
+          style={border}
+        />
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+          className="rounded-md border bg-white px-3 py-1.5 text-sm"
+          style={border}
+        >
+          <option value="all">All</option>
+          <option value="in_progress">In Progress</option>
+          <option value="completed">Completed</option>
+        </select>
+      </div>
+      {error ? (
+        <ErrorState message={error} onRetry={() => { setLoading(true); void fetchPage(null); }} />
+      ) : loading ? (
+        <SkeletonCard className="h-32" />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title={search || statusFilter !== "all" ? "No matching requests." : "You haven't submitted any merchandise requests yet."}
+        />
+      ) : (
+        <ul className="space-y-2" aria-label="My merchandise requests">
+          {filtered.map((r) => (
+            <MyRequestCard key={r.id} r={r} onView={(id) => void openDetail(id)} />
+          ))}
+        </ul>
+      )}
+      {nextCursor && !search && statusFilter === "all" && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => void handleLoadMore()}
+            disabled={loadMore}
+            className="rounded-md border px-4 py-2 text-sm disabled:opacity-60"
+            style={border}
+          >
+            {loadMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 const MAX_QUANTITY = 1000;
 const MAX_CUSTOM_NAME = 120;
 const CUSTOM_KEY = "other";
@@ -64,6 +340,9 @@ type Outcome =
 export function MerchandiseRequestView({ preview = false }: { preview?: boolean } = {}) {
   const { headers } = useAuthContext();
   const { me, loading: meLoading } = useMe();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const activeTab = (searchParams.get("tab") ?? "submit") as "submit" | "requests";
   // `preview` = Management's read-only form preview (no customer relationship needed).
   const eligible = preview || clientServiceClientIds(me, "merchandise").length > 0;
 
@@ -275,6 +554,13 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
   const selectedClientName = clients.find((c) => c.id === clientId)?.name;
   const border = { borderColor: "var(--dt-border-base)" };
 
+  function setTab(tab: "submit" | "requests") {
+    const params = new URLSearchParams(searchParams.toString());
+    if (tab === "submit") params.delete("tab");
+    else params.set("tab", tab);
+    router.replace(`?${params.toString()}`);
+  }
+
   return (
     <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <ServicesPageHeader
@@ -283,7 +569,24 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
         breadcrumb={{ href: "/services", label: "Client Services" }}
       />
 
-      {meLoading && !me ? (
+      {!preview && (
+        <div className="mb-5 flex gap-1 border-b" style={border}>
+          {(["submit", "requests"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setTab(tab)}
+              className={`px-4 py-2 text-sm font-medium transition-colors ${activeTab === tab ? "border-b-2 border-orange-500 text-orange-600" : "text-slate-600 hover:text-slate-900"}`}
+            >
+              {tab === "submit" ? "New Request" : "My Requests"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!preview && activeTab === "requests" && headers ? (
+        <MyRequestsTab headers={headers} />
+      ) : meLoading && !me ? (
         <SkeletonCard className="h-48" />
       ) : !eligible ? (
         <EmptyState
@@ -307,14 +610,26 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
               ? "We're confirming your request"
               : outcome.result.status === "RECORDED_ONLY"
                 ? "Request recorded"
-                : "Request received"}
+                : outcome.result.status === "UNCERTAIN"
+                  ? "Request recorded — processing may take longer than usual"
+                  : "Request received"}
           </p>
           <p className="mt-1 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
             {outcome.result.message}
           </p>
           <dl className="mt-3 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-slate-500">Reference</dt>
-            <dd className="font-mono">{outcome.result.reference}</dd>
+            <dd className="flex items-center gap-2">
+              <span className="font-mono font-semibold">{outcome.result.reference}</span>
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard.writeText(outcome.result.reference)}
+                className="text-xs text-slate-500 underline-offset-2 hover:underline"
+                title="Copy reference"
+              >
+                Copy
+              </button>
+            </dd>
             <dt className="text-slate-500">Item</dt>
             <dd>
               {outcome.result.item_label}
@@ -349,7 +664,7 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
               </>
             )}
           </dl>
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             {outcome.kind === "confirming" ? (
               <button
                 type="button"
@@ -370,6 +685,14 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
                 Submit another request
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setTab("requests")}
+              className="rounded-md border bg-white px-4 py-2 text-sm font-medium"
+              style={border}
+            >
+              View in My Requests
+            </button>
           </div>
         </div>
       ) : (

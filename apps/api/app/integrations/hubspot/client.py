@@ -488,3 +488,25 @@ def get_ticket_transport(settings: Settings) -> TicketTransport:
     if settings.hubspot_transport == "hubspot":
         return HubSpotTicketTransport(settings)
     return NullTicketTransport()
+
+
+def list_hubspot_owners(settings: Settings, *, http: httpx.Client | None = None) -> list[dict]:
+    """Return active HubSpot owners for the connected portal (read-only)."""
+    token = settings.hubspot_access_token.get_secret_value()
+    if not token:
+        return []
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    client = http or httpx.Client(timeout=15)
+    try:
+        resp = client.get("https://api.hubapi.com/crm/v3/owners", headers=headers, params={"limit": 100})
+        if resp.status_code != 200:
+            logger.warning("hubspot owners list HTTP %s", resp.status_code)
+            return []
+        data = resp.json()
+        return data.get("results", [])
+    except Exception:
+        logger.warning("hubspot owners list failed", exc_info=True)
+        return []
+    finally:
+        if http is None:
+            client.close()

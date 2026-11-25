@@ -309,14 +309,14 @@ def _process_ticket(
             if existing_internal is None:
                 # Resolve recipients at event creation time.
                 from app.services.runtime_config import get_notification_recipients
-                recipients = get_notification_recipients(db, settings)
+                emails = get_notification_recipients(db, settings)
                 db.add(MerchandiseNotificationEvent(
                     id=uuid.uuid4(),
                     event_type="internal_new_request",
                     source_id=req.id,
                     idempotency_key=internal_key,
                     status="pending",
-                    recipient_snapshot=json.dumps({"to": recipients["to"], "cc": recipients["cc"]}),
+                    recipient_snapshot=json.dumps({"emails": emails}),
                     created_at=now,
                     updated_at=now,
                 ))

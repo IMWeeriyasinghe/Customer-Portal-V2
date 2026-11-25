@@ -14,6 +14,7 @@ vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPath,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/AuthContext", () => ({

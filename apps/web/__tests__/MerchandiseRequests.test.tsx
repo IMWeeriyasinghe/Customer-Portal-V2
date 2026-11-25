@@ -8,6 +8,7 @@ let mockReadOnly = false;
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services/merchandise",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({ headers: { Authorization: "Bearer fake" }, viewAsKey: null, loading: false }),

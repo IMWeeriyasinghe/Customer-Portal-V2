@@ -12,7 +12,13 @@ import {
   type AuthHeaders,
   type HubSpotCheck,
   type HubSpotCheckItem,
+  type HubSpotOwner,
+  type HubSpotOwnerConfig,
+  type HubSpotOwnersOut,
   type MerchandiseStatus,
+  type NotificationConfig,
+  type StageTransitionOut,
+  type NotificationEventSummaryOut,
 } from "@/lib/api";
 
 const PAGE_SIZE = 25;
@@ -64,6 +70,7 @@ export function MerchandiseRequestsSection({
   active: boolean;
   viewAsActive: boolean;
 }) {
+  const [adminTab, setAdminTab] = useState<"requests" | "settings">("requests");
   const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<AdminMerchandiseRequest[]>([]);
@@ -149,12 +156,31 @@ export function MerchandiseRequestsSection({
         <h2 className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
           Merchandise Requests
         </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Requests made through Client Services. &ldquo;Needs confirmation&rdquo; means HubSpot may or may not have
-          created the ticket; check HubSpot before releasing a request for retry, so no duplicate ticket is created.
-        </p>
       </div>
 
+      <div className="flex gap-1 border-b" style={{ borderColor: "var(--dt-border-base)" }}>
+        {(["requests", "settings"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setAdminTab(t)}
+            className={`px-4 py-2 text-sm font-medium capitalize -mb-px border-b-2 transition-colors ${
+              adminTab === t
+                ? "border-orange-500 text-orange-700"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            {t === "requests" ? "Requests" : "Settings"}
+          </button>
+        ))}
+      </div>
+
+      {adminTab === "settings" && (
+        <MerchandiseSettingsTab headers={headers} viewAsActive={viewAsActive} />
+      )}
+
+      {adminTab === "requests" && (
+      <>
       <HubSpotCheckPanel headers={headers} />
 
       <div>
@@ -346,6 +372,8 @@ export function MerchandiseRequestsSection({
           <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-50" style={border}>Next</button>
         </nav>
       )}
+      </>
+      )}
     </div>
   );
 }
@@ -444,6 +472,259 @@ function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// --------------------------------------------------------------------------
+// v2.25.1: Settings tab — HubSpot owner + notification recipients
+// --------------------------------------------------------------------------
+
+function MerchandiseSettingsTab({
+  headers,
+  viewAsActive,
+}: {
+  headers: AuthHeaders;
+  viewAsActive: boolean;
+}) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  return (
+    <div className="space-y-6">
+      <HubSpotOwnerPanel headers={headers} viewAsActive={viewAsActive} />
+      <NotificationRecipientsPanel headers={headers} viewAsActive={viewAsActive} />
+    </div>
+  );
+}
+
+function HubSpotOwnerPanel({
+  headers,
+  viewAsActive,
+}: {
+  headers: AuthHeaders;
+  viewAsActive: boolean;
+}) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  const [owners, setOwners] = useState<HubSpotOwner[]>([]);
+  const [currentOwnerId, setCurrentOwnerId] = useState<string | null>(null);
+  const [source, setSource] = useState<string>("none");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [selected, setSelected] = useState<string>("");
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    api.getHubSpotOwners(headers)
+      .then((res) => {
+        setOwners(res.owners);
+        setCurrentOwnerId(res.current_owner_id ?? null);
+        setSource(res.source ?? "none");
+        setSelected(res.current_owner_id ?? "");
+      })
+      .catch(() => setNotice({ kind: "error", text: "Could not load HubSpot owners." }))
+      .finally(() => setLoading(false));
+  }, [headers]);
+
+  async function save() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.setHubSpotOwner(headers, selected || null);
+      setCurrentOwnerId(res.owner_id ?? null);
+      setSource(res.source ?? "db");
+      setNotice({ kind: "ok", text: res.owner_id ? `Owner set to ${res.owner_name ?? res.owner_id}.` : "Owner cleared." });
+    } catch (e) {
+      setNotice({ kind: "error", text: e instanceof ApiError ? e.message : "Could not save." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="hubspot-owner-title" className="rounded-xl border p-4" style={border}>
+      <h3 id="hubspot-owner-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Default HubSpot ticket owner
+      </h3>
+      <p className="mt-0.5 text-sm text-slate-500">
+        The HubSpot user assigned as owner when a new ticket is created.
+        {source === "env" && " (Currently sourced from environment variable — override below.)"}
+        {source === "db" && " (Configured here.)"}
+        {source === "none" && " (Not configured — tickets will have no assigned owner.)"}
+      </p>
+      {notice && (
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
+          {notice.text}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        {loading ? (
+          <span className="text-sm text-slate-500">Loading owners…</span>
+        ) : (
+          <>
+            <div>
+              <label htmlFor="hubspot-owner-select" className="mb-1 block text-sm font-medium">Owner</label>
+              <select
+                id="hubspot-owner-select"
+                value={selected}
+                onChange={(e) => setSelected(e.target.value)}
+                disabled={viewAsActive || saving}
+                className="rounded-md border bg-white px-3 py-2 text-sm disabled:opacity-60"
+                style={border}
+              >
+                <option value="">— No owner —</option>
+                {owners.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.first_name} {o.last_name} ({o.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              disabled={viewAsActive || saving}
+              onClick={() => void save()}
+              className="rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: "var(--dt-brand-orange)" }}
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function NotificationRecipientsPanel({
+  headers,
+  viewAsActive,
+}: {
+  headers: AuthHeaders;
+  viewAsActive: boolean;
+}) {
+  const border = { borderColor: "var(--dt-border-base)" };
+  const [emails, setEmails] = useState<string[]>([]);
+  const [initialized, setInitialized] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [inputVal, setInputVal] = useState("");
+  const [inputErr, setInputErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    api.getNotificationConfig(headers)
+      .then((res) => {
+        setEmails(res.recipients);
+        setInitialized(res.initialized);
+      })
+      .catch(() => setNotice({ kind: "error", text: "Could not load notification config." }))
+      .finally(() => setLoading(false));
+  }, [headers]);
+
+  function addEmail() {
+    const v = inputVal.trim().toLowerCase();
+    if (!v) return;
+    if (!EMAIL_RE.test(v)) { setInputErr("Invalid email address."); return; }
+    if (emails.includes(v)) { setInputErr("Already in the list."); return; }
+    if (emails.length >= 10) { setInputErr("Maximum 10 recipients."); return; }
+    setEmails((prev) => [...prev, v]);
+    setInputVal("");
+    setInputErr(null);
+  }
+
+  async function save() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.setNotificationConfig(headers, emails);
+      setEmails(res.recipients);
+      setInitialized(res.initialized);
+      setNotice({ kind: "ok", text: "Notification recipients saved." });
+    } catch (e) {
+      setNotice({ kind: "error", text: e instanceof ApiError ? e.message : "Could not save." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="notif-recipients-title" className="rounded-xl border p-4" style={border}>
+      <h3 id="notif-recipients-title" className="text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+        Notification recipients
+      </h3>
+      <p className="mt-0.5 text-sm text-slate-500">
+        These addresses receive an internal email for every new merchandise request.
+      </p>
+      {notice && (
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
+          {notice.text}
+        </p>
+      )}
+      {loading ? (
+        <p className="mt-3 text-sm text-slate-500">Loading…</p>
+      ) : (
+        <div className="mt-3 space-y-3">
+          {emails.length === 0 && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              ⚠ No recipients configured — notifications will not be sent.
+            </p>
+          )}
+          {emails.length > 0 && (
+            <ul className="space-y-1">
+              {emails.map((e) => (
+                <li key={e} className="flex items-center gap-2 text-sm">
+                  <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs">{e}</span>
+                  <button
+                    type="button"
+                    disabled={viewAsActive || saving}
+                    onClick={() => setEmails((prev) => prev.filter((x) => x !== e))}
+                    className="text-red-600 hover:text-red-800 disabled:opacity-50 text-xs"
+                    aria-label={`Remove ${e}`}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="flex flex-col gap-1">
+              <input
+                type="email"
+                value={inputVal}
+                onChange={(e) => { setInputVal(e.target.value); setInputErr(null); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addEmail(); } }}
+                placeholder="e.g. cs@dijitalteam.com"
+                disabled={viewAsActive || saving || emails.length >= 10}
+                className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60"
+                style={border}
+              />
+              {inputErr && <p className="text-xs text-red-600">{inputErr}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={addEmail}
+              disabled={viewAsActive || saving || !inputVal.trim() || emails.length >= 10}
+              className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-50"
+              style={border}
+            >
+              Add
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={viewAsActive || saving}
+            onClick={() => void save()}
+            className="rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            style={{ background: "var(--dt-brand-orange)" }}
+          >
+            {saving ? "Saving…" : "Save recipients"}
+          </button>
         </div>
       )}
     </section>
