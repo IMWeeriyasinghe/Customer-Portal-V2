@@ -27,6 +27,7 @@ from app.models.sync import SyncLock
 
 LOCK_ID = "bamboo_sync"
 ENTRA_DIRECTORY_LOCK_ID = "entra_directory_sync"
+LOCK_ID_MERCH_HUBSPOT = "merchandise_hubspot_sync"
 
 # A real sync (even with the parallelized BambooHR fetch) is not expected
 # to run anywhere near this long. This is purely a crash-recovery escape

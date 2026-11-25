@@ -94,6 +94,34 @@ class MerchandiseRequestOut(BaseModel):
     message: str
 
 
+class MerchandiseMyRequestOut(BaseModel):
+    """Customer-facing view of their own past request (v2.25.0)."""
+
+    id: uuid.UUID
+    reference: str
+    status: str
+    client_id: uuid.UUID
+    item_key: str
+    item_label: str
+    quantity: int = 1
+    custom_item_name: str | None = None
+    details: dict[str, str] = {}
+    product_snapshot: dict | None = None
+    artwork: ArtworkOut | None = None
+    submitted_at: datetime | None = None
+    created_at: datetime
+    hubspot_ticket_id: str | None = None
+    fulfilment_stage: str | None = None
+    fulfilment_stage_name: str | None = None
+    fulfilment_last_stage_changed_at: datetime | None = None
+    message: str
+
+
+class MerchandiseMyRequestsPage(BaseModel):
+    items: list[MerchandiseMyRequestOut]
+    next_cursor: str | None = None
+
+
 class AdminMerchandiseRequestOut(BaseModel):
     id: uuid.UUID
     reference: str

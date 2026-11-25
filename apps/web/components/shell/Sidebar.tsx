@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
+import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { WhatsNewNavBadge, useWhatsNewNavLabel } from "../whats-new/WhatsNewDiscovery";
 import { MenuIcon } from "./icons";
@@ -32,7 +32,7 @@ export function Sidebar({
   const { me } = useMe();
   const showManagement = hasAnyManagementPermission(me);
   const items = NAV_ITEMS.filter(
-    (item) => (!item.managementOnly || showManagement) && (!item.clientServicesOnly || hasAnyClientService(me)),
+    (item) => !item.managementOnly || showManagement,
   );
 
   return (

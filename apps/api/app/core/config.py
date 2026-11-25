@@ -382,6 +382,13 @@ class Settings(BaseSettings):
     # A PENDING request older than this is no longer "in progress" - its
     # outcome is unknown and it is treated as UNCERTAIN (never blind-retried).
     merchandise_inflight_seconds: int = 60
+    # v2.25.0: read-only HubSpot fulfilment sync. Independent of
+    # HUBSPOT_TRANSPORT - disabling ticket creation does not disable sync, and
+    # vice versa. Must default False so DEV never syncs without explicit opt-in.
+    hubspot_sync_enabled: bool = False
+    # Base URL of this portal (used in HubSpot ticket admin links and customer emails).
+    # e.g. "https://customerportal.dijitalteam.com". Empty on local dev is fine.
+    portal_base_url: str = ""
 
     # Whether a verified-complete sync automatically physically purges
     # confirmed-inactive (Inactive/Terminated) employee projections and

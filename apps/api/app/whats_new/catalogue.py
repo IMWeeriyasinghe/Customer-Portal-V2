@@ -34,6 +34,7 @@ from app.models.rbac import (
     PERM_LEAVE_VIEW,
     PERM_MERCHANDISE_CATALOGUE_MANAGE,
     PERM_MERCHANDISE_CATALOGUE_VIEW,
+    PERM_MERCHANDISE_REQUESTS_MANAGE,
     PERM_MERCHANDISE_REQUESTS_VIEW,
     PERM_PORTAL_INVITATIONS_MANAGE,
     PERM_TEAM_ASSIGNMENTS_MANAGE,
@@ -50,6 +51,56 @@ _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.25.0",
+        title="Client Services for Everyone + Fulfilment Tracking",
+        summary="Client Services is now visible to all portal users, with live fulfilment stage tracking.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.25.0-client-services-visible-all",
+                title="Client Services visible to all portal users",
+                description=(
+                    "The Client Services hub is now shown to every signed-in portal user. "
+                    "Users without an eligible client see the catalogue in read-only mode."
+                ),
+                category="merchandise",
+                icon="services",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services",
+            ),
+            Feature(
+                id="wn-2.25.0-fulfilment-tracking",
+                title="Track your request through fulfilment",
+                description=(
+                    "Your Requests now shows the live HubSpot stage for each submitted request "
+                    "so you can see exactly where it is in fulfilment."
+                ),
+                category="merchandise",
+                icon="check",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.25.0-notification-config",
+                title="Configure merchandise notification recipients",
+                description=(
+                    "Management users can now set who receives internal notifications for new "
+                    "merchandise requests, including Business Partner CC recipients."
+                ),
+                category="merchandise",
+                icon="bell",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_MANAGE,),
+                ),
+                route="/admin?tab=settings",
+            ),
+        ),
+    ),
     Release(
         version="2.24.0",
         title="Search What's New",

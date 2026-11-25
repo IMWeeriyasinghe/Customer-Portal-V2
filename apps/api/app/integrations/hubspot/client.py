@@ -54,6 +54,8 @@ class TicketDraft:
     reference: str
     subject: str
     content: str
+    # v2.25.0: runtime-configurable owner; overrides settings.hubspot_ticket_owner_id when set.
+    owner_id: str | None = None
 
 
 # HubSpot-defined association type ids (v4), ticket -> object.
@@ -183,8 +185,10 @@ class HubSpotTicketTransport:
             "hs_pipeline": s.hubspot_ticket_pipeline_id,
             "hs_pipeline_stage": s.hubspot_ticket_stage_id,
         }
-        if s.hubspot_ticket_owner_id:
-            properties["hubspot_owner_id"] = s.hubspot_ticket_owner_id
+        # v2.25.0: draft.owner_id (runtime DB config) takes precedence over settings env var.
+        effective_owner = draft.owner_id or s.hubspot_ticket_owner_id
+        if effective_owner:
+            properties["hubspot_owner_id"] = effective_owner
         if s.hubspot_request_reference_property:
             properties[s.hubspot_request_reference_property] = draft.reference
         resp = self._post("/crm/v3/objects/tickets", {"properties": properties})

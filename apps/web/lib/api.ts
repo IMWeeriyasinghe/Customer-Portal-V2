@@ -675,9 +675,6 @@ export function clientServiceClientIds(me: Me | null | undefined, key: ClientSer
   return me?.client_services?.[key] ?? [];
 }
 
-export function hasAnyClientService(me: Me | null | undefined): boolean {
-  return Object.values(me?.client_services ?? {}).some((ids) => (ids?.length ?? 0) > 0);
-}
 
 export interface TourState {
   tour_id: string;

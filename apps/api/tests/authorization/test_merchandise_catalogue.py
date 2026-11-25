@@ -559,20 +559,21 @@ def test_scenario_a_tshirt_end_to_end(client_factory, seeded, settings, fake):
     }
 
     draft = fake.created[0]
-    assert "Branded Merchandise: Dijital Team Polo (M / Navy) x 3" in draft.subject
-    for line in (
-        "Product: Dijital Team Polo",
-        "Product type: T-Shirt",
-        "Product SKU: POLO-01",
-        "Variant: M / Navy",
-        "Size: M",
-        "Colour: Navy",
-        "Variant SKU: POLO-01-M-NVY",
-        "Shoulder width: 44 cm",
-        "Quantity: 3",
+    # v2.25.0 subject format: "Merchandise Request – {ref} – {item} ({client})"
+    assert "Merchandise Request" in draft.subject
+    assert "Dijital Team Polo" in draft.subject
+    assert "Acme Corp" in draft.subject
+    # v2.25.0 content format: REQUEST DETAILS / ORDER / BRANDING sections
+    for fragment in (
+        "REQUEST DETAILS",
+        "Dijital Team Polo",  # product_name in ORDER section
+        "Size:",
+        "Colour:",
+        "Quantity:     3",
         "Deliver to reception",
+        "Acme Corp",
     ):
-        assert line in draft.content, line
+        assert fragment in draft.content, fragment
     assert "http" not in draft.content and "blob" not in draft.content.lower()
 
     log = admin.get("/api/v1/admin/merchandise-requests").json()["items"][0]
@@ -850,7 +851,7 @@ def test_artwork_upload_attach_and_staff_download(client_factory, seeded, settin
     row = seeded["db"].query(MerchandiseRequestArtwork).one()
     assert row.request_id == seeded["db"].query(MerchandiseRequest).one().id
     content = fake.created[0].content
-    assert "Branding artwork: logo.png" in content and "Management → Merchandise Requests" in content
+    assert "logo.png" in content and "Management → Merchandise Requests" in content
     assert "http" not in content and row.storage_object_name not in content
 
     req_id = resp.json()["id"]

@@ -64,6 +64,8 @@ class MailMessage:
     # production policy). The transport's own allowlist guard is then a no-op
     # backstop - the allowlist is still enforced, just one layer up.
     policy_approved: bool = False
+    # CC recipients (v2.25.0 — supports Julian-in-CC requirement).
+    cc: tuple[str, ...] = ()
     # Inline (cid:) images referenced by the HTML body.
     inline_images: tuple[InlineImage, ...] = ()
 
@@ -176,6 +178,7 @@ class NullMailTransport:
             "at": datetime.now(UTC).isoformat(),
             "transport": "null",
             "to": message.to,
+            "cc": list(message.cc),
             "subject": message.subject,
             "correlation_id": message.correlation_id,
             "text_body": message.text_body,
@@ -285,6 +288,8 @@ class GraphMailTransport:
         # Exchange Online may still substitute the mailbox's directory
         # display name at delivery - see the sender-name test + docs.
         graph_message["from"] = {"emailAddress": {"address": mailbox, "name": from_name}}
+        if message.cc:
+            graph_message["ccRecipients"] = [{"emailAddress": {"address": addr}} for addr in message.cc]
         if message.inline_images:
             graph_message["attachments"] = [
                 {

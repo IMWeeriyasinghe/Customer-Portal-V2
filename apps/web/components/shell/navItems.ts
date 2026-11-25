@@ -10,12 +10,6 @@ export interface NavItem {
    * delegated Management role (Content Editor, Operations Manager, ...).
    */
   managementOnly?: boolean;
-  /**
-   * Shown only when /api/v1/me reports at least one Client Service the
-   * (View-As-aware) identity is eligible for. The API applies the same rule
-   * on every Client Services endpoint, so hiding here is cosmetic only.
-   */
-  clientServicesOnly?: boolean;
   /** The What's New entry (2.23.0): always shown to signed-in users, with a "New" badge while unread announcements exist. */
   whatsNew?: boolean;
 }
@@ -37,7 +31,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/calendar", label: "Calendar", icon: "📆" },
   // A single link: individual services are reached through the /services
   // hub cards, and the item stays highlighted on every /services/* route.
-  { href: "/services", label: "Client Services", icon: "🧰", clientServicesOnly: true },
+  { href: "/services", label: "Client Services", icon: "💼" },
   // Last item of the main group, before the Management divider.
   { href: "/whats-new", label: "What's New", icon: "✨", whatsNew: true },
   { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },

@@ -60,6 +60,8 @@ RETENTION_JOB_ID = "audit_retention"
 IDLE_SESSION_JOB_ID = "idle_session_sweep"
 VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
 ENTRA_DIRECTORY_JOB_ID = "entra_directory_sync"
+MERCH_HUBSPOT_SYNC_JOB_ID = "merchandise_hubspot_sync"
+MERCH_NOTIFICATION_JOB_ID = "merchandise_notification_processor"
 
 
 def run_view_as_sweep() -> None:
@@ -313,18 +315,52 @@ def run_scheduled_sync() -> None:
         )
 
 
+def run_merchandise_hubspot_sync_job() -> None:
+    """v2.25.0 HubSpot fulfilment sync. No-op when HUBSPOT_SYNC_ENABLED=False."""
+    from app.services.sync.hubspot_sync import run_merchandise_hubspot_sync
+    settings = get_settings()
+    if not settings.hubspot_sync_enabled:
+        return
+    try:
+        result = run_merchandise_hubspot_sync(settings)
+        if not result.skipped and not result.lock_failed:
+            logger.info(
+                "app.services.scheduler merchandise_hubspot_sync: "
+                "synced=%d transitions=%d notifications=%d errors=%d",
+                result.synced, result.transitions, result.notifications_queued, result.errors,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("merchandise_hubspot_sync tick failed: %s", exc)
+
+
+def run_merchandise_notification_processor_job() -> None:
+    """v2.25.0 notification processor. Always active (no separate flag)."""
+    from app.services.notifications.merchandise_notifications import process_pending_notifications
+    settings = get_settings()
+    db = SessionLocal()
+    try:
+        result = process_pending_notifications(db, settings)
+        if result.processed > 0 or result.errors > 0:
+            logger.info(
+                "app.services.scheduler merchandise_notification_processor: "
+                "processed=%d sent=%d simulated=%d skipped=%d errors=%d",
+                result.processed, result.sent, result.simulated, result.skipped, result.errors,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("merchandise_notification_processor tick failed: %s", exc)
+    finally:
+        db.close()
+
+
 def start_scheduler(settings: Settings) -> None:
     global _scheduler
     pid = os.getpid()
     want_sync = settings.bamboo_sync_scheduler_enabled
     want_retention = getattr(settings, "audit_retention_job_enabled", False)
     want_entra_directory_sync = getattr(settings, "entra_directory_sync_enabled", False)
-    if not want_sync and not want_retention and not want_entra_directory_sync:
-        logger.info(
-            "Scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED, "
-            "AUDIT_RETENTION_JOB_ENABLED, and ENTRA_DIRECTORY_SYNC_ENABLED all false.", pid,
-        )
-        return
+    # v2.25.0: merchandise jobs (HubSpot sync + notification processor) always start.
+    # Scheduler now always starts (merchandise jobs v2.25.0 run regardless).
+    # Kept as a debug log for visibility.
     if _scheduler is not None:
         logger.info("Scheduler already started (pid=%s) - ignoring duplicate start.", pid)
         return
@@ -383,10 +419,31 @@ def start_scheduler(settings: Settings) -> None:
             coalesce=True,
         )
         logger.info("Entra directory sync job registered (pid=%s): daily 03:30 UTC.", pid)
+    # v2.25.0: HubSpot fulfilment sync (every 5 min; job is a no-op when
+    # HUBSPOT_SYNC_ENABLED=False, so it is always registered).
+    from apscheduler.triggers.interval import IntervalTrigger
+    _scheduler.add_job(
+        run_merchandise_hubspot_sync_job,
+        trigger=IntervalTrigger(minutes=5, timezone=ZoneInfo("UTC")),
+        id=MERCH_HUBSPOT_SYNC_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Merchandise HubSpot sync job registered (pid=%s): every 5 minutes.", pid)
+    # v2.25.0: notification processor (every 2 min).
+    _scheduler.add_job(
+        run_merchandise_notification_processor_job,
+        trigger=IntervalTrigger(minutes=2, timezone=ZoneInfo("UTC")),
+        id=MERCH_NOTIFICATION_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Merchandise notification processor registered (pid=%s): every 2 minutes.", pid)
+
     if not want_sync:
         _scheduler.start()
         logger.info(
-            "Scheduler started (pid=%s): retention/idle-sweep jobs only (no BambooHR sync).", pid
+            "Scheduler started (pid=%s): retention/idle-sweep/merch jobs (no BambooHR sync).", pid
         )
         return
     _scheduler.add_job(

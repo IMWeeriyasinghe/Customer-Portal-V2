@@ -128,7 +128,10 @@ def test_catalogue_lists_standard_items_plus_custom_and_only_eligible_clients(
     assert [c["name"] for c in body["eligible_clients"]] == ["Acme Corp"]
     assert body["ticket_mode"] == "null"
     assert body["read_only"] is False
-    assert client_factory("diji_cs_ab").get("/api/v1/merchandise/catalogue").status_code == 404
+    # v2.25.0: DIJI_CS users see the catalogue in read-only mode (200), not 404
+    diji_cs_body = client_factory("diji_cs_ab").get("/api/v1/merchandise/catalogue").json()
+    assert diji_cs_body["read_only"] is True
+    assert diji_cs_body["eligible_clients"] == []
 
 
 def test_disabled_items_are_not_offered_or_accepted(client_factory, seeded, fake, settings_override):
@@ -237,8 +240,9 @@ def test_standard_request_records_quantity(client_factory, seeded, fake, setting
     row = seeded["db"].query(MerchandiseRequest).one()
     assert row.quantity == 5 and row.comment == "Sizes: 3x M, 2x L, navy"
     draft = fake.created[0]
-    assert "Quantity: 5" in draft.content and "Sizes: 3x M" in draft.content
-    assert f"Client ID: {seeded['clients']['a'].id}" in draft.content
+    # v2.25.0 format: padded fields ("Quantity:     5") and Client name (not ID)
+    assert "Quantity:     5" in draft.content and "Sizes: 3x M" in draft.content
+    assert "Acme Corp" in draft.content
 
 
 def test_quantity_defaults_to_one_and_must_be_a_positive_whole_number(
@@ -260,9 +264,10 @@ def test_custom_request_is_recorded_with_name_and_description(client_factory, se
     assert out["item_key"] == "other" and out["item_label"] == "Other / Custom Request"
     assert out["custom_item_name"] == "Branded umbrellas" and out["quantity"] == 20
     draft = fake.created[0]
-    assert "Other / Custom Request: Branded umbrellas" in draft.subject
-    assert "Custom item: Branded umbrellas" in draft.content
-    assert "Quantity: 20" in draft.content and "Twenty navy umbrellas" in draft.content
+    # v2.25.0 subject: "Merchandise Request – {ref} – {custom_item_name} ({client})"
+    assert "Merchandise Request" in draft.subject and "Branded umbrellas" in draft.subject
+    assert "Item name:" in draft.content and "Branded umbrellas" in draft.content
+    assert "Quantity:     20" in draft.content and "Twenty navy umbrellas" in draft.content
     log = client_factory("admin").get("/api/v1/admin/merchandise-requests").json()["items"][0]
     assert log["custom_item_name"] == "Branded umbrellas" and log["quantity"] == 20
 
@@ -379,17 +384,15 @@ def test_ticket_subject_and_sections_follow_the_agreed_format(client_factory, se
     assert resp.status_code == 201
     draft = fake.created[0]
     ref = resp.json()["reference"]
-    assert draft.subject == f"Merchandise Request | Acme Corp | Gift Hamper | {ref}"
+    # v2.25.0 format: "Merchandise Request – {ref} – {item} ({client})"
+    assert draft.subject == f"Merchandise Request – {ref} – Gift Hamper (Acme Corp)"
     assert not draft.subject.startswith("[TEST")
     lines = draft.content.splitlines()
-    for heading in ("REQUEST", "CLIENT COMPANY", "REQUESTER", "MERCHANDISE"):
+    for heading in ("REQUEST DETAILS", "ORDER"):
         assert heading in lines, heading
-    order = [lines.index(h) for h in ("REQUEST", "CLIENT COMPANY", "REQUESTER", "MERCHANDISE")]
-    assert order == sorted(order)
+    assert "Acme Corp" in draft.content
     actor = seeded["users"]["client_user_a"]
-    assert f"Portal user ID: {actor.id}" in lines
-    assert f"Client ID: {seeded['clients']['a'].id}" in lines
-    assert f"Source: Customer Portal V2 (reconciliation reference {ref})" in lines
+    assert actor.email in draft.content
     assert "Integration validation only" not in draft.content
 
 
@@ -398,7 +401,8 @@ def test_test_ticket_mode_prefixes_subject_and_adds_banner(client_factory, seede
     resp = _post(client_factory("client_user_a"), _body(seeded["clients"]["a"].id))
     assert resp.status_code == 201
     draft = fake.created[0]
-    assert draft.subject.startswith("[TEST - CUSTOMER PORTAL V2] Merchandise Request | Acme Corp | ")
+    # v2.25.0 test-ticket format
+    assert draft.subject.startswith("[TEST - CUSTOMER PORTAL V2] Merchandise Request –")
     assert draft.content.splitlines()[0] == "Integration validation only - not a real customer request."
     assert len(fake.created) == 1
 

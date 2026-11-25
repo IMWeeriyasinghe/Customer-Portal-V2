@@ -52,8 +52,10 @@ from app.models.merchandise_request import (
 )
 from app.models.user import User
 from app.services.audit import record_audit_event
+from app.models.notification_event import MerchandiseNotificationEvent
 from app.services.display_name import resolve_display_name
 from app.services.merchandise_catalogue import DETAIL_LABELS, MerchandiseItem
+from app.services.runtime_config import get_hubspot_owner_id
 
 logger = logging.getLogger(__name__)
 
@@ -132,47 +134,87 @@ def _ticket_draft(
     artwork: MerchandiseRequestArtwork | None = None,
     *,
     test: bool = False,
+    portal_base_url: str = "",
+    owner_id: str | None = None,
 ) -> TicketDraft:
     """Ticket text built only from the immutable request row. The requester
     is the authenticated submitter recorded at submission - never a View-As
-    operator, administrator or the integration's service identity."""
+    operator, administrator or the integration's service identity.
+
+    v2.25.0: human-readable subject and structured content sections.
+    """
     submitted = _aware(req.created_at) or _now()
-    lines = [
-        *([TEST_TICKET_BANNER, ""] if test else []),
-        "Merchandise request submitted through Customer Portal V2.",
-        "",
-        "REQUEST",
-        f"Portal reference: {req.reference}",
-        f"Environment: {req.environment}",
-        f"Submitted (UTC): {submitted.strftime('%Y-%m-%d %H:%M')}",
-        "Request type: Merchandise request",
-        "",
-        "CLIENT COMPANY",
-        f"Client: {client_name}",
-        f"Client ID: {req.client_id}",
-        "",
-        "REQUESTER",
-        f"Requested by: {req.requester_name} <{req.requester_email}>",
-        f"Portal user ID: {req.requester_user_id}",
-        "",
-        "MERCHANDISE",
-        f"Item category: {item.label}",
-        *([f"Custom item: {req.custom_item_name}"] if req.custom_item_name else []),
-        *_product_lines(req),
-        f"Quantity: {req.quantity or 1}",
-        *[f"{DETAIL_LABELS.get(k, k)}: {v}" for k, v in (req.details or {}).items()],
-        *(["", "ARTWORK", *_artwork_lines(req, artwork)] if artwork is not None else []),
-        "",
-        "Additional details / special requirements:",
-        req.comment or "(none)",
-        "",
-        f"Source: Customer Portal V2 (reconciliation reference {req.reference})",
+    submitted_str = submitted.strftime("%-d %b %Y, %H:%M UTC")
+
+    # Build ORDER section
+    snap = req.product_snapshot or {}
+    order_lines = [
+        f"Item:         {item.label}",
     ]
-    subject = f"Merchandise Request | {client_name} | {_item_title(req, item)} | {req.reference}"
+    if snap.get("product_name"):
+        order_lines.append(f"Product:      {snap['product_name']}")
+    if snap.get("size"):
+        order_lines.append(f"Size:         {snap['size']}")
+    if snap.get("colour"):
+        order_lines.append(f"Colour:       {snap['colour']}")
+    if snap.get("measurements_cm"):
+        for meas_label, meas_val in snap["measurements_cm"].items():
+            # Format as integer when value is whole number (e.g. 130 not 130.0)
+            try:
+                display_val = int(meas_val) if float(meas_val) == int(float(meas_val)) else meas_val
+            except (TypeError, ValueError):
+                display_val = meas_val
+            order_lines.append(f"{meas_label}: {display_val} cm")
+    if req.custom_item_name:
+        order_lines.append(f"Item name:    {req.custom_item_name}")
+    for label, value in (req.details or {}).items():
+        order_lines.append(f"{DETAIL_LABELS.get(label, label)}: {value}")
+    order_lines.append(f"Quantity:     {req.quantity or 1}")
+
+    # Build BRANDING section (branded items only)
+    branding_lines: list[str] = []
+    if artwork is not None:
+        branding_lines.append(f"Has artwork:  Yes ({artwork.original_filename})")
+        branding_lines.append(
+            f"              View file: Customer Portal V2 → Management → Merchandise Requests ({req.reference})"
+        )
+    elif snap.get("product_name"):
+        branding_lines.append("Has artwork:  No")
+
+    if req.comment:
+        branding_lines.append(f"Comment:      {req.comment}")
+
+    # Admin portal link
+    admin_link = ""
+    if portal_base_url:
+        admin_link = f"\n[View in Customer Portal Admin → {portal_base_url}/admin/merchandise-requests/{req.id}]"
+
+    sections = [
+        *([TEST_TICKET_BANNER, ""] if test else []),
+        "REQUEST DETAILS",
+        f"Reference:    {req.reference}",
+        f"Submitted:    {submitted_str}",
+        f"Submitted by: {req.requester_name} ({req.requester_email})",
+        f"Client:       {client_name}",
+        "",
+        "ORDER",
+        *order_lines,
+    ]
+
+    if branding_lines:
+        sections += ["", "BRANDING"] + branding_lines
+
+    if admin_link:
+        sections.append(admin_link)
+
+    # Human-readable subject: "Merchandise Request – {reference} – {item} ({client})"
+    item_display = snap.get("product_name") or req.custom_item_name or item.label
+    subject_body = f"Merchandise Request – {req.reference} – {item_display} ({client_name})"
     return TicketDraft(
         reference=req.reference,
-        subject=f"{TEST_TICKET_PREFIX} {subject}" if test else subject,
-        content="\n".join(lines),
+        subject=f"{TEST_TICKET_PREFIX} {subject_body}" if test else subject_body,
+        content="\n".join(sections),
+        owner_id=owner_id,
     )
 
 
@@ -228,6 +270,8 @@ def _attempt(
     transport: TicketTransport,
     actor_id: uuid.UUID,
     test_tickets: bool = False,
+    settings: Settings | None = None,
+    portal_base_url: str = "",
 ) -> MerchandiseRequest:
     """Run one ticket attempt for a request this caller has claimed (PENDING)."""
     db.refresh(req)
@@ -238,7 +282,11 @@ def _attempt(
         artwork = (
             db.query(MerchandiseRequestArtwork).filter(MerchandiseRequestArtwork.request_id == req.id).first()
         )
-        ticket_id = transport.create_ticket(_ticket_draft(req, client_name, item, artwork, test=test_tickets))
+        owner_id = get_hubspot_owner_id(db, settings) if settings is not None else None
+        ticket_id = transport.create_ticket(
+            _ticket_draft(req, client_name, item, artwork, test=test_tickets,
+                          portal_base_url=portal_base_url, owner_id=owner_id)
+        )
     except HubSpotDefiniteFailure as exc:
         req.status, req.last_error_code, req.last_error = STATUS_FAILED, exc.code, exc.message
         _audit(db, actor_id, "merchandise_request.failed", req, error_code=exc.code)
@@ -334,6 +382,27 @@ def _expire_stale_pending(db: Session, req: MerchandiseRequest, settings: Settin
         db.commit()
 
 
+def _queue_internal_new_request_notification(db: Session, req: MerchandiseRequest) -> None:
+    """Queue an internal_new_request notification event (idempotent)."""
+    idempotency_key = f"internal_new_request:{req.id}"
+    existing = (
+        db.query(MerchandiseNotificationEvent)
+        .filter(MerchandiseNotificationEvent.idempotency_key == idempotency_key)
+        .first()
+    )
+    if existing is not None:
+        return
+    db.add(MerchandiseNotificationEvent(
+        event_type="internal_new_request",
+        source_id=req.id,
+        transition_id=None,
+        idempotency_key=idempotency_key,
+        status="pending",
+        recipient_snapshot=None,  # resolved from runtime config at send time
+        attempts=0,
+    ))
+
+
 def submit_request(
     db: Session,
     *,
@@ -390,8 +459,7 @@ def submit_request(
                 db.query(MerchandiseRequest).filter(MerchandiseRequest.idempotency_key == idempotency_key).one()
             )
         else:
-            return SubmitOutcome(
-                _attempt(
+            result_req = _attempt(
                     db,
                     req,
                     client_name=client.name,
@@ -399,9 +467,16 @@ def submit_request(
                     transport=transport,
                     actor_id=actor.id,
                     test_tickets=settings.hubspot_test_tickets,
-                ),
-                created=True,
-            )
+                    settings=settings,
+                    portal_base_url=getattr(settings, "portal_base_url", ""),
+                )
+            # v2.25.0: set notification_eligible_since on SUBMITTED requests
+            # (prevents retrospective notifications for historical/reconciled records).
+            if result_req.status == STATUS_SUBMITTED:
+                result_req.notification_eligible_since = _now()
+                _queue_internal_new_request_notification(db, result_req)
+                db.commit()
+            return SubmitOutcome(result_req, created=True)
 
     # ---- replay of an existing key --------------------------------------
     if (
@@ -421,18 +496,22 @@ def submit_request(
         reconcile(db, existing, transport=transport, actor_id=actor.id)
         return SubmitOutcome(existing, created=False)
     if existing.status == STATUS_FAILED and _claim(db, existing.id, (STATUS_FAILED,)):
-        return SubmitOutcome(
-            _attempt(
-                db,
-                existing,
-                client_name=client.name,
-                item=item,
-                transport=transport,
-                actor_id=actor.id,
-                test_tickets=settings.hubspot_test_tickets,
-            ),
-            created=True,
+        retry_result = _attempt(
+            db,
+            existing,
+            client_name=client.name,
+            item=item,
+            transport=transport,
+            actor_id=actor.id,
+            test_tickets=settings.hubspot_test_tickets,
+            settings=settings,
+            portal_base_url=getattr(settings, "portal_base_url", ""),
         )
+        if retry_result.status == STATUS_SUBMITTED and retry_result.notification_eligible_since is None:
+            retry_result.notification_eligible_since = _now()
+            _queue_internal_new_request_notification(db, retry_result)
+            db.commit()
+        return SubmitOutcome(retry_result, created=True)
     db.refresh(existing)
     return SubmitOutcome(existing, created=False)
 

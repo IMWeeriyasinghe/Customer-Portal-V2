@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { hasAnyClientService, hasAnyManagementPermission } from "@/lib/api";
+import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
 import { WhatsNewNavBadge, useWhatsNewNavLabel } from "../whats-new/WhatsNewDiscovery";
@@ -85,7 +85,7 @@ export function MobileDrawer({
 
   const showManagement = hasAnyManagementPermission(me);
   const items = NAV_ITEMS.filter(
-    (item) => (!item.managementOnly || showManagement) && (!item.clientServicesOnly || hasAnyClientService(me)),
+    (item) => !item.managementOnly || showManagement,
   );
 
   return (
