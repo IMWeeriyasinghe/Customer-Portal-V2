@@ -24,6 +24,9 @@ from app.models.merchandise_catalogue import (
     MerchandiseVariant,
 )
 from app.models.merchandise_request import MerchandiseRequest
+from app.models.notification_event import MerchandiseNotificationEvent
+from app.models.runtime_config import PortalRuntimeConfig
+from app.models.stage_transition import MerchandiseStageTransition
 from app.models.preassignment import PortalPreassignment, PortalPreassignmentEmployeeAssignment
 from app.models.preassignment_team_exclusion import PortalPreassignmentTeamExclusion
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
@@ -56,7 +59,10 @@ __all__ = [
     "ManagerEmployeeAssignment",
     "MerchandiseProduct",
     "MerchandiseProductImage",
+    "MerchandiseNotificationEvent",
     "MerchandiseRequest",
+    "MerchandiseStageTransition",
+    "PortalRuntimeConfig",
     "MerchandiseRequestArtwork",
     "MerchandiseVariant",
     "Permission",

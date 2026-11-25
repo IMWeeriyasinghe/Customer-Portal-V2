@@ -13,7 +13,9 @@ The lifecycle (idempotency, atomic claims, ambiguous-outcome handling) lives in
 app/services/merchandise.py; HubSpot access in app/integrations/hubspot/.
 """
 
+import base64
 import hashlib
+import json
 import logging
 import re
 import unicodedata
@@ -64,6 +66,8 @@ from app.schemas.merchandise import (
     MerchandiseCatalogueOut,
     MerchandiseClientOut,
     MerchandiseItemOut,
+    MerchandiseMyRequestOut,
+    MerchandiseMyRequestsPage,
     MerchandiseRequestIn,
     MerchandiseRequestOut,
 )
@@ -244,7 +248,14 @@ def read_catalogue(
         client_ids = merchandise_eligible_client_ids(db, effective_scope, effective_permissions, settings)
     else:
         client_ids = _actor_client_ids(db, actor, settings)
-    if not client_ids:
+    # Ineligible authenticated users (e.g. DIJI_CS without CLIENT_USER/CLIENT_MANAGER role)
+    # see the catalogue in read-only mode with an empty eligible_clients list.
+    # Only raise 404 when the feature is disabled outright (handled by _require_enabled above)
+    # or when there are literally no clients at all in the system (should not happen).
+    actor_has_any_client_access = (
+        bool(effective_scope.client_relationships) if view_as is None else bool(client_ids)
+    )
+    if not client_ids and not actor_has_any_client_access and view_as is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     clients = db.query(Client.id, Client.name).filter(Client.id.in_(client_ids)).order_by(Client.name).all()
     return MerchandiseCatalogueOut(
@@ -261,7 +272,11 @@ def read_catalogue(
         # A requester outside HUBSPOT_LIVE_REQUESTERS is recorded only, so the
         # form tells them so (v2.21.0).
         ticket_mode=settings.hubspot_transport if settings.hubspot_requester_allowed(actor.email) else "null",
-        read_only=view_as is not None,
+        # read_only when: (a) View-As active, or (b) authenticated user has no
+        # eligible clients of the right relationship type (CLIENT_USER/CLIENT_MANAGER).
+        # The catalogue is shown so ineligible users (e.g. DIJI_CS) can see what it
+        # looks like, but the submit endpoint will refuse them.
+        read_only=view_as is not None or not bool(_actor_client_ids(db, actor, settings)),
         products=customer_products(db),
         artwork_max_bytes=settings.merchandise_artwork_max_bytes,
         artwork_types=list(_ARTWORK_TYPES),
@@ -545,6 +560,106 @@ def _sweep_orphaned_artwork(db: Session, settings: Settings, limit: int = 20) ->
         for n in names:
             _delete_artwork_object(n, settings)
     return len(rows)
+
+
+# --------------------------------------------------------------------------- #
+# My Requests (customer history, keyset-paginated)                            #
+# --------------------------------------------------------------------------- #
+_MY_REQUESTS_PAGE_SIZE = 20
+
+
+def _encode_cursor(created_at: datetime, request_id: uuid.UUID) -> str:
+    payload = json.dumps({"c": created_at.isoformat(), "i": str(request_id)})
+    return base64.urlsafe_b64encode(payload.encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID] | None:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        return datetime.fromisoformat(payload["c"]), uuid.UUID(payload["i"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _my_request_out(
+    req: MerchandiseRequest,
+    settings: Settings,
+    artwork: MerchandiseRequestArtwork | None,
+) -> MerchandiseMyRequestOut:
+    return MerchandiseMyRequestOut(
+        id=req.id,
+        reference=req.reference,
+        status=req.status,
+        client_id=req.client_id,
+        item_key=req.item_key,
+        item_label=_LABELS.get(req.item_key, req.item_key),
+        quantity=req.quantity or 1,
+        custom_item_name=req.custom_item_name,
+        details=req.details or {},
+        product_snapshot=req.product_snapshot or None,
+        artwork=_artwork_out(artwork),
+        submitted_at=req.submitted_at,
+        created_at=req.created_at,
+        hubspot_ticket_id=req.hubspot_ticket_id if req.status == STATUS_SUBMITTED else None,
+        fulfilment_stage=req.fulfilment_stage,
+        fulfilment_stage_name=req.fulfilment_stage_name,
+        fulfilment_last_stage_changed_at=req.fulfilment_last_stage_changed_at,
+        message=_message(req, settings),
+    )
+
+
+@router.get("/my-requests", response_model=MerchandiseMyRequestsPage)
+def list_my_requests(
+    cursor: str | None = Query(default=None),
+    actor: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MerchandiseMyRequestsPage:
+    """Customer's own request history, newest-first, keyset-paginated (v2.25.0)."""
+    _require_enabled(settings)
+    q = (
+        db.query(MerchandiseRequest)
+        .filter(MerchandiseRequest.requester_user_id == actor.id)
+        .order_by(MerchandiseRequest.created_at.desc(), MerchandiseRequest.id.desc())
+    )
+    if cursor:
+        parsed = _decode_cursor(cursor)
+        if parsed is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid cursor.")
+        c_at, c_id = parsed
+        q = q.filter(
+            (MerchandiseRequest.created_at < c_at)
+            | ((MerchandiseRequest.created_at == c_at) & (MerchandiseRequest.id < c_id))
+        )
+    rows = q.limit(_MY_REQUESTS_PAGE_SIZE + 1).all()
+    has_more = len(rows) > _MY_REQUESTS_PAGE_SIZE
+    page = rows[:_MY_REQUESTS_PAGE_SIZE]
+    artworks = _artworks(db, [r.id for r in page])
+    next_cursor = _encode_cursor(page[-1].created_at, page[-1].id) if has_more and page else None
+    return MerchandiseMyRequestsPage(
+        items=[_my_request_out(r, settings, artworks.get(r.id)) for r in page],
+        next_cursor=next_cursor,
+    )
+
+
+@router.get("/my-requests/{request_id}", response_model=MerchandiseMyRequestOut)
+def get_my_request(
+    request_id: uuid.UUID,
+    actor: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MerchandiseMyRequestOut:
+    """Detail view of a single request belonging to the actor (v2.25.0)."""
+    _require_enabled(settings)
+    req = (
+        db.query(MerchandiseRequest)
+        .filter(MerchandiseRequest.id == request_id, MerchandiseRequest.requester_user_id == actor.id)
+        .first()
+    )
+    if req is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+    artwork = _artworks(db, [req.id]).get(req.id)
+    return _my_request_out(req, settings, artwork)
 
 
 # --------------------------------------------------------------------------- #

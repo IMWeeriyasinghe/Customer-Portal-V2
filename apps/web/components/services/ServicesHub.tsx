@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { clientServiceClientIds } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
@@ -9,7 +8,7 @@ import { CLIENT_SERVICES, ServicesPageHeader } from "./servicesShared";
 
 export function ServicesHub() {
   const { me, loading } = useMe();
-  const available = CLIENT_SERVICES.filter((s) => clientServiceClientIds(me, s.key).length > 0);
+  const available = CLIENT_SERVICES;
 
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -22,11 +21,6 @@ export function ServicesHub() {
           <SkeletonCard className="h-32" />
           <SkeletonCard className="h-32" />
         </div>
-      ) : available.length === 0 ? (
-        <EmptyState
-          title="No client services are available for your account."
-          subtitle="Client Services are available to users linked to a client organisation."
-        />
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Available client services">
           {available.map((service) => {
