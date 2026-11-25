@@ -285,16 +285,14 @@ def _process_event(
         if event.recipient_snapshot:
             try:
                 snap = json.loads(event.recipient_snapshot)
-                to_list: list[str] = snap.get("to") or []
-                cc_list: list[str] = snap.get("cc") or []
+                # Support both legacy {"to": [...]} and new flat {"emails": [...]} snapshots.
+                emails: list[str] = snap.get("emails") or snap.get("to") or []
             except Exception:  # noqa: BLE001
-                to_list, cc_list = [], []
+                emails = []
         else:
-            recipients = get_notification_recipients(db, settings)
-            to_list = recipients.get("to") or []
-            cc_list = recipients.get("cc") or []
+            emails = get_notification_recipients(db, settings)
 
-        if not to_list:
+        if not emails:
             return _ST_SKIPPED
 
         subject = f"New Merchandise Request – {req.reference}"
@@ -303,7 +301,7 @@ def _process_event(
 
         delivered: list[str] = []
         any_error = False
-        for recipient in to_list:
+        for recipient in emails:
             msg = MailMessage(
                 to=recipient,
                 subject=subject,
@@ -311,7 +309,6 @@ def _process_event(
                 text_body=text_body,
                 correlation_id=str(event.id),
                 policy_approved=True,
-                cc=tuple(cc_list),
                 inline_images=(_logo_image(),),
             )
             try:
@@ -324,7 +321,7 @@ def _process_event(
 
         if not delivered and any_error:
             return _ST_RETRY
-        event.delivered_to = json.dumps({"to": delivered, "cc": cc_list})
+        event.delivered_to = json.dumps({"emails": delivered})
         event.sent_at = now
         return _ST_SIMULATED if transport.name == "null" else _ST_SENT
 

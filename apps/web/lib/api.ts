@@ -477,6 +477,81 @@ export interface AdminMerchandiseRequestPage {
   page_size: number;
 }
 
+/** v2.25.0 customer-facing request (no internal fields). */
+export interface MerchandiseMyRequestOut {
+  id: string;
+  reference: string;
+  status: string;
+  client_id: string;
+  client_name: string;
+  item_key: string;
+  item_label: string;
+  item_display_name: string;
+  quantity: number;
+  custom_item_name: string | null;
+  comment: string | null;
+  product_snapshot: Record<string, string> | null;
+  product_name: string | null;
+  variant_description: string | null;
+  product_thumbnail_url: string | null;
+  has_artwork: boolean;
+  fulfilment_stage: string | null;
+  fulfilment_stage_name: string | null;
+  fulfilment_synced_label: string | null;
+  created_at: string;
+  message: string;
+}
+
+export interface MerchandiseMyRequestsPage {
+  items: MerchandiseMyRequestOut[];
+  next_cursor: string | null;
+  total_count: number;
+}
+
+export interface StageTransitionOut {
+  id: string;
+  from_stage: string | null;
+  to_stage: string;
+  to_stage_name: string | null;
+  observed_at: string;
+  hubspot_updated_at: string | null;
+}
+
+export interface NotificationEventSummaryOut {
+  id: string;
+  event_type: string;
+  status: string;
+  sent_at: string | null;
+  attempts: number;
+  recipient_count: number | null;
+}
+
+export interface HubSpotOwner {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  is_active: boolean;
+}
+
+export interface HubSpotOwnerConfig {
+  owner_id: string | null;
+  owner_name: string | null;
+  source: "db" | "env" | "none";
+}
+
+export interface HubSpotOwnersOut {
+  owners: HubSpotOwner[];
+  current_owner_id: string | null;
+  current_owner_name: string | null;
+  source: "db" | "env" | "none";
+}
+
+export interface NotificationConfig {
+  recipients: string[];
+  initialized: boolean;
+}
+
 export interface AdminClientDocumentPage {
   items: AdminClientDocument[];
   total: number;
@@ -2691,5 +2766,38 @@ export const api = {
   endAppSession: (auth: AuthHeaders, appSessionId?: string) =>
     apiFetch<void>("/api/v1/me/session/end", appSessionId ? { ...(auth ?? {}), "X-App-Session": appSessionId } : auth, {
       method: "POST",
+    }),
+
+  // --- v2.25.0: My Requests (customer) ---
+  getMyMerchandiseRequests: (
+    auth: AuthHeaders,
+    opts: { client_id?: string; cursor?: string | null; limit?: number } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.client_id) p.set("client_id", opts.client_id);
+    if (opts.cursor) p.set("cursor", opts.cursor);
+    if (opts.limit) p.set("limit", String(opts.limit));
+    const qs = p.toString();
+    return apiFetch<MerchandiseMyRequestsPage>(`/api/v1/merchandise/my-requests${qs ? `?${qs}` : ""}`, auth);
+  },
+  getMyMerchandiseRequest: (auth: AuthHeaders, id: string) =>
+    apiFetch<MerchandiseMyRequestOut>(`/api/v1/merchandise/my-requests/${id}`, auth),
+
+  // --- v2.25.0: HubSpot owner runtime config ---
+  getHubSpotOwners: (auth: AuthHeaders) =>
+    apiFetch<HubSpotOwnersOut>("/api/v1/admin/merchandise-requests/hubspot/owners", auth),
+  setHubSpotOwner: (auth: AuthHeaders, owner_id: string | null) =>
+    apiFetch<HubSpotOwnerConfig>("/api/v1/admin/merchandise-requests/hubspot/owner", auth, {
+      method: "PUT",
+      body: { owner_id },
+    }),
+
+  // --- v2.25.0: Notification recipient runtime config ---
+  getNotificationConfig: (auth: AuthHeaders) =>
+    apiFetch<NotificationConfig>("/api/v1/admin/merchandise-requests/notification-config", auth),
+  setNotificationConfig: (auth: AuthHeaders, recipients: string[]) =>
+    apiFetch<NotificationConfig>("/api/v1/admin/merchandise-requests/notification-config", auth, {
+      method: "PUT",
+      body: { recipients },
     }),
 };

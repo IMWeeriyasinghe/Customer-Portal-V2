@@ -8,7 +8,7 @@ to take effect. This module provides get/set that bypass the cached Settings.
 
 Well-known key constants (always access via these, never raw strings):
   CONFIG_HUBSPOT_OWNER                  → {"owner_id": str, "owner_name": str} | null
-  CONFIG_NOTIFICATION_RECIPIENTS        → {"to": [...], "cc": [...], "initialized": bool}
+  CONFIG_NOTIFICATION_RECIPIENTS        → {"emails": [...], "initialized": bool}
 """
 from __future__ import annotations
 
@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 CONFIG_HUBSPOT_OWNER = "hubspot_default_owner"
 CONFIG_NOTIFICATION_RECIPIENTS = "merchandise_notification_recipients"
 
-DEFAULT_NOTIFICATION_TO: list[str] = []
-DEFAULT_NOTIFICATION_CC: list[str] = []
+DEFAULT_NOTIFICATION_EMAILS: list[str] = ["cs@dijitalteam.com"]
 
 
 def get_runtime_config(db: Session, key: str, env: str) -> dict | None:
@@ -99,21 +98,14 @@ def get_hubspot_owner_id(db: Session, settings: Settings) -> str | None:
     return cfg.get("owner_id") if cfg else None
 
 
-def get_notification_recipients(db: Session, settings: Settings) -> dict[str, list[str]]:
+def get_notification_recipients(db: Session, settings: Settings) -> list[str]:
     """
-    Returns {"to": [...], "cc": [...]} for internal notifications.
+    Returns the flat list of notification recipient email addresses.
 
-    Supports CC recipients (e.g. a Business Partner added to CC) in addition
-    to the primary TO list. Configure via the Management Settings tab.
-
-    If config row is missing: return defaults (empty lists).
-    If initialized=True: use configured lists (may be empty by design).
-    If initialized=False or missing: return defaults.
+    Default: ["cs@dijitalteam.com"] when uninitialized.
+    If initialized=True: use configured list (may be empty by design).
     """
     cfg = get_runtime_config(db, CONFIG_NOTIFICATION_RECIPIENTS, settings.environment)
     if cfg is None or not cfg.get("initialized"):
-        return {"to": list(DEFAULT_NOTIFICATION_TO), "cc": list(DEFAULT_NOTIFICATION_CC)}
-    return {
-        "to": list(cfg.get("to") or []),
-        "cc": list(cfg.get("cc") or []),
-    }
+        return list(DEFAULT_NOTIFICATION_EMAILS)
+    return list(cfg.get("emails") or [])

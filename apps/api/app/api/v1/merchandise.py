@@ -53,16 +53,21 @@ from app.models.merchandise_request import (
     STATUS_UNCERTAIN,
     MerchandiseRequest,
 )
-from app.models.rbac import PERM_MERCHANDISE_REQUESTS_VIEW
+from app.models.rbac import PERM_MERCHANDISE_REQUESTS_MANAGE, PERM_MERCHANDISE_REQUESTS_VIEW
 from app.models.user import User
 from app.models.view_as import ViewAsSession
 from app.schemas.merchandise import (
     AdminLinkTicketIn,
+    AdminMerchandiseRequestDetailOut,
+    AdminMerchandiseRequestListItem,
+    AdminMerchandiseRequestListPage,
     AdminMerchandiseRequestOut,
     AdminMerchandiseRequestPage,
     AdminResolveIn,
     HubSpotCheckItemOut,
     HubSpotCheckOut,
+    HubSpotOwnerConfigOut,
+    HubSpotOwnersOut,
     MerchandiseCatalogueOut,
     MerchandiseClientOut,
     MerchandiseItemOut,
@@ -70,9 +75,26 @@ from app.schemas.merchandise import (
     MerchandiseMyRequestsPage,
     MerchandiseRequestIn,
     MerchandiseRequestOut,
+    NotificationConfigOut,
+    NotificationEventSummaryOut,
+    SetHubSpotOwnerIn,
+    SetNotificationConfigIn,
+    StageTransitionOut,
 )
 from app.schemas.merchandise_catalogue import ArtworkOut
+from app.integrations.hubspot.client import list_hubspot_owners
+from app.models.notification_event import MerchandiseNotificationEvent
+from app.models.stage_transition import MerchandiseStageTransition
+from app.services.audit import record_audit_event
 from app.services.client_services import merchandise_eligible_client_ids
+from app.services.runtime_config import (
+    CONFIG_HUBSPOT_OWNER,
+    CONFIG_NOTIFICATION_RECIPIENTS,
+    get_hubspot_owner_id,
+    get_notification_recipients,
+    get_runtime_config,
+    set_runtime_config,
+)
 from app.services.content_storage import get_merchandise_artwork_storage
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.image_sniff import sniff_image_content_type
@@ -585,24 +607,36 @@ def _my_request_out(
     req: MerchandiseRequest,
     settings: Settings,
     artwork: MerchandiseRequestArtwork | None,
+    client_name: str = "",
 ) -> MerchandiseMyRequestOut:
+    snap = req.product_snapshot or {}
+    item_label = _LABELS.get(req.item_key, req.item_key)
+    stage_name = req.fulfilment_stage_name
     return MerchandiseMyRequestOut(
         id=req.id,
         reference=req.reference,
         status=req.status,
         client_id=req.client_id,
+        client_name=client_name,
         item_key=req.item_key,
-        item_label=_LABELS.get(req.item_key, req.item_key),
+        item_label=item_label,
+        item_display_name=item_label,
         quantity=req.quantity or 1,
         custom_item_name=req.custom_item_name,
+        comment=req.comment,
         details=req.details or {},
-        product_snapshot=req.product_snapshot or None,
+        product_snapshot=snap or None,
+        product_name=snap.get("product_name"),
+        variant_description=snap.get("variant_label"),
+        product_thumbnail_url=snap.get("thumbnail_url") or snap.get("image_url"),
+        has_artwork=artwork is not None,
         artwork=_artwork_out(artwork),
         submitted_at=req.submitted_at,
         created_at=req.created_at,
         hubspot_ticket_id=req.hubspot_ticket_id if req.status == STATUS_SUBMITTED else None,
         fulfilment_stage=req.fulfilment_stage,
-        fulfilment_stage_name=req.fulfilment_stage_name,
+        fulfilment_stage_name=stage_name,
+        fulfilment_synced_label=_STAGE_DISPLAY.get(stage_name, None) if stage_name else None,
         fulfilment_last_stage_changed_at=req.fulfilment_last_stage_changed_at,
         message=_message(req, settings),
     )
@@ -635,10 +669,16 @@ def list_my_requests(
     has_more = len(rows) > _MY_REQUESTS_PAGE_SIZE
     page = rows[:_MY_REQUESTS_PAGE_SIZE]
     artworks = _artworks(db, [r.id for r in page])
+    total_count = q.count() if not cursor else 0
+    client_names = (
+        dict(db.query(Client.id, Client.name).filter(Client.id.in_({r.client_id for r in page})).all())
+        if page else {}
+    )
     next_cursor = _encode_cursor(page[-1].created_at, page[-1].id) if has_more and page else None
     return MerchandiseMyRequestsPage(
-        items=[_my_request_out(r, settings, artworks.get(r.id)) for r in page],
+        items=[_my_request_out(r, settings, artworks.get(r.id), client_names.get(r.client_id, "")) for r in page],
         next_cursor=next_cursor,
+        total_count=total_count,
     )
 
 
@@ -659,13 +699,41 @@ def get_my_request(
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
     artwork = _artworks(db, [req.id]).get(req.id)
-    return _my_request_out(req, settings, artwork)
+    client_name = db.query(Client.name).filter(Client.id == req.client_id).scalar() or ""
+    return _my_request_out(req, settings, artwork, client_name)
 
 
 # --------------------------------------------------------------------------- #
-# Management log (merchandise_requests.view)                                  #
+# Management log (merchandise_requests.view / manage)                         #
 # --------------------------------------------------------------------------- #
+_STAGE_DISPLAY: dict[str, str] = {
+    "New": "Received",
+    "In Progress": "In Progress",
+    "Waiting on Client": "Waiting on You",
+    "Ordered": "Ordered",
+    "Completed": "Completed",
+}
 _view = require_permission(PERM_MERCHANDISE_REQUESTS_VIEW)
+_manage = require_permission(PERM_MERCHANDISE_REQUESTS_MANAGE)
+
+
+try:
+    from cachetools import TTLCache
+    _owners_cache: TTLCache = TTLCache(maxsize=1, ttl=600)
+except ImportError:
+    _owners_cache = {}  # type: ignore[assignment]
+
+
+def _hubspot_ticket_url(ticket_id: str | None) -> str | None:
+    if not ticket_id:
+        return None
+    return f"https://app.hubspot.com/contacts/deals/{ticket_id}"
+
+
+def _thumbnail_url_from_snapshot(snapshot: dict | None) -> str | None:
+    if not snapshot:
+        return None
+    return snapshot.get("thumbnail_url") or snapshot.get("image_url")
 
 
 def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchandiseRequestOut]:
@@ -880,3 +948,310 @@ def admin_link(
     if not admin_link_ticket(db, req, actor_id=admin.id, ticket_id=payload.hubspot_ticket_id, note=payload.note):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only uncertain requests can be linked.")
     return _admin_out(db, [req])[0]
+
+
+# --------------------------------------------------------------------------- #
+# v2.25.1: Enriched admin list + detail                                       #
+# --------------------------------------------------------------------------- #
+
+def _admin_list_item_out(
+    db: Session,
+    rows: list[MerchandiseRequest],
+) -> list[AdminMerchandiseRequestListItem]:
+    artworks = _artworks(db, [r.id for r in rows])
+    names = (
+        dict(db.query(Client.id, Client.name).filter(Client.id.in_({r.client_id for r in rows})).all())
+        if rows
+        else {}
+    )
+    return [
+        AdminMerchandiseRequestListItem(
+            id=r.id,
+            reference=r.reference,
+            status=r.status,
+            client_id=r.client_id,
+            client_name=names.get(r.client_id, ""),
+            item_key=r.item_key,
+            item_label=_LABELS.get(r.item_key, r.item_key),
+            requester_name=r.requester_name,
+            requester_email=r.requester_email,
+            comment=r.comment,
+            quantity=r.quantity or 1,
+            custom_item_name=r.custom_item_name,
+            details=r.details or {},
+            product_id=r.product_id,
+            variant_id=r.variant_id,
+            product_snapshot=r.product_snapshot or None,
+            artwork=_artwork_out(artworks.get(r.id)),
+            hubspot_ticket_id=r.hubspot_ticket_id,
+            attempt_count=r.attempt_count,
+            last_error_code=r.last_error_code,
+            last_error=r.last_error,
+            environment=r.environment,
+            created_at=r.created_at,
+            submitted_at=r.submitted_at,
+            last_attempt_at=r.last_attempt_at,
+            reconciled_at=r.reconciled_at,
+            fulfilment_stage=r.fulfilment_stage,
+            fulfilment_stage_name=r.fulfilment_stage_name,
+            fulfilment_last_sync_at=r.fulfilment_last_sync_at,
+            thumbnail_url=_thumbnail_url_from_snapshot(r.product_snapshot),
+            hubspot_ticket_url=_hubspot_ticket_url(r.hubspot_ticket_id),
+        )
+        for r in rows
+    ]
+
+
+@admin_router.get("/enriched", response_model=AdminMerchandiseRequestListPage)
+def admin_list_requests_enriched(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    status_filter: str | None = Query(default=None, alias="status"),
+    client_id: uuid.UUID | None = Query(default=None),
+    admin: User = Depends(_view),
+    db: Session = Depends(get_db),
+) -> AdminMerchandiseRequestListPage:
+    """Enriched paginated list with fulfilment stage, thumbnail, HubSpot URL."""
+    query = db.query(MerchandiseRequest)
+    if status_filter:
+        if status_filter not in MERCHANDISE_STATUSES:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown status")
+        query = query.filter(MerchandiseRequest.status == status_filter)
+    if client_id:
+        query = query.filter(MerchandiseRequest.client_id == client_id)
+    total = query.count()
+    rows = (
+        query.order_by(MerchandiseRequest.created_at.desc(), MerchandiseRequest.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return AdminMerchandiseRequestListPage(
+        items=_admin_list_item_out(db, rows),
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@admin_router.get("/{request_id}/detail", response_model=AdminMerchandiseRequestDetailOut)
+def admin_get_request_detail(
+    request_id: uuid.UUID,
+    admin: User = Depends(_view),
+    db: Session = Depends(get_db),
+) -> AdminMerchandiseRequestDetailOut:
+    """Enriched detail view with fulfilment timeline (stage transitions + notification events)."""
+    req = _admin_get(db, request_id)
+    art = _artworks(db, [req.id]).get(req.id)
+    client_name = (
+        db.query(Client.name).filter(Client.id == req.client_id).scalar() or ""
+    )
+    transitions = (
+        db.query(MerchandiseStageTransition)
+        .filter(MerchandiseStageTransition.request_id == req.id)
+        .order_by(MerchandiseStageTransition.observed_at.asc())
+        .all()
+    )
+    events = (
+        db.query(MerchandiseNotificationEvent)
+        .filter(MerchandiseNotificationEvent.source_id == req.id)
+        .order_by(MerchandiseNotificationEvent.created_at.asc())
+        .all()
+    )
+    return AdminMerchandiseRequestDetailOut(
+        id=req.id,
+        reference=req.reference,
+        status=req.status,
+        client_id=req.client_id,
+        client_name=client_name,
+        item_key=req.item_key,
+        item_label=_LABELS.get(req.item_key, req.item_key),
+        requester_name=req.requester_name,
+        requester_email=req.requester_email,
+        comment=req.comment,
+        quantity=req.quantity or 1,
+        custom_item_name=req.custom_item_name,
+        details=req.details or {},
+        product_id=req.product_id,
+        variant_id=req.variant_id,
+        product_snapshot=req.product_snapshot or None,
+        artwork=_artwork_out(art),
+        hubspot_ticket_id=req.hubspot_ticket_id,
+        attempt_count=req.attempt_count,
+        last_error_code=req.last_error_code,
+        last_error=req.last_error,
+        environment=req.environment,
+        created_at=req.created_at,
+        submitted_at=req.submitted_at,
+        last_attempt_at=req.last_attempt_at,
+        reconciled_at=req.reconciled_at,
+        fulfilment_stage=req.fulfilment_stage,
+        fulfilment_stage_name=req.fulfilment_stage_name,
+        fulfilment_last_sync_at=req.fulfilment_last_sync_at,
+        thumbnail_url=_thumbnail_url_from_snapshot(req.product_snapshot),
+        hubspot_ticket_url=_hubspot_ticket_url(req.hubspot_ticket_id),
+        stage_transitions=[
+            StageTransitionOut(
+                id=t.id,
+                from_stage=t.from_stage,
+                to_stage=t.to_stage,
+                to_stage_name=t.to_stage_name,
+                observed_at=t.observed_at,
+                hubspot_updated_at=t.hubspot_updated_at,
+            )
+            for t in transitions
+        ],
+        notification_events=[
+            NotificationEventSummaryOut(
+                id=e.id,
+                event_type=e.event_type,
+                status=e.status,
+                sent_at=e.sent_at,
+                attempts=e.attempts,
+                recipient_count=e.recipient_count,
+            )
+            for e in events
+        ],
+    )
+
+
+# --------------------------------------------------------------------------- #
+# v2.25.1: HubSpot owner config (merchandise_requests.manage)                 #
+# --------------------------------------------------------------------------- #
+
+@admin_router.get("/hubspot/owners", response_model=HubSpotOwnersOut)
+def admin_list_hubspot_owners(
+    admin: User = Depends(_manage),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> HubSpotOwnersOut:
+    """List HubSpot owners for the connected portal (10-min TTL cache)."""
+    cache_key = f"owners:{settings.environment}"
+    if cache_key not in _owners_cache:
+        raw = list_hubspot_owners(settings)
+        _owners_cache[cache_key] = [
+            {
+                "id": str(o.get("id", "")),
+                "email": o.get("email", ""),
+                "first_name": o.get("firstName", ""),
+                "last_name": o.get("lastName", ""),
+                "is_active": not o.get("archived", False),
+            }
+            for o in raw
+            if o.get("id")
+        ]
+    owners = _owners_cache[cache_key]
+    current_id = get_hubspot_owner_id(db, settings)
+    cfg = get_runtime_config(db, CONFIG_HUBSPOT_OWNER, settings.environment)
+    source: str
+    if cfg is not None:
+        source = "db"
+    elif settings.hubspot_ticket_owner_id:
+        source = "env"
+    else:
+        source = "none"
+    current_name: str | None = None
+    if current_id:
+        matched = next((o for o in owners if o["id"] == current_id), None)
+        if matched:
+            current_name = f"{matched['first_name']} {matched['last_name']}".strip()
+    return HubSpotOwnersOut(
+        owners=owners,
+        current_owner_id=current_id,
+        current_owner_name=current_name,
+        source=source,
+    )
+
+
+@admin_router.put("/hubspot/owner", response_model=HubSpotOwnerConfigOut)
+def admin_set_hubspot_owner(
+    payload: SetHubSpotOwnerIn,
+    admin: User = Depends(_manage),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> HubSpotOwnerConfigOut:
+    """Set or clear the default HubSpot ticket owner for this environment."""
+    owner_name: str | None = None
+    if payload.owner_id:
+        cache_key = f"owners:{settings.environment}"
+        cached = _owners_cache.get(cache_key, [])
+        matched = next((o for o in cached if o["id"] == payload.owner_id), None)
+        if matched:
+            owner_name = f"{matched['first_name']} {matched['last_name']}".strip()
+    value = {"owner_id": payload.owner_id, "owner_name": owner_name} if payload.owner_id else None
+    set_runtime_config(db, CONFIG_HUBSPOT_OWNER, settings.environment, value, updated_by=admin.id)
+    db.commit()
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="merchandise.hubspot_owner_set",
+        correlation_id=str(admin.id),
+        details={"owner_id": payload.owner_id, "owner_name": owner_name},
+    )
+    cfg = get_runtime_config(db, CONFIG_HUBSPOT_OWNER, settings.environment)
+    source = "db" if cfg is not None else ("env" if settings.hubspot_ticket_owner_id else "none")
+    return HubSpotOwnerConfigOut(
+        owner_id=payload.owner_id,
+        owner_name=owner_name,
+        source=source,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# v2.25.1: Notification config (merchandise_requests.manage)                  #
+# --------------------------------------------------------------------------- #
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MAX_RECIPIENTS = 10
+
+
+def _validate_emails(emails: list[str], field: str) -> None:
+    for addr in emails:
+        if not _EMAIL_RE.match(addr):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid email in {field}: {addr!r}",
+            )
+
+
+@admin_router.get("/notification-config", response_model=NotificationConfigOut)
+def admin_get_notification_config(
+    admin: User = Depends(_manage),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> NotificationConfigOut:
+    """Get notification recipient configuration (flat email list)."""
+    cfg = get_runtime_config(db, CONFIG_NOTIFICATION_RECIPIENTS, settings.environment)
+    initialized = bool(cfg and cfg.get("initialized"))
+    recipients = get_notification_recipients(db, settings)
+    return NotificationConfigOut(recipients=recipients, initialized=initialized)
+
+
+@admin_router.put("/notification-config", response_model=NotificationConfigOut)
+def admin_set_notification_config(
+    payload: SetNotificationConfigIn,
+    admin: User = Depends(_manage),
+    _view_as_guard: None = Depends(require_no_active_view_as),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> NotificationConfigOut:
+    """Set notification recipients (flat list). Max 10, valid email addresses."""
+    emails = [e.strip().lower() for e in payload.recipients if e.strip()]
+    _validate_emails(emails, "recipients")
+    if len(emails) > _MAX_RECIPIENTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Maximum {_MAX_RECIPIENTS} recipients.",
+        )
+    value = {"emails": emails, "initialized": True}
+    set_runtime_config(db, CONFIG_NOTIFICATION_RECIPIENTS, settings.environment, value, updated_by=admin.id)
+    db.commit()
+    record_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="merchandise.notification_config_set",
+        correlation_id=str(admin.id),
+        details={"email_count": len(emails)},
+    )
+    return NotificationConfigOut(recipients=emails, initialized=True)

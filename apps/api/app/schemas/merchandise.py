@@ -101,18 +101,26 @@ class MerchandiseMyRequestOut(BaseModel):
     reference: str
     status: str
     client_id: uuid.UUID
+    client_name: str = ""
     item_key: str
     item_label: str
+    item_display_name: str = ""
     quantity: int = 1
     custom_item_name: str | None = None
     details: dict[str, str] = {}
     product_snapshot: dict | None = None
+    product_name: str | None = None
+    variant_description: str | None = None
+    product_thumbnail_url: str | None = None
+    has_artwork: bool = False
     artwork: ArtworkOut | None = None
+    comment: str | None = None
     submitted_at: datetime | None = None
     created_at: datetime
     hubspot_ticket_id: str | None = None
     fulfilment_stage: str | None = None
     fulfilment_stage_name: str | None = None
+    fulfilment_synced_label: str | None = None
     fulfilment_last_stage_changed_at: datetime | None = None
     message: str
 
@@ -120,6 +128,7 @@ class MerchandiseMyRequestOut(BaseModel):
 class MerchandiseMyRequestsPage(BaseModel):
     items: list[MerchandiseMyRequestOut]
     next_cursor: str | None = None
+    total_count: int = 0
 
 
 class AdminMerchandiseRequestOut(BaseModel):
@@ -188,3 +197,86 @@ class AdminResolveIn(BaseModel):
 
 class AdminLinkTicketIn(AdminResolveIn):
     hubspot_ticket_id: str = Field(min_length=1, max_length=64, pattern=r"^[0-9]+$")
+
+
+# --- v2.25.0 enriched admin schemas ---
+
+class StageTransitionOut(BaseModel):
+    id: uuid.UUID
+    from_stage: str | None = None
+    to_stage: str
+    to_stage_name: str | None = None
+    observed_at: datetime
+    hubspot_updated_at: datetime | None = None
+
+
+class NotificationEventSummaryOut(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    status: str
+    sent_at: datetime | None = None
+    attempts: int
+    recipient_count: int | None = None
+
+
+class AdminMerchandiseRequestDetailOut(AdminMerchandiseRequestOut):
+    """Extended detail view with fulfilment timeline."""
+    fulfilment_stage: str | None = None
+    fulfilment_stage_name: str | None = None
+    fulfilment_last_sync_at: datetime | None = None
+    thumbnail_url: str | None = None
+    hubspot_ticket_url: str | None = None
+    stage_transitions: list[StageTransitionOut] = []
+    notification_events: list[NotificationEventSummaryOut] = []
+
+
+class AdminMerchandiseRequestListItem(AdminMerchandiseRequestOut):
+    """List view with fulfilment stage and thumbnail."""
+    fulfilment_stage: str | None = None
+    fulfilment_stage_name: str | None = None
+    fulfilment_last_sync_at: datetime | None = None
+    thumbnail_url: str | None = None
+    hubspot_ticket_url: str | None = None
+
+
+class AdminMerchandiseRequestListPage(BaseModel):
+    items: list[AdminMerchandiseRequestListItem]
+    total: int
+    page: int
+    page_size: int
+
+
+# --- v2.25.0 runtime config schemas ---
+
+class HubSpotOwnerOut(BaseModel):
+    id: str
+    email: str
+    first_name: str
+    last_name: str
+    is_active: bool
+
+
+class HubSpotOwnersOut(BaseModel):
+    owners: list[HubSpotOwnerOut]
+    current_owner_id: str | None = None
+    current_owner_name: str | None = None
+    source: str = "none"
+
+
+class HubSpotOwnerConfigOut(BaseModel):
+    owner_id: str | None = None
+    owner_name: str | None = None
+    source: str
+
+
+class SetHubSpotOwnerIn(BaseModel):
+    owner_id: str | None = None
+
+
+class SetNotificationConfigIn(BaseModel):
+    recipients: list[str]
+
+
+class NotificationConfigOut(BaseModel):
+    recipients: list[str]
+    initialized: bool

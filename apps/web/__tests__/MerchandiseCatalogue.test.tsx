@@ -8,6 +8,7 @@ let mockReadOnly = false;
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services/merchandise",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 // Stable identity, like the memoized headers lib/useAuth.ts provides in the app.
 const AUTH = { headers: { Authorization: "Bearer fake" }, viewAsKey: null, loading: false };
