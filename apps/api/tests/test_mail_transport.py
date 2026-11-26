@@ -247,6 +247,7 @@ def test_only_the_invitations_api_reaches_the_mail_transport():
         root / "api" / "v1" / "invitations.py",
         root / "services" / "mail" / "__init__.py",
         root / "services" / "mail" / "transport.py",
+        root / "services" / "notifications" / "merchandise_notifications.py",
     }
     offenders = []
     for path in root.rglob("*.py"):

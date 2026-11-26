@@ -10,16 +10,13 @@ import {
   ApiError,
   type AdminMerchandiseRequest,
   type AuthHeaders,
+  type DirectoryOwnerMatch,
+  type DirectoryPerson,
   type HubSpotCheck,
   type HubSpotCheckItem,
-  type HubSpotOwner,
-  type HubSpotOwnerConfig,
-  type HubSpotOwnersOut,
   type MerchandiseStatus,
-  type NotificationConfig,
-  type StageTransitionOut,
-  type NotificationEventSummaryOut,
 } from "@/lib/api";
+import { DirectorySearchInput } from "@/components/admin/DirectorySearchInput";
 
 const PAGE_SIZE = 25;
 const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
@@ -461,7 +458,7 @@ function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
               ? "Ready: every required check passed."
               : "Not ready for live tickets: resolve the items below that are not marked Pass."}
           </p>
-          <ul className="mt-2 divide-y rounded-lg border" style={border}>
+          <ul className="mt-2 divide-y divide-gray-200 rounded-lg border" style={border}>
             {result.checks.map((c) => (
               <li key={c.check} className="flex flex-wrap items-start gap-3 px-3 py-2 text-sm">
                 <span className={`inline-flex min-w-[7rem] justify-center rounded-full px-2 py-0.5 text-xs font-semibold ${CHECK_STATUS[c.status].cls}`}>
@@ -489,7 +486,6 @@ function MerchandiseSettingsTab({
   headers: AuthHeaders;
   viewAsActive: boolean;
 }) {
-  const border = { borderColor: "var(--dt-border-base)" };
   return (
     <div className="space-y-6">
       <HubSpotOwnerPanel headers={headers} viewAsActive={viewAsActive} />
@@ -506,37 +502,72 @@ function HubSpotOwnerPanel({
   viewAsActive: boolean;
 }) {
   const border = { borderColor: "var(--dt-border-base)" };
-  const [owners, setOwners] = useState<HubSpotOwner[]>([]);
   const [currentOwnerId, setCurrentOwnerId] = useState<string | null>(null);
+  const [currentOwnerName, setCurrentOwnerName] = useState<string | null>(null);
   const [source, setSource] = useState<string>("none");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [selected, setSelected] = useState<string>("");
+  const [selectedMatch, setSelectedMatch] = useState<DirectoryOwnerMatch | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     setLoading(true);
     api.getHubSpotOwners(headers)
       .then((res) => {
-        setOwners(res.owners);
         setCurrentOwnerId(res.current_owner_id ?? null);
+        setCurrentOwnerName(res.current_owner_name ?? null);
         setSource(res.source ?? "none");
-        setSelected(res.current_owner_id ?? "");
       })
-      .catch(() => setNotice({ kind: "error", text: "Could not load HubSpot owners." }))
+      .catch(() => setNotice({ kind: "error", text: "Could not load current owner." }))
       .finally(() => setLoading(false));
   }, [headers]);
 
+  function handleOwnerSelect(person: DirectoryPerson) {
+    const match = person as DirectoryOwnerMatch;
+    if (match.hubspot_match_status === "no_match") {
+      setNotice({ kind: "error", text: `${match.display_name} does not have a matching active HubSpot owner account.` });
+      setSelectedMatch(null);
+      return;
+    }
+    if (match.hubspot_match_status === "inactive") {
+      setNotice({ kind: "error", text: `${match.display_name} has a HubSpot account but it is inactive.` });
+      setSelectedMatch(null);
+      return;
+    }
+    setSelectedMatch(match);
+    setNotice(null);
+  }
+
   async function save() {
+    const ownerId = selectedMatch?.hubspot_owner_id ?? null;
     setSaving(true);
     setNotice(null);
     try {
-      const res = await api.setHubSpotOwner(headers, selected || null);
+      const res = await api.setHubSpotOwner(headers, ownerId);
       setCurrentOwnerId(res.owner_id ?? null);
+      setCurrentOwnerName(res.owner_name ?? null);
       setSource(res.source ?? "db");
+      setSelectedMatch(null);
       setNotice({ kind: "ok", text: res.owner_id ? `Owner set to ${res.owner_name ?? res.owner_id}.` : "Owner cleared." });
     } catch (e) {
       setNotice({ kind: "error", text: e instanceof ApiError ? e.message : "Could not save." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function clear() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.setHubSpotOwner(headers, null);
+      setCurrentOwnerId(null);
+      setCurrentOwnerName(null);
+      setSource(res.source ?? "db");
+      setSelectedMatch(null);
+      setNotice({ kind: "ok", text: "Owner cleared — tickets will have no assigned owner." });
+    } catch (e) {
+      setNotice({ kind: "error", text: e instanceof ApiError ? e.message : "Could not clear." });
     } finally {
       setSaving(false);
     }
@@ -548,51 +579,69 @@ function HubSpotOwnerPanel({
         Default HubSpot ticket owner
       </h3>
       <p className="mt-0.5 text-sm text-slate-500">
-        The HubSpot user assigned as owner when a new ticket is created.
-        {source === "env" && " (Currently sourced from environment variable — override below.)"}
-        {source === "db" && " (Configured here.)"}
-        {source === "none" && " (Not configured — tickets will have no assigned owner.)"}
+        Search the organisation directory to find the person who should own new HubSpot tickets.
+        The selected person must have an active HubSpot account.
       </p>
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
           {notice.text}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        {loading ? (
-          <span className="text-sm text-slate-500">Loading owners…</span>
-        ) : (
-          <>
-            <div>
-              <label htmlFor="hubspot-owner-select" className="mb-1 block text-sm font-medium">Owner</label>
-              <select
-                id="hubspot-owner-select"
-                value={selected}
-                onChange={(e) => setSelected(e.target.value)}
-                disabled={viewAsActive || saving}
-                className="rounded-md border bg-white px-3 py-2 text-sm disabled:opacity-60"
-                style={border}
-              >
-                <option value="">— No owner —</option>
-                {owners.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.first_name} {o.last_name} ({o.email})
-                  </option>
-                ))}
-              </select>
+      {loading ? (
+        <span className="mt-3 block text-sm text-slate-500">Loading…</span>
+      ) : (
+        <div className="mt-3 space-y-3">
+          {currentOwnerId && (
+            <div className="flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">
+              <span className="font-medium">Current owner:</span>
+              <span>{currentOwnerName ?? currentOwnerId}</span>
+              <span className="text-xs text-green-700">({source === "env" ? "environment variable" : "configured"})</span>
             </div>
+          )}
+          {!currentOwnerId && (
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              No owner configured — tickets will have no assigned owner.
+            </div>
+          )}
+          {selectedMatch && (
+            <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <span className="font-medium">Selected:</span>
+              <span>{selectedMatch.display_name} ({selectedMatch.email})</span>
+              <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">HubSpot ✓</span>
+              <button type="button" onClick={() => setSelectedMatch(null)} className="text-xs text-blue-700 underline">Cancel</button>
+            </div>
+          )}
+          <DirectorySearchInput
+            headers={headers}
+            mode="owner"
+            placeholder="Search directory for ticket owner…"
+            disabled={viewAsActive || saving}
+            onSelect={handleOwnerSelect}
+          />
+          <div className="flex gap-2">
             <button
               type="button"
-              disabled={viewAsActive || saving}
+              disabled={viewAsActive || saving || !selectedMatch}
               onClick={() => void save()}
               className="rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
               style={{ background: "var(--dt-brand-orange)" }}
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? "Saving…" : "Save owner"}
             </button>
-          </>
-        )}
-      </div>
+            {currentOwnerId && (
+              <button
+                type="button"
+                disabled={viewAsActive || saving}
+                onClick={() => void clear()}
+                className="rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-60"
+                style={border}
+              >
+                Clear owner
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -608,10 +657,9 @@ function NotificationRecipientsPanel({
 }) {
   const border = { borderColor: "var(--dt-border-base)" };
   const [emails, setEmails] = useState<string[]>([]);
-  const [initialized, setInitialized] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [inputVal, setInputVal] = useState("");
+  const [manualInput, setManualInput] = useState("");
   const [inputErr, setInputErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
@@ -620,21 +668,29 @@ function NotificationRecipientsPanel({
     api.getNotificationConfig(headers)
       .then((res) => {
         setEmails(res.recipients);
-        setInitialized(res.initialized);
       })
       .catch(() => setNotice({ kind: "error", text: "Could not load notification config." }))
       .finally(() => setLoading(false));
   }, [headers]);
 
-  function addEmail() {
-    const v = inputVal.trim().toLowerCase();
+  function addEmail(email: string) {
+    const v = email.trim().toLowerCase();
     if (!v) return;
     if (!EMAIL_RE.test(v)) { setInputErr("Invalid email address."); return; }
     if (emails.includes(v)) { setInputErr("Already in the list."); return; }
     if (emails.length >= 10) { setInputErr("Maximum 10 recipients."); return; }
     setEmails((prev) => [...prev, v]);
-    setInputVal("");
+    setManualInput("");
     setInputErr(null);
+  }
+
+  function handleDirectorySelect(person: DirectoryPerson) {
+    const email = person.email || person.upn;
+    if (!email) {
+      setInputErr("Selected person has no email address.");
+      return;
+    }
+    addEmail(email);
   }
 
   async function save() {
@@ -643,7 +699,6 @@ function NotificationRecipientsPanel({
     try {
       const res = await api.setNotificationConfig(headers, emails);
       setEmails(res.recipients);
-      setInitialized(res.initialized);
       setNotice({ kind: "ok", text: "Notification recipients saved." });
     } catch (e) {
       setNotice({ kind: "error", text: e instanceof ApiError ? e.message : "Could not save." });
@@ -659,6 +714,7 @@ function NotificationRecipientsPanel({
       </h3>
       <p className="mt-0.5 text-sm text-slate-500">
         These addresses receive an internal email for every new merchandise request.
+        Search the organisation directory or enter an email address manually.
       </p>
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
@@ -692,13 +748,24 @@ function NotificationRecipientsPanel({
               ))}
             </ul>
           )}
+          <div className="space-y-2">
+            <label className="block text-sm font-medium">Search directory</label>
+            <DirectorySearchInput
+              headers={headers}
+              mode="person"
+              placeholder="Search by name or email…"
+              disabled={viewAsActive || saving || emails.length >= 10}
+              onSelect={handleDirectorySelect}
+            />
+          </div>
           <div className="flex flex-wrap items-start gap-2">
             <div className="flex flex-col gap-1">
+              <label className="text-xs text-slate-500">Or enter manually</label>
               <input
                 type="email"
-                value={inputVal}
-                onChange={(e) => { setInputVal(e.target.value); setInputErr(null); }}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addEmail(); } }}
+                value={manualInput}
+                onChange={(e) => { setManualInput(e.target.value); setInputErr(null); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addEmail(manualInput); } }}
                 placeholder="e.g. cs@dijitalteam.com"
                 disabled={viewAsActive || saving || emails.length >= 10}
                 className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60"
@@ -708,9 +775,9 @@ function NotificationRecipientsPanel({
             </div>
             <button
               type="button"
-              onClick={addEmail}
-              disabled={viewAsActive || saving || !inputVal.trim() || emails.length >= 10}
-              className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-50"
+              onClick={() => addEmail(manualInput)}
+              disabled={viewAsActive || saving || !manualInput.trim() || emails.length >= 10}
+              className="mt-5 rounded-md border px-3 py-1.5 text-sm disabled:opacity-50"
               style={border}
             >
               Add

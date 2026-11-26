@@ -41,6 +41,7 @@ from app.integrations.hubspot.client import (
     check_hubspot_configuration,
     get_ticket_transport,
     hubspot_ready,
+    list_hubspot_owners,
 )
 from app.models.client import Client
 from app.models.merchandise_catalogue import MerchandiseRequestArtwork
@@ -53,7 +54,9 @@ from app.models.merchandise_request import (
     STATUS_UNCERTAIN,
     MerchandiseRequest,
 )
+from app.models.notification_event import MerchandiseNotificationEvent
 from app.models.rbac import PERM_MERCHANDISE_REQUESTS_MANAGE, PERM_MERCHANDISE_REQUESTS_VIEW
+from app.models.stage_transition import MerchandiseStageTransition
 from app.models.user import User
 from app.models.view_as import ViewAsSession
 from app.schemas.merchandise import (
@@ -64,6 +67,9 @@ from app.schemas.merchandise import (
     AdminMerchandiseRequestOut,
     AdminMerchandiseRequestPage,
     AdminResolveIn,
+    DirectoryOwnerMatchOut,
+    DirectoryPersonOut,
+    DirectorySearchOut,
     HubSpotCheckItemOut,
     HubSpotCheckOut,
     HubSpotOwnerConfigOut,
@@ -82,19 +88,8 @@ from app.schemas.merchandise import (
     StageTransitionOut,
 )
 from app.schemas.merchandise_catalogue import ArtworkOut
-from app.integrations.hubspot.client import list_hubspot_owners
-from app.models.notification_event import MerchandiseNotificationEvent
-from app.models.stage_transition import MerchandiseStageTransition
 from app.services.audit import record_audit_event
 from app.services.client_services import merchandise_eligible_client_ids
-from app.services.runtime_config import (
-    CONFIG_HUBSPOT_OWNER,
-    CONFIG_NOTIFICATION_RECIPIENTS,
-    get_hubspot_owner_id,
-    get_notification_recipients,
-    get_runtime_config,
-    set_runtime_config,
-)
 from app.services.content_storage import get_merchandise_artwork_storage
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.image_sniff import sniff_image_content_type
@@ -123,6 +118,14 @@ from app.services.merchandise_products import (
     selection_snapshot,
 )
 from app.services.permissions import PermissionSet, compute_permissions
+from app.services.runtime_config import (
+    CONFIG_HUBSPOT_OWNER,
+    CONFIG_NOTIFICATION_RECIPIENTS,
+    get_hubspot_owner_id,
+    get_notification_recipients,
+    get_runtime_config,
+    set_runtime_config,
+)
 from app.services.scope import Scope, compute_scope
 
 router = APIRouter(prefix="/merchandise", tags=["client-services"])
@@ -1255,3 +1258,123 @@ def admin_set_notification_config(
         details={"email_count": len(emails)},
     )
     return NotificationConfigOut(recipients=emails, initialized=True)
+
+
+# ---------------------------------------------------------------------------
+# v2.25.2: Entra directory search for owner / recipient pickers
+# ---------------------------------------------------------------------------
+
+def _graph_client():
+    from app.integrations.graph.directory_client import GraphDirectoryClient
+    return GraphDirectoryClient()
+
+
+def _person_from_graph(u: dict) -> DirectoryPersonOut:
+    return DirectoryPersonOut(
+        object_id=u.get("id", ""),
+        display_name=u.get("displayName", ""),
+        email=(u.get("mail") or "").strip().lower() or None,
+        upn=(u.get("userPrincipalName") or "").strip() or None,
+        job_title=u.get("jobTitle") or None,
+        department=u.get("department") or None,
+        has_photo=False,
+    )
+
+
+@admin_router.get("/directory/search", response_model=DirectorySearchOut)
+def admin_directory_search(
+    q: str = Query("", min_length=0, max_length=100),
+    admin: User = Depends(_view),
+    settings: Settings = Depends(get_settings),
+) -> DirectorySearchOut:
+    """Search Entra ID directory for users by name or email (bounded, server-side)."""
+    query = q.strip()
+    if len(query) < 2:
+        return DirectorySearchOut(results=[], query=query)
+    try:
+        client = _graph_client()
+        raw = client.search_users(query, limit=15)
+        results = [_person_from_graph(u) for u in raw if u.get("id")]
+    except Exception as exc:
+        logger.warning("directory search failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Directory search is temporarily unavailable.",
+        ) from exc
+    return DirectorySearchOut(results=results, query=query)
+
+
+@admin_router.get("/directory/search-owners", response_model=list[DirectoryOwnerMatchOut])
+def admin_directory_search_owners(
+    q: str = Query("", min_length=0, max_length=100),
+    admin: User = Depends(_view),
+    settings: Settings = Depends(get_settings),
+) -> list[DirectoryOwnerMatchOut]:
+    """Search Entra directory and cross-reference with HubSpot owners."""
+    query = q.strip()
+    if len(query) < 2:
+        return []
+    try:
+        client = _graph_client()
+        raw_users = client.search_users(query, limit=15)
+    except Exception as exc:
+        logger.warning("directory search failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Directory search is temporarily unavailable.",
+        ) from exc
+
+    try:
+        hs_owners = list_hubspot_owners(settings)
+        owner_by_email = {
+            (o.get("email") or "").strip().lower(): o
+            for o in hs_owners
+            if o.get("email")
+        }
+    except Exception:  # noqa: BLE001
+        owner_by_email = {}
+
+    results: list[DirectoryOwnerMatchOut] = []
+    for u in raw_users:
+        if not u.get("id"):
+            continue
+        person = _person_from_graph(u)
+        email_lower = (person.email or "").lower()
+        hs_owner = owner_by_email.get(email_lower)
+        if hs_owner:
+            is_active = not hs_owner.get("archived", False)
+            match_status = "matched" if is_active else "inactive"
+            results.append(DirectoryOwnerMatchOut(
+                **person.model_dump(),
+                hubspot_owner_id=str(hs_owner.get("id", "")),
+                hubspot_owner_active=is_active,
+                hubspot_match_status=match_status,
+            ))
+        else:
+            results.append(DirectoryOwnerMatchOut(
+                **person.model_dump(),
+                hubspot_match_status="no_match",
+            ))
+    return results
+
+
+@admin_router.get("/directory/photo/{object_id}")
+def admin_directory_photo(
+    object_id: str,
+    admin: User = Depends(_view),
+) -> Response:
+    """Proxy a user's Entra profile photo (48x48). Returns 404 if unavailable."""
+    if not re.match(r"^[0-9a-f-]{36}$", object_id, re.IGNORECASE):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid object ID.")
+    try:
+        client = _graph_client()
+        photo_bytes = client.get_user_photo(object_id)
+    except Exception:  # noqa: BLE001
+        photo_bytes = None
+    if photo_bytes is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not available.")
+    return Response(
+        content=photo_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )

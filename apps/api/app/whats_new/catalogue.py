@@ -75,8 +75,8 @@ RELEASES: tuple[Release, ...] = (
                 id="wn-2.25.0-fulfilment-tracking",
                 title="Track your request through fulfilment",
                 description=(
-                    "Your Requests now shows the live HubSpot stage for each submitted request "
-                    "so you can see exactly where it is in fulfilment."
+                    "Your Requests now shows the live fulfilment stage for each submitted request "
+                    "so you can track exactly where it is."
                 ),
                 category="merchandise",
                 icon="check",

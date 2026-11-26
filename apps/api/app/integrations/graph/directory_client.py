@@ -33,6 +33,7 @@ from typing import Any
 import httpx
 
 _USER_SELECT_FIELDS = "id,displayName,userPrincipalName,mail,otherMails,userType,externalUserState,createdDateTime"
+_SEARCH_SELECT_FIELDS = "id,displayName,userPrincipalName,mail,jobTitle,department"
 
 
 class GraphDirectoryError(Exception):
@@ -132,3 +133,77 @@ class GraphDirectoryClient:
             all_users.extend(data.get("value", []))
             url = data.get("@odata.nextLink") or ""
         return all_users
+
+    def search_users(self, query: str, *, limit: int = 15) -> list[dict]:
+        """
+        Search directory users by display name or email using ``$filter``
+        with ``startswith``. Returns up to ``limit`` results. Uses
+        ``User.Read.All`` (already consented for the full sync).
+
+        Falls back to ``$search`` with ``ConsistencyLevel: eventual`` if
+        the ``$filter`` approach returns nothing — ``$search`` supports
+        substring matching but requires the advanced query header.
+        """
+        if not query or not query.strip():
+            return []
+        token = self._acquire_token()
+        q = query.strip().replace("'", "''")
+        filter_url = (
+            f"{self._base_url}/users?"
+            f"$select={_SEARCH_SELECT_FIELDS}"
+            f"&$top={limit}"
+            f"&$filter=startswith(displayName,'{q}')"
+            f" or startswith(mail,'{q}') or startswith(userPrincipalName,'{q}')"
+            f"&$orderby=displayName"
+        )
+        data = self._request_with_retry(filter_url, token=token)
+        results = data.get("value", [])
+        if results:
+            return results[:limit]
+        search_url = (
+            f"{self._base_url}/users?"
+            f"$select={_SEARCH_SELECT_FIELDS}"
+            f"&$top={limit}"
+            f"&$search=\"displayName:{q}\" OR \"mail:{q}\""
+            f"&$orderby=displayName"
+        )
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "ConsistencyLevel": "eventual",
+        }
+        for attempt in range(1, self._max_retries + 1):
+            try:
+                response = self._get(search_url, headers=headers)
+            except Exception:  # noqa: BLE001
+                if attempt < self._max_retries:
+                    self._sleep(self._backoff_base * (2 ** (attempt - 1)))
+                continue
+            status_code = getattr(response, "status_code", 0)
+            if status_code in (401, 403):
+                raise GraphPermissionError(f"search GET returned {status_code}")
+            if status_code == 429 or status_code >= 500:
+                if attempt < self._max_retries:
+                    self._sleep(self._backoff_base * (2 ** (attempt - 1)))
+                continue
+            if status_code >= 400:
+                return []
+            return (response.json().get("value", []))[:limit]
+        return []
+
+    def get_user_photo(self, object_id: str) -> bytes | None:
+        """Return raw JPEG bytes for a user's profile photo, or None."""
+        token = self._acquire_token()
+        url = f"{self._base_url}/users/{object_id}/photos/48x48/$value"
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            if self._http_get is not None:
+                response = self._http_get(url, headers=headers)
+            else:
+                import httpx as _httpx
+                response = _httpx.get(url, headers=headers, timeout=self._TIMEOUT_SECONDS)
+            if getattr(response, "status_code", 0) == 200:
+                return response.content
+        except Exception:  # noqa: BLE001
+            pass
+        return None
