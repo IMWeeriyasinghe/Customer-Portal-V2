@@ -552,6 +552,27 @@ export interface NotificationConfig {
   initialized: boolean;
 }
 
+export interface DirectoryPerson {
+  object_id: string;
+  display_name: string;
+  email: string | null;
+  upn: string | null;
+  job_title: string | null;
+  department: string | null;
+  has_photo: boolean;
+}
+
+export interface DirectorySearchResult {
+  results: DirectoryPerson[];
+  query: string;
+}
+
+export interface DirectoryOwnerMatch extends DirectoryPerson {
+  hubspot_owner_id: string | null;
+  hubspot_owner_active: boolean;
+  hubspot_match_status: "matched" | "inactive" | "no_match";
+}
+
 export interface AdminClientDocumentPage {
   items: AdminClientDocument[];
   total: number;
@@ -2800,4 +2821,12 @@ export const api = {
       method: "PUT",
       body: { recipients },
     }),
+
+  // --- v2.25.2: Entra directory search ---
+  searchDirectory: (auth: AuthHeaders, q: string) =>
+    apiFetch<DirectorySearchResult>(`/api/v1/admin/merchandise-requests/directory/search?q=${encodeURIComponent(q)}`, auth),
+  searchDirectoryOwners: (auth: AuthHeaders, q: string) =>
+    apiFetch<DirectoryOwnerMatch[]>(`/api/v1/admin/merchandise-requests/directory/search-owners?q=${encodeURIComponent(q)}`, auth),
+  directoryPhotoUrl: (objectId: string) =>
+    `/api/v1/admin/merchandise-requests/directory/photo/${objectId}`,
 };

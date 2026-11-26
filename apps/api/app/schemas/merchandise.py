@@ -280,3 +280,24 @@ class SetNotificationConfigIn(BaseModel):
 class NotificationConfigOut(BaseModel):
     recipients: list[str]
     initialized: bool
+
+
+class DirectoryPersonOut(BaseModel):
+    object_id: str
+    display_name: str
+    email: str | None = None
+    upn: str | None = None
+    job_title: str | None = None
+    department: str | None = None
+    has_photo: bool = False
+
+
+class DirectorySearchOut(BaseModel):
+    results: list[DirectoryPersonOut]
+    query: str
+
+
+class DirectoryOwnerMatchOut(DirectoryPersonOut):
+    hubspot_owner_id: str | None = None
+    hubspot_owner_active: bool = False
+    hubspot_match_status: str = "no_match"

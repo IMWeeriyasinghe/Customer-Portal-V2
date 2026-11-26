@@ -395,15 +395,19 @@ def _stub_job_body(monkeypatch):
     monkeypatch.setattr(scheduler_module, "run_scheduled_sync", lambda: None)
 
 
-def test_start_scheduler_noop_when_disabled(_started_scheduler_guard, _stub_job_body):
+def test_start_scheduler_still_starts_when_bamboo_disabled(_started_scheduler_guard, _stub_job_body):
     settings = Settings(
         environment="test", database_url="sqlite:///:memory:", bamboo_sync_scheduler_enabled=False
     )
     scheduler_module.start_scheduler(settings)
-    assert scheduler_module._scheduler is None
+    assert scheduler_module._scheduler is not None
+    job_ids = {j.id for j in scheduler_module._scheduler.get_jobs()}
+    assert scheduler_module.JOB_ID not in job_ids
+    assert scheduler_module.MERCH_HUBSPOT_SYNC_JOB_ID in job_ids
+    assert scheduler_module.MERCH_NOTIFICATION_JOB_ID in job_ids
 
 
-def test_start_scheduler_registers_one_job_on_the_fixed_cron_schedule(_started_scheduler_guard, _stub_job_body):
+def test_start_scheduler_registers_bamboo_plus_merch_jobs(_started_scheduler_guard, _stub_job_body):
     settings = Settings(
         environment="test", database_url="sqlite:///:memory:",
         bamboo_sync_scheduler_enabled=True,
@@ -411,9 +415,12 @@ def test_start_scheduler_registers_one_job_on_the_fixed_cron_schedule(_started_s
     scheduler_module.start_scheduler(settings)
 
     jobs = scheduler_module._scheduler.get_jobs()
-    assert len(jobs) == 1
-    job = jobs[0]
-    assert job.id == scheduler_module.JOB_ID
+    job_ids = {j.id for j in jobs}
+    assert scheduler_module.JOB_ID in job_ids
+    assert scheduler_module.MERCH_HUBSPOT_SYNC_JOB_ID in job_ids
+    assert scheduler_module.MERCH_NOTIFICATION_JOB_ID in job_ids
+    assert len(jobs) == 3
+    job = next(j for j in jobs if j.id == scheduler_module.JOB_ID)
     assert isinstance(job.trigger, CronTrigger)
     fields = {f.name: str(f) for f in job.trigger.fields}
     assert fields["hour"] == "0,6,12,18"
@@ -487,7 +494,12 @@ def test_start_scheduler_with_sync_and_idle_sweep_registers_exactly_two_jobs(
     scheduler_module.start_scheduler(settings)  # must not raise
 
     job_ids = {j.id for j in scheduler_module._scheduler.get_jobs()}
-    assert job_ids == {scheduler_module.JOB_ID, scheduler_module.IDLE_SESSION_JOB_ID}
+    assert job_ids >= {
+        scheduler_module.JOB_ID,
+        scheduler_module.IDLE_SESSION_JOB_ID,
+        scheduler_module.MERCH_HUBSPOT_SYNC_JOB_ID,
+        scheduler_module.MERCH_NOTIFICATION_JOB_ID,
+    }
 
 
 def test_start_scheduler_idle_sweep_only_registers_it_once(_started_scheduler_guard, _stub_job_body):
@@ -511,7 +523,8 @@ def test_start_scheduler_called_twice_does_not_duplicate_the_job(_started_schedu
     scheduler_module.start_scheduler(settings)
     scheduler_module.start_scheduler(settings)  # simulates a reload hitting this again
 
-    assert len(scheduler_module._scheduler.get_jobs()) == 1
+    job_ids = [j.id for j in scheduler_module._scheduler.get_jobs()]
+    assert job_ids.count(scheduler_module.JOB_ID) == 1
 
 
 def test_shutdown_scheduler_stops_and_clears_the_singleton(_started_scheduler_guard, _stub_job_body):

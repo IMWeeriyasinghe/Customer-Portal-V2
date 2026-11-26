@@ -107,7 +107,7 @@ describe("Client Services navigation", () => {
     expect(hrefs.indexOf("/admin")).toBe(hrefs.indexOf("/whats-new") + 1);
   });
 
-  it("is shown only when /me reports an eligible service", () => {
+  it("is shown for all authenticated users regardless of eligible services", () => {
     mockServices = { brochures: ["c-a"] };
     const { unmount } = render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
     expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
@@ -115,25 +115,25 @@ describe("Client Services navigation", () => {
 
     mockServices = {};
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(screen.queryByRole("link", { name: /Client Services/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
   });
 
-  it("stays hidden for an older API that omits client_services", () => {
+  it("is shown even when API omits client_services", () => {
     mockServices = undefined;
     render(<Sidebar collapsed={false} onToggleCollapse={() => {}} />);
-    expect(screen.queryByRole("link", { name: /Client Services/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
   });
 });
 
 // ---- hub ------------------------------------------------------------------
 describe("ServicesHub", () => {
-  it("lists only eligible services and never a merchandise card", () => {
+  it("shows both service cards to all authenticated users", () => {
     mockServices = { brochures: ["c-a"] };
     render(<ServicesHub />);
     const list = screen.getByRole("list", { name: "Available client services" });
-    expect(within(list).getAllByRole("link")).toHaveLength(1);
+    expect(within(list).getAllByRole("link")).toHaveLength(2);
     expect(within(list).getByRole("link", { name: /Brochures & Documents/ })).toHaveAttribute("href", "/services/brochures");
-    expect(screen.queryByText(/Merchandise/)).not.toBeInTheDocument();
+    expect(within(list).getByRole("link", { name: /Merchandise/ })).toHaveAttribute("href", "/services/merchandise");
   });
 
   it("links each card to its service page for a user eligible for both", () => {
@@ -144,9 +144,11 @@ describe("ServicesHub", () => {
     expect(within(list).getByRole("link", { name: /Merchandise Requests/ })).toHaveAttribute("href", "/services/merchandise");
   });
 
-  it("shows an empty state when nothing is available", () => {
+  it("shows both cards even when user has no eligible services", () => {
+    mockServices = {};
     render(<ServicesHub />);
-    expect(screen.getByText(/No client services are available/)).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Available client services" });
+    expect(within(list).getAllByRole("link")).toHaveLength(2);
   });
 });
 
@@ -443,7 +445,7 @@ describe("Client Services single navigation link", () => {
       "Calendar",
       "Client Services",
     ]);
-    expect(Object.keys(NAV_ITEMS[4]).sort()).toEqual(["clientServicesOnly", "href", "icon", "label"]);
+    expect(Object.keys(NAV_ITEMS[4]).sort()).toEqual(["href", "icon", "label"]);
   });
 
   it.each(shells)("%s: one plain link to /services, no toggle and no submenu", (_name, renderShell) => {
@@ -512,11 +514,11 @@ describe("Client Services single navigation link", () => {
     expect(link()).toHaveAttribute("href", "/services");
   });
 
-  it.each(shells)("%s: hidden for an ineligible admin with Management permissions", (_name, renderShell) => {
+  it.each(shells)("%s: visible for an admin with no eligible services", (_name, renderShell) => {
     mockServices = {};
     mockPermissions = ["client_documents.manage", "merchandise_requests.view"];
     renderShell();
-    expect(within(primary()).queryByRole("link", { name: /Client Services/ })).not.toBeInTheDocument();
+    expect(within(primary()).getByRole("link", { name: /Client Services/ })).toHaveAttribute("href", "/services");
     expect(within(primary()).getByRole("link", { name: /Management/ })).toBeInTheDocument();
   });
 });
