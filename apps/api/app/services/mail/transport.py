@@ -64,7 +64,6 @@ class MailMessage:
     # production policy). The transport's own allowlist guard is then a no-op
     # backstop - the allowlist is still enforced, just one layer up.
     policy_approved: bool = False
-    # CC recipients (v2.25.0 — supports Julian-in-CC requirement).
     cc: tuple[str, ...] = ()
     # Inline (cid:) images referenced by the HTML body.
     inline_images: tuple[InlineImage, ...] = ()

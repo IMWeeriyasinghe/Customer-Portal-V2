@@ -266,7 +266,7 @@ def _process_ticket(
         # Queue customer notification for genuine transitions (not baseline).
         if not is_first_observation:
             # Capture recipient (requester email) at event creation time.
-            recipient_snapshot = json.dumps([req.requester_email]) if req.requester_email else json.dumps([])
+            recipient_snapshot = json.dumps({"emails": [req.requester_email]}) if req.requester_email else json.dumps({"emails": []})
             idempotency_key = f"customer_stage_transition:{transition.id}"
             existing_notif = (
                 db.query(MerchandiseNotificationEvent)

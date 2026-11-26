@@ -337,12 +337,14 @@ def _process_event(
             return _ST_SKIPPED
         try:
             snap = json.loads(event.recipient_snapshot)
-            to_list = snap.get("to") or []
-            cc_list = snap.get("cc") or []
+            if isinstance(snap, list):
+                emails = snap
+            else:
+                emails = snap.get("emails") or snap.get("to") or []
         except Exception:  # noqa: BLE001
             return _ST_SKIPPED
 
-        if not to_list:
+        if not emails:
             return _ST_SKIPPED
 
         stage_name = transition.to_stage_name or transition.to_stage
@@ -352,7 +354,7 @@ def _process_event(
 
         delivered = []
         any_error = False
-        for recipient in to_list:
+        for recipient in emails:
             msg = MailMessage(
                 to=recipient,
                 subject=subject,
@@ -360,7 +362,6 @@ def _process_event(
                 text_body=text_body,
                 correlation_id=str(event.id),
                 policy_approved=True,
-                cc=tuple(cc_list),
                 inline_images=(_logo_image(),),
             )
             try:
@@ -373,7 +374,7 @@ def _process_event(
 
         if not delivered and any_error:
             return _ST_RETRY
-        event.delivered_to = json.dumps({"to": delivered, "cc": cc_list})
+        event.delivered_to = json.dumps({"emails": delivered})
         event.sent_at = now
         return _ST_SIMULATED if transport.name == "null" else _ST_SENT
 
