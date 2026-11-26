@@ -1,7 +1,7 @@
 """add client_managers and employee_client_assignment_managers
 
 Normalized multiple-Client-Manager-per-client support
-(docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Purely additive new
+(docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Purely additive new
 tables - no existing column is touched or dropped.
 
 Revision ID: c9d0e1f2a3b4

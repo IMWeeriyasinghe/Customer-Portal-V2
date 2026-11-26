@@ -11,6 +11,16 @@ let mockPermissionsOverride: string[] | null = null;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPathname,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
+
+vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
+  useWhatsNew: () => ({ unreadCount: 0, readOnly: false, acknowledge: vi.fn() }),
+}));
+
+vi.mock("@/lib/tours/TourRuntimeContext", () => ({
+  TourRuntimeProvider: (props: { children: unknown }) => props.children,
+  useTourRuntime: () => ({ eligibleTours: [], hasBadge: false, activeTour: null, replay: vi.fn() }),
 }));
 
 vi.mock("@/lib/AuthContext", () => ({

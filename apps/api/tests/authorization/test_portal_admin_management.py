@@ -18,6 +18,7 @@ which is invalid T-SQL (SQL Server's IS only accepts NULL) - the last-
 active-admin count query must use `== true()` instead, exactly like every
 other boolean comparison in this codebase.
 """
+
 import uuid
 
 from sqlalchemy import true
@@ -84,9 +85,7 @@ def test_unknown_user_is_404(client_factory):
 
 def test_cannot_demote_the_protected_owner(client_factory, seeded):
     db = seeded["db"]
-    owner = _add_user(
-        db, email=PROTECTED_OWNER_EMAIL_NORMALIZED, is_admin=True, is_protected=True
-    )
+    owner = _add_user(db, email=PROTECTED_OWNER_EMAIL_NORMALIZED, is_admin=True, is_protected=True)
     admin = client_factory("admin")
 
     resp = admin.patch(f"/api/v1/admin/users/{owner.id}/portal-admin", json={"is_portal_admin": False})
@@ -118,6 +117,58 @@ def test_cannot_deactivate_the_protected_owner(client_factory, seeded):
     assert resp.status_code == 403
     db.refresh(owner)
     assert owner.is_active is True
+
+
+def test_cannot_deactivate_the_last_admin_when_they_are_role_only_not_boolean(client_factory, seeded):
+    """
+    v2.10.0 (approved plan Part 4/§12) regression: the last-admin guard on
+    PATCH /users/{id}/active must be union-aware at the OUTER gate too, not
+    just inside count_other_active_full_admins. A user can be a "full
+    admin" via the portal_administrator ROLE alone, with the legacy
+    is_portal_admin boolean never set (granted directly via
+    POST/PUT /users/{id}/roles rather than promoted through the
+    boolean-only /portal-admin endpoint) - deactivating that person must
+    be blocked exactly like deactivating a boolean-only last admin is.
+    """
+    from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR
+    from app.repositories.rbac import grant_permission, grant_role, seed_rbac_catalogue
+
+    db = seeded["db"]
+    seed_rbac_catalogue(db)
+
+    # The only full admin in this scenario is role-only: is_portal_admin
+    # stays False the whole time.
+    role_only_admin = _add_user(db, email="role.only.admin@dijitalteam.example", is_admin=False)
+    grant_role(
+        db, user_id=role_only_admin.id, role_key=ROLE_PORTAL_ADMINISTRATOR, granted_by_user_id=role_only_admin.id
+    )
+    # The seeded "admin" persona (boolean-based) is deactivated first so
+    # the role-only admin above is genuinely the LAST full admin - direct
+    # DB setup, not through the endpoint (irrelevant to what's under test).
+    seeded["users"]["admin"].is_active = False
+    db.commit()
+
+    # A separate, non-admin actor holding only access_users.manage attempts
+    # the deactivation - access_users.manage alone is sufficient to REACH
+    # this endpoint (it is not Portal-Administrator-gated), which is
+    # exactly the gap this guard exists to close.
+    operator = _add_user(db, email="ops.operator@dijitalteam.example", is_admin=False)
+    grant_permission(
+        db,
+        user_id=operator.id,
+        permission_key="access_users.manage",
+        granted_by_user_id=operator.id,
+        reason="test setup",
+    )
+    db.commit()
+    seeded["users"]["ops_operator"] = operator
+    ops = client_factory("ops_operator")
+
+    resp = ops.patch(f"/api/v1/admin/users/{role_only_admin.id}/active", json={"is_active": False})
+    assert resp.status_code == 409
+    assert "at least one active portal administrator" in resp.json()["detail"].lower()
+    db.refresh(role_only_admin)
+    assert role_only_admin.is_active is True
 
 
 def test_admin_cannot_remove_their_own_admin_access(client_factory, seeded):
@@ -194,9 +245,11 @@ def test_promote_is_idempotent(client_factory, seeded):
     assert r1.status_code == r2.status_code == 200
     assert r2.json()["is_portal_admin"] is True
     # No duplicate grant audit for the no-op second call.
-    grants = db.query(AuditEvent).filter(
-        AuditEvent.target_id == str(target.id), AuditEvent.action == "user.portal_admin_granted"
-    ).count()
+    grants = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.target_id == str(target.id), AuditEvent.action == "user.portal_admin_granted")
+        .count()
+    )
     assert grants == 1
 
 

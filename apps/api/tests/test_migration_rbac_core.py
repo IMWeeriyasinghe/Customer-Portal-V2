@@ -228,7 +228,15 @@ def test_migration_seed_matches_the_live_app_catalogue(scratch_db):
     finally:
         con.close()
 
-    assert seeded_permissions == PERMISSION_CATALOGUE
+    # This migration's seed is a historical snapshot. Later DATA migrations
+    # extend the live catalogue (e.g. h3c4d5e6f7a8 adds
+    # portal_invitations.manage). The drift guard therefore checks that
+    # every row this migration seeded still matches the live description and
+    # that the seed is a subset of the current catalogue - never that they
+    # are byte-identical.
+    for key, description in seeded_permissions.items():
+        assert PERMISSION_CATALOGUE.get(key) == description, key
+    assert set(seeded_permissions) <= set(PERMISSION_CATALOGUE)
     assert set(ALL_PERMISSIONS) == set(PERMISSION_CATALOGUE.keys())
     assert seeded_roles == set(ROLE_CATALOGUE.keys())
 
@@ -237,7 +245,9 @@ def test_migration_seed_matches_the_live_app_catalogue(scratch_db):
         seeded_role_permissions[role_id_to_key[role_id]].add(perm_id_to_key[permission_id])
 
     for role_key, expected in ROLE_PERMISSIONS.items():
-        assert seeded_role_permissions[role_key] == set(expected)
+        # subset, not equality: a later data migration may add an edge
+        # (portal_administrator gains portal_invitations.manage in h3…).
+        assert seeded_role_permissions[role_key] <= set(expected), role_key
 
 
 def test_single_alembic_head(scratch_db):

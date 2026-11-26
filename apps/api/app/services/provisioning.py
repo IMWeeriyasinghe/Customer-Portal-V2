@@ -39,18 +39,32 @@ from app.models.assignment import (
     CLIENT_USER,
     CLIENT_WIDE,
     DIJI_CS,
+    TEAM_SCOPED,
+    ManagerEmployeeAssignment,
     UserClientAssignment,
 )
 from app.models.audit import AuditEvent
 from app.models.client import Client
 from app.models.preassignment import (
+    MANAGER_SCOPE_CLIENT_WIDE,
+    MANAGER_SCOPE_TEAM_SCOPED,
     STATUS_APPROVED,
     STATUS_CONVERTED,
     STATUS_PENDING,
     SUPPORTED_MODES,
+    TEAM_MEMBER_STATUS_ACTIVE,
     PortalPreassignment,
+    PortalPreassignmentEmployeeAssignment,
 )
+from app.models.preassignment_team_exclusion import (
+    EXCLUSION_STATUS_ACTIVE as PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+)
+from app.models.preassignment_team_exclusion import (
+    PortalPreassignmentTeamExclusion,
+)
+from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
+from app.services.scope import _bamboo_client_manager_employee_ids, team_member_employee_ids_valid_for_client
 
 PORTAL_ADMIN_ROLE = "PORTAL_ADMIN"
 _ACTIVATABLE_CLIENT_ROLES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)
@@ -177,12 +191,76 @@ def resolve_preassignment_client_hint(db: Session, preassignment: PortalPreassig
     return db.query(Client).filter(Client.id == hint_id, Client.is_active == true()).first()
 
 
-def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> None:
+# Mirrors admin.py's _CLIENT_MANDATORY_PREASSIGNMENT_ROLES: a CLIENT_USER/
+# CLIENT_MANAGER preassignment is meaningless without a real client, so an
+# unresolvable hint here must block conversion rather than silently no-op
+# it - see _activate_preassignment below. DIJI_CS stays optional (its
+# existing behaviour: consumed either way, relationship created only if a
+# client resolves).
+_CLIENT_MANDATORY_ROLES = (CLIENT_USER, CLIENT_MANAGER)
+
+
+def _resolve_manager_scope(preassignment: PortalPreassignment) -> str:
+    """
+    A CLIENT_MANAGER pre-assignment's effective scope. A NULL manager_scope
+    (every row created before this release) is interpreted as CLIENT_WIDE -
+    the historical, pre-release behaviour every existing pending Client
+    Manager pre-assignment was created under. This is a one-time,
+    documented compatibility interpretation (see
+    app/models/preassignment.py), never a path by which a NEW
+    pre-assignment can reach conversion without an explicit admin choice -
+    the create/update endpoints reject a missing manager_scope outright.
+    """
+    return preassignment.manager_scope or MANAGER_SCOPE_CLIENT_WIDE
+
+
+def _team_scope_conversion_blocked_reason(
+    db: Session, preassignment: PortalPreassignment, client: Client
+) -> tuple[str, dict] | None:
+    """
+    Re-validates every selected team member at the moment of conversion
+    (not just at pre-assignment create/edit time - the employee roster can
+    change between then and first login). Returns (reason_code, details)
+    if conversion must be blocked, else None. Never partially provisions -
+    the caller checks this BEFORE creating anything.
+    """
+    team_rows = (
+        db.query(PortalPreassignmentEmployeeAssignment)
+        .filter(
+            PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+            PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    if not team_rows:
+        return "no_team_members_selected", {"selected_count": 0}
+
+    employee_ids = {row.employee_id for row in team_rows}
+    valid_ids = team_member_employee_ids_valid_for_client(db, employee_ids, client.id)
+    invalid_ids = employee_ids - valid_ids
+    if invalid_ids:
+        return "invalid_team_members", {
+            "selected_count": len(employee_ids),
+            "invalid_count": len(invalid_ids),
+        }
+    return None
+
+
+def _activate_preassignment(db: Session, user: User, preassignment: PortalPreassignment) -> bool:
     """
     Applies the intended role/relationship. Does NOT touch preassignment
     status/provenance - that is centralized in _maybe_convert_preassignment
     so "converted exactly once, with an actor and a timestamp" lives in one
-    place.
+    place. Returns False when a CLIENT_USER/CLIENT_MANAGER preassignment's
+    client_id_hint does not resolve, OR when a Team-scoped manager's
+    selected team can no longer be safely honoured - in both cases the
+    caller must NOT mark the row CONVERTED (that would silently grant
+    wrong/no access, forever, with no visible trace - see
+    preassignment.convert_blocked). A Team-scoped pre-assignment NEVER
+    falls back to Client-wide and NEVER partially provisions: the
+    UserClientAssignment and every ManagerEmployeeAssignment are only ever
+    added together, in this one still-uncommitted transaction (the caller,
+    get_or_provision_user, performs the single commit).
     """
     if preassignment.intended_role == PORTAL_ADMIN_ROLE:
         # Global role, not a client relationship - explicitly admin-
@@ -190,29 +268,195 @@ def _activate_preassignment(db: Session, user: User, preassignment: PortalPreass
         # the admin API), so activating it does not violate "never
         # auto-promote": the decision was already made by a human admin.
         user.is_portal_admin = True
-        return
+        return True
 
     client = resolve_preassignment_client_hint(db, preassignment)
     if not client:
-        # Unresolvable/inactive hint, or a non-client-based role: the
+        if preassignment.intended_role in _CLIENT_MANDATORY_ROLES:
+            return False
+        # DIJI_CS (or any future non-mandatory client-based role): the
         # intent is consumed (status will be marked CONVERTED by the
         # caller) but NO relationship is created - an admin grants it
-        # manually if still wanted.
-        return
+        # manually if still wanted. New preassignments for CLIENT_USER/
+        # CLIENT_MANAGER can no longer reach this branch (the create
+        # endpoint requires a valid client) - it only remains reachable by
+        # legacy rows predating that validation, and those are handled by
+        # the branch above instead.
+        return True
 
-    # A pre-assignment can only ever produce a CLIENT_WIDE manager (the
-    # record carries no team scope, and an admin creating it deliberately
-    # intends full access). A derived Client Manager grant is always
-    # TEAM_SCOPED and comes from app/services/derived_access.py instead.
-    manager_scope = CLIENT_WIDE if preassignment.intended_role == CLIENT_MANAGER else None
+    if preassignment.intended_role != CLIENT_MANAGER:
+        db.add(
+            UserClientAssignment(
+                user_id=user.id,
+                client_id=client.id,
+                assignment_type=preassignment.intended_role,
+                manager_scope=None,
+            )
+        )
+        return True
+
+    effective_scope = _resolve_manager_scope(preassignment)
+
+    if effective_scope == MANAGER_SCOPE_TEAM_SCOPED:
+        blocked = _team_scope_conversion_blocked_reason(db, preassignment, client)
+        if blocked:
+            reason, details = blocked
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="preassignment.convert_blocked",
+                target_type="portal_preassignment",
+                target_id=str(preassignment.id),
+                details={
+                    "reason": reason,
+                    "intended_role": preassignment.intended_role,
+                    "manager_scope": effective_scope,
+                    **details,
+                },
+            )
+            return False
+
+        assignment = UserClientAssignment(
+            user_id=user.id,
+            client_id=client.id,
+            assignment_type=CLIENT_MANAGER,
+            manager_scope=TEAM_SCOPED,
+        )
+        db.add(assignment)
+        db.flush()  # need assignment.id for the ManagerEmployeeAssignment rows below
+
+        team_rows = (
+            db.query(PortalPreassignmentEmployeeAssignment)
+            .filter(
+                PortalPreassignmentEmployeeAssignment.portal_preassignment_id == preassignment.id,
+                PortalPreassignmentEmployeeAssignment.status == TEAM_MEMBER_STATUS_ACTIVE,
+            )
+            .all()
+        )
+        for team_row in team_rows:
+            db.add(
+                ManagerEmployeeAssignment(
+                    user_client_assignment_id=assignment.id,
+                    employee_id=team_row.employee_id,
+                    granted_by_user_id=None,
+                )
+            )
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="preassignment.team_assignments_created",
+            target_type="user_client_assignment",
+            target_id=str(assignment.id),
+            details={"client_id": str(client.id), "team_member_count": len(team_rows)},
+        )
+        _carry_forward_preassignment_exclusions(
+            db,
+            user=user,
+            preassignment=preassignment,
+            assignment=assignment,
+            client=client,
+        )
+        return True
+
+    # CLIENT_WIDE (explicit choice, or a legacy NULL-scope row interpreted
+    # as CLIENT_WIDE for compatibility - see _resolve_manager_scope). Never
+    # creates any individual team-member assignment.
     db.add(
         UserClientAssignment(
             user_id=user.id,
             client_id=client.id,
-            assignment_type=preassignment.intended_role,
-            manager_scope=manager_scope,
+            assignment_type=CLIENT_MANAGER,
+            manager_scope=CLIENT_WIDE,
         )
     )
+    return True
+
+
+def _carry_forward_preassignment_exclusions(
+    db: Session,
+    *,
+    user: User,
+    preassignment: PortalPreassignment,
+    assignment: UserClientAssignment,
+    client: Client,
+) -> None:
+    """
+    At real TEAM_SCOPED conversion (immediately after the real
+    UserClientAssignment + ManagerEmployeeAssignment rows above are
+    created, same uncommitted transaction), carries forward every
+    surviving ACTIVE PortalPreassignmentTeamExclusion on this
+    preassignment into a real TeamMemberExclusion row - but only after
+    re-validating the excluded employee is STILL BambooHR-derived for
+    this exact email+client at the moment of conversion (the same
+    current-validity source app/services/scope.py's resolver itself
+    uses). A stale exclusion (the named employee drifted off this client,
+    or was never otherwise valid) is skipped, never blocks conversion,
+    and is audited rather than silently dropped. Both outcomes stay
+    inside the same uncommitted transaction as the rest of conversion -
+    atomic, no partially-converted state ever observable.
+    """
+    exclusions = (
+        db.query(PortalPreassignmentTeamExclusion)
+        .filter(
+            PortalPreassignmentTeamExclusion.portal_preassignment_id == preassignment.id,
+            PortalPreassignmentTeamExclusion.status == PREASSIGNMENT_EXCLUSION_STATUS_ACTIVE,
+        )
+        .all()
+    )
+    if not exclusions:
+        return
+
+    currently_valid_ids = _bamboo_client_manager_employee_ids(
+        db, email_normalized=user.email_normalized, client_id=client.id
+    )
+    for exclusion in exclusions:
+        if exclusion.employee_id in currently_valid_ids:
+            db.add(
+                TeamMemberExclusion(
+                    user_client_assignment_id=assignment.id,
+                    employee_id=exclusion.employee_id,
+                    status=EXCLUSION_STATUS_ACTIVE,
+                    reason=exclusion.reason,
+                    created_by_user_id=exclusion.created_by_user_id,
+                )
+            )
+            db.flush()
+            new_exclusion = (
+                db.query(TeamMemberExclusion)
+                .filter(
+                    TeamMemberExclusion.user_client_assignment_id == assignment.id,
+                    TeamMemberExclusion.employee_id == exclusion.employee_id,
+                )
+                .order_by(TeamMemberExclusion.created_at.desc())
+                .first()
+            )
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="team_member_exclusion.carried_forward",
+                target_type="team_member_exclusion",
+                target_id=str(new_exclusion.id) if new_exclusion else str(exclusion.id),
+                details={
+                    "user_client_assignment_id": str(assignment.id),
+                    "employee_id": str(exclusion.employee_id),
+                    "source_portal_preassignment_team_exclusion_id": str(exclusion.id),
+                    "originally_created_by_user_id": (
+                        str(exclusion.created_by_user_id) if exclusion.created_by_user_id else None
+                    ),
+                },
+            )
+        else:
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="preassignment_team_exclusion.carry_forward_skipped_stale",
+                target_type="preassignment_team_exclusion",
+                target_id=str(exclusion.id),
+                details={
+                    "employee_id": str(exclusion.employee_id),
+                    "reason": "no_longer_bamboo_derived_for_client",
+                },
+            )
 
 
 def find_matching_preassignment(db: Session, email_normalized: str) -> PortalPreassignment | None:
@@ -262,7 +506,27 @@ def _maybe_convert_preassignment(db: Session, user: User) -> bool:
         )
         return False
 
-    _activate_preassignment(db, user, preassignment)
+    if not _activate_preassignment(db, user, preassignment):
+        # CLIENT_USER/CLIENT_MANAGER with a missing/inactive/invalid
+        # client_id_hint (a legacy row predating the mandatory-client
+        # validation on create). Leave it PENDING/APPROVED - visible in the
+        # Preassignment register, fixable by an admin, and retried on this
+        # person's next login - rather than silently marking it CONVERTED
+        # with no relationship ever created.
+        _audit(
+            db,
+            actor_user_id=user.id,
+            action="preassignment.convert_blocked",
+            target_type="portal_preassignment",
+            target_id=str(preassignment.id),
+            details={
+                "reason": "missing_or_inactive_client",
+                "intended_role": preassignment.intended_role,
+                "email_normalized": preassignment.email_normalized,
+            },
+        )
+        return False
+
     preassignment.status = STATUS_CONVERTED
     preassignment.converted_at = datetime.now(UTC)
     preassignment.converted_user_id = user.id
@@ -279,6 +543,30 @@ def _maybe_convert_preassignment(db: Session, user: User) -> bool:
         },
     )
     return True
+
+
+def _maybe_complete_invitation_first_login(db: Session, user: User) -> None:
+    """
+    Portal Invitations hook: on a successful first provision, promote a
+    non-terminal invitation for this user's email to
+    first_login_completed + audit. Additive, best-effort, same transaction;
+    never blocks sign-in.
+    """
+    try:
+        from app.services.invitations import record_first_login
+
+        inv = record_first_login(db, user=user)
+        if inv is not None:
+            _audit(
+                db,
+                actor_user_id=user.id,
+                action="invitation.first_login_completed",
+                target_type="portal_invitation",
+                target_id=str(inv.id),
+                details={"email_normalized": inv.email_normalized},
+            )
+    except Exception:  # noqa: BLE001 - invitations must never break auth
+        pass
 
 
 def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, display_name: str) -> User:
@@ -363,6 +651,7 @@ def get_or_provision_user(db: Session, *, entra_object_id: str, email: str, disp
         )
 
     _maybe_convert_preassignment(db, user)
+    _maybe_complete_invitation_first_login(db, user)
 
     # The system owner is protected + Portal Admin from their very first
     # login - never a window where the owner exists without protection.

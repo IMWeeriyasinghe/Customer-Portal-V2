@@ -126,6 +126,15 @@ def main() -> None:
     requests_ = client.get(f"/api/v1/staff/{nadia_id}/leave-requests", headers=admin_headers).json()
     check("Nadia has leave request rows", len(requests_) >= 1)
 
+    # --- v2.25.0 Merchandise catalogue (all users see it) ---
+    catalogue = client.get("/api/v1/merchandise/catalogue", headers=client_user_headers).json()
+    check("Merchandise catalogue visible to client user (200)", "items" in catalogue)
+    check("Merchandise catalogue read_only=False for eligible client user", catalogue.get("read_only") is False)
+    bp_catalogue = client.get("/api/v1/merchandise/catalogue", headers=dev_headers("bp@dijitalteam.example")).json()
+    check("Merchandise catalogue visible to DIJI_CS in read-only mode", bp_catalogue.get("read_only") is True)
+    my_requests = client.get("/api/v1/merchandise/my-requests", headers=client_user_headers)
+    check("My Requests endpoint returns 200", my_requests.status_code == 200)
+
     client.close()
 
     print()

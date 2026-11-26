@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy import true
 from sqlalchemy.orm import Session
 
+from app.core.request_cache import invalidate as _invalidate_request_cache
 from app.models.rbac import (
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
@@ -19,6 +20,7 @@ from app.models.rbac import (
     Permission,
     Role,
     RolePermission,
+    UserPermissionGrant,
     UserRole,
 )
 from app.models.user import User
@@ -139,6 +141,7 @@ def grant_role(
     validate against FIXED_GRANTABLE_ROLES first for a clean 400, this is a
     defensive backstop.
     """
+    _invalidate_request_cache(db, "perms")
     role = get_role_by_key(db, role_key)
     if role is None:
         raise ValueError(f"Unknown role key: {role_key}")
@@ -169,10 +172,131 @@ def revoke_role(
     revoked. The caller checks `row.revoked_at` against the pre-call state
     to decide whether anything actually changed.
     """
+    _invalidate_request_cache(db, "perms")
     role = get_role_by_key(db, role_key)
     if role is None:
         return None
     existing = db.query(UserRole).filter(UserRole.user_id == user_id, UserRole.role_id == role.id).first()
+    if existing is None or existing.revoked_at is not None:
+        return existing
+    existing.revoked_at = datetime.now(UTC)
+    existing.revoked_by_user_id = revoked_by_user_id
+    return existing
+
+
+def active_permission_keys_for_user(db: Session, user_id: uuid.UUID) -> set[str]:
+    """
+    Keys of every permission the user currently, actively holds through a
+    *direct* per-user grant (revoked_at IS NULL). Additive to role-derived
+    capability - see app/services/permissions.py::compute_permissions.
+    """
+    rows = (
+        db.query(UserPermissionGrant.permission_key)
+        .filter(UserPermissionGrant.user_id == user_id, UserPermissionGrant.revoked_at.is_(None))
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def active_permission_keys_for_users(
+    db: Session, user_ids: list[uuid.UUID] | set[uuid.UUID]
+) -> dict[uuid.UUID, set[str]]:
+    """
+    Batch form of active_permission_keys_for_user - one query for many users so
+    the admin user list can flag "has a direct grant" without an N+1. Every id
+    in ``user_ids`` is present in the result (empty set if the user holds none).
+    """
+    ids = list(user_ids)
+    if not ids:
+        return {}
+    rows = (
+        db.query(UserPermissionGrant.user_id, UserPermissionGrant.permission_key)
+        .filter(UserPermissionGrant.user_id.in_(ids), UserPermissionGrant.revoked_at.is_(None))
+        .all()
+    )
+    out: dict[uuid.UUID, set[str]] = {uid: set() for uid in ids}
+    for user_id, key in rows:
+        out.setdefault(user_id, set()).add(key)
+    return out
+
+
+def direct_permission_grants_for_user(db: Session, user_id: uuid.UUID) -> list[UserPermissionGrant]:
+    """Every direct-grant row for a user (active AND revoked) - for the admin effective-access panel."""
+    return (
+        db.query(UserPermissionGrant)
+        .filter(UserPermissionGrant.user_id == user_id)
+        .order_by(UserPermissionGrant.permission_key)
+        .all()
+    )
+
+
+def grant_permission(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    permission_key: str,
+    granted_by_user_id: uuid.UUID,
+    reason: str,
+) -> tuple[UserPermissionGrant, bool]:
+    """
+    Grants a direct permission, idempotently. UNIQUE(user_id, permission_key)
+    (migration b2c3d4e5f6a7) means a second grant for the same pair is never a
+    fresh INSERT: an existing revoked row is reactivated in place, an existing
+    active row has its reason refreshed but is otherwise left untouched.
+    Returns (row, changed) - the caller uses ``changed`` to decide whether to
+    audit + commit. Key validation (against GRANTABLE_DIRECT_PERMISSIONS) is the
+    caller's responsibility for a clean 400.
+    """
+    _invalidate_request_cache(db, "perms")
+    now = datetime.now(UTC)
+    existing = (
+        db.query(UserPermissionGrant)
+        .filter(
+            UserPermissionGrant.user_id == user_id,
+            UserPermissionGrant.permission_key == permission_key,
+        )
+        .first()
+    )
+    if existing is None:
+        row = UserPermissionGrant(
+            user_id=user_id,
+            permission_key=permission_key,
+            granted_by_user_id=granted_by_user_id,
+            granted_at=now,
+            reason=reason,
+        )
+        db.add(row)
+        db.flush()
+        return row, True
+    if existing.revoked_at is not None:
+        existing.revoked_at = None
+        existing.revoked_by_user_id = None
+        existing.granted_by_user_id = granted_by_user_id
+        existing.granted_at = now
+        existing.reason = reason
+        return existing, True
+    return existing, False
+
+
+def revoke_permission(
+    db: Session, *, user_id: uuid.UUID, permission_key: str, revoked_by_user_id: uuid.UUID
+) -> UserPermissionGrant | None:
+    """
+    Revokes a direct permission, idempotently (UPDATE, never a second row).
+    Returns None if the user never held a direct grant for this key; returns
+    the (already-revoked, unchanged) row if it was already revoked. The caller
+    checks ``row.revoked_at`` against the pre-call state to decide whether
+    anything actually changed.
+    """
+    _invalidate_request_cache(db, "perms")
+    existing = (
+        db.query(UserPermissionGrant)
+        .filter(
+            UserPermissionGrant.user_id == user_id,
+            UserPermissionGrant.permission_key == permission_key,
+        )
+        .first()
+    )
     if existing is None or existing.revoked_at is not None:
         return existing
     existing.revoked_at = datetime.now(UTC)

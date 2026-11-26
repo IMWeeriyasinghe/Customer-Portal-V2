@@ -11,9 +11,26 @@ const fakeAuthHeaders = { Authorization: "Bearer fake-token" };
 const mockSetViewAsKey = vi.fn();
 const mockRouterPush = vi.fn();
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
-}));
+vi.mock("next/navigation", () => {
+  // Like Next's real hook, return the SAME object until the URL changes. A
+  // fresh URLSearchParams on every call made AdminView's URL->tab effect
+  // re-run after every render, and it fought the tab->URL effect in an
+  // endless synchronous loop that starved timers.
+  let cachedSearch: string | null = null;
+  let cachedParams = new URLSearchParams();
+  return {
+    useRouter: () => ({ push: mockRouterPush, replace: vi.fn(), refresh: vi.fn() }),
+    usePathname: () => "/admin",
+    useSearchParams: () => {
+      const search = typeof window === "undefined" ? "" : window.location.search;
+      if (search !== cachedSearch) {
+        cachedSearch = search;
+        cachedParams = new URLSearchParams(search);
+      }
+      return cachedParams;
+    },
+  };
+});
 
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
@@ -64,6 +81,32 @@ const mockUsers = [
   },
 ];
 
+// The PUT /admin/users/{id}/roles and the reconcile detail read now return a
+// full AdminUser / AdminUserDetail (shared serializer). Small builders so the
+// role-editor tests can mock the authoritative shape.
+function adminUser(over: Partial<import("@/lib/api").AdminUser> = {}): import("@/lib/api").AdminUser {
+  const roles = over.roles ?? [];
+  return {
+    id: "u0", email: "u0@example.com", display_name: "U0",
+    is_active: true, is_protected: false,
+    direct_permission_keys: [], access_basis: ["baseline"],
+    ...over,
+    roles,
+    is_portal_admin: over.is_portal_admin ?? roles.includes("portal_administrator"),
+  };
+}
+function adminUserDetail(
+  over: Partial<import("@/lib/api").AdminUserDetail> = {},
+): import("@/lib/api").AdminUserDetail {
+  return {
+    ...adminUser(over),
+    entra_object_id: "", relationships: [], derived_grants: [], suppressions: [],
+    ...over,
+    roles: over.roles ?? [],
+    is_portal_admin: over.is_portal_admin ?? (over.roles ?? []).includes("portal_administrator"),
+  };
+}
+
 vi.mock("@/lib/api", async (importOriginal) => {
   // Keep the real PERMISSIONS constant + hasPermission/hasAnyPermission/
   // hasAnyManagementPermission helpers (pure, no need to mock) - only the
@@ -73,9 +116,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
   ApiError: class ApiError extends Error {
     status: number;
-    constructor(status: number, message: string) {
+    errorCode: string;
+    constructor(status: number, message: string, errorCode: string = "unknown") {
       super(message);
       this.status = status;
+      this.errorCode = errorCode;
     }
   },
   api: {
@@ -86,7 +131,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
     setUserPortalAdmin: vi.fn(),
     grantUserRole: vi.fn(),
     revokeUserRole: vi.fn(),
+    setUserRoles: vi.fn(),
     listAdminClients: vi.fn(),
+    listClientLookup: vi.fn(),
+    listUserLookup: vi.fn(),
+    getAccessLookupInitialOptions: vi.fn(),
     listAdminEmployees: vi.fn(),
     listRelationships: vi.fn(),
     listPreassignments: vi.fn(),
@@ -100,6 +149,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listAuditEvents: vi.fn(),
     listAuditTimeline: vi.fn(),
     listSyncRuns: vi.fn(),
+    listSyncRunsPaged: vi.fn(),
+    listAuditEventsPaged: vi.fn(),
+    listAdminUsersPaged: vi.fn(),
+    listRelationshipsPaged: vi.fn(),
+    listPreassignmentsPaged: vi.fn(),
+    listAnnouncementsAdminPaged: vi.fn(),
+    listManagerEmployeeAssignmentsPaged: vi.fn(),
     triggerSync: vi.fn(),
     listDataExplorerTables: vi.fn(),
     getDataExplorerRows: vi.fn(),
@@ -115,6 +171,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
     startViewAs: vi.fn(),
     endViewAs: vi.fn(),
     getActiveViewAs: vi.fn(),
+    getOverviewSummary: vi.fn(),
+    getPermissionCatalogue: vi.fn(),
+    getEffectiveAccess: vi.fn(),
+    grantUserPermission: vi.fn(),
+    revokeUserPermission: vi.fn(),
+    getMailHealth: vi.fn(),
+    getInvitationDeliveryControls: vi.fn(),
+    getEntraDirectoryStatus: vi.fn(),
+    listInvitationCandidates: vi.fn(),
+    listInvitationsPaged: vi.fn(),
   },
   };
 });
@@ -143,7 +209,28 @@ function mockAuditPage(
     total: entries.length,
     page: 1,
     page_size: 50,
-    category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0 },
+    category_counts: { users_access: 0, sync_operations: 0, dashboard_content: 0, sessions: 0 },
+    ...over,
+  };
+}
+
+type OverviewSummaryT = Awaited<ReturnType<typeof api.getOverviewSummary>>;
+
+function mockOverviewSummary(over: Partial<OverviewSummaryT> = {}): OverviewSummaryT {
+  return {
+    status: {
+      environment: "test", version: "2.2.0", git_sha: "abc1234def",
+      build_id: "1", migration: "g1a2b3c4d5e6",
+    },
+    alerts: [],
+    access: null,
+    sync: null,
+    derived_access: null,
+    audit_recent: null,
+    content: null,
+    impersonation: null,
+    invitations: null,
+    direct_grant_user_count: null,
     ...over,
   };
 }
@@ -193,6 +280,15 @@ async function selectCategory(user: ReturnType<typeof userEvent.setup>, name: st
 describe("AdminView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // useServerTable reflects page/sort/filter/search into the URL query
+    // string; jsdom keeps one window across tests, so reset it or a search
+    // term typed in one test leaks into the next table's initial state.
+    window.history.replaceState(null, "", "/");
+    // Same leakage risk for the ribbon collapse preference (item 3) - a
+    // test that collapses the ribbon (or restores a stored "collapsed")
+    // would otherwise hide the whole tab grid for every test that runs
+    // after it in this file.
+    window.localStorage.clear();
     mockMeState.current = {
       me: {
         user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
@@ -204,7 +300,73 @@ describe("AdminView", () => {
       error: null,
     };
     vi.mocked(api.listAdminUsers).mockResolvedValue(mockUsers);
+    // The By-User table is server-driven (Phase 4). This faithful mini-server
+    // delegates to whatever api.listAdminUsers is configured to resolve
+    // (so every existing `.mockResolvedValue([...])` override still flows
+    // through), then applies the q / active filters + offset pagination the
+    // real endpoint does, so the existing search/pagination tests keep
+    // exercising real behaviour.
+    vi.mocked(api.listAdminUsersPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listAdminUsers(auth);
+      if (opts.q) {
+        const needle = opts.q.toLowerCase();
+        items = items.filter((u) => `${u.email} ${u.display_name}`.toLowerCase().includes(needle));
+      }
+      if (opts.active !== undefined) items = items.filter((u) => u.is_active === opts.active);
+      if (opts.role) items = items.filter((u) => (u.roles ?? []).includes(opts.role as string));
+      const total = items.length;
+      const size = opts.pageSize ?? 25;
+      const start = ((opts.page ?? 1) - 1) * size;
+      return {
+        items: items.slice(start, start + size),
+        totalCount: total,
+        totalPages: Math.max(1, Math.ceil(total / size)),
+        page: opts.page ?? 1,
+        nextCursor: null,
+      };
+    });
+    vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ id: "" }));
+    // Default reconcile detail read: well-formed, roles [] (tests that change
+    // roles override this to the matching set so the reconcile confirms).
+    vi.mocked(api.getAdminUserDetail).mockResolvedValue(adminUserDetail());
+    // Server-driven tables (Phase 4) - faithful mini-servers delegating to
+    // the plain list mocks so existing `.mockResolvedValue([...])` overrides
+    // still drive them; each applies its own q + pagination.
+    const pagedOf = <T,>(items: T[], opts: { page?: number; pageSize?: number }) => {
+      const size = opts.pageSize ?? 25;
+      const start = ((opts.page ?? 1) - 1) * size;
+      return {
+        items: items.slice(start, start + size),
+        totalCount: items.length,
+        totalPages: Math.max(1, Math.ceil(items.length / size)),
+        page: opts.page ?? 1,
+        nextCursor: null,
+      };
+    };
+    vi.mocked(api.listRelationshipsPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listRelationships(auth);
+      if (opts.q) items = items.filter((r) => `${r.user_email} ${r.client_name}`.toLowerCase().includes(opts.q!.toLowerCase()));
+      if (opts.status) items = items.filter((r) => r.status === opts.status);
+      if (opts.assignmentType) items = items.filter((r) => r.assignment_type === opts.assignmentType);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listPreassignmentsPaged).mockImplementation(async (auth, opts) => {
+      let items = await api.listPreassignments(auth);
+      if (opts.q) items = items.filter((p) => p.email.toLowerCase().includes(opts.q!.toLowerCase()));
+      if (opts.status) items = items.filter((p) => p.status === opts.status);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listAnnouncementsAdminPaged).mockImplementation(async (auth, opts) => {
+      const items = await api.listAnnouncementsAdmin(auth);
+      return pagedOf(items, opts);
+    });
+    vi.mocked(api.listManagerEmployeeAssignmentsPaged).mockResolvedValue(
+      pagedOf([], {}),
+    );
     vi.mocked(api.listAdminClients).mockResolvedValue([]);
+    vi.mocked(api.listClientLookup).mockResolvedValue([]);
+    vi.mocked(api.listUserLookup).mockResolvedValue([]);
+    vi.mocked(api.getAccessLookupInitialOptions).mockResolvedValue([]);
     vi.mocked(api.listAdminEmployees).mockResolvedValue([]);
     vi.mocked(api.listRelationships).mockResolvedValue([]);
     vi.mocked(api.listPreassignments).mockResolvedValue([]);
@@ -212,9 +374,37 @@ describe("AdminView", () => {
     vi.mocked(api.listAuditEvents).mockResolvedValue([]);
     vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
     vi.mocked(api.listSyncRuns).mockResolvedValue([]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [], totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
     vi.mocked(api.listDerivedAccessGrants).mockResolvedValue([]);
+    vi.mocked(api.listInvitationCandidates).mockResolvedValue([]);
+    vi.mocked(api.listInvitationsPaged).mockResolvedValue({
+      items: [], totalCount: 0, totalPages: 1, page: 1, nextCursor: null,
+    });
+    vi.mocked(api.getMailHealth).mockResolvedValue({
+      transport: "null", sends_email: false, environment: "azure-dev",
+      invitation_policy: "internal_allowlist", delivery_enabled: false,
+      delivery_label: "Development — Internal test delivery disabled",
+    });
+    vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue({
+      environment: "azure-dev", environment_label: "Development — Internal test delivery disabled",
+      policy: "internal_allowlist", is_production: false, is_non_production: true,
+      corporate_domain_required: false, internal_domain: "dijitalteam.com",
+      delivery_enabled: false, delivery_label: "Development — Internal test delivery disabled",
+      entries: [],
+    });
+    vi.mocked(api.getEntraDirectoryStatus).mockResolvedValue({
+      last_success_at: null, last_attempted_at: null, last_error: "",
+    });
     vi.mocked(api.listViewAsCandidates).mockResolvedValue([]);
     vi.mocked(api.getActiveViewAs).mockResolvedValue(null);
+    vi.mocked(api.getOverviewSummary).mockResolvedValue({
+      status: { environment: "test", version: "2.2.0", git_sha: "abc1234", build_id: "b", migration: "f9d0e1f2a3b4" },
+      alerts: [],
+      access: null, sync: null, derived_access: null, audit_recent: null,
+      content: null, impersonation: null, invitations: null, direct_grant_user_count: null,
+    });
     vi.mocked(api.listDataExplorerTables).mockResolvedValue({ tables: [] });
     vi.mocked(api.getDataExplorerRows).mockResolvedValue({
       table: "", columns: [], rows: [], total: 0, page: 1, page_size: 25,
@@ -232,55 +422,56 @@ describe("AdminView", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
   });
 
-  it("Overview shows real, already-authorized aggregate counts, never fabricated numbers", async () => {
-    vi.mocked(api.listAdminClients).mockResolvedValue([
-      { id: "c1", name: "Acme Corp", is_active: true, is_internal_bench: false, classification: "external" },
-      { id: "c2", name: "Old Client", is_active: false, is_internal_bench: false, classification: "external" },
-    ]);
-    vi.mocked(api.listAdminEmployees).mockResolvedValue([
-      { id: "e1", display_name: "Nadia Silva", first_name: "Nadia", last_name: "Silva", preferred_name: "", employee_number: "1", bamboo_employee_id: "1", job_title: "Engineer", status: "Active", client_id: "c1", client_name: "Acme Corp", is_internal_bench: false, classification: "external", employment_lifecycle_state: "ACTIVE", hire_date: null },
-    ]);
-    vi.mocked(api.listRelationships).mockResolvedValue([
-      { id: "r1", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "ACTIVE", revoked_at: null, source: "PORTAL" },
-      { id: "r2", user_id: "u2", user_email: "cs@example.com", client_id: "c1", client_name: "Acme Corp", assignment_type: "DIJI_CS", manager_scope: null, status: "REVOKED", revoked_at: "2026-01-01", source: "PORTAL" },
-    ]);
+  it("Overview renders permission-scoped counts from /admin/overview-summary, never from downloaded lists", async () => {
+    vi.mocked(api.getOverviewSummary).mockResolvedValue(
+      mockOverviewSummary({
+        access: {
+          active_users: 2,
+          active_clients: 1,
+          active_employees: 1,
+          pending_preassignments: 0,
+          relationships_by_role: {
+            client_user: 0, client_manager_wide: 0, client_manager_team: 0, diji_cs: 3, business_partner: 0,
+          },
+        },
+        direct_grant_user_count: 4,
+      }),
+    );
 
     render(<AdminView />);
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
-
-    // 2 active users from mockUsers, 1 active client (Old Client is inactive), 1 active employee.
     await waitFor(() => expect(screen.getByText("Active users")).toBeInTheDocument());
-    expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("Active clients")).toBeInTheDocument();
     expect(screen.getByText("Active employees")).toBeInTheDocument();
-    // Only the ACTIVE DIJI_CS relationship counts, the REVOKED one doesn't.
     expect(screen.getByText("Diji CS")).toBeInTheDocument();
+    // KPIs come straight from the summary payload - the Overview no longer
+    // downloads the full users/clients/employees/relationships lists.
+    expect(api.listAdminUsers).not.toHaveBeenCalled();
+    expect(api.listRelationships).not.toHaveBeenCalled();
   });
 
-  it("Recent admin activity shows who did what to whom, never a raw target id", async () => {
-    vi.mocked(api.listAuditEvents).mockResolvedValue([
-      {
-        id: "e1",
-        actor_user_id: "u1",
-        actor_label: "Madushanka Weeriyasinghe",
-        action: "user.portal_admin_revoked",
-        action_label: "Portal Admin Revoked",
-        correlation_id: "corr-1",
-        target_type: "user",
-        target_id: "b1349cb7-08f9-421b-aea2-79505b40c257",
-        target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
-        details: {},
-        created_at: "2026-09-03T02:20:00Z",
-      },
-    ]);
+  it("Recent activity shows a humanized action, subject and target, never a raw uuid", async () => {
+    vi.mocked(api.getOverviewSummary).mockResolvedValue(
+      mockOverviewSummary({
+        audit_recent: [
+          {
+            id: "audit:1",
+            action: "user.portal_admin_revoked",
+            action_label: "Portal Admin Revoked",
+            actor_label: "Madushanka Weeriyasinghe",
+            target_label: "Aslam Marikkar (aslam.marikkar@dijitalteam.com)",
+            subject_label: null,
+            created_at: "2026-09-03T02:20:00Z",
+            category: "users_access",
+          },
+        ],
+      }),
+    );
 
     render(<AdminView />);
-    await waitFor(() => expect(screen.getByText("Recent admin activity")).toBeInTheDocument());
-
+    await waitFor(() => expect(screen.getByText("Recent activity")).toBeInTheDocument());
     expect(screen.getByText("Portal Admin Revoked")).toBeInTheDocument();
     expect(screen.getByText(/Aslam Marikkar \(aslam\.marikkar@dijitalteam\.com\)/)).toBeInTheDocument();
     expect(screen.getByText(/by Madushanka Weeriyasinghe/)).toBeInTheDocument();
-    // The raw "user:<uuid>" shape must never appear anywhere on the page.
     expect(screen.queryByText(/user:b1349cb7/)).not.toBeInTheDocument();
   });
 
@@ -296,6 +487,7 @@ describe("AdminView", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument());
     const user = userEvent.setup();
     await selectCategory(user, "Access & Relationships");
+    await user.click(screen.getByRole("tab", { name: "Relationships" }));
 
     await waitFor(() => expect(screen.getByText("Acme Corp")).toBeInTheDocument());
     expect(screen.getByText("Portal")).toBeInTheDocument();
@@ -313,8 +505,12 @@ describe("AdminView", () => {
     const searchInput = screen.getByLabelText("Search users") as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "cs@" } });
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "admin@example.com" })).not.toBeInTheDocument()
+    // The By-User table is server-driven: this search is a 300ms-debounced
+    // request round-trip (not a synchronous client filter), so allow more than
+    // the 1000ms default when the box is under load.
+    await waitFor(
+      () => expect(screen.queryByRole("button", { name: "admin@example.com" })).not.toBeInTheDocument(),
+      { timeout: 5000 },
     );
     expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument();
   });
@@ -454,9 +650,9 @@ describe("AdminView", () => {
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true"));
 
-    expect(screen.getByText("Signed in as")).toBeVisible();
-    // Users content (Access & Relationships) is mounted (present in the
-    // document) but not visible while Overview is the active category.
+    // The permission-scoped Overview (portalStatus widget) is visible…
+    await waitFor(() => expect(screen.getByText("Environment")).toBeVisible());
+    // …and every other section is mounted (present) but hidden.
     const usersSection = document.getElementById("admin-users");
     expect(usersSection).not.toBeNull();
     expect(usersSection).toHaveAttribute("hidden");
@@ -497,9 +693,9 @@ describe("AdminView", () => {
     expect(accessTab).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(accessTab, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Data Explorer" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Audit Log" }), { key: "Home" });
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
   });
 
@@ -561,7 +757,8 @@ describe("AdminView", () => {
       expect(api.startViewAs).toHaveBeenCalledWith(
         fakeAuthHeaders,
         { email: "future.bp@example.com" },
-        "checking access"
+        "checking access",
+        false
       )
     );
     expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-xyz");
@@ -599,7 +796,7 @@ describe("AdminView", () => {
     await user.click(screen.getByRole("button", { name: "Start view-as" }));
 
     await waitFor(() =>
-      expect(api.startViewAs).toHaveBeenCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7")
+      expect(api.startViewAs).toHaveBeenCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7", false)
     );
     expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-prov");
     await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
@@ -629,6 +826,166 @@ describe("AdminView", () => {
     );
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(mockSetViewAsKey).not.toHaveBeenCalled();
+  });
+
+  describe("Collapsible/pinnable Management ribbon (mgmt-ux-viewas item 3)", () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it("renders expanded by default (desktop-width jsdom stub) with a Collapse control", async () => {
+      render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Collapse the Management ribbon" })).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
+    });
+
+    it("collapsing shows a compact bar with the current tab and an Expand control, keeping the selection", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Data Synchronization");
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+
+      expect(screen.queryByRole("tablist", { name: "Admin categories" })).not.toBeInTheDocument();
+      const expandBtn = screen.getByRole("button", { name: "Expand the Management ribbon" });
+      expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+      // The compact bar names the still-selected tab.
+      expect(screen.getByText("Data Synchronization")).toBeInTheDocument();
+    });
+
+    it("re-expanding restores the full tab grid without changing the selected tab", async () => {
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Data Synchronization");
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+      await user.click(screen.getByRole("button", { name: "Expand the Management ribbon" }));
+
+      const tablist = screen.getByRole("tablist", { name: "Admin categories" });
+      expect(tablist).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Data Synchronization" })).toHaveAttribute("aria-selected", "true");
+      expect(document.getElementById("admin-sync")).not.toHaveAttribute("hidden");
+    });
+
+    it("persists the collapsed preference across remounts (localStorage)", async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<AdminView />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+      await user.click(screen.getByRole("button", { name: "Collapse the Management ribbon" }));
+      expect(window.localStorage.getItem("dt-admin-ribbon-expanded")).toBe("false");
+      unmount();
+
+      render(<AdminView />);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Expand the Management ribbon" })).toBeInTheDocument()
+      );
+      expect(screen.queryByRole("tablist", { name: "Admin categories" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("View-As active-session conflict (mgmt-ux-viewas item 1)", () => {
+    function activeSessionConflictFixture() {
+      vi.mocked(api.listViewAsCandidates).mockResolvedValue([
+        {
+          email_normalized: "cs@example.com", display_name: "CS Person", target_user_id: "u2",
+          has_logged_in: true, roles: ["CLIENT_MANAGER"], eligible: true, ineligible_reason: null,
+          represented_employee_count: 3, represented_client_count: 1,
+        },
+      ]);
+      vi.mocked(api.startViewAs).mockRejectedValueOnce(
+        new ApiError(409, "You already have an active View-As session.", "view_as_session_active")
+      );
+      vi.mocked(api.getActiveViewAs).mockResolvedValue({
+        id: "vs-existing", actor_user_id: "u1", target_user_id: "u9", target_kind: "PROVISIONED",
+        target_email: "already@example.com", target_display_name: "Already Viewing",
+        is_prospective: false, reason: "earlier ticket",
+        started_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        expires_at: new Date(Date.now() + 25 * 60 * 1000).toISOString(), ended_at: null,
+      });
+    }
+
+    async function triggerConflict(user: ReturnType<typeof userEvent.setup>) {
+      render(<AdminView />);
+      await selectCategory(user, "Impersonation");
+      await user.click(screen.getByRole("combobox", { name: "View-As: target person" }));
+      await user.click(await screen.findByRole("option", { name: /CS Person/ }));
+      await user.type(screen.getByPlaceholderText(/support ticket/), "support #7");
+      await user.click(screen.getByRole("button", { name: "Start view-as" }));
+      await waitFor(() =>
+        expect(screen.getByRole("alertdialog")).toBeInTheDocument()
+      );
+    }
+
+    it("shows the current admin's own active-session detail, never implying another admin is blocking them", async () => {
+      activeSessionConflictFixture();
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      const dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByText("Already Viewing")).toBeInTheDocument();
+      expect(within(dialog).getByText("already@example.com")).toBeInTheDocument();
+      expect(within(dialog).getByText(/This is your own session/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/another admin/i)).not.toBeInTheDocument();
+    });
+
+    it("Continue current session closes the dialog and starts nothing new", async () => {
+      activeSessionConflictFixture();
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "Continue current session" }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(api.endViewAs).not.toHaveBeenCalled();
+      // Only the one rejected attempt - no override retry was made.
+      expect(api.startViewAs).toHaveBeenCalledTimes(1);
+    });
+
+    it("Exit current session ends it and closes the dialog without starting the new one", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.endViewAs).mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "Exit current session" }));
+      await waitFor(() => expect(api.endViewAs).toHaveBeenCalledWith(fakeAuthHeaders, "vs-existing"));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(api.startViewAs).toHaveBeenCalledTimes(1); // still just the original rejected attempt
+    });
+
+    it("End current session and start new one retries with override_active_session via the same startViewAs call", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.startViewAs).mockResolvedValueOnce({
+        id: "vs-new", actor_user_id: "u1", target_user_id: "u2", target_kind: "PROVISIONED",
+        target_email: "cs@example.com", target_display_name: "CS Person", is_prospective: false,
+        reason: "support #7", started_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(), ended_at: null,
+        session_key: "raw-key-override",
+      });
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "End current session and start new one" }));
+
+      await waitFor(() =>
+        expect(api.startViewAs).toHaveBeenLastCalledWith(fakeAuthHeaders, { userId: "u2" }, "support #7", true)
+      );
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(mockSetViewAsKey).toHaveBeenCalledWith("raw-key-override");
+      await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith("/"));
+    });
+
+    it("shows an inline error and keeps the dialog open if the override retry itself fails", async () => {
+      activeSessionConflictFixture();
+      vi.mocked(api.startViewAs).mockRejectedValueOnce(new ApiError(500, "Server error, please retry."));
+      const user = userEvent.setup();
+      await triggerConflict(user);
+
+      await user.click(screen.getByRole("button", { name: "End current session and start new one" }));
+
+      await waitFor(() => expect(screen.getByRole("alertdialog")).toBeInTheDocument());
+      expect(within(screen.getByRole("alertdialog")).getByText("Server error, please retry.")).toBeInTheDocument();
+    });
   });
 
   it("shows the ineligible reason and disables submit for an ineligible candidate (Task 5)", async () => {
@@ -715,51 +1072,46 @@ describe("AdminView", () => {
   });
 
   it("Data Synchronization tab shows scheduled and manual runs with friendly, distinguishing labels", async () => {
-    vi.mocked(api.listSyncRuns).mockResolvedValue([
-      {
-        id: "11111111-2222-3333-4444-555555555555",
-        correlation_id: "corr-sched",
-        status: "SUCCESS",
-        mode: "LIVE",
-        source: "scheduled",
-        started_at: "2026-08-24T06:00:00Z",
-        completed_at: "2026-08-24T06:01:13Z",
-        step_results: {},
-        sanitized_error: "",
-      },
-      {
-        id: "66666666-7777-8888-9999-000000000000",
-        correlation_id: "corr-manual",
-        status: "RUNNING",
-        mode: "DRY_RUN",
-        source: "manual",
-        started_at: "2026-08-24T07:00:00Z",
-        completed_at: null,
-        step_results: {},
-        sanitized_error: "",
-      },
-    ]);
+    vi.mocked(api.listSyncRunsPaged).mockResolvedValue({
+      items: [
+        {
+          id: "11111111-2222-3333-4444-555555555555", correlation_id: "corr-sched",
+          status: "SUCCESS", mode: "LIVE", source: "scheduled",
+          started_at: "2026-08-24T06:00:00Z", completed_at: "2026-08-24T06:01:13Z",
+          step_results: {}, sanitized_error: "",
+        },
+        {
+          id: "66666666-7777-8888-9999-000000000000", correlation_id: "corr-manual",
+          status: "RUNNING", mode: "DRY_RUN", source: "manual",
+          started_at: "2026-08-24T07:00:00Z", completed_at: null,
+          step_results: {}, sanitized_error: "",
+        },
+      ],
+      totalCount: null, totalPages: null, page: null, nextCursor: null,
+    });
 
     render(<AdminView />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument());
     const user = userEvent.setup();
     await selectCategory(user, "Data Synchronization");
 
-    // Scoped to the sync panel - "Scheduled"/"Live" also appear as options in
-    // the Dashboard Content status filter, which is mounted (hidden) too.
-    const syncPanel = () => within(document.getElementById("admin-sync") as HTMLElement);
-    await waitFor(() => expect(syncPanel().getByText("Scheduled")).toBeInTheDocument());
-    expect(screen.getByText("Manual")).toBeInTheDocument();
+    // Scoped to the sync history TABLE (the panel also has a status <select>
+    // whose <option> labels are "Success"/"Failed"/"Running", and the
+    // Dashboard Content status filter is mounted hidden too).
+    const syncTable = () =>
+      within(within(document.getElementById("admin-sync") as HTMLElement).getByRole("table"));
+    await waitFor(() => expect(syncTable().getByText("Scheduled")).toBeInTheDocument());
+    expect(syncTable().getByText("Manual")).toBeInTheDocument();
     // Friendly labels, never the raw enum strings, for mode/status.
-    expect(syncPanel().getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Dry Run")).toBeInTheDocument();
-    expect(screen.getByText("Success")).toBeInTheDocument();
-    expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.queryByText("DRY_RUN")).not.toBeInTheDocument();
-    expect(screen.queryByText("SUCCESS")).not.toBeInTheDocument();
-    // Duration computed for the completed run; still-running run doesn't crash and shows a dash.
-    expect(screen.getByText("1m 13s")).toBeInTheDocument();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(syncTable().getByText("Live")).toBeInTheDocument();
+    expect(syncTable().getByText("Dry Run")).toBeInTheDocument();
+    expect(syncTable().getByText("Success")).toBeInTheDocument();
+    expect(syncTable().getByText("Running")).toBeInTheDocument();
+    expect(syncTable().queryByText("DRY_RUN")).not.toBeInTheDocument();
+    expect(syncTable().queryByText("SUCCESS")).not.toBeInTheDocument();
+    // Duration computed for the completed run; still-running run shows a dash.
+    expect(syncTable().getByText("1m 13s")).toBeInTheDocument();
+    expect(syncTable().getAllByText("—").length).toBeGreaterThan(0);
   });
 
   it("Audit Log tab shows scheduled sync activity under a System actor, distinct from a manual admin action", async () => {
@@ -805,7 +1157,7 @@ describe("AdminView", () => {
             details: {},
           },
         ],
-        { category_counts: { users_access: 1, sync_operations: 1, dashboard_content: 0 } },
+        { category_counts: { users_access: 1, sync_operations: 1, dashboard_content: 0, sessions: 0 } },
       ),
     );
 
@@ -874,11 +1226,12 @@ describe("AdminView", () => {
     expect(auditPanel.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("a total load failure (every call rejects) shows the page-level error screen", async () => {
+  it("a total load failure surfaces an inline, retryable Overview error - the console never blanks", async () => {
     const allApiFns = [
       api.listAdminUsers, api.listAdminClients, api.listAdminEmployees, api.listRelationships,
       api.listPreassignments, api.listAnnouncementsAdmin, api.listAuditEvents, api.listSyncRuns,
       api.listAuditTimeline, api.listViewAsCandidates, api.getDerivedAccessStatus, api.getVersion,
+      api.getOverviewSummary,
     ];
     for (const fn of allApiFns) {
       vi.mocked(fn).mockRejectedValue(new ApiError(500, "Server error"));
@@ -886,8 +1239,13 @@ describe("AdminView", () => {
 
     render(<AdminView />);
 
-    await waitFor(() => expect(screen.getByText("Server error")).toBeInTheDocument());
-    expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+    // The Overview summary failed - its own inline error + Retry are shown,
+    // and the tablist stays on screen (genuine per-tab lazy loading means a
+    // failed load is never a full-page blank).
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
+    const overview = within(document.getElementById("admin-overview") as HTMLElement);
+    await waitFor(() => expect(overview.getByText("Server error")).toBeInTheDocument());
+    expect(overview.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("shows the clean 'Access denied' screen for a non-admin, never a raw 403/error from the admin-only calls", async () => {
@@ -947,6 +1305,7 @@ describe("AdminView", () => {
   describe("Derived Access Control Centre", () => {
     async function openDerivedAccess(user: ReturnType<typeof userEvent.setup>) {
       await selectCategory(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Derived Access" }));
       await waitFor(() =>
         expect(screen.getByRole("heading", { name: "Derived Access Control Centre" })).toBeInTheDocument()
       );
@@ -1157,6 +1516,7 @@ describe("AdminView", () => {
       render(<AdminView />);
       const user = userEvent.setup();
       await selectCategory(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Derived Access" }));
       await waitFor(() => expect(screen.getByText("boom")).toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Reconcile all users" })).not.toBeInTheDocument();
     });
@@ -1224,25 +1584,28 @@ describe("AdminView", () => {
       expect(screen.getByRole("checkbox", { name: /Portal Administrator/ })).not.toBeChecked();
     });
 
-    it("one Save issues grant/revoke only for the changed roles, never for unchanged ones", async () => {
+    it("one Save sets the roles to exactly the drafted set in a single call", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["portal_content_editor"] });
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] });
+      vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ ...viewerUser, roles: ["portal_content_editor"] }));
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["portal_content_editor"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
 
-      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // uncheck -> revoke
-      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ })); // check -> grant
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // uncheck
+      await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ })); // check
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_content_editor"));
-      expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "org_wide_viewer");
-      expect(api.grantUserRole).toHaveBeenCalledTimes(1);
-      expect(api.revokeUserRole).toHaveBeenCalledTimes(1);
-      // never touched the two roles the admin left alone
-      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_operations_manager");
-      expect(api.grantUserRole).not.toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator");
+      // One bulk call carrying exactly the drafted role set - no per-role
+      // grant/revoke round-trips.
+      await waitFor(() =>
+        expect(api.setUserRoles).toHaveBeenCalledWith(expect.anything(), "u7", ["portal_content_editor"]),
+      );
+      expect(api.setUserRoles).toHaveBeenCalledTimes(1);
+      expect(api.grantUserRole).not.toHaveBeenCalled();
+      expect(api.revokeUserRole).not.toHaveBeenCalled();
     });
 
     it("Save is disabled until something changes, and Cancel restores the original selection", async () => {
@@ -1267,9 +1630,14 @@ describe("AdminView", () => {
       expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeChecked();
     });
 
-    it("a successful save refreshes the user list and closes the editor", async () => {
+    it("a successful save splices the row (no list refetch) and closes the editor", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_content_editor"] });
+      vi.mocked(api.setUserRoles).mockResolvedValue(
+        adminUser({ ...viewerUser, roles: ["org_wide_viewer", "portal_content_editor"] }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["org_wide_viewer", "portal_content_editor"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       const callsBefore = vi.mocked(api.listAdminUsers).mock.calls.length;
@@ -1277,17 +1645,22 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("checkbox", { name: /Portal Content Editor/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() =>
-        expect(vi.mocked(api.listAdminUsers).mock.calls.length).toBeGreaterThan(callsBefore),
-      );
+      // editor closes on success...
       await waitFor(() =>
         expect(screen.queryByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeInTheDocument(),
       );
+      // ...and the row now shows the new badge, spliced from the response -
+      // the whole /admin/users list was NOT refetched.
+      expect(within(rowFor("viewer@example.com")).getByText("Portal Content Editor")).toBeInTheDocument();
+      expect(vi.mocked(api.listAdminUsers).mock.calls.length).toBe(callsBefore);
     });
 
     it("an API failure never shows success - it surfaces the error and keeps the editor open", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(400, "Only an active user can be granted a role."));
+      vi.mocked(api.setUserRoles).mockRejectedValue(new ApiError(400, "Only an active user can be granted a role."));
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue({
+        ...viewerUser, entra_object_id: "oid7", relationships: [], derived_grants: [], suppressions: [],
+      } as never);
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
@@ -1295,28 +1668,29 @@ describe("AdminView", () => {
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
       await waitFor(() =>
-        expect(screen.getByText(/Not applied:.*Portal Content Editor.*Only an active user/)).toBeInTheDocument(),
+        expect(screen.getByText(/Not applied:.*Only an active user/)).toBeInTheDocument(),
       );
       // editor still open
       expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).toBeInTheDocument();
     });
 
-    it("a partial failure reports what stuck and what didn't, and reflects the real saved state", async () => {
+    it("an atomic failure sticks nothing and re-syncs the editor to the server state", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u7", roles: [] }); // this one succeeds
-      vi.mocked(api.grantUserRole).mockRejectedValue(new ApiError(500, "boom")); // this one fails
+      vi.mocked(api.setUserRoles).mockRejectedValue(new ApiError(500, "boom"));
+      // the server still holds exactly the original role
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue({
+        ...viewerUser, entra_object_id: "oid7", relationships: [], derived_grants: [], suppressions: [],
+      } as never);
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
-      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })); // revoke - ok
-      await user.click(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })); // grant - fails
+      await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ }));
+      await user.click(screen.getByRole("checkbox", { name: /Portal Operations Manager/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() =>
-        expect(screen.getByText(/1 change applied.*Not applied:.*Portal Operations Manager/)).toBeInTheDocument(),
-      );
-      // the successful revoke is reflected; the failed grant is not
-      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).not.toBeChecked();
+      await waitFor(() => expect(screen.getByText(/Not applied:.*boom/)).toBeInTheDocument());
+      // nothing stuck - the editor shows the real (unchanged) server state
+      expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeChecked();
       expect(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })).not.toBeChecked();
     });
 
@@ -1327,35 +1701,50 @@ describe("AdminView", () => {
         roles: ["portal_administrator"],
       };
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, admin2]);
-      vi.mocked(api.revokeUserRole).mockResolvedValue({ user_id: "u8", roles: [] });
-      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
-        id: "u8", email: "admin2@example.com", display_name: "Second Admin",
-        is_portal_admin: false, is_active: true, is_protected: false, roles: [],
-      });
+      vi.mocked(api.setUserRoles).mockResolvedValue(adminUser({ ...admin2, roles: [] }));
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue(
+        adminUser({ id: "u8", email: "admin2@example.com", display_name: "Second Admin", roles: [] }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(adminUserDetail({ ...admin2, roles: [] }));
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin2@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("admin2@example.com")).getByRole("button", { name: "Manage roles" }));
       await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.revokeUserRole).toHaveBeenCalledWith(expect.anything(), "u8", "portal_administrator"));
+      // the bulk call drops portal_administrator from the set...
+      await waitFor(() => expect(api.setUserRoles).toHaveBeenCalledWith(expect.anything(), "u8", []));
+      // ...and the legacy boolean is cleared to match.
       expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u8", false);
     });
 
     it("checking Portal Administrator sets BOTH admin signals (role grant + legacy boolean)", async () => {
       vi.mocked(api.listAdminUsers).mockResolvedValue([...mockUsers, viewerUser]);
-      vi.mocked(api.grantUserRole).mockResolvedValue({ user_id: "u7", roles: ["org_wide_viewer", "portal_administrator"] });
-      vi.mocked(api.setUserPortalAdmin).mockResolvedValue({
-        id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
-        is_portal_admin: true, is_active: true, is_protected: false, roles: ["org_wide_viewer", "portal_administrator"],
-      });
+      vi.mocked(api.setUserRoles).mockResolvedValue(
+        adminUser({ ...viewerUser, roles: ["org_wide_viewer", "portal_administrator"] }),
+      );
+      vi.mocked(api.setUserPortalAdmin).mockResolvedValue(
+        adminUser({
+          id: "u7", email: "viewer@example.com", display_name: "Vee Viewer",
+          roles: ["org_wide_viewer", "portal_administrator"],
+        }),
+      );
+      vi.mocked(api.getAdminUserDetail).mockResolvedValue(
+        adminUserDetail({ ...viewerUser, roles: ["org_wide_viewer", "portal_administrator"] }),
+      );
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
       await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
-      await waitFor(() => expect(api.grantUserRole).toHaveBeenCalledWith(expect.anything(), "u7", "portal_administrator"));
+      await waitFor(() =>
+        expect(api.setUserRoles).toHaveBeenCalledWith(
+          expect.anything(),
+          "u7",
+          expect.arrayContaining(["org_wide_viewer", "portal_administrator"]),
+        ),
+      );
       expect(api.setUserPortalAdmin).toHaveBeenCalledWith(expect.anything(), "u7", true);
     });
 
@@ -1436,6 +1825,96 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Manage roles" })).not.toBeInTheDocument();
       void user;
+    });
+
+    it("v2.5.0: an access_relationships.manage-only persona sees only the Relationships sub-tab", async () => {
+      mockMeState.current = {
+        me: {
+          user_id: "carla", email: "carla@example.com", display_name: "Carla", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["access_relationships.view", "access_relationships.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "Access & Relationships" })).toBeInTheDocument(),
+      );
+      await selectCategory(user, "Access & Relationships");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Relationships" })).toBeInTheDocument());
+      // v2.10.0: Access Lookup deliberately also accepts
+      // access_relationships.view/.manage as alternatives (unchanged since
+      // v2.9.0 - this persona could already reach it), and Access Lookup
+      // now sorts FIRST in both the permitted-subtab list and the default-
+      // landing-tab order (the approved plan's tab reorder, Part 6 §1) -
+      // so this persona now lands on Access Lookup by default, with
+      // Relationships still present and one click away, not auto-selected.
+      expect(screen.getByRole("tab", { name: "Access Lookup" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Access Lookup" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Relationships" })).toHaveAttribute("aria-selected", "false");
+      expect(screen.queryByRole("tab", { name: "Users" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Effective Access" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Derived Access" })).not.toBeInTheDocument();
+    });
+
+    it("v2.5.0: a preassignments.manage-only persona sees only the Preassignments subsection under Team Assignments, not the manager/employee Assignments subsection", async () => {
+      mockMeState.current = {
+        me: {
+          user_id: "carla", email: "carla@example.com", display_name: "Carla", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["preassignments.view", "preassignments.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Team Assignments/ })).toBeInTheDocument());
+      await selectCategory(user, "Team Assignments");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Preassignments" })).toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: "Preassignments" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("tab", { name: "Assignments" })).not.toBeInTheDocument();
+      // preassignments.manage holds the Create form.
+      expect(await screen.findByRole("button", { name: "Create" })).toBeInTheDocument();
+    });
+
+    it("a team_assignments.manage-only persona sees the relationships loader fire and the manager dropdown populate on opening Team Assignments directly (v2.7.1 fix)", async () => {
+      vi.mocked(api.listRelationships).mockResolvedValue([
+        {
+          id: "rel-team-1", user_id: "mgr-1", user_email: "manager@example.com",
+          client_id: "client-1", client_name: "Beta Logistics", assignment_type: "CLIENT_MANAGER",
+          manager_scope: "TEAM_SCOPED", status: "ACTIVE", revoked_at: null, source: "PORTAL",
+        },
+      ]);
+      mockMeState.current = {
+        me: {
+          user_id: "tara", email: "tara@example.com", display_name: "Tara", is_portal_admin: false,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "client", is_business_partner: false, viewing_as: null,
+          roles: [], permissions: ["team_assignments.manage"],
+        },
+        loading: false,
+        error: null,
+      };
+      render(<AdminView />);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByRole("tab", { name: /Team Assignments/ })).toBeInTheDocument());
+      await selectCategory(user, "Team Assignments");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Assignments" })).toBeInTheDocument());
+
+      // The relationships loader must have actually fired for this
+      // persona (no access.manage / access_relationships.* held) - before
+      // the fix it was gated to access.manage alone and never ran.
+      await waitFor(() => expect(api.listRelationships).toHaveBeenCalled());
+      // And the Team-scoped manager relationship dropdown must show the
+      // one eligible relationship, not stay empty.
+      const combo = await screen.findByRole("combobox", { name: /team-scoped manager relationship/i });
+      await user.click(combo);
+      expect(await screen.findByText(/Beta Logistics/)).toBeInTheDocument();
     });
 
     it("the users table keeps a horizontal-scroll wrapper so the extra column stays usable on narrow screens", async () => {
@@ -1640,16 +2119,20 @@ describe("AdminView", () => {
       void user;
     });
 
-    it("appends the role name to a role event in the Overview 'Recent admin activity' widget", async () => {
-      vi.mocked(api.listAuditEvents).mockResolvedValue([
-        {
-          id: "e1", actor_user_id: "a1", actor_label: "Madushanka", action: "role.granted",
-          action_label: "Role Granted", correlation_id: "u7", target_type: "user", target_id: "u7",
-          target_label: "appassistant (appassistant@dijitalteam.com)",
-          details: { role: "portal_operations_manager", old_roles: [], new_roles: ["portal_operations_manager"] },
-          created_at: "2026-09-04T10:00:00Z",
-        },
-      ]);
+    it("appends the role name to a role event in the Overview 'Recent activity' widget", async () => {
+      vi.mocked(api.getOverviewSummary).mockResolvedValue(
+        mockOverviewSummary({
+          audit_recent: [
+            {
+              id: "audit:e1", action: "role.granted", action_label: "Role Granted",
+              actor_label: "Madushanka",
+              target_label: "appassistant (appassistant@dijitalteam.com)",
+              subject_label: "Portal Operations Manager",
+              created_at: "2026-09-04T10:00:00Z", category: "users_access",
+            },
+          ],
+        }),
+      );
       render(<AdminView />);
       await waitFor(() => expect(screen.getByText(/Role Granted: Portal Operations Manager/)).toBeInTheDocument());
     });
@@ -1666,7 +2149,7 @@ describe("AdminView", () => {
 
     it("defaults to the All Activity tab and shows category counts on the other tabs", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(
-        mockAuditPage([], { category_counts: { users_access: 3, sync_operations: 5, dashboard_content: 1 } }),
+        mockAuditPage([], { category_counts: { users_access: 3, sync_operations: 5, dashboard_content: 1, sessions: 0 } }),
       );
       const { panel } = await openAuditTab();
       await waitFor(() => expect(panel.getByRole("tab", { name: "All Activity" })).toHaveAttribute("aria-selected", "true"));
@@ -1692,9 +2175,9 @@ describe("AdminView", () => {
     it("the All Activity tab shows a Category column, never Duration/Mode (sync-only columns)", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(mockAuditPage([]));
       const { panel } = await openAuditTab();
-      await waitFor(() => expect(panel.getByText("Category")).toBeInTheDocument());
-      expect(panel.queryByText("Duration")).not.toBeInTheDocument();
-      expect(panel.queryByText("Mode")).not.toBeInTheDocument();
+      await waitFor(() => expect(panel.getByRole("columnheader", { name: "Category" })).toBeInTheDocument());
+      expect(panel.queryByRole("columnheader", { name: "Duration" })).not.toBeInTheDocument();
+      expect(panel.queryByRole("columnheader", { name: "Mode" })).not.toBeInTheDocument();
     });
 
     it("search and actor filters are sent to the server and reset the page", async () => {
@@ -1784,16 +2267,18 @@ describe("AdminView", () => {
       };
     }
 
-    it("a Content Editor sees only the Dashboard Content tab, no Overview, and does not call out-of-remit loaders", async () => {
+    it("a Content Editor sees the Dashboard Content tab + a permission-filtered Overview, and does not call out-of-remit loaders", async () => {
       setMe(["dashboard_content.view", "dashboard_content.manage"], ["portal_content_editor"]);
       render(<AdminView />);
 
       await waitFor(() => expect(screen.getByRole("tab", { name: /Dashboard Content/ })).toBeInTheDocument());
-      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      // Overview is now shown to any Management-permission holder (its widgets
+      // are filtered to the caller's permissions).
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Access & Relationships/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Synchronization/ })).not.toBeInTheDocument();
 
-      expect(api.listAnnouncementsAdmin).toHaveBeenCalled();
+      expect(api.getOverviewSummary).toHaveBeenCalled();
       expect(api.listAdminUsers).not.toHaveBeenCalled();
       expect(api.listSyncRuns).not.toHaveBeenCalled();
       expect(api.listAuditTimeline).not.toHaveBeenCalled();
@@ -1808,14 +2293,18 @@ describe("AdminView", () => {
 
       await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
       expect(screen.getByRole("tab", { name: /Audit Log/ })).toBeInTheDocument();
-      expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+      // Overview is now available to any Management-permission holder.
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("tab", { name: /Data Explorer/ })).not.toBeInTheDocument();
 
-      expect(api.listSyncRuns).toHaveBeenCalled();
-      // Audit History is self-contained/lazy (like Data Explorer) - it only
-      // fetches once its own tab is actually opened, not on every page load.
-      expect(api.listAuditTimeline).not.toHaveBeenCalled();
       const user = userEvent.setup();
+      // The Sync tab's history is server-side keyset-paginated (its own
+      // self-contained panel) and loads when that tab is opened.
+      await user.click(screen.getByRole("tab", { name: /Data Synchronization/ }));
+      await waitFor(() => expect(api.listSyncRunsPaged).toHaveBeenCalled());
+      // Audit History is self-contained/lazy - it only fetches once its own
+      // tab is actually opened.
+      expect(api.listAuditTimeline).not.toHaveBeenCalled();
       await user.click(screen.getByRole("tab", { name: /Audit Log/ }));
       await waitFor(() => expect(api.listAuditTimeline).toHaveBeenCalled());
       // Operational-only: never fetches the raw security-audit "recent activity" feed.
@@ -1914,6 +2403,7 @@ describe("AdminView", () => {
       render(<AdminView />);
 
       await openTab(user, "Access & Relationships");
+      await user.click(screen.getByRole("tab", { name: "Relationships" }));
       // Grant is a real, control-height button - never a bare hyperlink.
       const grant = await screen.findByRole("button", { name: "Grant" });
       expect(grant.tagName).toBe("BUTTON");
@@ -1924,10 +2414,49 @@ describe("AdminView", () => {
 
       await openTab(user, /Team Assignments/);
       expect((await screen.findByRole("button", { name: "Add to team" })).className).toContain("dt-btn");
+      await user.click(screen.getByRole("tab", { name: "Preassignments" }));
       expect(screen.getByRole("button", { name: "Create" }).className).toContain("dt-btn");
       // The preassignment email field is a shared control, not a bare
       // `px-2 py-1` input a third shorter than the combobox beside it.
       expect(document.querySelector('input[type="email"]')?.className).toContain("dt-control");
+    });
+
+    it("opening Team Assignments directly (without visiting Access & Relationships first) populates the Preassignment Client field", async () => {
+      // Regression test for the reported Production bug: the Client
+      // dropdown must not depend on Access & Relationships having been
+      // opened earlier in the session. This test never calls openTab for
+      // Access & Relationships at all.
+      const user = userEvent.setup();
+      vi.mocked(api.listClientLookup).mockResolvedValue([
+        { id: "c1", name: "Microsavvy", is_active: true },
+      ]);
+      render(<AdminView />);
+
+      await openTab(user, /Team Assignments/);
+      await user.click(screen.getByRole("tab", { name: "Preassignments" }));
+
+      await waitFor(() => expect(api.listClientLookup).toHaveBeenCalled());
+      // access.manage's own /admin/clients must never be called just to
+      // populate this field - that would defeat the restricted-lookup fix.
+      expect(api.listAdminClients).not.toHaveBeenCalled();
+
+      const roleSelect = screen.getByRole("combobox", { name: "Intended role" });
+      await user.selectOptions(roleSelect, "CLIENT_USER");
+
+      const emailInput = document.querySelector('input[type="email"]') as HTMLInputElement;
+      await user.type(emailInput, "andrew@example.com");
+
+      // Mandatory for CLIENT_USER: Create stays disabled until a client is
+      // actually selected, even though email is filled in and clients have
+      // finished loading.
+      const createButton = screen.getByRole("button", { name: "Create" });
+      expect(createButton).toBeDisabled();
+
+      const clientCombobox = await screen.findByRole("combobox", { name: "Preassignment: client" });
+      await user.click(clientCombobox);
+      await user.click(await screen.findByRole("option", { name: "Microsavvy" }));
+
+      expect(createButton).not.toBeDisabled();
     });
 
     it("the Dashboard Content form groups its fields instead of one flat wrapping row", async () => {
@@ -1991,7 +2520,8 @@ describe("AdminView", () => {
       // 10 rows only exist there.
       await waitFor(() => expect(screen.getByText(/10 users/)).toBeInTheDocument());
       expect(screen.getByText("person30@example.com")).toBeInTheDocument();
-      expect(screen.getByText(/matching/)).toBeInTheDocument();
+      // Exact phrase: the Entra sync status label also contains "matching".
+      expect(screen.getByText(/matching “person3”/)).toBeInTheDocument();
       // 10 matches -> a single page, so the pager disappears entirely.
       expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
     });
@@ -2087,10 +2617,28 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
       const tabs = within(tablist).getAllByRole("tab");
-      // Overview, Access & Relationships, Team Assignments, Dashboard
-      // Content, Data Synchronization, Impersonation, Audit Log, Data
-      // Explorer - all 8 categories for a full Portal Administrator.
-      expect(tabs).toHaveLength(8);
+      // Overview, Access & Relationships, Team Assignments, Portal
+      // Invitations, Impersonation, Dashboard Content, Client Documents
+      // (v2.16.0), Merchandise Catalogue (v2.20.0), Merchandise Requests
+      // (v2.17.0), Data Synchronization, Data Explorer, Audit Log - all 12
+      // categories for a full Portal Administrator.
+      expect(tabs).toHaveLength(12);
+      // Exact visual/DOM/keyboard/screen-reader order (mgmt-ux-viewas item
+      // 6) - this literal sequence is the contract, not just the count.
+      expect(tabs.map((t) => t.getAttribute("aria-label"))).toEqual([
+        "Overview",
+        "Access & Relationships",
+        "Team Assignments",
+        "Portal Invitations",
+        "Impersonation",
+        "Dashboard Content",
+        "Client Documents",
+        "Merchandise Catalogue",
+        "Merchandise Requests",
+        "Data Synchronization",
+        "Data Explorer",
+        "Audit Log",
+      ]);
       for (const tab of tabs) {
         expect(tab.tagName).toBe("BUTTON");
         expect(tab).toHaveAttribute("aria-selected");
@@ -2111,17 +2659,19 @@ describe("AdminView", () => {
       expect(screen.getByRole("tab", { name: "Data Synchronization" })).toBeInTheDocument();
     });
 
-    it("a user with only one permitted area still renders a real, correctly-labelled tab (no dropdown, no stretched/broken layout)", async () => {
+    it("a user with one permitted area gets Overview + that area as real tabs (no dropdown, no stretched/broken layout)", async () => {
       setDelegate(["dashboard_content.view"], ["portal_content_editor"]);
       render(<AdminView />);
       await waitFor(() => expect(screen.getByRole("tab", { name: "Dashboard Content" })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
-      expect(within(tablist).getAllByRole("tab")).toHaveLength(1);
+      // Overview (always, for any Management-permission holder) + Dashboard Content.
+      expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
       expect(screen.queryByRole("combobox", { name: /admin categories/i })).not.toBeInTheDocument();
       assertNoHorizontalScroll(tablist);
     });
 
-    it("a user with exactly two permitted areas still renders both as real tabs with correct active state", async () => {
+    it("a user with two permitted areas gets Overview + both areas, landing on Overview", async () => {
       setDelegate(
         ["sync.view", "sync.run", "operational_audit.view"],
         ["portal_operations_manager"],
@@ -2130,9 +2680,9 @@ describe("AdminView", () => {
       await waitFor(() => expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toBeInTheDocument());
       const tablist = screen.getByRole("tablist", { name: "Admin categories" });
       const tabs = within(tablist).getAllByRole("tab");
-      expect(tabs).toHaveLength(2);
-      expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("tab", { name: /Audit Log/ })).toHaveAttribute("aria-selected", "false");
+      expect(tabs).toHaveLength(3); // Overview + Data Synchronization + Audit Log
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /Data Synchronization/ })).toHaveAttribute("aria-selected", "false");
       assertNoHorizontalScroll(tablist);
     });
 
@@ -2153,8 +2703,8 @@ describe("AdminView", () => {
       expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
 
       fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), { key: "End" });
-      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveFocus();
-      expect(screen.getByRole("tab", { name: "Data Explorer" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveFocus();
+      expect(screen.getByRole("tab", { name: "Audit Log" })).toHaveAttribute("aria-selected", "true");
     });
 
     it("clicking a category tab shows its panel and hides the others (panels stay mounted, not unmounted)", async () => {
@@ -2170,7 +2720,7 @@ describe("AdminView", () => {
 
     it("Audit History category switching and counts still work in the redesigned sub-nav", async () => {
       vi.mocked(api.listAuditTimeline).mockResolvedValue(
-        mockAuditPage([], { category_counts: { users_access: 2, sync_operations: 4, dashboard_content: 0 } }),
+        mockAuditPage([], { category_counts: { users_access: 2, sync_operations: 4, dashboard_content: 0, sessions: 0 } }),
       );
       const user = userEvent.setup();
       render(<AdminView />);
@@ -2187,6 +2737,195 @@ describe("AdminView", () => {
           expect.objectContaining({ category: "users_access", page: 1 }),
         ),
       );
+    });
+  });
+
+  describe("Portal Invitations tab order / visibility (environment-aware)", () => {
+    // Root cause of the 3 stale failures here: a later feature
+    // (portal_invitations.test_delivery -> the "Delivery Test" sub-tab,
+    // see AdminView.tsx's canTestDelivery/invitationTabs) appends a 4th
+    // sub-tab whenever the caller holds that permission. The outer
+    // describe's beforeEach grants every Management permission
+    // (ALL_PERMISSION_KEYS) to its mocked admin, so these environment-
+    // order tests started seeing "Delivery Test" too, which they never
+    // asserted. That tab is a real, intentional, separately-permissioned
+    // feature - not a bug - so the fix is not to hide it, but to test the
+    // CORE environment-driven order (Eligible Recipients / Delivery
+    // Controls / Invitations & History) against a persona that does NOT
+    // hold test_delivery, matching what most real non-test_delivery-
+    // permissioned admins actually see, and to verify the Delivery Test
+    // tab's own appended-last behaviour in its own dedicated tests below -
+    // never corrupting the primary order assertion.
+    function setMeWithoutTestDelivery() {
+      mockMeState.current = {
+        me: {
+          user_id: "u1", email: "admin@example.com", display_name: "Admin", is_portal_admin: true,
+          client_relationships: [], visible_client_count: 0, represented_client_count: 0,
+          visible_employee_count: 0, client_scope_kind: "all", is_business_partner: false, viewing_as: null,
+          roles: ["portal_administrator"],
+          permissions: ALL_PERMISSION_KEYS.filter((k) => k !== "portal_invitations.test_delivery"),
+        },
+        loading: false,
+        error: null,
+      };
+    }
+
+    function invHealth(env: string, policy: string) {
+      return {
+        transport: env === "prod" ? "graph" : "null",
+        sends_email: env === "prod",
+        environment: env,
+        invitation_policy: policy,
+        delivery_enabled: env === "prod",
+        delivery_label: env === "prod" ? "Production — Live client delivery enabled" : `${env} disabled`,
+      };
+    }
+
+    function invNav() {
+      return screen.getByRole("navigation", { name: "Portal Invitation sections" });
+    }
+
+    it("Dev: Eligible Recipients, Delivery Controls, Invitations & History, in that order", async () => {
+      setMeWithoutTestDelivery();
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+        ]),
+      );
+    });
+
+    it("UAT: same non-production tab order as Dev", async () => {
+      setMeWithoutTestDelivery();
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("uat", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+        ]),
+      );
+    });
+
+    it("Production: only Eligible Recipients and Invitations & History - Delivery Controls is hidden", async () => {
+      setMeWithoutTestDelivery();
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Invitations & History",
+        ]),
+      );
+      expect(screen.queryByRole("tab", { name: "Delivery Controls" })).not.toBeInTheDocument();
+      // the layout grid genuinely reflects two columns, not three with a gap
+      expect(invNav()).toHaveAttribute("style", expect.stringContaining("repeat(2"));
+    });
+
+    it("Dev: a caller holding portal_invitations.test_delivery additionally sees Delivery Test, appended last", async () => {
+      // Deliberately uses the OUTER beforeEach's default me (which already
+      // holds every Management permission, including test_delivery) - this
+      // is the dedicated test for that 4th tab, kept separate from the
+      // three core-order tests above so neither corrupts the other.
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Delivery Controls",
+          "Invitations & History",
+          "Delivery Test",
+        ]),
+      );
+    });
+
+    it("Production: a caller holding portal_invitations.test_delivery sees Delivery Test appended after the two production-visible tabs", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() =>
+        expect(within(invNav()).getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Eligible Recipients",
+          "Invitations & History",
+          "Delivery Test",
+        ]),
+      );
+      // Delivery Controls is still never shown in Production, test_delivery
+      // permission or not - that gate is purely environment-driven.
+      expect(screen.queryByRole("tab", { name: "Delivery Controls" })).not.toBeInTheDocument();
+    });
+
+    it("without portal_invitations.test_delivery, Delivery Test never appears in any environment", async () => {
+      setMeWithoutTestDelivery();
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() => expect(invNav()).toBeInTheDocument());
+      expect(screen.queryByRole("tab", { name: "Delivery Test" })).not.toBeInTheDocument();
+    });
+
+    it("Production direct navigation to ?invtab=controls safely redirects to Eligible Recipients", async () => {
+      window.history.replaceState(null, "", "/?tab=invitations&invtab=controls");
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("prod", "production"));
+      render(<AdminView />);
+      // the trusted backend answer (prod) arrives asynchronously and snaps
+      // the sub-tab back before Delivery Controls could ever render
+      await waitFor(() =>
+        expect(document.getElementById("admin-invitation-candidates")).not.toHaveAttribute("hidden"),
+      );
+      expect(screen.queryByText("Invitation Delivery Controls")).not.toBeInTheDocument();
+      await waitFor(() => expect(window.location.search).toContain("invtab=eligible"));
+    });
+
+    it("Dev/UAT: an eligible recipient not yet approved for delivery shows guidance and an Open Delivery Controls action", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      vi.mocked(api.getInvitationDeliveryControls).mockResolvedValue({
+        environment: "azure-dev", environment_label: "Development disabled", policy: "internal_allowlist",
+        is_production: false, is_non_production: true, corporate_domain_required: false,
+        internal_domain: "dijitalteam.com", delivery_enabled: false, delivery_label: "Development disabled",
+        entries: [], // nobody approved yet
+      });
+      vi.mocked(api.listInvitationCandidates).mockResolvedValue([
+        {
+          email: "new.hire@dijitalteam.com", display_name: "New Hire", has_logged_in: false,
+          roles: ["CLIENT_MANAGER"], target_user_id: null, entra_object_id: null, entra_tenant_id: null,
+          entra_match: "none", entra_external_state: null, invitation_state: "", welcome_state: "not_submitted",
+          first_login_state: "pending", client_labels: [],
+        },
+      ]);
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      await waitFor(() => expect(screen.getByText("new.hire@dijitalteam.com")).toBeInTheDocument());
+      expect(screen.getByText(/Not yet approved for delivery/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Open Delivery Controls" }));
+      await waitFor(() => expect(screen.getByText("Invitation Delivery Controls")).toBeInTheDocument());
+    });
+
+    it("keyboard: Enter on a focused sub-tab activates it", async () => {
+      vi.mocked(api.getMailHealth).mockResolvedValue(invHealth("azure-dev", "internal_allowlist"));
+      const user = userEvent.setup();
+      render(<AdminView />);
+      await selectCategory(user, "Portal Invitations");
+      const controlsTab = await screen.findByRole("tab", { name: "Delivery Controls" });
+      controlsTab.focus();
+      await user.keyboard("{Enter}");
+      expect(controlsTab).toHaveAttribute("aria-selected", "true");
+      await waitFor(() => expect(screen.getByText("Invitation Delivery Controls")).toBeInTheDocument());
     });
   });
 });

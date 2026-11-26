@@ -10,6 +10,13 @@ class LeaveBalanceOut(BaseModel):
     balance: float
     used_year_to_date: float
     units: str
+    # BambooHR's own accrual metrics, same unit as `balance`. None = not
+    # supplied by BambooHR / not yet synced - never a fabricated 0.
+    # Adjustments/Policy are synced but deliberately not exposed.
+    time_accrued: float | None = None
+    available_balance: float | None = None
+    time_scheduled: float | None = None
+    balance_effective_date: date | None = None
 
 
 class LeaveRequestOut(BaseModel):
@@ -27,6 +34,25 @@ class TeamLeaveTypeBalance(BaseModel):
     balance: float
     used_year_to_date: float
     units: str
+    # See LeaveBalanceOut for the accrual-field contract.
+    as_of_date: date | None = None
+    time_accrued: float | None = None
+    available_balance: float | None = None
+    time_scheduled: float | None = None
+    balance_effective_date: date | None = None
+
+
+class ClientRef(BaseModel):
+    """One of an employee's CURRENT client relationships, resolved by the
+    same authoritative source Assigned Team uses
+    (app.repositories.employees.visible_client_relationships_for_employees)
+    - never the denormalized, independently-resolved LeaveBalanceSnapshot/
+    LeaveRequest.client_id column, which can go stale/null after a
+    transient BambooHR sync fetch failure (the root cause of the Leave
+    blank-Client investigation this schema change fixes)."""
+
+    id: uuid.UUID
+    name: str
 
 
 class TeamBalanceRow(BaseModel):
@@ -41,6 +67,21 @@ class TeamBalanceRow(BaseModel):
     last_name: str = ""
     preferred_name: str = ""
     has_photo: bool = False
+    # Every one of this employee's CURRENT client assignments, authoritative
+    # (see ClientRef docstring). An employee with no CURRENT assignment at
+    # all (e.g. a future starter) gets an empty list, never a guessed value.
+    clients: list[ClientRef] = []
+    # --- Compatibility fields, derived from `clients` above - never a
+    # silent "first client wins". `client_name` is every current client's
+    # name, comma-joined (a multi-client employee's full relationship is
+    # always visible, never truncated to one); `client_id` is populated
+    # only when the employee has EXACTLY one current client (None for zero
+    # or more than one, rather than arbitrarily picking one of several).
+    # `is_internal_bench`/`classification` are best-effort single-value
+    # summaries (True if ANY current client is bench; the first
+    # non-"external" classification, else the first client's own) - no
+    # current frontend consumer depends on these being precise for a
+    # multi-client employee.
     client_id: uuid.UUID | None = None
     client_name: str | None = None
     is_internal_bench: bool = False
@@ -56,6 +97,8 @@ class RecentRequestRow(BaseModel):
     last_name: str = ""
     preferred_name: str = ""
     has_photo: bool = False
+    # See TeamBalanceRow above for the exact same clients/compat-field contract.
+    clients: list[ClientRef] = []
     client_id: uuid.UUID | None = None
     client_name: str | None = None
     is_internal_bench: bool = False

@@ -1,7 +1,7 @@
 """add relationship source/effective-dating/actor columns
 
 Role/relationship/source separation (see
-docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repository
+docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md). Confirmed by repository
 investigation: every existing row in these three tables is portal-created
 (BambooHR sync never writes to them) - server_default='PORTAL' correctly
 backfills every pre-existing row with no data loss.

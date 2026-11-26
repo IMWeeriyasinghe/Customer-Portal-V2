@@ -3,12 +3,10 @@ import type { RecentRequestRow, TeamBalanceRow } from "./api";
 /**
  * Leave Management Dashboard business logic, ported line-for-line from
  * legacy's dt.leave.js (DT.Portal.Modules.MIDashboard) - see
- * docs/CORE_UI_PARITY.md "Leave" for the exact source citations. Kept as
+ * docs/qa/CORE_UI_PARITY.md "Leave" for the exact source citations. Kept as
  * pure functions, independent of React, so the parity math itself is
  * directly unit-testable.
  */
-
-export const TEAM_HOURS_PER_DAY = 8;
 
 export function unitKind(units: string): "hours" | "days" | "other" {
   const u = (units || "").toLowerCase();
@@ -17,13 +15,30 @@ export function unitKind(units: string): "hours" | "days" | "other" {
   return "other";
 }
 
-/** Converts a days-denominated value to hours (×8); hours (or unrecognized units) pass through unchanged. */
-export function toHours(value: number, units: string): number {
-  return unitKind(units) === "days" ? value * TEAM_HOURS_PER_DAY : value;
+/** Hours are BambooHR's authoritative unit for this portal (backlog #3).
+ *  A blank unit is treated as hours (the sync's own default). Any other
+ *  unit is NEVER converted - there is no reliable per-employee hours-per-day
+ *  (work patterns are free text, and part-time schedules differ) - so a
+ *  non-hours value is excluded from hour totals and shown with its own
+ *  unit instead. */
+export function isHoursUnit(units: string): boolean {
+  return !units || unitKind(units) === "hours";
 }
 
+/** The value in hours when it is already hours-denominated, otherwise null (never an assumed conversion). */
+export function toHours(value: number, units: string): number | null {
+  return isHoursUnit(units) ? value : null;
+}
+
+/** "7.50h" for hours; "2.00 days" (its own unit, unconverted) otherwise; "—" when BambooHR supplied no value. */
+export function formatLeaveAmount(value: number | null | undefined, units: string, digits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return isHoursUnit(units) ? `${value.toFixed(digits)}h` : `${value.toFixed(digits)} ${units}`;
+}
+
+/** Sum of the employee's hours-denominated current balances. */
 export function totalBalanceHours(row: TeamBalanceRow): number {
-  return row.balances.reduce((sum, b) => sum + toHours(b.balance, b.units), 0);
+  return row.balances.reduce((sum, b) => sum + (toHours(b.balance, b.units) ?? 0), 0);
 }
 
 export interface DashboardKpis {
@@ -34,7 +49,10 @@ export interface DashboardKpis {
   upcoming30: number;
   totalRequests: number;
   approvalRate: string;
-  avgDuration: string;
+  /** Average leave amount taken per request, in hours (BambooHR's request amount - backlog #3). */
+  avgAmountHours: string;
+  /** Average calendar-day span (start..end inclusive) - NOT leave taken; secondary context only. */
+  avgSpanDays: string;
 }
 
 function startOfToday(): Date {
@@ -69,8 +87,11 @@ export function computeKpis(requests: RecentRequestRow[], teamRows: TeamBalanceR
     return st >= day0 && st <= day30;
   }).length;
 
-  const totalDuration = requests.reduce((sum, r) => sum + (r.duration_days || 0), 0);
-  const avgDuration = totalRequests > 0 ? (totalDuration / totalRequests).toFixed(1) : "0.0";
+  const totalSpan = requests.reduce((sum, r) => sum + (r.duration_days || 0), 0);
+  const avgSpanDays = totalRequests > 0 ? (totalSpan / totalRequests).toFixed(1) : "0.0";
+  const hourRequests = requests.filter((r) => isHoursUnit(r.units));
+  const totalAmountHours = hourRequests.reduce((sum, r) => sum + (r.amount || 0), 0);
+  const avgAmountHours = hourRequests.length > 0 ? (totalAmountHours / hourRequests.length).toFixed(1) : "0.0";
 
   const negativeBalanceEmployees = new Set(
     teamRows.filter((row) => row.balances.some((b) => b.balance < 0)).map((row) => row.employee_id)
@@ -84,7 +105,8 @@ export function computeKpis(requests: RecentRequestRow[], teamRows: TeamBalanceR
     upcoming30,
     totalRequests,
     approvalRate,
-    avgDuration,
+    avgAmountHours,
+    avgSpanDays,
   };
 }
 
@@ -122,12 +144,13 @@ export interface DonutDatum {
   color: string;
 }
 
-/** One donut per leave type for the selected employee, sorted by |used| descending (legacy's own sort), capped to 8. */
+/** One donut per hours-denominated leave type for the selected employee, sorted by |used| descending (legacy's own sort), capped to 8. */
 export function buildDonuts(row: TeamBalanceRow): DonutDatum[] {
   return row.balances
+    .filter((b) => isHoursUnit(b.units))
     .map((b) => {
-      const usedHours = toHours(b.used_year_to_date, b.units);
-      const balanceHours = toHours(b.balance, b.units);
+      const usedHours = b.used_year_to_date;
+      const balanceHours = b.balance;
       const denom = Math.max(0, usedHours + Math.max(0, balanceHours));
       const percent = denom > 0 ? Math.min(100, Math.max(0, (usedHours / denom) * 100)) : 0;
       return { typeName: b.leave_type_name, usedHours, balanceHours, percent, color: colorForType(b.leave_type_name) };
@@ -150,13 +173,15 @@ function buildCsv(headers: string[], rows: (string | number)[][]): string {
 
 export function requestsToCsv(requests: RecentRequestRow[]): string {
   return buildCsv(
-    ["Team Member", "Client", "Type", "Start", "End", "Duration", "Status"],
+    ["Team Member", "Client", "Type", "Start", "End", "Amount", "Unit", "Span (calendar days)", "Status"],
     requests.map((r) => [
       r.employee_name,
       r.client_name ?? "",
       r.leave_type_name,
       formatShortDate(r.start_date),
       formatShortDate(r.end_date),
+      r.amount,
+      isHoursUnit(r.units) ? "hours" : r.units,
       r.duration_days,
       r.status,
     ])
@@ -166,20 +191,27 @@ export function requestsToCsv(requests: RecentRequestRow[]): string {
 export function teamBalancesToCsv(rows: TeamBalanceRow[]): string {
   return buildCsv(
     ["Team Member", "Client", "TotalBalanceHours", "UnitSuffix"],
-    rows.map((r) => [r.employee_name, r.client_name ?? "", totalBalanceHours(r).toFixed(2), "h"])
+    rows.map((r) => [
+      r.employee_name,
+      r.client_name ?? "",
+      // An employee with no LeaveBalanceSnapshot at all gets an explicit
+      // marker here too - never a "0.00" that reads as a real zero balance.
+      r.balances.length === 0 ? "No leave balance available" : totalBalanceHours(r).toFixed(2),
+      r.balances.length === 0 ? "" : "h",
+    ])
   );
 }
 
 // ---------------------------------------------------------------------
 // Analytics widgets (UAT remediation Gate 3 item 7) - the 6 legacy
-// aggregate widgets docs/CORE_UI_PARITY.md previously documented as
+// aggregate widgets docs/qa/CORE_UI_PARITY.md previously documented as
 // deliberately not rebuilt. Each is a pure client-side aggregation over
 // the same already-scope-authorized teamRows/requests the page already
 // has in memory (no new backend endpoints), exactly as that doc's own
 // "reasonable fast-follow" note describes. Source records/statuses/date
 // windows/units/multi-client treatment/empty-state behavior for each are
 // documented alongside the corresponding UI section in LeaveView.tsx and
-// in docs/CORE_UI_PARITY.md.
+// in docs/qa/CORE_UI_PARITY.md.
 
 export interface TypeBalanceSummary {
   typeName: string;
@@ -190,7 +222,7 @@ export interface TypeBalanceSummary {
 
 /** Balance Summary by Leave Type: team-wide total balance/used, in hours
  *  (deliberately corrected from legacy's own hours/days inconsistency in
- *  this one widget - docs/CORE_UI_PARITY.md - to match the Team table's
+ *  this one widget - docs/qa/CORE_UI_PARITY.md - to match the Team table's
  *  and donuts' hours convention everywhere else on this page). Source:
  *  teamRows (every visible team member's current balance snapshot).
  *  Multi-client team members contribute their own balances once each,
@@ -199,9 +231,10 @@ export function balanceSummaryByType(teamRows: TeamBalanceRow[]): TypeBalanceSum
   const byType = new Map<string, { balance: number; used: number }>();
   for (const row of teamRows) {
     for (const b of row.balances) {
+      if (!isHoursUnit(b.units)) continue;
       const entry = byType.get(b.leave_type_name) ?? { balance: 0, used: 0 };
-      entry.balance += toHours(b.balance, b.units);
-      entry.used += toHours(b.used_year_to_date, b.units);
+      entry.balance += b.balance;
+      entry.used += b.used_year_to_date;
       byType.set(b.leave_type_name, entry);
     }
   }

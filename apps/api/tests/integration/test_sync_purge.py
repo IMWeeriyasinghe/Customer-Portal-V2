@@ -1,7 +1,7 @@
 """
 Physical purge as the real, default behavior of a verified-complete sync
 (UAT remediation round 2, item 2; corrected by the active-employees-only
-requirement - docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md). Once roster
+requirement - docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md). Once roster
 reconciliation applies (guards passed), every confirmed-inactive
 (Inactive/Terminated) employee is physically removed in the same
 transaction - never an Unknown-status employee, and never when

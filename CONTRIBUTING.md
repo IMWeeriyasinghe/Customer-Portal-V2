@@ -51,14 +51,14 @@ npx next build                   # with the target env's NEXT_PUBLIC_* set
 - Exactly **one** Alembic head at all times (`alembic heads` in CI enforces this). Rebase your migration onto the current head rather than creating a branch point.
 - Migrations must be cross-dialect safe: they run against **SQLite** locally/CI and **Azure SQL (mssql+pyodbc)** in Dev/UAT/Prod. Use `op.batch_alter_table` for column/constraint changes; never emit `IS <literal>` (invalid T-SQL) — use SQLAlchemy `true()` / `false()`.
 - A `downgrade()` that cannot be safely reversed must `raise RuntimeError` with a clear message rather than silently corrupting data.
-- Migrations are applied out-of-band by an operator (they are **not** run on app startup — multiple instances would race). See `docs/DEPLOYMENT_WORKFLOW.md`.
+- Migrations are applied out-of-band by an operator (they are **not** run on app startup — multiple instances would race). See `docs/operations/DEPLOYMENT_WORKFLOW.md`.
 
 ## Dev → UAT → Production promotion
 
 - Build/test **once**; promote the *same* reviewed commit forward. Never rebuild business logic per environment.
 - `develop` → Dev. A tagged immutable release off `main` → UAT. The same tag, with manual approval → Production.
 - Never deploy an artifact pulled *back* from a running environment (e.g. re-zipping a server's `wwwroot`). Always deploy from a reviewed commit.
-- Record every environment deployment in `docs/ENVIRONMENT_RELEASES.md` (commit/tag, migration head, verification date/result).
+- Record every environment deployment in `docs/releases/ENVIRONMENT_RELEASES.md` (commit/tag, migration head, verification date/result).
 
 ## Secret handling
 

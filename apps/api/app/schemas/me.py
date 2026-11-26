@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ClientRelationshipOut(BaseModel):
@@ -98,3 +99,33 @@ class MeOut(BaseModel):
     # informational only until the corresponding permission-family cutover
     # lands.
     permissions: list[str] = []
+    # The caller's current application-session id (user_sessions.id), when
+    # session auditing established/resolved one for this request. The SPA
+    # stores it and sends it back as X-App-Session so an explicit sign-out
+    # closes exactly this session. Never a secret.
+    app_session_id: str | None = None
+    # Client Services the effective identity may use, keyed by service
+    # ("brochures"; "merchandise" from v2.17.0) -> eligible client ids.
+    # Computed by app/services/client_services.py - the same rule every
+    # Client Services endpoint enforces. A service absent here is not
+    # available; the frontend hides it but the backend still enforces.
+    client_services: dict[str, list[uuid.UUID]] = {}
+    # True during View-As: services are shown for inspection, but submitting
+    # or modifying anything is refused server-side (v2.17.2).
+    client_services_read_only: bool = False
+
+
+class TourStateOut(BaseModel):
+    tour_id: str
+    status: str
+    last_step_index: int
+    completed_at: datetime | None = None
+    updated_at: datetime
+
+
+class TourStateUpdateIn(BaseModel):
+    # user_id is deliberately absent - the write always targets the
+    # caller's own row (app/api/v1/me.py's get_current_user), never a
+    # client-supplied identity.
+    status: str = Field(pattern="^(offered|started|completed|skipped|maybe_later)$")
+    last_step_index: int = 0

@@ -3,7 +3,7 @@ Sync stage functions. Each takes already-fetched, normalized rows and
 returns a counts dict suitable for SyncRun.step_results. The BambooHR
 fetch-and-normalize glue that calls BambooHRClient and shapes its raw
 responses into these row dicts is not yet wired end-to-end — see
-docs/DELIVERY_STATUS.md. The client (app/integrations/bamboo/client.py),
+docs/releases/DELIVERY_STATUS.md. The client (app/integrations/bamboo/client.py),
 normalizers (app/integrations/bamboo/normalize.py), safe-resolution rules
 (app/integrations/bamboo/upsert_rules.py), and everything below this
 docstring are real and independently tested against fixtures.
@@ -84,7 +84,7 @@ def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[s
 
 def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> dict[str, int]:
     """
-    Active-employees-only platform database (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
+    Active-employees-only platform database (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
     widened by exactly one well-evidenced case (Task 4): the caller
     (app/integrations/bamboo/source.py's build_sync_input) is responsible
     for only ever including confirmed-Active OR confirmed-future-starter
@@ -165,7 +165,7 @@ def reconcile_missing_employees_stage(
     """
     Soft-deactivates any employee the DB currently marks Active whose
     bamboo_employee_id is absent from seen_bamboo_ids - which, since the
-    active-employees-only correction (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
+    active-employees-only correction (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md),
     the orchestrator derives from confirmed-Active rows only. This
     therefore now uniformly covers BOTH an employee genuinely removed
     from BambooHR entirely AND one BambooHR still lists but reports
@@ -180,7 +180,7 @@ def reconcile_missing_employees_stage(
     app/services/employee_cleanup.py, not an ad-hoc one here.
 
     That physical deletion is NOT skipped forever, though: the platform
-    database is active-employees-only (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md
+    database is active-employees-only (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md
     supersedes an earlier "retain inactive employees for history"
     assumption - BambooHR itself remains the system of record for
     history). purge_confirmed_inactive_employees_stage below runs in the
@@ -405,7 +405,7 @@ def sync_employee_client_assignments_stage(
             updated += int(not was_created)
 
             # Normalized Client Manager relationship(s) (correction pass -
-            # see docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Only
+            # see docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Only
             # created when this row actually carries a manager name/email/
             # phone value - a row with none of the three never produces a
             # ClientManager/junction row (never guessed/fabricated). A
@@ -573,7 +573,7 @@ def sync_client_active_status_stage(
 ) -> dict[str, Any]:
     """
     Derives Client.is_active (UAT correction - see
-    docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). BambooHR has no direct
+    docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). BambooHR has no direct
     client-status field (confirmed - legacy's Dataverse ds_status is
     write-only-active, and its only "inactive" mechanism is a disabled-
     by-default physical delete this project deliberately does not
@@ -658,7 +658,7 @@ def sync_leave_types_stage(db: Session, leave_type_rows: list[dict[str, Any]]) -
 def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -> dict[str, int]:
     """
     Resolves each row by Employee Number (BambooHR "employeeNumber" -
-    the leave balance/parity custom report's own key, docs/BAMBOO_MAPPING.md),
+    the leave balance/parity custom report's own key, docs/integrations/bamboohr/BAMBOO_MAPPING.md),
     never by bamboo_employee_id and never falling back to it. A blank
     employee_number, or one that doesn't resolve to exactly one Employee
     row (zero matches, or - defensively - more than one, though
@@ -696,6 +696,11 @@ def sync_leave_balances_stage(db: Session, balance_rows: list[dict[str, Any]]) -
             used_year_to_date=row.get("used_year_to_date", 0),
             units=row.get("units", "hours"),
             retrieved_at=row.get("retrieved_at", datetime.now(UTC)),
+            time_accrued=row.get("time_accrued"),
+            available_balance=row.get("available_balance"),
+            time_scheduled=row.get("time_scheduled"),
+            adjustments=row.get("adjustments"),
+            balance_effective_date=row.get("balance_effective_date"),
         )
         created += int(was_created)
         updated += int(not was_created)

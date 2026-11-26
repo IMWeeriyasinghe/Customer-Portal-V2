@@ -1,4 +1,4 @@
-"""Calendar holidays endpoint - portal-wide, honest when unconfigured (docs/CALENDAR_PARITY.md)."""
+"""Calendar holidays endpoint - portal-wide, honest when unconfigured (docs/qa/CALENDAR_PARITY.md)."""
 import pytest
 
 from app.core.config import Settings, get_settings

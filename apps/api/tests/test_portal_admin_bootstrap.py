@@ -106,6 +106,64 @@ def test_approved_client_preassignment_activates_on_first_login(db_session):
     assert preassignment.status == STATUS_CONVERTED
 
 
+def test_legacy_client_role_preassignment_without_a_client_never_silently_converts(db_session):
+    """
+    Regression test for "never silently convert a client-role preassignment
+    without creating its client assignment": a legacy CLIENT_USER row with
+    no client_id_hint (built directly via ORM, the way a pre-fix create
+    could have left one - the endpoint now blocks this at creation, but an
+    old row can still exist) must NOT be marked CONVERTED on first login.
+    It stays APPROVED, visible in the Preassignment register, and a
+    preassignment.convert_blocked audit event records why.
+    """
+    from app.models.assignment import UserClientAssignment
+    from app.models.audit import AuditEvent
+
+    db_session.add(
+        PortalPreassignment(
+            email="legacy.nohint@acme.example",
+            email_normalized="legacy.nohint@acme.example",
+            intended_role=CLIENT_USER,
+            client_id_hint=None,
+            status=STATUS_APPROVED,
+        )
+    )
+    db_session.commit()
+
+    user = get_or_provision_user(
+        db_session,
+        entra_object_id="legacy-nohint-oid",
+        email="legacy.nohint@acme.example",
+        display_name="Legacy NoHint",
+    )
+
+    preassignment = (
+        db_session.query(PortalPreassignment)
+        .filter(PortalPreassignment.email_normalized == "legacy.nohint@acme.example")
+        .first()
+    )
+    # Not silently marked CONVERTED - stays visible/actionable.
+    assert preassignment.status == STATUS_APPROVED
+    assert preassignment.converted_at is None
+
+    assignment = (
+        db_session.query(UserClientAssignment)
+        .filter(UserClientAssignment.user_id == user.id)
+        .first()
+    )
+    assert assignment is None
+
+    blocked_event = (
+        db_session.query(AuditEvent)
+        .filter(
+            AuditEvent.action == "preassignment.convert_blocked",
+            AuditEvent.target_id == str(preassignment.id),
+        )
+        .first()
+    )
+    assert blocked_event is not None
+
+
 def test_duplicate_normalized_email_across_two_identities_is_audited_not_blocked(db_session):
     """
     A second Entra object id with the same normalized email must still be

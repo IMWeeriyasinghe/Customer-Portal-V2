@@ -1,0 +1,6 @@
+{
+  "version": "2.25.1",
+  "classification": "patch",
+  "notes": "2.25.1 - Deferred frontend: My Requests tab (keyset-paginated customer request history with status labels), enriched admin list/detail (fulfilment stage badge, HubSpot ticket link, Fulfilment Timeline accordion), Settings tab (default HubSpot ticket owner, notification recipients flat list defaulting to cs@dijitalteam.com). Backend: enriched admin list+detail endpoints, GET/PUT hubspot/owner, GET/PUT notification-config (flat emails list, max 10, validated). Notification config schema changed from to/cc to flat emails list. PATCH: backward-compatible enhancements and UI additions.",
+  "approved_major": false
+}

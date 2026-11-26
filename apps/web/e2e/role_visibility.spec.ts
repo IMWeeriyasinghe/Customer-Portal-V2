@@ -51,7 +51,7 @@ test.describe("Client User (single client)", () => {
   test("Admin is not offered in navigation, and direct navigation is still denied server-side", async ({ page }) => {
     await selectDevIdentity(page, "client.user.a@acme.example");
     // The app shell omits (never disables) unauthorized links - assert
-    // absence rather than a disabled state (docs/CORE_UI_PARITY.md
+    // absence rather than a disabled state (docs/qa/CORE_UI_PARITY.md
     // "Application shell": "Do not display unauthorized links as disabled
     // items; omit them").
     await expect(page.getByRole("link", { name: "Management" })).toHaveCount(0);
@@ -83,7 +83,7 @@ test.describe("Team-scoped Manager with an empty team", () => {
 
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     // No filters were applied - this is a genuine zero-row scope, so the
-    // empty state shows legacy's exact string (docs/CORE_UI_PARITY.md
+    // empty state shows legacy's exact string (docs/qa/CORE_UI_PARITY.md
     // "Assigned Team"), not the "no results after filtering" variant.
     await expect(page.getByText("No Active staff records found.")).toBeVisible();
   });
@@ -95,7 +95,7 @@ test.describe("Revoked relationship", () => {
 
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     // No filters were applied - this is a genuine zero-row scope, so the
-    // empty state shows legacy's exact string (docs/CORE_UI_PARITY.md
+    // empty state shows legacy's exact string (docs/qa/CORE_UI_PARITY.md
     // "Assigned Team"), not the "no results after filtering" variant.
     await expect(page.getByText("No Active staff records found.")).toBeVisible();
   });

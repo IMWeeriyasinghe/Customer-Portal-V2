@@ -1,5 +1,5 @@
 """
-UAT remediation (Gate 2 item 1.3 / docs/CORE_UI_DATA_ISSUES.md #1): an
+UAT remediation (Gate 2 item 1.3 / docs/qa/CORE_UI_DATA_ISSUES.md #1): an
 employee whose Employee.status is not the canonical "Active" value must
 never appear in the Assigned Team listing, the staff detail/photo/leave
 endpoints, or the Leave dashboard's team-facing bulk endpoints - for

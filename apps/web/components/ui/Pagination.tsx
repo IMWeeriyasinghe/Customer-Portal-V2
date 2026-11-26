@@ -4,7 +4,7 @@
  * Numbered pager with ellipsis - legacy implemented this same windowed
  * algorithm 3 separate times (Assigned Staff window=7, Leave's two
  * tables window=5); consolidated into one component here
- * (docs/CORE_UI_PARITY.md).
+ * (docs/qa/CORE_UI_PARITY.md).
  */
 export function Pagination({
   page,

@@ -1,5 +1,5 @@
 """
-Sri Lanka public-holiday calendar (docs/CALENDAR_PARITY.md).
+Sri Lanka public-holiday calendar (docs/qa/CALENDAR_PARITY.md).
 
 Legacy (dt.calendar.js) fetched a raw ICS document directly from the
 browser, via a Power Automate HTTP-trigger URL with a live SAS signature

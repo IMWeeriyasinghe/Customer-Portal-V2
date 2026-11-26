@@ -1,6 +1,6 @@
 """
 Normalized Client Manager relationships (correction pass - see
-docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Replaces the assumption
+docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md). Replaces the assumption
 that a client has exactly one manager: a single client can genuinely have
 multiple concurrent Client Managers (evidenced live), and the same
 manager can apply to multiple employee-client assignments at that

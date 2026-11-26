@@ -22,8 +22,37 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - Keep changes targeted. Match the surrounding code's style, comment density, and idioms.
 - Migrations: guarded and cross-dialect (SQLite + Azure SQL). One Alembic head. `op.batch_alter_table` for schema changes. A non-reversible `downgrade()` raises `RuntimeError`.
 - Run the focused tests for what you touched, then the full suite for that side (`pytest` / `vitest`), plus `tsc`, `eslint`, `ruff`, and `next build` as applicable — see `CONTRIBUTING.md`.
-- After a deployment, update `docs/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
+- After a deployment, update `docs/releases/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
 - When something genuinely blocks you (paused/quota-exhausted resource, missing credential, ambiguous authoritative branch, a step that needs paid resources or new authority), **stop and report it** rather than guessing or forcing past it.
+
+## Versioning and environment promotion
+
+- Full mechanics live in `docs/releases/RELEASING.md` — read it before cutting a release. This
+  section is the short always-loaded summary.
+- PATCH (`x.y.Z`) may be bumped automatically for bug fixes and other small,
+  backward-compatible changes. MINOR (`x.Y.z`) may be bumped automatically for new
+  backward-compatible functionality. **MAJOR (`X.y.z`) must never be bumped without
+  Madushanka's explicit, in-conversation approval** — the `docs/releases/RELEASING.md` guard
+  (`RELEASE_APPROVAL` + `APPROVE-MAJOR-<version>`) enforces this technically; treat the
+  human approval as the actual gate, the file as the proof of it.
+- A release promoted through DEV → UAT → PROD must carry the **same commit** end to end.
+  Build the API artifact once, record its SHA-256 checksum, and deploy that exact
+  artifact unchanged to all three. `apps/web` is rebuilt once per environment (its
+  `NEXT_PUBLIC_*` values are baked in at build time — expected and correct; record each
+  build's own checksum too), but every such rebuild must use that same commit's
+  `NEXT_PUBLIC_GIT_SHA`/`NEXT_PUBLIC_BUILD_ID`/`NEXT_PUBLIC_BUILD_TIME`. If you patch an
+  App Service's `GIT_SHA` setting after the fact (e.g. correcting a label), you must also
+  rebuild and redeploy that environment's web app with the same corrected values — the
+  API setting and the web bundle are two independent places the commit is recorded, and
+  they can silently drift apart if only one is updated.
+- Verify API metadata (`/api/v1/version`) and web metadata (the served bundle's baked-in
+  SHA) **independently** after every deploy — never assume one implies the other.
+- DEV may legitimately show a different (newer) commit than UAT/PROD only when it holds
+  genuinely unpromoted work. When that's the case, say so explicitly in
+  `docs/releases/ENVIRONMENT_RELEASES.md` — "DEV ahead: commit `<sha>` not yet promoted, ships
+  `<summary>`" — never leave a DEV/UAT/PROD commit mismatch unexplained.
+- After every deploy, update `docs/releases/ENVIRONMENT_RELEASES.md` (already required above) —
+  include the version bump size and which rule (PATCH/MINOR/MAJOR) applied and why.
 
 ## Environment shape (for context)
 

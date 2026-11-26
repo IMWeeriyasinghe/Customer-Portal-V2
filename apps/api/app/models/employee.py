@@ -19,7 +19,7 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # from employee_number below: two different BambooHR identifiers
     # that must never be conflated or used interchangeably (confirmed
     # concretely, e.g. bamboo_employee_id "366" / employee_number "239"
-    # for the same real person - see docs/BAMBOO_MAPPING.md).
+    # for the same real person - see docs/integrations/bamboohr/BAMBOO_MAPPING.md).
     bamboo_employee_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     # The company-assigned "Employee Number" (BambooHR standard field
     # "employeeNumber" - a human-facing payroll/HR identifier, NOT a
@@ -35,7 +35,7 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     last_name: Mapped[str] = mapped_column(String(128), default="")
     # BambooHR "Preferred Name" (GET /employees/directory -> preferredName;
     # NOT custom-report field 1358, which is empty for every employee in
-    # this tenant - see docs/BAMBOO_MAPPING.md). A first-name substitute /
+    # this tenant - see docs/integrations/bamboohr/BAMBOO_MAPPING.md). A first-name substitute /
     # nickname, not a full name. Blank when BambooHR has none. Consumed only
     # through app/services/display_name.py::resolve_display_name - never
     # used for identity, lookup, matching, dedup, or authorization.
@@ -65,8 +65,8 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # Reports To / Diji BP identity (BambooHR Job Information "Reports To"
     # / supervisorEId - NOT the Client Details "Manager" fields, which are
     # per-client-engagement and live on EmployeeClientAssignment instead;
-    # see docs/BAMBOO_MAPPING.md's Reports To / Diji BP section and
-    # docs/ROLE_RELATIONSHIP_ARCHITECTURE.md). Never used to grant access
+    # see docs/integrations/bamboohr/BAMBOO_MAPPING.md's Reports To / Diji BP section and
+    # docs/architecture/ROLE_RELATIONSHIP_ARCHITECTURE.md). Never used to grant access
     # on its own - an admin-approved relationship (portal or a future
     # authorized BambooHR-derived preassignment) is still required.
     manager_bamboo_id: Mapped[str] = mapped_column(String(32), default="")
@@ -76,7 +76,7 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # just another Dijital Team employee). Resolved the same way as
     # manager_name/manager_email: via manager_bamboo_id -> the
     # supervisor's own employee_number, never derived from or equal to
-    # manager_bamboo_id itself. See docs/BAMBOO_MAPPING.md.
+    # manager_bamboo_id itself. See docs/integrations/bamboohr/BAMBOO_MAPPING.md.
     manager_employee_number: Mapped[str] = mapped_column(String(32), default="")
     manager_name: Mapped[str] = mapped_column(String(256), default="")
     manager_email: Mapped[str] = mapped_column(String(320), default="")
@@ -124,6 +124,6 @@ class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):
     # columns here. Never re-add a duplicate text copy of this data.
     #
     # Also per-client-engagement in BambooHR's own data model (Client
-    # Details table columns), not employee-level - see docs/BAMBOO_MAPPING.md.
+    # Details table columns), not employee-level - see docs/integrations/bamboohr/BAMBOO_MAPPING.md.
     work_pattern: Mapped[str] = mapped_column(String(256), default="")
     public_holiday_calendar: Mapped[str] = mapped_column(String(256), default="")

@@ -4,6 +4,7 @@ app/repositories/rbac.py). Runs against the create_all-built in-memory schema
 (db_session fixture, tests/conftest.py) - the Alembic migration itself is
 covered separately by test_migration_rbac_core.py.
 """
+
 import uuid
 
 import pytest
@@ -101,8 +102,13 @@ def test_permissions_for_role_keys_unions_correctly():
 
 
 def test_sixteen_permissions_exactly():
-    assert len(ALL_PERMISSIONS) == 16
-    assert len(set(ALL_PERMISSIONS)) == 16  # no duplicates
+    # v2.10.0 adds 4 new keys (access_lookup.view, team_assignments.view/
+    # .manage_assignments/.manage_exclusions) - 26 -> 30. Name kept as-is
+    # (historical - the count has grown past "sixteen" through several
+    # prior releases too) rather than renamed, to keep the diff minimal.
+    # v2.16.0: + client_documents.*; v2.17.0: + merchandise_requests.*; v2.20.0: + merchandise_catalogue.*; v2.25.0: + merchandise_requests.manage
+    assert len(ALL_PERMISSIONS) == 37
+    assert len(set(ALL_PERMISSIONS)) == 37  # no duplicates
 
 
 # --------------------------------------------------------------------------- #
@@ -228,9 +234,7 @@ def test_a_revoked_row_can_be_reactivated_without_creating_another_row(db_sessio
     user_id = uuid.uuid4()
     granted_by, revoked_by = uuid.uuid4(), uuid.uuid4()
 
-    ur = UserRole(
-        user_id=user_id, role_id=role.id, granted_at=role.created_at, granted_by_user_id=granted_by
-    )
+    ur = UserRole(user_id=user_id, role_id=role.id, granted_at=role.created_at, granted_by_user_id=granted_by)
     db_session.add(ur)
     db_session.commit()
     row_id = ur.id
@@ -259,7 +263,7 @@ def test_a_revoked_row_can_be_reactivated_without_creating_another_row(db_sessio
 def test_seed_rbac_catalogue_populates_expected_counts(db_session):
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 16
+    assert db_session.query(Permission).count() == 37  # 2.10.0: 30; 2.16.0: 32; 2.17.0: 34; 2.20.0: 36; 2.25.0: 37
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
@@ -269,13 +273,13 @@ def test_seed_rbac_catalogue_is_idempotent(db_session):
     seed_rbac_catalogue(db_session)
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 16
+    assert db_session.query(Permission).count() == 37  # 2.10.0: 30; 2.16.0: 32; 2.17.0: 34; 2.20.0: 36; 2.25.0: 37
     assert db_session.query(Role).count() == 4
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
 
 
-def test_administrator_role_has_edges_to_all_sixteen_permissions(db_session):
+def test_administrator_role_has_edges_to_all_permissions(db_session):
     seed_rbac_catalogue(db_session)
     admin_role = get_role_by_key(db_session, ROLE_PORTAL_ADMINISTRATOR)
     assert admin_role is not None

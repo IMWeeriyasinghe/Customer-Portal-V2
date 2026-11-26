@@ -157,8 +157,10 @@ def test_staff_search_never_widens_non_admin_scope(client_factory):
 
 def test_rejected_status_constant_is_a_valid_patch_value(client_factory, seeded):
     admin = client_factory("admin")
+    client_a = seeded["clients"]["a"]
     created = admin.post(
-        "/api/v1/admin/preassignments", json={"email": "reject.me@example.com", "intended_role": "CLIENT_USER"}
+        "/api/v1/admin/preassignments",
+        json={"email": "reject.me@example.com", "intended_role": "CLIENT_USER", "client_id_hint": str(client_a.id)},
     )
     preassignment_id = created.json()["id"]
     rejected = admin.patch(f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": STATUS_REJECTED})

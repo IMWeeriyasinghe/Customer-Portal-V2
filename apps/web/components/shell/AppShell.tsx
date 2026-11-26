@@ -4,6 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from "@/lib/sidebarPreference";
+import { TourRuntimeProvider } from "@/lib/tours/TourRuntimeContext";
+import { HelpDrawerProvider } from "@/lib/help/HelpDrawerContext";
+import { HelpDrawer } from "../help/HelpDrawer";
+import { TourOverlay } from "../tours/TourOverlay";
 import { MobileDrawer } from "./MobileDrawer";
 import { Sidebar } from "./Sidebar";
 import { TopHeader } from "./TopHeader";
@@ -54,7 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   }
 
-  return (
+  const shell = (
     <div className="flex flex-1 flex-col">
       <TopHeader onOpenDrawer={() => setDrawerOpen(true)} menuButtonRef={menuButtonRef} />
       {authenticated && <ViewAsBanner />}
@@ -67,6 +71,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {authenticated && (
         <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} returnFocusRef={menuButtonRef} />
       )}
+      {authenticated && <TourOverlay />}
+      {authenticated && <HelpDrawer />}
     </div>
+  );
+
+  return authenticated ? (
+    <TourRuntimeProvider>
+      <HelpDrawerProvider>{shell}</HelpDrawerProvider>
+    </TourRuntimeProvider>
+  ) : (
+    shell
   );
 }

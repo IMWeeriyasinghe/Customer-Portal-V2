@@ -1,7 +1,7 @@
 export interface NavItem {
   href: string;
   label: string;
-  /** Plain emoji, matching legacy's nav icon convention (docs/CORE_UI_PARITY.md "Application shell"). */
+  /** Plain emoji, matching legacy's nav icon convention (docs/qa/CORE_UI_PARITY.md "Application shell"). */
   icon: string;
   /**
    * Shown only when the caller holds at least one Management permission
@@ -10,11 +10,13 @@ export interface NavItem {
    * delegated Management role (Content Editor, Operations Manager, ...).
    */
   managementOnly?: boolean;
+  /** The What's New entry (2.23.0): always shown to signed-in users, with a "New" badge while unread announcements exist. */
+  whatsNew?: boolean;
 }
 
 /**
  * Legacy live nav order/labels (Home.en-US.webpage.custom_javascript.js
- * `tabs` array, docs/CORE_UI_PARITY.md): Dashboard, "Assigned Team", Leave,
+ * `tabs` array, docs/qa/CORE_UI_PARITY.md): Dashboard, "Assigned Team", Leave,
  * Calendar, then an admin-only divider + Admin. The visible label is
  * "Assigned Team" in legacy even though the route/section id is
  * "AssignedStaff" - V2 keeps its own established route (/staff) and page
@@ -27,6 +29,11 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/staff", label: "Assigned Team", icon: "👥" },
   { href: "/leave", label: "Leave", icon: "🏖️" },
   { href: "/calendar", label: "Calendar", icon: "📆" },
+  // A single link: individual services are reached through the /services
+  // hub cards, and the item stays highlighted on every /services/* route.
+  { href: "/services", label: "Client Services", icon: "💼" },
+  // Last item of the main group, before the Management divider.
+  { href: "/whats-new", label: "What's New", icon: "✨", whatsNew: true },
   { href: "/admin", label: "Management", icon: "⚙️", managementOnly: true },
 ];
 

@@ -2,7 +2,7 @@
 Active-only BambooHR reconciliation (UAT remediation, Gate 2 item 1.3;
 corrected by the "Active-Employees-Only Platform Database" requirement,
 which supersedes the original "retain inactive employees for history"
-assumption - see docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md).
+assumption - see docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md).
 
 An employee genuinely removed from BambooHR entirely (not just reported
 Inactive/Terminated - that path is already covered by the normal
@@ -120,7 +120,7 @@ def test_employee_vanished_from_bamboo_is_soft_deactivated_then_purged_in_the_sa
 
     # The row is physically gone by the end of THIS SAME successful run -
     # BambooHR remains the source of history, the portal only keeps the
-    # active operational roster (see docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md).
+    # active operational roster (see docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md).
     vanished = db_session.query(Employee).filter_by(bamboo_employee_id="1004").first()
     assert vanished is None, "row must be physically removed, never retained"
 

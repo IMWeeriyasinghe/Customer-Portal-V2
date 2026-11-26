@@ -69,7 +69,7 @@ UNKNOWN = "UNKNOWN"
 LIFECYCLE_STATES = (ACTIVE, FUTURE_STARTER, INACTIVE, UNKNOWN)
 
 # Only these two states are ever eligible for platform persistence - the
-# active-employees-only architecture (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md)
+# active-employees-only architecture (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md)
 # still excludes ordinary INACTIVE/UNKNOWN employees entirely, this just
 # widens the eligible set by exactly one well-evidenced case.
 PERSISTABLE_STATES = (ACTIVE, FUTURE_STARTER)

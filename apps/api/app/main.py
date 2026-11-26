@@ -10,11 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.api.v1 import admin as admin_router
 from app.api.v1 import calendar as calendar_router
+from app.api.v1 import client_documents as client_documents_router
 from app.api.v1 import dashboard as dashboard_router
 from app.api.v1 import data_explorer as data_explorer_router
 from app.api.v1 import dev as dev_router
+from app.api.v1 import invitations as invitations_router
 from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
+from app.api.v1 import merchandise as merchandise_router
+from app.api.v1 import merchandise_catalogue as merchandise_catalogue_router
 from app.api.v1 import public_config as public_config_router
 from app.api.v1 import staff as staff_router
 from app.api.v1 import version as version_router
@@ -53,7 +57,24 @@ async def lifespan(_app: FastAPI):
         shutdown_scheduler()
 
 
-app = FastAPI(title="Diji Customer Portal API", version=settings.app_version, lifespan=lifespan)
+app = FastAPI(
+    title="Diji Customer Portal API",
+    version=settings.app_version,
+    lifespan=lifespan,
+    # Swagger/OpenAPI exposes the full route/schema map (every admin,
+    # impersonation, and data-explorer endpoint signature) to any caller,
+    # unauthenticated. Local dev and the Dev App Service (environment
+    # "dev"/"azure-dev") keep it for development use; UAT and Prod never
+    # do, regardless of any client input - this is the server's own
+    # settings.environment, the same trust boundary is_dev_auth_available()
+    # uses in app/core/dev_auth.py (note: dev_auth itself stays gated to
+    # literal "dev" only - this docs toggle is deliberately a notch wider,
+    # since exposing API docs on the Dev App Service carries none of the
+    # identity-bypass risk that gates dev_auth).
+    docs_url="/docs" if settings.environment in ("dev", "azure-dev") else None,
+    redoc_url="/redoc" if settings.environment in ("dev", "azure-dev") else None,
+    openapi_url="/openapi.json" if settings.environment in ("dev", "azure-dev") else None,
+)
 
 
 @app.middleware("http")
@@ -128,6 +149,48 @@ async def default_no_store_cache_control(request: Request, call_next):
     return response
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """
+    Baseline security headers on every response. This is a JSON API with
+    no HTML templates of its own (the browsable/document-returning
+    surfaces are the Swagger UI, now dev/azure-dev only, and the raw
+    binary media/attachment downloads in dashboard.py/staff.py), so none
+    of these can break existing functionality:
+      - nosniff: stops a browser from MIME-sniffing a response (e.g. a
+        stored media file) into something it executes.
+      - frame-ancestors 'none' + X-Frame-Options DENY: this API is never
+        meant to be framed: belt-and-suspenders clickjacking protection
+        for the Swagger UI and any binary download response.
+      - Referrer-Policy: no referrer data leaks to the Entra authority or
+        any third party linked from a response.
+      - HSTS: only meaningful over HTTPS, which is all three deployed
+        environments; harmless on local http dev since browsers ignore
+        it over plain HTTP.
+      - Permissions-Policy: this API never needs camera/mic/geolocation.
+    CSP is deliberately NOT set here: this app's actual script/style/
+    connect origins (and the separate apps/web frontend's own CSP needs)
+    have not been fully characterized yet - see the readiness report's
+    deferred-risks section. Setting a guessed CSP risks silently breaking
+    the Swagger UI or a future legitimate integration.
+    """
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    # A route may ADD directives (e.g. client documents send `sandbox`);
+    # frame-ancestors 'none' is always kept, so this only ever tightens.
+    route_csp = response.headers.get("Content-Security-Policy")
+    response.headers["Content-Security-Policy"] = (
+        f"{route_csp}; frame-ancestors 'none'"
+        if route_csp and "frame-ancestors" not in route_csp
+        else "frame-ancestors 'none'"
+    )
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
 app.add_middleware(CorrelationIdMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -135,6 +198,18 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Non-secret diagnostic headers the browser JS may read cross-origin
+    # (DevTools shows response headers regardless; this is for a future
+    # in-app perf panel and for X-Total-Count-driven pagination).
+    expose_headers=[
+        "X-Correlation-Id",
+        "X-Response-Time",
+        "X-Total-Count",
+        "X-Page",
+        "X-Page-Size",
+        "X-Total-Pages",
+        "X-Next-Cursor",
+    ],
 )
 
 
@@ -144,14 +219,19 @@ def _json_safe_validation_errors(exc: RequestValidationError) -> list[dict]:
     in ctx["error"] - specifically, the actual exception instance a
     custom `field_validator` raised (e.g. `raise ValueError("...")`),
     which json.dumps cannot encode. Every other error field is already a
-    plain str/int, so only ctx["error"] needs stringifying.
+    plain str/int; ctx values that are not JSON scalars are stringified.
     """
     errors = []
     for error in exc.errors():
         error = dict(error)
         ctx = error.get("ctx")
-        if isinstance(ctx, dict) and "error" in ctx:
-            error["ctx"] = {**ctx, "error": str(ctx["error"])}
+        if isinstance(ctx, dict):
+            # ctx["error"] (an exception) and constraint values such as a
+            # Decimal `gt`/`le` bound are not JSON-encodable; anything that is
+            # not a plain JSON scalar is stringified.
+            error["ctx"] = {
+                k: v if isinstance(v, (str, int, float, bool)) or v is None else str(v) for k, v in ctx.items()
+            }
         errors.append(error)
     return errors
 
@@ -168,8 +248,15 @@ async def validation_exception_handler(request, exc: RequestValidationError):
 app.include_router(me_router.router, prefix="/api/v1")
 app.include_router(staff_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
+app.include_router(invitations_router.router, prefix="/api/v1")
 app.include_router(data_explorer_router.router, prefix="/api/v1")
 app.include_router(dashboard_router.router, prefix="/api/v1")
+app.include_router(client_documents_router.router, prefix="/api/v1")
+app.include_router(client_documents_router.admin_router, prefix="/api/v1")
+app.include_router(merchandise_router.router, prefix="/api/v1")
+app.include_router(merchandise_router.admin_router, prefix="/api/v1")
+app.include_router(merchandise_catalogue_router.admin_router, prefix="/api/v1")
+app.include_router(merchandise_catalogue_router.image_router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")

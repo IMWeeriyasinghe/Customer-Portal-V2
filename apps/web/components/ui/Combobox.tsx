@@ -3,6 +3,8 @@
 import { createPortal } from "react-dom";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { InlineLoader } from "../admin/InlineLoader";
+
 export interface ComboboxOption {
   value: string;
   label: string;
@@ -54,6 +56,14 @@ export function Combobox({
   emptyMessage = "No matches",
   className,
   menuWidth,
+  disabled = false,
+  onQueryChange,
+  loading = false,
+  filterMode = "client",
+  allowFreeText = false,
+  onFreeTextSubmit,
+  showDropdownIndicator = false,
+  leadingIcon,
 }: {
   label: string;
   value: string;
@@ -62,8 +72,58 @@ export function Combobox({
   placeholder?: string;
   emptyMessage?: string;
   className?: string;
+  disabled?: boolean;
   /** Minimum popup width in pixels (defaults to the input's own width) - use for pickers whose options carry long text (e.g. email addresses). */
   menuWidth?: number;
+  /**
+   * v2.10.0 (Access Lookup async combobox, Proposal B). Fires on every
+   * raw keystroke with the current query text - the caller owns its own
+   * debounce/stale-request guard and decides when to actually fetch (and
+   * when to update `options`). Optional; existing callers that never pass
+   * it are completely unaffected.
+   */
+  onQueryChange?: (query: string) => void;
+  /**
+   * Shows a non-blocking loading row in the dropdown while the caller's
+   * async search is in flight (no effect unless `onQueryChange` is also
+   * used). v2.11.1: when `showDropdownIndicator` is also set, this
+   * additionally swaps the chevron for an inline spinner inside the field
+   * itself for the same duration - both signals share one `loading` flag,
+   * never diverge.
+   */
+  loading?: boolean;
+  /**
+   * "client" (default, unchanged behaviour): this component re-filters
+   * `options` against `query` itself. "server": `options` is already the
+   * caller's authoritative, already-filtered result set (e.g. a backend
+   * search that also matches fields - like client_names - this
+   * component has no visibility into) - rendered as-is, never re-filtered
+   * client-side, which would otherwise incorrectly drop a server match
+   * whose matching field isn't in `label`/`sublabel`/`searchText`.
+   */
+  filterMode?: "client" | "server";
+  /** Lets a query that matches no suggestion still be submitted (e.g. a manually-typed, valid email absent from the suggestion list). No effect unless onFreeTextSubmit is also provided. */
+  allowFreeText?: boolean;
+  /** Called on Enter when allowFreeText is true, nothing is highlighted, and the query is non-empty. Receives the raw trimmed query text. */
+  onFreeTextSubmit?: (query: string) => void;
+  /**
+   * v2.11.0 - opt-in only, every existing caller defaults to `false` and
+   * is visually unchanged. Renders a visible chevron on the right edge of
+   * the input, purely decorative (`aria-hidden`) since the input's own
+   * `role="combobox"`/`aria-expanded` already carries the real semantics
+   * for assistive tech - clicking it opens the popup exactly like
+   * focusing the input does, it does not add a second way to "know"
+   * state.
+   */
+  showDropdownIndicator?: boolean;
+  /**
+   * v2.11.0 - opt-in only. An icon (e.g. a search glyph) rendered on the
+   * left edge of the input, purely decorative (caller must mark it
+   * `aria-hidden="true"` itself, or pass a plain `<svg aria-hidden>`).
+   * `undefined` (every existing caller) renders nothing and leaves the
+   * input's padding unchanged.
+   */
+  leadingIcon?: React.ReactNode;
 }) {
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
@@ -90,10 +150,14 @@ export function Combobox({
   }, [selectedOption, open]);
 
   const filtered = useMemo(() => {
+    // filterMode="server": `options` is already the caller's authoritative
+    // result set for the current query - never re-filtered here (see the
+    // prop doc above for why a client-side re-filter would be lossy).
+    if (filterMode === "server") return options;
     const q = query.trim().toLowerCase();
     if (!q || (selectedOption && q === selectedOption.label.toLowerCase())) return options;
     return options.filter((o) => (o.searchText ?? `${o.label} ${o.sublabel ?? ""}`).toLowerCase().includes(q));
-  }, [options, query, selectedOption]);
+  }, [options, query, selectedOption, filterMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -172,6 +236,15 @@ export function Combobox({
       if (open && activeIndex >= 0 && filtered[activeIndex]) {
         e.preventDefault();
         selectOption(filtered[activeIndex]);
+      } else if (allowFreeText && onFreeTextSubmit && query.trim()) {
+        // No suggestion highlighted (none matched, or the caller's async
+        // search hasn't resolved yet) - let a manually-typed value through
+        // rather than silently discarding the keystroke. The caller
+        // decides what "valid" means (e.g. an email shape check) before
+        // acting on it.
+        e.preventDefault();
+        onFreeTextSubmit(query.trim());
+        setOpen(false);
       }
     } else if (e.key === "Escape") {
       if (open) {
@@ -204,7 +277,11 @@ export function Combobox({
               zIndex: "var(--dt-z-dropdown)",
             }}
           >
-            {filtered.length === 0 ? (
+            {loading ? (
+              <li className="px-2 py-1.5 text-sm" style={{ color: "var(--dt-text-muted)" }} aria-live="polite">
+                Searching…
+              </li>
+            ) : filtered.length === 0 ? (
               <li className="px-2 py-1.5 text-sm" style={{ color: "var(--dt-text-muted)" }}>
                 {emptyMessage}
               </li>
@@ -255,10 +332,30 @@ export function Combobox({
       : null;
 
   return (
-    <div ref={rootRef} className={`relative w-full min-w-0 max-w-full sm:w-auto ${className ?? ""}`}>
+    // v2.11.1 fix: this wrapper's own width classes now exactly mirror the
+    // <input>'s own width classes below (`w-full ... sm:w-56`), instead of
+    // the previous `sm:w-auto` (which, as a plain block element, stretches
+    // to fill whatever width its caller's layout gives it - e.g. a flex-1
+    // container). When this wrapper was wider than the fixed-width input
+    // nested inside it, the chevron/spinner (both `absolute right-0`,
+    // anchored to THIS wrapper's own right edge) rendered visibly detached
+    // from the input's actual right edge, reading as an unrelated floating
+    // arrow rather than part of one combobox. Matching the two widths
+    // exactly guarantees the anchor always coincides with the input's real
+    // edge, regardless of the caller's surrounding layout.
+    <div ref={rootRef} className={`relative w-full min-w-0 max-w-full sm:w-56 ${className ?? ""}`}>
       <label htmlFor={`${baseId}-input`} className="sr-only">
         {label}
       </label>
+      {leadingIcon && (
+        <span
+          className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5"
+          style={{ color: "var(--dt-text-muted)" }}
+          aria-hidden="true"
+        >
+          {leadingIcon}
+        </span>
+      )}
       <input
         id={`${baseId}-input`}
         ref={inputRef}
@@ -269,20 +366,24 @@ export function Combobox({
         aria-autocomplete="list"
         aria-label={label}
         autoComplete="off"
+        disabled={disabled}
         // `leading-10.5` is gone: it paired with the old hard-coded
         // h-10.5 to centre the text, and would fight the token-driven
         // height the moment --dt-control-height changed. A single-line
         // input centres its own text within an explicit height.
-        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border px-3 text-sm sm:w-56`}
+        className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 rounded-md border text-sm sm:w-56 ${leadingIcon ? "pl-8" : "pl-3"} ${showDropdownIndicator ? "pr-8" : "pr-3"}`}
         style={{ borderColor: "var(--dt-border-medium)" }}
         placeholder={placeholder}
         value={query}
         onChange={(e) => {
-          setQuery(e.target.value);
+          const next = e.target.value;
+          setQuery(next);
           setOpen(true);
           setActiveIndex(0);
+          onQueryChange?.(next);
         }}
         onFocus={() => {
+          if (disabled) return;
           setOpen(true);
           // Standard combobox UX: focusing a filled field clears the
           // displayed label so the next keystroke starts a fresh filter
@@ -300,6 +401,43 @@ export function Combobox({
         }}
         onKeyDown={onKeyDown}
       />
+
+      {showDropdownIndicator && loading ? (
+        // v2.11.1: while a caller's async search (or initial-options
+        // fetch) is genuinely in flight, the chevron is temporarily
+        // replaced by the same shared spinner already used beside the
+        // Impersonation target-person combobox (InlineLoader), in the
+        // exact spot the chevron occupies - never both at once, so
+        // nothing overlaps. The chevron reappears the instant `loading`
+        // goes false (success, empty result, or error alike).
+        <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2.5">
+          <InlineLoader label="Loading suggestions…" size="xs" visuallyHiddenLabel />
+        </span>
+      ) : (
+        showDropdownIndicator && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            disabled={disabled}
+            className="absolute inset-y-0 right-0 flex items-center pr-2.5 disabled:cursor-not-allowed"
+            style={{ color: "var(--dt-text-muted)" }}
+            // mousedown+preventDefault, same reasoning as option selection
+            // above: avoids the input blurring (and the popup closing)
+            // before the click is handled.
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (disabled) return;
+              setOpen(true);
+              inputRef.current?.focus();
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )
+      )}
 
       {/* Screen-reader-only result count announcement on filter change. */}
       <span className="sr-only" role="status" aria-live="polite">

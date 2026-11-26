@@ -39,7 +39,10 @@ describe("useAuth", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     expect(result.current.mode).toBe("msal");
-    expect(result.current.headers).toEqual({ Authorization: "Bearer real-token" });
+    // The bearer token is the identity; the session/sign-in audit HINT header
+    // (X-Auth-Event) rides along on the real-token path.
+    expect(result.current.headers).toMatchObject({ Authorization: "Bearer real-token" });
+    expect(result.current.headers).toHaveProperty("X-Auth-Event");
   });
 
   it("mode is dev when dev auth is enabled and an identity is selected", async () => {

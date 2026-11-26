@@ -71,11 +71,12 @@ def _valid_object_name(name: str) -> bool:
 class LocalContentStorage:
     """Local-dev/UAT filesystem backend - the original, unchanged on-disk behavior."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, root: str | None = None) -> None:
         self._settings = settings
+        self._root_dir = root
 
     def _root(self) -> Path:
-        root = Path(self._settings.announcement_media_dir)
+        root = Path(self._root_dir or self._settings.announcement_media_dir)
         root.mkdir(parents=True, exist_ok=True)
         return root
 
@@ -112,17 +113,20 @@ class AzureBlobContentStorage:
     the deployment doc/final report; this module cannot grant it itself).
     """
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings | None = None, *, account_name: str | None = None,
+                 container_name: str | None = None) -> None:
+        account_name = account_name or settings.azure_storage_account_name
+        container_name = container_name or settings.azure_storage_container_name
         # Imported lazily so azure-storage-blob/-identity are only ever
         # touched when the azure backend is actually selected - local dev
         # never needs a real network client constructed.
         from azure.identity import DefaultAzureCredential
         from azure.storage.blob import BlobServiceClient
 
-        account_url = f"https://{settings.azure_storage_account_name}.blob.core.windows.net"
+        account_url = f"https://{account_name}.blob.core.windows.net"
         credential = DefaultAzureCredential()
         service_client = BlobServiceClient(account_url=account_url, credential=credential)
-        self._container = service_client.get_container_client(settings.azure_storage_container_name)
+        self._container = service_client.get_container_client(container_name)
 
     def write(self, object_name: str, body: bytes) -> None:
         self._container.upload_blob(name=object_name, data=body, overwrite=True)
@@ -156,13 +160,14 @@ def _cached_azure_storage(account_name: str, container_name: str) -> AzureBlobCo
     life of the process, not one per request - DefaultAzureCredential
     already caches/refreshes its own token, but there's no reason to pay
     the client-construction cost on every upload/download/delete call.
+
+    Deliberately takes the names directly instead of building a Settings():
+    a fresh Settings() re-reads the process environment, and for the
+    document container that made azure_storage_container_name equal
+    CLIENT_DOCUMENTS_CONTAINER_NAME, tripping the "must differ" validator -
+    every Dev document upload returned 503 (v2.17.2 fix).
     """
-    settings = Settings(
-        azure_storage_account_name=account_name,
-        azure_storage_container_name=container_name,
-        content_storage_backend="azure",
-    )
-    return AzureBlobContentStorage(settings)
+    return AzureBlobContentStorage(account_name=account_name, container_name=container_name)
 
 
 def get_storage(settings: Settings) -> ObjectStorage:
@@ -172,6 +177,42 @@ def get_storage(settings: Settings) -> ObjectStorage:
     if settings.content_storage_backend == "azure":
         return _cached_azure_storage(settings.azure_storage_account_name, settings.azure_storage_container_name)
     return LocalContentStorage(settings)
+
+
+def get_document_storage(settings: Settings) -> ObjectStorage:
+    """
+    The Client Services document store (v2.16.0) - deliberately NOT the
+    announcement store above: its own Azure container (same storage account,
+    same managed identity) or its own local directory. Nothing here is ever
+    reachable through MEDIA_URL_PREFIX; client documents are only streamed by
+    the authorization-checked /client-documents endpoints.
+    """
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(settings.azure_storage_account_name, settings.client_documents_container_name)
+    return LocalContentStorage(settings, root=settings.client_documents_dir)
+
+
+def get_merchandise_image_storage(settings: Settings) -> ObjectStorage:
+    """Merchandise product photographs and size guides (v2.20.0): their own
+    private container/directory, streamed only by the merchandise image
+    endpoint (eligible customers for published products; catalogue
+    Management for everything)."""
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(
+            settings.azure_storage_account_name, settings.merchandise_images_container_name
+        )
+    return LocalContentStorage(settings, root=settings.merchandise_images_dir)
+
+
+def get_merchandise_artwork_storage(settings: Settings) -> ObjectStorage:
+    """Customer-supplied branding artwork (v2.20.0): confidential to the
+    uploading client and Dijital staff, so deliberately NOT the catalogue
+    image store - no catalogue endpoint can ever read it."""
+    if settings.content_storage_backend == "azure":
+        return _cached_azure_storage(
+            settings.azure_storage_account_name, settings.merchandise_artwork_container_name
+        )
+    return LocalContentStorage(settings, root=settings.merchandise_artwork_dir)
 
 
 def save_upload(body: bytes, *, settings: Settings) -> str:

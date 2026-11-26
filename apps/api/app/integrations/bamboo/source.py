@@ -8,7 +8,7 @@ run_full_sync, which owns every write.
 
 Field IDs below are this BambooHR tenant's own custom-report/table field
 numbers - tenant configuration, not secrets, and safe to keep in source
-control. See docs/BAMBOO_MAPPING.md for the sanitized field-by-field
+control. See docs/integrations/bamboohr/BAMBOO_MAPPING.md for the sanitized field-by-field
 mapping record. Only BAMBOO_COMPANY_DOMAIN and BAMBOO_API_KEY
 (apps/api/.env, gitignored) are credentials.
 """
@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError
-from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_zero
+from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_none, to_number_or_zero
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
 from app.services.display_name import resolve_display_name
@@ -119,7 +119,7 @@ EMPLOYEE_ID_FIELD = "id"
 # below). This is the company-assigned Employee Number, a distinct
 # identifier from EMPLOYEE_ID_FIELD ("id", BambooHR's own internal
 # record id) - the two must never be conflated (see Employee model's
-# own comment and docs/BAMBOO_MAPPING.md).
+# own comment and docs/integrations/bamboohr/BAMBOO_MAPPING.md).
 EMPLOYEE_NUMBER_FIELD = "employeeNumber"
 FIRST_NAME_FIELD = "1"
 LAST_NAME_FIELD = "2"
@@ -132,7 +132,7 @@ JOB_TITLE_FIELD = "17"
 LOCATION_FIELD = "18"
 STATUS_FIELD = "387"
 # Custom-report field 1358 was previously requested here as "Preferred
-# name" (docs/BAMBOO_MAPPING.md). Live-verified against this tenant: the
+# name" (docs/integrations/bamboohr/BAMBOO_MAPPING.md). Live-verified against this tenant: the
 # "Portal Employee Sync" custom report returns this field BLANK for 100%
 # of employees (0/500) - it is the wrong/non-functional id for Preferred
 # Name here, the same class of tenant-config mismatch already recorded for
@@ -143,18 +143,32 @@ STATUS_FIELD = "387"
 PREFERRED_NAME_FIELD = "1358"
 CLIENT_NAME_FIELD = "4561"
 
-# UAT correction (docs/BAMBOO_MAPPING.md, "Field-mapping investigation"):
+# UAT correction (docs/integrations/bamboohr/BAMBOO_MAPPING.md, "Field-mapping investigation"):
 # 4562/4589/4590/4591 are Client Details TABLE column ids (from GET
 # /v1/meta/tables for the customWorkPattern table), never valid fields for
 # the "Portal Employee Sync" custom report - they were previously included
 # in EMPLOYEE_REPORT_FIELDS by mistake, which is exactly why
 # employees.manager_name/manager_email/work_pattern/public_holiday_calendar
 # were always empty (confirmed: 0/489 real employees had any value in any
-# of the four columns). CLIENT_NAME_FIELD (4561) happened to be harmless
-# in the same list only because the real client-name value is separately,
-# correctly read from each Client Details row directly (see the per-row
-# loop below) - it is kept here for backward compatibility but is not
-# actually relied on via the custom report path.
+# of the four columns).
+#
+# CLIENT_NAME_FIELD (4561) is DELIBERATELY NOT included here (v2.12.2) -
+# it was previously assumed "harmless but unused" since the real
+# client-name value is separately, correctly read from each Client
+# Details row directly (see the per-row loop below). Live-confirmed this
+# was wrong: requesting a per-Client-Details-engagement field in this
+# employee-level report makes BambooHR return one "Portal Employee Sync"
+# row per Client Details relationship instead of one row per employee -
+# for any employee with 2+ such rows (current OR historical), only ONE
+# of the resulting rows carries the real, populated profile; the rest
+# are near-empty "ghost" rows (id + that row's own customClientName only,
+# every other field blank). A naive last-write-wins read of these rows
+# could silently lose a real employee's entire profile (name, Employee
+# Number, email, phone, DOB, hire date, department, status - every field
+# this report carries) to whichever row the API happened to return last.
+# Confirmed live: removing this one field restores exactly one row per
+# employee with zero duplicates (518 rows / 518 unique ids / 0 dupes,
+# vs. 530 rows / 518 ids / 12 duplicated with it present).
 EMPLOYEE_REPORT_FIELDS = [
     EMPLOYEE_ID_FIELD,
     EMPLOYEE_NUMBER_FIELD,
@@ -168,14 +182,13 @@ EMPLOYEE_REPORT_FIELDS = [
     JOB_TITLE_FIELD,
     LOCATION_FIELD,
     STATUS_FIELD,
-    CLIENT_NAME_FIELD,
 ]
 
 # --- Client Details table (per-employee, alias "customWorkPattern") ---------
 CLIENT_DETAILS_TABLE_ALIAS = "customWorkPattern"
 # Per-CLIENT-ENGAGEMENT fields living on each Client Details row (live-
 # verified against this tenant's own GET /v1/meta/tables response for the
-# customWorkPattern table - see docs/BAMBOO_MAPPING.md). Note the alias
+# customWorkPattern table - see docs/integrations/bamboohr/BAMBOO_MAPPING.md). Note the alias
 # "customAustralianWorkingDaysandHours" is a confirmed Bamboo tenant
 # label/alias mismatch for what is actually the Client Manager NAME field
 # - not a mistake in this codebase, an artifact of the tenant's own field
@@ -214,7 +227,7 @@ _BALANCE_SUFFIXES = {
 def _balance_report_fields() -> list[str]:
     # The leave balance/parity custom report ("Portal Leave Balance
     # Sync") is keyed by Employee Number (employeeNumber), not by
-    # BambooHR's internal id (docs/BAMBOO_MAPPING.md, live-verified
+    # BambooHR's internal id (docs/integrations/bamboohr/BAMBOO_MAPPING.md, live-verified
     # against the legacy sync's own proven field usage in
     # sync_leave_balances.py). EMPLOYEE_ID_FIELD is intentionally NOT
     # requested here - resolving a balance row must go through
@@ -261,6 +274,13 @@ class ReconciliationReport:
     # a future starter (hire_date not strictly after as_of, or the status
     # was Terminated) - never silently treated as eligible.
     future_starters_rejected: int = 0
+    # v2.12.2 canary - employee ids for whom the "Portal Employee Sync"
+    # custom report returned MORE THAN ONE row this run. Should always be
+    # empty now that EMPLOYEE_REPORT_FIELDS no longer requests a
+    # per-Client-Details-engagement field (see that comment for the full
+    # root cause this guards against); non-empty here is the signal to
+    # investigate a recurrence, never a silent data loss.
+    duplicate_employee_report_rows: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -284,6 +304,7 @@ class ReconciliationReport:
             "unresolved_leave_balance_employee_numbers": self.unresolved_leave_balance_employee_numbers,
             "future_starters_included": self.future_starters_included,
             "future_starters_rejected": self.future_starters_rejected,
+            "duplicate_employee_report_rows": self.duplicate_employee_report_rows,
         }
 
 
@@ -308,7 +329,7 @@ def build_sync_input(
     report_rows = client.get_custom_report(title="Portal Employee Sync", fields=EMPLOYEE_REPORT_FIELDS)
     # Directory is the confirmed source of a real employee photo URL (a
     # BambooHR-hosted image link, not a protected binary endpoint - see
-    # docs/CORE_UI_PARITY.md "Assigned Team" photo investigation). Never
+    # docs/qa/CORE_UI_PARITY.md "Assigned Team" photo investigation). Never
     # logged; stored as-is, served to the browser only through our own
     # authenticated photo proxy (GET /api/v1/staff/{id}/photo), never
     # exposed as a raw URL in any API response.
@@ -326,11 +347,22 @@ def build_sync_input(
         if emp_id:
             directory_by_id[emp_id] = row
 
+    # Lightweight canary (v2.12.2), not a merge/fallback - behavior is
+    # still simple last-write-wins, which is correct now that
+    # EMPLOYEE_REPORT_FIELDS no longer requests a per-Client-Details-
+    # engagement field (see that comment for the full root cause). This
+    # only gives future visibility if a duplicate id ever recurs (e.g.
+    # someone re-adds a per-engagement field later) - never silent again.
     report_by_id: dict[str, dict] = {}
+    duplicate_employee_report_ids: set[str] = set()
     for row in report_rows:
         emp_id = clean_text(bamboo_get_value(row, EMPLOYEE_ID_FIELD, "id", "employeeId"))
-        if emp_id:
-            report_by_id[emp_id] = row
+        if not emp_id:
+            continue
+        if emp_id in report_by_id:
+            duplicate_employee_report_ids.add(emp_id)
+        report_by_id[emp_id] = row
+    report.duplicate_employee_report_rows = sorted(duplicate_employee_report_ids)
 
     all_employee_ids = set(list_by_id) | set(report_by_id)
 
@@ -470,7 +502,7 @@ def build_sync_input(
     # supervisorEId is only ever returned by the single-employee endpoint
     # (GET /employees/{id}?fields=supervisorEId) - the bulk directory/
     # jobInfo endpoints only ever return the supervisor's display NAME as
-    # free text, never a stable id (docs/BAMBOO_MAPPING.md). Once we have
+    # free text, never a stable id (docs/integrations/bamboohr/BAMBOO_MAPPING.md). Once we have
     # a supervisor id, resolve it to a name/email via an in-memory index
     # built from the employee population THIS RUN ALREADY FETCHED, rather
     # than a second per-supervisor API call - a supervisor is almost
@@ -643,7 +675,7 @@ def build_sync_input(
                     # from the employee custom report - see
                     # EMPLOYEE_REPORT_FIELDS's comment above). A missing
                     # value is stored as "" (never guessed/defaulted) -
-                    # see docs/BAMBOO_MAPPING.md.
+                    # see docs/integrations/bamboohr/BAMBOO_MAPPING.md.
                     "client_manager_name": clean_text(
                         raw.get(CLIENT_MANAGER_NAME_ALIAS) or raw.get(CLIENT_MANAGER_NAME_FIELD)
                     ),
@@ -776,6 +808,10 @@ def build_sync_input(
             if not clean_text(current_balance):
                 report.skipped_leave_balance_rows += 1
                 continue
+
+            def metric(name: str, _row: dict[str, Any] = row, _group: str = group) -> Any:
+                return bamboo_get_value(_row, f"{_group}{_BALANCE_SUFFIXES[name]}")
+
             leave_balance_rows.append(
                 {
                     "employee_number": employee_number,
@@ -786,6 +822,13 @@ def build_sync_input(
                     "used_year_to_date": to_number_or_zero(time_taken),
                     "units": leave_type_units_by_id.get(type_id, "hours"),
                     "retrieved_at": datetime.now(UTC),
+                    # Authoritative BambooHR accrual metrics, same unit as
+                    # "balance"; blank stays None (never a fabricated 0).
+                    "time_accrued": to_number_or_none(metric("time_accrued")),
+                    "available_balance": to_number_or_none(metric("available_balance")),
+                    "time_scheduled": to_number_or_none(metric("time_scheduled")),
+                    "adjustments": to_number_or_none(metric("adjustments")),
+                    "balance_effective_date": _parse_date(metric("effective_date")),
                 }
             )
     report.leave_balances_found = len(leave_balance_rows)
@@ -826,7 +869,7 @@ def build_sync_input(
     report.leave_requests_found = len(leave_request_rows)
 
     # Active-employees-only platform database
-    # (docs/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the full population above
+    # (docs/integrations/bamboohr/BAMBOOHR_ACTIVE_EMPLOYEES_ONLY.md): the full population above
     # (employee_rows) is fetched and built in memory for reconciliation,
     # the Reports To identity index, and reporting - but only confirmed-
     # Active rows are ever handed to sync_employees_stage. An explicitly

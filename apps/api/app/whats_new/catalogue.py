@@ -1,0 +1,416 @@
+"""
+The What's New release catalogue - customer-facing announcements only.
+
+Not every version gets an entry: bug fixes, security hardening, internal
+integrations and infrastructure work are deliberately absent (2.11.1,
+2.12.x, 2.13.1/2.13.2, 2.14.1, 2.14.2, 2.15.1, 2.17.1, 2.19.1, 2.20.1,
+2.21.0). Each feature below was checked against its release's
+RELEASE_MANIFEST notes.
+
+`available_on` dates come only from docs/releases/ENVIRONMENT_RELEASES.md
+and the uat-*/prod-* release tags. Where an environment's date is not
+recorded it is left out, never guessed:
+- 2.10.0 / 2.11.0: first promoted with 2.12.0, Dev+UAT+Prod on 2026-10-06.
+- 2.13.0: tags uat-2026-10-12 / prod-2026-10-12 (as 2.13.2); Dev date not recorded.
+- 2.14.0: tags uat-2026-10-14 / prod-2026-10-14; Dev date not recorded.
+- 2.15.0: Dev+UAT+Prod on 2026-11-16.
+- 2.16.0-2.20.0: Dev only, 2026-11-18. Not yet promoted.
+- 2.22.0: Dev only, 2026-11-21 (tag dev-2.22.0). 2.24.0: not yet recorded
+  anywhere - the running environment's RELEASE_DATE supplies it there.
+
+Notifications: only releases newer than NOTIFICATION_BASELINE_VERSION count
+as unread (see app/whats_new/service.py). Everything up to 2.21.0 was in the
+catalogue before notifications existed and is browse-only history.
+
+How to add a release: see docs/releases/WHATS_NEW_AUTHORING.md.
+"""
+from datetime import date
+
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
+from app.models.rbac import (
+    PERM_ACCESS_LOOKUP_VIEW,
+    PERM_CLIENT_DOCUMENTS_MANAGE,
+    PERM_IMPERSONATION_USE,
+    PERM_LEAVE_VIEW,
+    PERM_MERCHANDISE_CATALOGUE_MANAGE,
+    PERM_MERCHANDISE_CATALOGUE_VIEW,
+    PERM_MERCHANDISE_REQUESTS_MANAGE,
+    PERM_MERCHANDISE_REQUESTS_VIEW,
+    PERM_PORTAL_INVITATIONS_MANAGE,
+    PERM_TEAM_ASSIGNMENTS_MANAGE,
+    PERM_TEAM_ASSIGNMENTS_VIEW,
+)
+from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
+from app.whats_new.types import Applicability, Feature, Release
+
+# Releases at or below this version never count as unread. Fixed forever at
+# the release before What's New shipped; new releases are simply newer.
+NOTIFICATION_BASELINE_VERSION = "2.21.0"
+
+_MERCH_ON = ("merchandise_requests_enabled",)
+_DOCS_ON = ("client_documents_enabled",)
+
+RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.25.0",
+        title="Client Services for Everyone + Fulfilment Tracking",
+        summary="Client Services is now visible to all portal users, with live fulfilment stage tracking.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.25.0-client-services-visible-all",
+                title="Client Services visible to all portal users",
+                description=(
+                    "The Client Services hub is now shown to every signed-in portal user. "
+                    "Users without an eligible client see the catalogue in read-only mode."
+                ),
+                category="merchandise",
+                icon="services",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services",
+            ),
+            Feature(
+                id="wn-2.25.0-fulfilment-tracking",
+                title="Track your request through fulfilment",
+                description=(
+                    "Your Requests now shows the live HubSpot stage for each submitted request "
+                    "so you can see exactly where it is in fulfilment."
+                ),
+                category="merchandise",
+                icon="check",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.25.0-notification-config",
+                title="Configure merchandise notification recipients",
+                description=(
+                    "Management users can now set who receives internal notifications for new "
+                    "merchandise requests, including Business Partner CC recipients."
+                ),
+                category="merchandise",
+                icon="bell",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_MANAGE,),
+                ),
+                route="/admin?tab=settings",
+            ),
+        ),
+    ),
+    Release(
+        version="2.24.0",
+        title="Search What's New",
+        summary="Find any update in seconds, and see what's new for you first.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.24.0-search-and-new-for-you",
+                title="Search updates and see what's new for you",
+                description=(
+                    "Search every update available to you by feature, release or version, and find your unread "
+                    "updates together at the top of What's New."
+                ),
+                category="help",
+                icon="search",
+                route="/whats-new",
+                doc_section_id="product-tours-help",
+            ),
+        ),
+    ),
+    Release(
+        version="2.22.0",
+        title="What's New",
+        summary="One place to discover the latest improvements to the features you use.",
+        available_on={"dev": date(2026, 11, 21)},
+        features=(
+            Feature(
+                id="wn-2.22.0-whats-new",
+                title="Discover what's new",
+                description=(
+                    "What's New shows the latest improvements to the features you can use, with a shortcut to try "
+                    "each one. Find it in the sidebar or under Help."
+                ),
+                category="help",
+                icon="sparkle",
+                route="/whats-new",
+                doc_section_id="product-tours-help",
+            ),
+        ),
+    ),
+    Release(
+        version="2.20.0",
+        title="Branded Merchandise catalogue",
+        summary="Browse real branded products with photos, sizes and colours when you request merchandise.",
+        available_on={"dev": date(2026, 11, 18)},
+        features=(
+            Feature(
+                id="wn-2.20.0-branded-merchandise",
+                title="Choose from the Branded Merchandise catalogue",
+                description=(
+                    "Merchandise requests now show the published product range with photos, size guides and "
+                    "the sizes and colours actually available, so you can pick exactly what you want."
+                ),
+                category="client-services",
+                icon="shirt",
+                applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.20.0-catalogue-management",
+                title="Manage the merchandise catalogue",
+                description=(
+                    "Create products, add photos and size guides, set which sizes and colours can be requested, "
+                    "and publish or unpublish items - customers only ever see published products."
+                ),
+                category="management",
+                icon="catalogue",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_CATALOGUE_VIEW, PERM_MERCHANDISE_CATALOGUE_MANAGE),
+                    requires_settings=_MERCH_ON,
+                ),
+                route="/admin?tab=catalogue",
+            ),
+        ),
+    ),
+    Release(
+        version="2.19.0",
+        title="More detail on merchandise requests",
+        summary="Tell us the details that matter for each kind of merchandise.",
+        available_on={"dev": date(2026, 11, 18)},
+        features=(
+            Feature(
+                id="wn-2.19.0-merchandise-details",
+                title="Item-specific request details",
+                description=(
+                    "Add the details each item needs - for example size and colour, or a gift value, message "
+                    "and delivery date - so your request arrives complete first time."
+                ),
+                category="client-services",
+                icon="form",
+                applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
+                route="/services/merchandise",
+            ),
+        ),
+    ),
+    Release(
+        version="2.18.0",
+        title="Client Services, previewed and extended",
+        summary=(
+            "Request merchandise outside the standard list, and preview Client Services exactly as a "
+            "customer sees it."
+        ),
+        available_on={"dev": date(2026, 11, 18)},
+        features=(
+            Feature(
+                id="wn-2.18.0-custom-merchandise",
+                title="Request something not on the list",
+                description=(
+                    "Need merchandise that isn't in the standard range? Describe it with an \"Other\" request."
+                ),
+                category="client-services",
+                icon="sparkle",
+                applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.18.0-view-as-client-services",
+                title="See Client Services as your customer does",
+                description=(
+                    "While using View As, the full Client Services area - including merchandise - is shown "
+                    "read-only, so you can check what a customer sees without changing anything."
+                ),
+                category="management",
+                icon="eye",
+                applies=Applicability(all_permissions=(PERM_IMPERSONATION_USE,)),
+            ),
+        ),
+    ),
+    Release(
+        version="2.17.0",
+        title="Merchandise requests",
+        summary="Order merchandise for your team straight from the portal.",
+        available_on={"dev": date(2026, 11, 18)},
+        features=(
+            Feature(
+                id="wn-2.17.0-merchandise-requests",
+                title="Request merchandise",
+                description=(
+                    "Pick an item, add an optional note, and submit - your request goes straight to the Diji "
+                    "team and you get a reference to follow up with."
+                ),
+                category="client-services",
+                icon="gift",
+                applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.17.0-merchandise-requests-management",
+                title="Track merchandise requests",
+                description="See every merchandise request from customers in one list, with its current status.",
+                category="management",
+                icon="list",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,), requires_settings=_MERCH_ON
+                ),
+                route="/admin?tab=merchandise",
+            ),
+        ),
+    ),
+    Release(
+        version="2.16.0",
+        title="Client Services",
+        summary=(
+            "A new home for the services available to your organisation, starting with brochures and "
+            "documents."
+        ),
+        available_on={"dev": date(2026, 11, 18)},
+        features=(
+            Feature(
+                id="wn-2.16.0-brochures",
+                title="Brochures & Documents",
+                description="View and download the brochures and documents shared with your organisation.",
+                category="client-services",
+                icon="document",
+                applies=Applicability(client_services=(SERVICE_BROCHURES,)),
+                route="/services/brochures",
+            ),
+            Feature(
+                id="wn-2.16.0-client-documents-management",
+                title="Share documents with clients",
+                description=(
+                    "Upload, rename, replace and remove the PDF documents each client can see in Client Services."
+                ),
+                category="management",
+                icon="upload",
+                applies=Applicability(
+                    all_permissions=(PERM_CLIENT_DOCUMENTS_MANAGE,), requires_settings=_DOCS_ON
+                ),
+                route="/admin?tab=documents",
+            ),
+        ),
+    ),
+    Release(
+        version="2.15.0",
+        title="Clearer leave balances",
+        summary="See exactly how your leave and TOIL balances add up.",
+        available_on={"dev": date(2026, 11, 16), "uat": date(2026, 11, 16), "prod": date(2026, 11, 16)},
+        features=(
+            Feature(
+                id="wn-2.15.0-leave-balances",
+                title="Accrued, taken, scheduled and available leave",
+                description=(
+                    "Leave and TOIL now show what has been accrued, taken and scheduled alongside the current "
+                    "and available balance - all consistently in hours."
+                ),
+                category="leave",
+                icon="calendar",
+                applies=Applicability(all_permissions=(PERM_LEAVE_VIEW,)),
+                route="/leave",
+                doc_section_id="leave",
+            ),
+        ),
+    ),
+    Release(
+        version="2.14.0",
+        title="Product Tours and the User Guide",
+        summary="Step-by-step tours and a searchable User Guide, available whenever you need them.",
+        available_on={"uat": date(2026, 10, 14), "prod": date(2026, 10, 14)},
+        features=(
+            Feature(
+                id="wn-2.14.0-tours-and-guide",
+                title="Guided tours and a searchable User Guide",
+                description=(
+                    "Short walkthroughs show you around the features you use, and the User Guide explains "
+                    "each one in detail. Find both under Help."
+                ),
+                category="help",
+                icon="compass",
+                route="/help",
+                tour_id="release-2.14.0-product-tours-help",
+                doc_section_id="product-tours-help",
+            ),
+        ),
+    ),
+    Release(
+        version="2.13.0",
+        title="Entra directory match",
+        summary="Confirm who an invitation is for before you send it.",
+        available_on={"uat": date(2026, 10, 12), "prod": date(2026, 10, 12)},
+        features=(
+            Feature(
+                id="wn-2.13.0-entra-match",
+                title="Directory match on Portal Invitations",
+                description=(
+                    "Portal Invitations shows whether each person matches an account in the Microsoft directory, "
+                    "and you can refresh the directory on demand."
+                ),
+                category="management",
+                icon="badge-check",
+                applies=Applicability(any_permissions=(PERM_PORTAL_INVITATIONS_MANAGE,)),
+                route="/admin?tab=invitations",
+                tour_id="release-2.13.0-entra-directory-match",
+                doc_section_id="entra-match",
+            ),
+        ),
+    ),
+    Release(
+        version="2.11.0",
+        title="Faster Access Lookup",
+        summary="Find the person you're looking for without typing.",
+        available_on={"dev": date(2026, 10, 6), "uat": date(2026, 10, 6), "prod": date(2026, 10, 6)},
+        features=(
+            Feature(
+                id="wn-2.11.0-access-lookup-suggestions",
+                title="Suggestions as soon as you start",
+                description=(
+                    "Access Lookup now offers a list of portal users the moment you click into the search box."
+                ),
+                category="team-access",
+                icon="search",
+                applies=Applicability(any_permissions=(PERM_ACCESS_LOOKUP_VIEW,)),
+                route="/admin?tab=team",
+                doc_section_id="access-lookup",
+            ),
+        ),
+    ),
+    Release(
+        version="2.10.0",
+        title="Team Visibility controls",
+        summary="See - and adjust - who can see which team members.",
+        available_on={"dev": date(2026, 10, 6), "uat": date(2026, 10, 6), "prod": date(2026, 10, 6)},
+        features=(
+            Feature(
+                id="wn-2.10.0-access-lookup",
+                title="Access Lookup",
+                description="Look up exactly who can see a given team member, and why.",
+                category="team-access",
+                icon="search",
+                applies=Applicability(any_permissions=(PERM_ACCESS_LOOKUP_VIEW,)),
+                route="/admin?tab=team",
+                tour_id="release-2.10.0-team-visibility",
+                doc_section_id="access-lookup",
+            ),
+            Feature(
+                id="wn-2.10.0-team-assignments",
+                title="Team Assignments and exclusions",
+                description=(
+                    "Review which managers see which team members in one place, and exclude an individual "
+                    "without changing the underlying assignment."
+                ),
+                category="team-access",
+                icon="users",
+                applies=Applicability(any_permissions=(PERM_TEAM_ASSIGNMENTS_VIEW, PERM_TEAM_ASSIGNMENTS_MANAGE)),
+                route="/admin?tab=team",
+                tour_id="release-2.10.0-team-visibility",
+                doc_section_id="team-assignments",
+            ),
+        ),
+    ),
+)
+
+# Kept importable for authoring tests.
+ASSIGNMENT_TYPES = (CLIENT_USER, CLIENT_MANAGER, DIJI_CS)

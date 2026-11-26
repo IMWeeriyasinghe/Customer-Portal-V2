@@ -1,6 +1,6 @@
 """
 Client Manager upsert (correction pass - a client can have multiple
-concurrent managers; see docs/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md).
+concurrent managers; see docs/integrations/bamboohr/BAMBOOHR_CLIENT_STATUS_AND_MANAGERS.md).
 
 Identity rule (deliberately conservative about merging):
   - A manager row WITH a normalized email is upserted by

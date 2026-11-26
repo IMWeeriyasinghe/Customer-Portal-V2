@@ -1,8 +1,10 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAuthContext } from "./AuthContext";
 import { api, ApiError, type Me } from "./api";
+import { clearInteractiveAuthHint } from "./msal";
+import { setStoredAppSessionId } from "./useAuth";
 
 interface MeContextValue {
   me: Me | null;
@@ -16,9 +18,20 @@ interface MeContextValue {
    * this shared context instead of fetching /me itself.
    */
   error: ApiError | null;
+  /**
+   * Re-fetch /me now. AdminView calls this after a role / permission
+   * mutation that targets the *current* user, so the nav and Overview
+   * update to the new effective permissions without a full-page reload.
+   */
+  refetchMe: () => void;
 }
 
-const MeContext = createContext<MeContextValue>({ me: null, loading: true, error: null });
+const MeContext = createContext<MeContextValue>({
+  me: null,
+  loading: true,
+  error: null,
+  refetchMe: () => {},
+});
 
 /**
  * The signed-in user's /me record, fetched once per app/provider mount
@@ -34,6 +47,9 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [refetchTick, setRefetchTick] = useState(0);
+
+  const refetchMe = useCallback(() => setRefetchTick((n) => n + 1), []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -51,6 +67,11 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setMe(m);
         setError(null);
+        // Remember the resolved application-session id (for signOut targeting)
+        // and mark the interactive-sign-in hint consumed - the API has now
+        // seen this session at least once.
+        setStoredAppSessionId(m.app_session_id ?? null);
+        clearInteractiveAuthHint();
         // Self-heals a stale sessionStorage key (UAT Round 3 §6): if we
         // sent a key but the server reports no active session for it
         // (already expired, or ended from elsewhere), stop sending it -
@@ -71,9 +92,11 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [headers, authLoading, viewAsKey, setViewAsKey]);
+  }, [headers, authLoading, viewAsKey, setViewAsKey, refetchTick]);
 
-  return <MeContext.Provider value={{ me, loading, error }}>{children}</MeContext.Provider>;
+  return (
+    <MeContext.Provider value={{ me, loading, error, refetchMe }}>{children}</MeContext.Provider>
+  );
 }
 
 export function useMe(): MeContextValue {

@@ -59,10 +59,11 @@ def _to_list_items_for_employee(
         job_title=employee.job_title,
         status=employee.status,
         mobile_phone=employee.mobile_phone,
-        # Redacted for a viewer without manager-equivalent HR detail (e.g.
-        # org_wide_viewer - architecture plan §6: retains everything a
-        # manager already sees except date of birth). Every other field
-        # here matches the existing manager-scoped view unchanged.
+        # Redacted only for a viewer without manager-equivalent HR detail.
+        # As of the 2026-09 correction org_wide_viewer keeps hr_detail_visible
+        # (sees DOB for in-scope employees, like a Client Manager); DOB still
+        # only ever rides scope-filtered rows, so an out-of-scope employee's
+        # DOB is never reachable regardless of this flag.
         date_of_birth=employee.date_of_birth if hr_detail_visible else None,
         has_photo=bool(employee.photo_url),
         employment_lifecycle_state=employee.employment_lifecycle_state,
@@ -246,7 +247,7 @@ def _require_visible_employee(db: Session, scope: Scope, employee_id: uuid.UUID)
 
 # BambooHR photoUrl values seen in practice are simple https:// image
 # links (never something requiring our API key - see
-# docs/CORE_UI_PARITY.md "Assigned Team" photo investigation). This proxy
+# docs/qa/CORE_UI_PARITY.md "Assigned Team" photo investigation). This proxy
 # exists so the browser never fetches a third-party URL directly (no
 # referrer/URL leakage of who's looking at whom) and so photo visibility
 # gets the exact same scope check as every other employee field - the
@@ -265,8 +266,19 @@ def get_staff_photo(
     if not employee.photo_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No photo available")
 
+    # Defence-in-depth against SSRF: photo_url is BambooHR-sourced data, not
+    # caller input, but a real BambooHR photo link is always https:// - this
+    # rejects anything else (including a redirect landing on a non-https or
+    # internal target) before this server ever makes the outbound request.
+    if not employee.photo_url.lower().startswith("https://"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")
+
     try:
         upstream = httpx.get(employee.photo_url, timeout=10.0, follow_redirects=True)
+        if any(
+            not str(resp.url).lower().startswith("https://") for resp in getattr(upstream, "history", ())
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo unavailable")
         upstream.raise_for_status()
     except httpx.HTTPError:
         # A dead/expired upstream link is not "an error" the caller needs
@@ -308,6 +320,10 @@ def get_staff_leave_balances(
             balance=float(snapshot.balance),
             used_year_to_date=float(snapshot.used_year_to_date),
             units=snapshot.units,
+            time_accrued=None if snapshot.time_accrued is None else float(snapshot.time_accrued),
+            available_balance=None if snapshot.available_balance is None else float(snapshot.available_balance),
+            time_scheduled=None if snapshot.time_scheduled is None else float(snapshot.time_scheduled),
+            balance_effective_date=snapshot.balance_effective_date,
         )
         for snapshot, type_name in rows
     ]

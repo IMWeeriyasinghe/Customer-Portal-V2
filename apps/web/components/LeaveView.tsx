@@ -20,7 +20,7 @@ import {
   STATUS_FILTER_OPTIONS,
   statusBreakdown,
   teamBalancesToCsv,
-  toHours,
+  formatLeaveAmount,
   totalBalanceHours,
 } from "@/lib/leaveDashboardMath";
 import { AuthErrorState } from "./AuthErrorState";
@@ -33,7 +33,7 @@ import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
 
 type TeamSortBy = "name" | "client" | "total";
-type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "duration" | "status";
+type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "amount" | "duration" | "status";
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -236,7 +236,7 @@ const LEAVE_UI_STYLES = `
 `;
 
 /**
- * The real Leave Management Dashboard (docs/CORE_UI_PARITY.md "Leave"),
+ * The real Leave Management Dashboard (docs/qa/CORE_UI_PARITY.md "Leave"),
  * replacing the earlier dropdown-first single-employee view. Reproduces
  * legacy's dt.leave.js structure: KPI row, a Team Balances table with a
  * donut-chart drill-down, and a Recent Requests table that shows data for
@@ -403,7 +403,7 @@ function CompactSummaryStrip({ kpis }: { kpis: ReturnType<typeof computeKpis> })
     { value: kpis.activeTeamMembers, label: "Active team members" },
     { value: kpis.totalRequests, label: "Total requests", accent: "#0d6efd" },
     { value: `${kpis.approvalRate}%`, label: "Approval rate", accent: "#198754" },
-    { value: kpis.avgDuration, label: "Avg duration (d)" },
+    { value: `${kpis.avgAmountHours}h`, label: `Avg leave taken (span ${kpis.avgSpanDays} cal. days)` },
   ];
   return (
     <div className="leave-summary mt-6" role="group" aria-label="Leave summary">
@@ -448,12 +448,12 @@ function TeamBalancesSection({
   const [pageSize, setPageSize] = useState(10);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name).filter((c): c is string => !!c))).sort(), [rows]);
+  const clients = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.clients.map((c) => c.name)))).sort(), [rows]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (clientFilter && r.client_name !== clientFilter) return false;
+      if (clientFilter && !r.clients.some((c) => c.name === clientFilter)) return false;
       if (q) {
         // Match the rendered name plus the raw legal + preferred names, so
         // a person shown by their Preferred Name is still found by their
@@ -566,7 +566,7 @@ function TeamBalancesSection({
               <EmptyState title="No rows." />
             </div>
           ) : (
-            <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+            <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border" data-tour="leave-balances" style={{ borderColor: "var(--dt-border-base)" }}>
               <table className="w-full text-left text-sm">
                 <thead className="sticky top-0" style={{ background: "var(--dt-surface-50)" }}>
                   <tr>
@@ -603,7 +603,15 @@ function TeamBalancesSection({
                         </div>
                       </td>
                       {showClientContext && <td className="px-3 py-2">{row.client_name || "—"}</td>}
-                      <td className="px-3 py-2 font-medium">{totalBalanceHours(row).toFixed(2)}h</td>
+                      <td className="px-3 py-2 font-medium">
+                        {row.balances.length === 0 ? (
+                          <span className="font-normal italic" style={{ color: "var(--dt-text-muted)" }}>
+                            No leave balance available
+                          </span>
+                        ) : (
+                          `${totalBalanceHours(row).toFixed(2)}h`
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -744,7 +752,13 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
           </p>
         </div>
         <p className="ml-auto text-lg font-bold" style={{ color: "var(--dt-text-primary)" }}>
-          {total.toFixed(2)}h
+          {row.balances.length === 0 ? (
+            <span className="text-sm font-normal italic" style={{ color: "var(--dt-text-muted)" }}>
+              No leave balance available
+            </span>
+          ) : (
+            `${total.toFixed(2)}h`
+          )}
         </p>
       </div>
 
@@ -783,8 +797,11 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
           <thead style={{ background: "var(--dt-surface-50)" }}>
             <tr>
               <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Type</th>
-              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Balance</th>
-              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Used YTD</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Accrued</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Taken</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Scheduled</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Current Balance</th>
+              <th className="px-2 py-1.5 font-semibold" style={{ color: "var(--dt-text-secondary)" }}>Available Balance</th>
             </tr>
           </thead>
           <tbody>
@@ -798,8 +815,11 @@ function EmployeeBreakdown({ row }: { row: TeamBalanceRow }) {
                       {b.leave_type_name}
                     </span>
                   </td>
-                  <td className="px-2 py-1.5">{toHours(b.balance, b.units).toFixed(2)}h</td>
-                  <td className="px-2 py-1.5">{toHours(b.used_year_to_date, b.units).toFixed(2)}h</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.time_accrued, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.used_year_to_date, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.time_scheduled, b.units)}</td>
+                  <td className="px-2 py-1.5 font-semibold">{formatLeaveAmount(b.balance, b.units)}</td>
+                  <td className="px-2 py-1.5">{formatLeaveAmount(b.available_balance, b.units)}</td>
                 </tr>
               ))}
           </tbody>
@@ -833,7 +853,7 @@ function RecentRequestsSection({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const clients = useMemo(() => Array.from(new Set(rows.map((r) => r.client_name).filter((c): c is string => !!c))).sort(), [rows]);
+  const clients = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.clients.map((c) => c.name)))).sort(), [rows]);
   const types = useMemo(() => Array.from(new Set(rows.map((r) => r.leave_type_name))).sort(), [rows]);
 
   const hasActiveFilters = Boolean(search || clientFilter || typeFilter || statusFilter);
@@ -841,7 +861,7 @@ function RecentRequestsSection({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (clientFilter && r.client_name !== clientFilter) return false;
+      if (clientFilter && !r.clients.some((c) => c.name === clientFilter)) return false;
       if (typeFilter && r.leave_type_name !== typeFilter) return false;
       if (statusFilter && r.status.toLowerCase() !== statusFilter) return false;
       if (q) {
@@ -874,6 +894,8 @@ function RecentRequestsSection({
             return r.start_date;
           case "end":
             return r.end_date;
+          case "amount":
+            return r.amount;
           case "duration":
             return r.duration_days;
           case "status":
@@ -1029,7 +1051,8 @@ function RecentRequestsSection({
                   <ReqSortTh label="Type" column="type" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Start Date" column="start" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="End Date" column="end" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
-                  <ReqSortTh label="Duration" column="duration" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <ReqSortTh label="Amount" column="amount" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <ReqSortTh label="Span (calendar days)" column="duration" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
@@ -1041,7 +1064,8 @@ function RecentRequestsSection({
                     <td className="px-3 py-2">{r.leave_type_name}</td>
                     <td className="px-3 py-2">{formatDate(r.start_date)}</td>
                     <td className="px-3 py-2">{formatDate(r.end_date)}</td>
-                    <td className="px-3 py-2">{r.duration_days}d</td>
+                    <td className="px-3 py-2 font-medium">{formatLeaveAmount(r.amount, r.units)}</td>
+                    <td className="px-3 py-2" style={{ color: "var(--dt-text-muted)" }}>{r.duration_days}</td>
                     <td className="px-3 py-2">
                       <LeaveStatusBadge status={r.status} />
                     </td>
@@ -1105,7 +1129,7 @@ function ReqSortTh({
 }
 
 // ---------------- Analytics (below the operational tables) ----------------
-// The 6 legacy aggregate widgets (docs/CORE_UI_PARITY.md previously
+// The 6 legacy aggregate widgets (docs/qa/CORE_UI_PARITY.md previously
 // documented these as deliberately not rebuilt). Pure client-side
 // aggregations over data the page already has - see
 // lib/leaveDashboardMath.ts for the exact source/status/date-window/unit

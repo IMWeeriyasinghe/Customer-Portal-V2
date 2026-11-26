@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeKpis,
   toHours,
+  formatLeaveAmount,
   totalBalanceHours,
   buildDonuts,
   colorForType,
@@ -33,6 +34,7 @@ function makeRequest(overrides: Partial<RecentRequestRow>): RecentRequestRow {
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -57,6 +59,7 @@ function makeTeamRow(overrides: Partial<TeamBalanceRow>): TeamBalanceRow {
     last_name: "Silva",
     preferred_name: "",
     has_photo: false,
+    clients: [{ id: "c1", name: "Acme Corp" }],
     client_id: "c1",
     client_name: "Acme Corp",
     is_internal_bench: false, classification: "external" as const,
@@ -65,21 +68,38 @@ function makeTeamRow(overrides: Partial<TeamBalanceRow>): TeamBalanceRow {
   };
 }
 
-describe("toHours / totalBalanceHours", () => {
-  it("multiplies days by 8, leaves hours unchanged", () => {
-    expect(toHours(2, "days")).toBe(16);
+describe("toHours / totalBalanceHours (backlog #3 - hours, never an assumed conversion)", () => {
+  it("passes hours (or a blank unit) through and NEVER converts days with an assumed hours-per-day", () => {
     expect(toHours(16, "hours")).toBe(16);
-    expect(toHours(3, "other")).toBe(3);
+    expect(toHours(16, "")).toBe(16);
+    expect(toHours(2, "days")).toBeNull();
+    expect(toHours(3, "other")).toBeNull();
   });
 
-  it("sums every type's balance for an employee, converted to hours", () => {
+  it("sums only hours-denominated balances; a days-unit balance is excluded, not multiplied by 8", () => {
     const row = makeTeamRow({
       balances: [
         { leave_type_name: "Leave", balance: 2, used_year_to_date: 0, units: "days" },
         { leave_type_name: "TOIL", balance: 4, used_year_to_date: 0, units: "hours" },
       ],
     });
-    expect(totalBalanceHours(row)).toBe(20); // 2*8 + 4
+    expect(totalBalanceHours(row)).toBe(4);
+  });
+});
+
+describe("formatLeaveAmount", () => {
+  it("renders hours with an explicit h suffix", () => {
+    expect(formatLeaveAmount(7.5, "hours")).toBe("7.50h");
+    expect(formatLeaveAmount(-2, "hours")).toBe("-2.00h");
+  });
+
+  it("renders a missing BambooHR value as a dash, never 0", () => {
+    expect(formatLeaveAmount(null, "hours")).toBe("—");
+    expect(formatLeaveAmount(undefined, "hours")).toBe("—");
+  });
+
+  it("renders a non-hours value in its own unit, unconverted", () => {
+    expect(formatLeaveAmount(2, "days")).toBe("2.00 days");
   });
 });
 
@@ -117,12 +137,23 @@ describe("computeKpis", () => {
     expect(computeKpis(requests, []).upcoming30).toBe(1);
   });
 
-  it("computes average duration over ALL requests regardless of status", () => {
+  it("computes average calendar span over ALL requests regardless of status", () => {
     const requests = [
       makeRequest({ status: "approved", duration_days: 2 }),
       makeRequest({ status: "denied", duration_days: 4 }),
     ];
-    expect(computeKpis(requests, []).avgDuration).toBe("3.0");
+    expect(computeKpis(requests, []).avgSpanDays).toBe("3.0");
+  });
+
+  it("computes average leave taken from the BambooHR request amount in hours, not the calendar span", () => {
+    const requests = [
+      // A 2-hour request spanning 1 calendar day, and a 3-day span (incl. a weekend) that took 16h.
+      makeRequest({ amount: 2, units: "hours", duration_days: 1 }),
+      makeRequest({ amount: 16, units: "hours", duration_days: 3 }),
+      // A non-hours request is excluded from the hours average, never converted.
+      makeRequest({ amount: 1, units: "days", duration_days: 1 }),
+    ];
+    expect(computeKpis(requests, []).avgAmountHours).toBe("9.0");
   });
 
   it("counts distinct employees with any negative-balance type, and total active team members", () => {
@@ -138,7 +169,8 @@ describe("computeKpis", () => {
   it("returns 0.0 approval rate and avg duration when there are zero requests", () => {
     const kpis = computeKpis([], []);
     expect(kpis.approvalRate).toBe("0.0");
-    expect(kpis.avgDuration).toBe("0.0");
+    expect(kpis.avgSpanDays).toBe("0.0");
+    expect(kpis.avgAmountHours).toBe("0.0");
   });
 });
 
@@ -185,9 +217,11 @@ describe("defaultRecentRequestsView", () => {
 });
 
 describe("CSV export", () => {
-  it("requestsToCsv includes the exact legacy header row and quotes fields", () => {
-    const csv = requestsToCsv([makeRequest({ employee_name: 'Nadia "N" Silva' })]);
-    expect(csv.split("\r\n")[0]).toBe('"Team Member","Client","Type","Start","End","Duration","Status"');
+  it("requestsToCsv exports leave taken (Amount + Unit) and a clearly labelled calendar span, and quotes fields", () => {
+    const csv = requestsToCsv([makeRequest({ employee_name: 'Nadia "N" Silva', amount: 7.5, duration_days: 1 })]);
+    const [header, line] = csv.split("\r\n");
+    expect(header).toBe('"Team Member","Client","Type","Start","End","Amount","Unit","Span (calendar days)","Status"');
+    expect(line).toContain('"7.5","hours","1"');
     expect(csv).toContain('"Nadia ""N"" Silva"');
   });
 
@@ -196,10 +230,40 @@ describe("CSV export", () => {
     expect(csv.split("\r\n")[0]).toBe('"Team Member","Client","TotalBalanceHours","UnitSuffix"');
     expect(csv).toContain('"h"');
   });
+
+  it("teamBalancesToCsv exports every current client for a multi-client employee, comma-joined, never blank (Scenario 9)", () => {
+    const csv = teamBalancesToCsv([
+      makeTeamRow({
+        employee_name: "Dual Client Employee",
+        clients: [{ id: "c1", name: "Acme Corp" }, { id: "c2", name: "Beta Logistics" }],
+        client_id: null,
+        client_name: "Acme Corp, Beta Logistics",
+      }),
+    ]);
+    expect(csv).toContain('"Acme Corp, Beta Logistics"');
+  });
+
+  it("teamBalancesToCsv marks a no-balance-data employee explicitly, never as a fabricated 0.00 (v2.12.1)", () => {
+    const csv = teamBalancesToCsv([makeTeamRow({ employee_name: "No Balance Employee", balances: [] })]);
+    expect(csv).toContain('"No leave balance available"');
+    expect(csv).not.toContain('"0.00","h"');
+  });
+
+  it("requestsToCsv exports every current client for a multi-client employee, comma-joined, never blank (Scenario 9)", () => {
+    const csv = requestsToCsv([
+      makeRequest({
+        employee_name: "Dual Client Employee",
+        clients: [{ id: "c1", name: "Acme Corp" }, { id: "c2", name: "Beta Logistics" }],
+        client_id: null,
+        client_name: "Acme Corp, Beta Logistics",
+      }),
+    ]);
+    expect(csv).toContain('"Acme Corp, Beta Logistics"');
+  });
 });
 
 describe("Leave analytics widgets", () => {
-  it("balanceSummaryByType sums balance/used in hours across the whole team, per type", () => {
+  it("balanceSummaryByType sums hours-denominated balance/used across the whole team, per type (days excluded, never x8)", () => {
     const rows = [
       makeTeamRow({
         employee_id: "e1",
@@ -212,9 +276,9 @@ describe("Leave analytics widgets", () => {
     ];
     const summary = balanceSummaryByType(rows);
     expect(summary).toHaveLength(1);
-    // 10h + (1 day * 8) = 18h; 2h + (0.5 day * 8) = 6h
-    expect(summary[0].totalBalanceHours).toBe(18);
-    expect(summary[0].totalUsedHours).toBe(6);
+    // Only the hours-denominated row counts - the days row is never converted.
+    expect(summary[0].totalBalanceHours).toBe(10);
+    expect(summary[0].totalUsedHours).toBe(2);
   });
 
   it("balanceSummaryByType returns an empty list when there are no balances", () => {

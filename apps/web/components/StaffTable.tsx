@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { api, ApiError, type LeaveBalance, type LeaveRequestItem, type StaffDetail, type StaffListItem } from "@/lib/api";
+import { formatLeaveAmount } from "@/lib/leaveDashboardMath";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { AuthErrorState } from "./AuthErrorState";
 import { EmployeeAvatar } from "./ui/EmployeeAvatar";
@@ -620,7 +621,7 @@ export function StaffTable() {
         </>
       ) : (
         <>
-          <div className="staff-table-card mt-4 overflow-x-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <div className="staff-table-card mt-4 overflow-x-auto rounded-lg border" data-tour="staff-table" style={{ borderColor: "var(--dt-border-base)" }}>
             <table className="w-full text-left text-sm">
               <thead style={{ background: "var(--dt-surface-50)" }}>
                 <tr>
@@ -1079,10 +1080,21 @@ function StaffDetailPanel({
                           {b.leave_type_name}
                         </p>
                         <p className="mt-1 text-lg font-bold" style={{ color: "var(--dt-text-primary)" }}>
-                          {b.balance} <span className="text-xs font-normal">{b.units}</span>
+                          {formatLeaveAmount(b.balance, b.units)}{" "}
+                          <span className="text-xs font-normal">current balance</span>
                         </p>
-                        <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                          Used {b.used_year_to_date} {b.units} YTD · as of {formatDate(b.as_of_date)}
+                        <dl className="mt-1 grid grid-cols-2 gap-x-3 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          <dt>Accrued</dt>
+                          <dd className="text-right">{formatLeaveAmount(b.time_accrued, b.units)}</dd>
+                          <dt>Taken</dt>
+                          <dd className="text-right">{formatLeaveAmount(b.used_year_to_date, b.units)}</dd>
+                          <dt>Scheduled</dt>
+                          <dd className="text-right">{formatLeaveAmount(b.time_scheduled, b.units)}</dd>
+                          <dt>Available</dt>
+                          <dd className="text-right">{formatLeaveAmount(b.available_balance, b.units)}</dd>
+                        </dl>
+                        <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                          As of {formatDate(b.as_of_date)}
                         </p>
                       </div>
                     ))}
@@ -1106,7 +1118,7 @@ function StaffDetailPanel({
                             {r.leave_type_name}
                           </p>
                           <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                            {formatDate(r.start_date)} – {formatDate(r.end_date)} · {r.amount} {r.units}
+                            {formatDate(r.start_date)} – {formatDate(r.end_date)} · {formatLeaveAmount(r.amount, r.units)}
                           </p>
                         </div>
                         <LeaveStatusBadge status={r.status} />

@@ -28,7 +28,14 @@ class LeaveBalanceSnapshot(UUIDPKMixin, TimestampMixin, Base):
     balance: Mapped[float] = mapped_column(Numeric(10, 2))
     used_year_to_date: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     units: Mapped[str] = mapped_column(String(32), default="hours")
-    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # BambooHR accrual metrics, same unit as `balance`. NULL = not supplied
+    # by BambooHR / not yet synced - never a fabricated 0.
+    time_accrued: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    available_balance: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    time_scheduled: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    adjustments: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    balance_effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    retrieved_at:Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class LeaveRequest(UUIDPKMixin, TimestampMixin, Base):

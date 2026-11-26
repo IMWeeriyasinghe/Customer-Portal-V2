@@ -161,3 +161,24 @@ def test_data_explorer_access_is_audit_logged(client_factory, seeded):
     client.get("/api/v1/admin/data-explorer/tables")
     tables_after = seeded["db"].query(AuditEvent).filter(AuditEvent.action == "data_explorer.view").count()
     assert tables_after == tables_before
+
+
+def test_rows_sort_by_allowlisted_column(client_factory, seeded):
+    client = client_factory("admin")
+    body = client.get("/api/v1/admin/data-explorer/clients?sort=name&dir=asc").json()
+    names = [r["name"] for r in body["rows"]]
+    assert names == sorted(names)
+    desc = client.get("/api/v1/admin/data-explorer/clients?sort=name&dir=desc").json()
+    assert [r["name"] for r in desc["rows"]] == sorted(names, reverse=True)
+
+
+def test_rows_unknown_sort_column_is_ignored_not_500(client_factory):
+    client = client_factory("admin")
+    r = client.get("/api/v1/admin/data-explorer/clients?sort=__nope__")
+    assert r.status_code == 200  # falls back to id order, never raw SQL
+
+
+def test_column_metadata_marks_sortable(client_factory):
+    body = client_factory("admin").get("/api/v1/admin/data-explorer/clients").json()
+    assert body["columns"]
+    assert all(c.get("sortable", True) for c in body["columns"])

@@ -251,6 +251,7 @@ module apiApp 'modules/webApp.bicep' = {
       { name: 'CONTENT_STORAGE_BACKEND', value: 'azure' }
       { name: 'AZURE_STORAGE_ACCOUNT_NAME', value: storageAccountName }
       { name: 'AZURE_STORAGE_CONTAINER_NAME', value: blobContainerName }
+      { name: 'CLIENT_DOCUMENTS_CONTAINER_NAME', value: 'portal-client-documents' }
       { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'true' }
       { name: 'WEBSITE_HEALTHCHECK_MAXPINGFAILURES', value: '2' }
       { name: 'WEBSITE_HTTPLOGGING_RETENTION_DAYS', value: '7' }

@@ -44,7 +44,11 @@ from app.models.sync import SOURCE_SCHEDULED
 from app.models.user import User
 from app.services.derived_access_config import resolve_effective_config
 from app.services.sync.db_retry import call_with_db_resume_retry, is_transient_azure_sql_error
-from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
+from app.services.sync.lock import (
+    ENTRA_DIRECTORY_LOCK_ID,
+    release_sync_lock,
+    try_acquire_sync_lock,
+)
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 
 logger = logging.getLogger(__name__)
@@ -52,6 +56,130 @@ logger = logging.getLogger(__name__)
 _scheduler: BackgroundScheduler | None = None
 
 JOB_ID = "bamboo_sync"
+RETENTION_JOB_ID = "audit_retention"
+IDLE_SESSION_JOB_ID = "idle_session_sweep"
+VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
+ENTRA_DIRECTORY_JOB_ID = "entra_directory_sync"
+MERCH_HUBSPOT_SYNC_JOB_ID = "merchandise_hubspot_sync"
+MERCH_NOTIFICATION_JOB_ID = "merchandise_notification_processor"
+
+
+def run_view_as_sweep() -> None:
+    """
+    Close view_as_sessions rows whose expires_at has passed but were never
+    explicitly exited, globally, every 30 minutes (2.3.2). Complements
+    (does not replace) start_view_as's own inline close-before-block check
+    - this proactively clears stale rows even for an admin who never
+    attempts another "Start view-as". Idempotent (a row is only matched
+    while ended_at IS NULL); best-effort - a failure is logged and
+    swallowed, same convention as the idle session sweep.
+    """
+    from app.services.view_as_lifecycle import close_expired_view_as_sessions
+
+    db = SessionLocal()
+    try:
+        closed = close_expired_view_as_sessions(db)
+        if closed:
+            logger.info("View-As sweep closed %d stale session(s).", len(closed))
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("View-As sweep tick failed: %s", exc)
+    finally:
+        db.close()
+
+
+def run_idle_session_sweep() -> None:
+    """
+    Close application sessions idle past ``SESSION_MAX_IDLE``, globally, every
+    30 minutes. Replaces the per-user lazy sweep ``get_current_user`` used to
+    run on every authenticated request. Gated by SESSION_AUDIT_ENABLED;
+    best-effort - a failure is logged and swallowed.
+    """
+    from app.services.user_sessions import close_all_idle_sessions
+
+    if not getattr(get_settings(), "session_audit_enabled", True):
+        return
+    db = SessionLocal()
+    try:
+        closed = close_all_idle_sessions(db)
+        if closed:
+            logger.info("Idle session sweep closed %d stale application session(s).", closed)
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Idle session sweep tick failed: %s", exc)
+    finally:
+        db.close()
+
+
+def run_entra_directory_sync() -> None:
+    """
+    Daily safety-net Graph directory sync (2.13.0) - the manual "Refresh
+    directory" admin action is the primary mechanism; this just means the
+    cache (and therefore the "Entra match" column) doesn't go stale for
+    weeks if nobody clicks it. Gated by ENTRA_DIRECTORY_SYNC_ENABLED.
+    Shares the sync_locks table's second named row
+    (ENTRA_DIRECTORY_LOCK_ID) with the manual refresh endpoint so the two
+    can never run concurrently - same mechanism as the BambooHR sync's own
+    scheduled-tick-vs-manual-trigger guard.
+    """
+    from app.services.entra_directory import sync_entra_directory
+
+    settings = get_settings()
+    if not getattr(settings, "entra_directory_sync_enabled", False):
+        return
+    db = SessionLocal()
+    try:
+        if not try_acquire_sync_lock(db, holder="scheduled", lock_id=ENTRA_DIRECTORY_LOCK_ID):
+            logger.info("Entra directory sync skipped: lock unavailable (already running).")
+            return
+        try:
+            result = sync_entra_directory(db)
+            if result.synced:
+                logger.info(
+                    "Entra directory sync succeeded: retrieved=%d created=%d updated=%d removed=%d unchanged=%d",
+                    result.users_retrieved, result.created, result.updated, result.removed, result.unchanged,
+                )
+            else:
+                logger.error("Entra directory sync failed: %s", result.error)
+        finally:
+            release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID)
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Entra directory sync tick failed: %s", exc)
+    finally:
+        db.close()
+
+
+def run_scheduled_retention() -> None:
+    """
+    Unattended archive+verify+purge tick. Gated by AUDIT_RETENTION_JOB_ENABLED
+    (checked again inside run_retention_job) AND the config's cold_enabled flag
+    AND a configured archive adapter - inert otherwise. Best-effort: a failure
+    is logged and swallowed so it never deregisters the job.
+    """
+    from app.services.audit_retention import resolve_job_actor_id, run_retention_job
+
+    settings = get_settings()
+    if not settings.audit_retention_job_enabled:
+        return
+    db = SessionLocal()
+    try:
+        actor = resolve_job_actor_id(db)
+        if actor is None:
+            logger.warning("Scheduled retention tick skipped: no resolvable actor (owner / active admin).")
+            return
+        result = run_retention_job(
+            db, settings=settings, actor_user_id=actor, dry_run=False, batch_limit=1000
+        )
+        logger.info(
+            "Scheduled retention tick: archived=%d purged=%d refused=%s",
+            result.archived_count, result.purged_count, result.refused_reason,
+        )
+    except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
+        db.rollback()
+        logger.warning("Scheduled retention tick failed: %s", exc)
+    finally:
+        db.close()
 
 
 def _resolve_scheduled_actor(db) -> uuid.UUID | None:
@@ -187,17 +315,137 @@ def run_scheduled_sync() -> None:
         )
 
 
+def run_merchandise_hubspot_sync_job() -> None:
+    """v2.25.0 HubSpot fulfilment sync. No-op when HUBSPOT_SYNC_ENABLED=False."""
+    from app.services.sync.hubspot_sync import run_merchandise_hubspot_sync
+    settings = get_settings()
+    if not settings.hubspot_sync_enabled:
+        return
+    try:
+        result = run_merchandise_hubspot_sync(settings)
+        if not result.skipped and not result.lock_failed:
+            logger.info(
+                "app.services.scheduler merchandise_hubspot_sync: "
+                "synced=%d transitions=%d notifications=%d errors=%d",
+                result.synced, result.transitions, result.notifications_queued, result.errors,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("merchandise_hubspot_sync tick failed: %s", exc)
+
+
+def run_merchandise_notification_processor_job() -> None:
+    """v2.25.0 notification processor. Always active (no separate flag)."""
+    from app.services.notifications.merchandise_notifications import process_pending_notifications
+    settings = get_settings()
+    db = SessionLocal()
+    try:
+        result = process_pending_notifications(db, settings)
+        if result.processed > 0 or result.errors > 0:
+            logger.info(
+                "app.services.scheduler merchandise_notification_processor: "
+                "processed=%d sent=%d simulated=%d skipped=%d errors=%d",
+                result.processed, result.sent, result.simulated, result.skipped, result.errors,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("merchandise_notification_processor tick failed: %s", exc)
+    finally:
+        db.close()
+
+
 def start_scheduler(settings: Settings) -> None:
     global _scheduler
     pid = os.getpid()
-    if not settings.bamboo_sync_scheduler_enabled:
-        logger.info("BambooHR sync scheduler disabled (pid=%s): BAMBOO_SYNC_SCHEDULER_ENABLED=false.", pid)
-        return
+    want_sync = settings.bamboo_sync_scheduler_enabled
+    want_retention = getattr(settings, "audit_retention_job_enabled", False)
+    want_entra_directory_sync = getattr(settings, "entra_directory_sync_enabled", False)
+    # v2.25.0: merchandise jobs (HubSpot sync + notification processor) always start.
+    # Scheduler now always starts (merchandise jobs v2.25.0 run regardless).
+    # Kept as a debug log for visibility.
     if _scheduler is not None:
-        logger.info("BambooHR sync scheduler already started (pid=%s) - ignoring duplicate start.", pid)
+        logger.info("Scheduler already started (pid=%s) - ignoring duplicate start.", pid)
         return
 
+    # The idle application-session sweep only rides along when the scheduler is
+    # already running for another reason (sync or retention) AND is explicitly
+    # enabled (SESSION_IDLE_SWEEP_ENABLED). Environments that enable neither
+    # keep exactly today's behaviour: no scheduler here, and the per-request
+    # lazy sweep is simply gone (sessions still close on the next establishing
+    # sign-in and on explicit logout; the deployed environments set the flag).
+    want_idle_sweep = (
+        getattr(settings, "session_idle_sweep_enabled", False)
+        and getattr(settings, "session_audit_enabled", True)
+    )
+    want_view_as_sweep = getattr(settings, "view_as_sweep_enabled", False)
+
     _scheduler = BackgroundScheduler(daemon=True)
+    if want_idle_sweep:
+        _scheduler.add_job(
+            run_idle_session_sweep,
+            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
+            id=IDLE_SESSION_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Idle session sweep registered (pid=%s): every 30 minutes.", pid)
+    if want_view_as_sweep:
+        _scheduler.add_job(
+            run_view_as_sweep,
+            trigger=CronTrigger(minute="*/30", timezone=ZoneInfo("UTC")),
+            id=VIEW_AS_SWEEP_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("View-As sweep registered (pid=%s): every 30 minutes.", pid)
+    if want_retention:
+        # Daily 02:30 UTC (well clear of the sync slots). run_retention_job
+        # re-checks every gate; a tick with nothing eligible is a clean no-op.
+        _scheduler.add_job(
+            run_scheduled_retention,
+            trigger=CronTrigger(hour=2, minute=30, timezone=ZoneInfo("UTC")),
+            id=RETENTION_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Audit retention job registered (pid=%s): daily 02:30 UTC.", pid)
+    if want_entra_directory_sync:
+        # Daily 03:30 UTC - clear of the 0/6/12/18 Bamboo slots and the
+        # 02:30 retention job. A safety net, not the primary mechanism;
+        # see run_entra_directory_sync's docstring.
+        _scheduler.add_job(
+            run_entra_directory_sync,
+            trigger=CronTrigger(hour=3, minute=30, timezone=ZoneInfo("UTC")),
+            id=ENTRA_DIRECTORY_JOB_ID,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Entra directory sync job registered (pid=%s): daily 03:30 UTC.", pid)
+    # v2.25.0: HubSpot fulfilment sync (every 5 min; job is a no-op when
+    # HUBSPOT_SYNC_ENABLED=False, so it is always registered).
+    from apscheduler.triggers.interval import IntervalTrigger
+    _scheduler.add_job(
+        run_merchandise_hubspot_sync_job,
+        trigger=IntervalTrigger(minutes=5, timezone=ZoneInfo("UTC")),
+        id=MERCH_HUBSPOT_SYNC_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Merchandise HubSpot sync job registered (pid=%s): every 5 minutes.", pid)
+    # v2.25.0: notification processor (every 2 min).
+    _scheduler.add_job(
+        run_merchandise_notification_processor_job,
+        trigger=IntervalTrigger(minutes=2, timezone=ZoneInfo("UTC")),
+        id=MERCH_NOTIFICATION_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("Merchandise notification processor registered (pid=%s): every 2 minutes.", pid)
+
+    if not want_sync:
+        _scheduler.start()
+        logger.info(
+            "Scheduler started (pid=%s): retention/idle-sweep/merch jobs (no BambooHR sync).", pid
+        )
+        return
     _scheduler.add_job(
         run_scheduled_sync,
         # Fixed wall-clock schedule (00:00/06:00/12:00/18:00 UTC), not an

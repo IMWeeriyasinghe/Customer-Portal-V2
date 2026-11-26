@@ -67,9 +67,58 @@ PERM_SECURITY_AUDIT_VIEW = "security_audit.view"
 PERM_IMPERSONATION_USE = "impersonation.use"
 PERM_ACCESS_MANAGE = "access.manage"
 PERM_TEAM_ASSIGNMENTS_MANAGE = "team_assignments.manage"
+# Granular successors to access.manage (v2.5.0) - access.manage itself is kept
+# as a still-valid alternative on every endpoint below during the transition
+# (see require_any_permission call sites in api/v1/admin.py); it is not
+# granted by any ROLE_PERMISSIONS row today (only portal_administrator, via
+# ALL_PERMISSIONS), so splitting it needed no role-mapping migration.
+PERM_ACCESS_USERS_VIEW = "access_users.view"
+PERM_ACCESS_USERS_MANAGE = "access_users.manage"
+PERM_ACCESS_RELATIONSHIPS_VIEW = "access_relationships.view"
+PERM_ACCESS_RELATIONSHIPS_MANAGE = "access_relationships.manage"
+PERM_ACCESS_EFFECTIVE_VIEW = "access_effective.view"
+# Deliberately NOT independently grantable (see NON_GRANTABLE_PERMISSIONS
+# below) - _require_actor_is_portal_administrator() in api/v1/admin.py hard-
+# requires the portal_administrator ROLE for every Effective Access mutation
+# regardless of which permission gates the route, so granting this key to
+# anyone else would be a checkbox that can never do anything.
+PERM_ACCESS_EFFECTIVE_MANAGE = "access_effective.manage"
+PERM_PREASSIGNMENTS_VIEW = "preassignments.view"
+PERM_PREASSIGNMENTS_MANAGE = "preassignments.manage"
+# Granular Team Visibility successors (v2.10.0) - team_assignments.manage
+# itself is kept as a still-valid alternative on every endpoint below during
+# the transition (require_any_permission call sites in api/v1/admin.py);
+# it is not granted by any ROLE_PERMISSIONS row today (only
+# portal_administrator, via ALL_PERMISSIONS), so splitting it needed no
+# role-mapping migration - same shape as the access.manage split (v2.5.0).
+PERM_ACCESS_LOOKUP_VIEW = "access_lookup.view"
+PERM_TEAM_ASSIGNMENTS_VIEW = "team_assignments.view"
+PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS = "team_assignments.manage_assignments"
+PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS = "team_assignments.manage_exclusions"
 PERM_DERIVED_ACCESS_VIEW = "derived_access.view"
 PERM_DERIVED_ACCESS_MANAGE = "derived_access.manage"
 PERM_DATA_EXPLORER_VIEW = "data_explorer.view"
+PERM_PORTAL_INVITATIONS_MANAGE = "portal_invitations.manage"
+PERM_PORTAL_INVITATIONS_TEST_DELIVERY = "portal_invitations.test_delivery"
+# Client Services (v2.16.0). client_documents.view is a BASELINE capability:
+# it opens nothing by itself - which clients' documents a user may read is
+# decided per request from their own ACTIVE client relationships
+# (app/services/client_services.py), never from this key alone.
+PERM_CLIENT_DOCUMENTS_VIEW = "client_documents.view"
+PERM_CLIENT_DOCUMENTS_MANAGE = "client_documents.manage"
+# Merchandise requests (v2.17.0). .submit is BASELINE, like .view above: who
+# may actually submit for which client is decided per request from the REAL
+# signed-in user's ACTIVE Client User / Client Manager relationships
+# (app/services/client_services.py) - never from this key alone.
+PERM_MERCHANDISE_REQUESTS_SUBMIT = "merchandise_requests.submit"
+PERM_MERCHANDISE_REQUESTS_VIEW = "merchandise_requests.view"
+PERM_MERCHANDISE_REQUESTS_MANAGE = "merchandise_requests.manage"
+# Merchandise catalogue (v2.20.0) - Management only. .view lists products
+# and previews drafts exactly as customers would see them; .manage creates,
+# edits, uploads images, configures variants, publishes/unpublishes and
+# archives. Neither confers any customer relationship or submission right.
+PERM_MERCHANDISE_CATALOGUE_VIEW = "merchandise_catalogue.view"
+PERM_MERCHANDISE_CATALOGUE_MANAGE = "merchandise_catalogue.manage"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -80,6 +129,8 @@ BASELINE_PERMISSIONS: tuple[str, ...] = (
     PERM_STAFF_VIEW,
     PERM_LEAVE_VIEW,
     PERM_CALENDAR_VIEW,
+    PERM_CLIENT_DOCUMENTS_VIEW,
+    PERM_MERCHANDISE_REQUESTS_SUBMIT,
 )
 
 # key -> human description (used by the migration seed and seed_rbac_catalogue).
@@ -101,13 +152,140 @@ PERMISSION_CATALOGUE: dict[str, str] = {
     ),
     PERM_IMPERSONATION_USE: "Start and stop View-As sessions (targets limited to the operator's data scope).",
     PERM_ACCESS_MANAGE: "Manage portal users, client relationships and pre-assignments.",
+    PERM_ACCESS_USERS_VIEW: "View the portal users list and detail.",
+    PERM_ACCESS_USERS_MANAGE: "Deactivate/reactivate portal users and promote/demote Portal Administrator status.",
+    PERM_ACCESS_RELATIONSHIPS_VIEW: (
+        "View client relationships (Client User / Client Manager / Diji CS assignments)."
+    ),
+    PERM_ACCESS_RELATIONSHIPS_MANAGE: "Grant and revoke client relationships.",
+    PERM_ACCESS_EFFECTIVE_VIEW: "View a user's effective permissions (role-derived and directly granted).",
+    PERM_ACCESS_EFFECTIVE_MANAGE: (
+        "Grant or revoke one individual capability grant. Portal-Administrator-only in practice: "
+        "the mutation endpoints also hard-require the portal_administrator role, so this key is "
+        "never independently grantable to anyone else."
+    ),
+    PERM_PREASSIGNMENTS_VIEW: "View Portal Preassignments (approved access intent before first Entra login).",
+    PERM_PREASSIGNMENTS_MANAGE: "Create, update and revoke Portal Preassignments.",
     PERM_TEAM_ASSIGNMENTS_MANAGE: "Manage team-scoped manager/employee assignments.",
+    PERM_ACCESS_LOOKUP_VIEW: (
+        "View Access Lookup's consolidated, read-only pre-login identity search and detail."
+    ),
+    PERM_TEAM_ASSIGNMENTS_VIEW: (
+        "View team-scoped manager/employee assignments, effective team composition, "
+        "and prospective (pre-login) team previews."
+    ),
+    PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS: (
+        "Add or remove a portal-curated team member, provisioned or pending pre-login."
+    ),
+    PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS: (
+        "Hide or restore a BambooHR-derived team member, provisioned or pending pre-login."
+    ),
     PERM_DERIVED_ACCESS_VIEW: "View derived-access grants, status, orphans and dry-run results.",
     PERM_DERIVED_ACCESS_MANAGE: "Manage derived-access suppressions, per-user reconcile and phase transitions.",
     PERM_DATA_EXPLORER_VIEW: "Browse the platform's underlying tables in the read-only Data Explorer.",
+    PERM_PORTAL_INVITATIONS_MANAGE: (
+        "Invite people to the portal and track rollout: select recipients, send single or controlled "
+        "bulk invitations, preview the branded message, and see sent / failed / logged-in status."
+    ),
+    PERM_CLIENT_DOCUMENTS_VIEW: (
+        "View and download Client Services brochures and documents for clients the user has an "
+        "active Client User, Client Manager or Diji CS relationship with."
+    ),
+    PERM_CLIENT_DOCUMENTS_MANAGE: (
+        "Upload, rename, replace and remove client brochures and documents (Management → Client Documents)."
+    ),
+    PERM_MERCHANDISE_REQUESTS_SUBMIT: (
+        "Request standard merchandise for a client the user has an active Client User or Client Manager "
+        "relationship with (creates a HubSpot ticket for Dijital Team)."
+    ),
+    PERM_MERCHANDISE_REQUESTS_VIEW: (
+        "View the merchandise request log and reconcile requests whose HubSpot ticket could not be confirmed."
+    ),
+    PERM_MERCHANDISE_REQUESTS_MANAGE: (
+        "Configure merchandise request settings: HubSpot default owner and notification recipients."
+    ),
+    PERM_MERCHANDISE_CATALOGUE_VIEW: (
+        "View the Branded Merchandise catalogue in Management, including drafts, and preview products "
+        "as customers will see them."
+    ),
+    PERM_MERCHANDISE_CATALOGUE_MANAGE: (
+        "Create and edit Branded Merchandise products: photographs, size guides, sizes, colours, variants, "
+        "measurements, availability, publication and archiving (Management → Merchandise Catalogue)."
+    ),
+    PERM_PORTAL_INVITATIONS_TEST_DELIVERY: (
+        "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "
+        "working, without creating portal access, an Entra guest, or a portal invitation."
+    ),
 }
 
 ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
+
+# Every permission that, if held, makes the Management area relevant to the
+# caller (mirrors apps/web/lib/api.ts MANAGEMENT_PERMISSIONS). The four
+# baseline *.view permissions are deliberately excluded - every active user
+# holds them. Used to gate GET /admin/overview-summary and (frontend) the
+# "Management" nav entry.
+MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS)
+
+# Permission keys that may be granted to an individual user through the
+# per-user additive entitlement layer (``user_permission_grants`` /
+# app/services/permissions.py::compute_permissions). Deliberately EXACTLY the
+# non-baseline Management capabilities: the four baseline ``*.view`` keys are
+# held implicitly by every active user, so a "direct grant" of one would be a
+# no-op and is rejected with a 400 at the API boundary. Roles stay the source
+# of *default* capability; this layer only ever ADDS a capability to one user
+# (grant-only - there is no per-user deny in this phase).
+# Excluded from direct-grant eligibility even though non-baseline: granting
+# access_effective.manage to anyone who isn't already a Portal Administrator
+# would be inert (the mutation endpoints separately hard-require the
+# portal_administrator ROLE, see _require_actor_is_portal_administrator in
+# api/v1/admin.py) - offering it as a grantable checkbox would be misleading.
+#
+# v2.10.0: access.manage and team_assignments.manage join this set too -
+# retired from NEW direct grants only (see app/models/rbac.py module-level
+# docs and the migration q3a4b5c6d7e8 docstring for the full transition
+# policy). This is purely additive/forward-looking:
+# - existing direct holders are additively backfilled with the narrower
+#   keys they already, functionally, held (q3a4b5c6d7e8) - never revoked.
+# - revoke_user_permission has no non-grantable check at all (see that
+#   function below) - an existing holder can always be revoked.
+# - endpoint gates keep accepting both legacy keys indefinitely via the
+#   existing require_any_permission(legacy, new_key, ...) OR-pattern - no
+#   forced sunset date, consistent with access_effective.manage's own
+#   precedent and access.manage's own still-undated v2.5.0 transition.
+# - role-derived access (portal_administrator -> ALL_PERMISSIONS) is
+#   entirely unaffected - NON_GRANTABLE_PERMISSIONS is never consulted by
+#   compute_permissions.
+NON_GRANTABLE_PERMISSIONS: frozenset[str] = frozenset(
+    {PERM_ACCESS_EFFECTIVE_MANAGE, PERM_ACCESS_MANAGE, PERM_TEAM_ASSIGNMENTS_MANAGE}
+)
+
+# Legacy broad keys retired from new direct grants (v2.10.0) -> the specific
+# replacement key(s) to name in grant_user_permission's 400 message. Keeps
+# that message informative (rather than access_effective.manage's "Portal-
+# Administrator-only" rationale, which is wrong for a legacy-retirement
+# reason) without hardcoding per-key text at the call site.
+LEGACY_NON_GRANTABLE_REPLACEMENTS: dict[str, tuple[str, ...]] = {
+    PERM_TEAM_ASSIGNMENTS_MANAGE: (
+        PERM_TEAM_ASSIGNMENTS_VIEW,
+        PERM_TEAM_ASSIGNMENTS_MANAGE_ASSIGNMENTS,
+        PERM_TEAM_ASSIGNMENTS_MANAGE_EXCLUSIONS,
+    ),
+    PERM_ACCESS_MANAGE: (
+        PERM_ACCESS_USERS_VIEW,
+        PERM_ACCESS_USERS_MANAGE,
+        PERM_ACCESS_RELATIONSHIPS_VIEW,
+        PERM_ACCESS_RELATIONSHIPS_MANAGE,
+        PERM_ACCESS_EFFECTIVE_VIEW,
+        PERM_PREASSIGNMENTS_VIEW,
+        PERM_PREASSIGNMENTS_MANAGE,
+        PERM_ACCESS_LOOKUP_VIEW,
+    ),
+}
+
+GRANTABLE_DIRECT_PERMISSIONS: tuple[str, ...] = tuple(
+    k for k in MANAGEMENT_PERMISSIONS if k not in NON_GRANTABLE_PERMISSIONS
+)
 
 # --------------------------------------------------------------------------- #
 # Role catalogue                                                              #
@@ -117,8 +295,9 @@ ROLE_CATALOGUE: dict[str, dict[str, str]] = {
         "display_name": "Organisation-wide Viewer",
         "description": (
             "Manager-equivalent read of Dashboard, Assigned Team, Leave and Calendar across all "
-            "external clients and teams. No Management capability. Excludes internal-bench and "
-            "needs-review clients; date of birth is redacted."
+            "external clients and teams, including date of birth for employees within scope "
+            "(same as a Client Manager). No Management capability. Excludes internal-bench and "
+            "needs-review clients."
         ),
     },
     ROLE_PORTAL_CONTENT_EDITOR: {
@@ -170,9 +349,12 @@ ROLES_IMPLYING_ALL_CLIENTS: tuple[str, ...] = (
 ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
 
 # Roles whose holders see manager-restricted HR detail (e.g. date of birth).
-# org_wide_viewer is deliberately absent - it gets the manager-equivalent view
-# minus the redacted fields (report §6).
-ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
+# org_wide_viewer is included (2026-09 correction, user-directed): it gets the
+# full manager-equivalent view, date_of_birth included, for employees within
+# its authorised scope - identical to a Client Manager. (Informational; the
+# actual gate is Scope.hr_detail_visible, left at its default True for this
+# role in compute_scope.)
+ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR)
 
 
 def permissions_for_role_keys(role_keys: set[str] | frozenset[str]) -> set[str]:
@@ -273,3 +455,40 @@ class UserRole(UUIDPKMixin, TimestampMixin, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class UserPermissionGrant(UUIDPKMixin, TimestampMixin, Base):
+    """
+    A single *additive* per-user capability grant - the granular successor to
+    "give this one Organisation-wide Viewer Impersonation too, without inventing
+    a fifth role". Roles remain the source of default capability
+    (``ROLE_PERMISSIONS``, code-defined); a row here only ever ADDS a permission
+    key to one user's effective set (grant-only - no per-user deny in this
+    phase). ``permission_key`` must be in ``GRANTABLE_DIRECT_PERMISSIONS``,
+    validated at the API boundary against the code catalogue - there is no FK to
+    ``permissions`` so the catalogue stays the single source of truth (mirrors
+    how ``user_roles`` validates ``role_key`` against ``FIXED_GRANTABLE_ROLES``).
+
+    Same soft-revoke UPSERT lifecycle as ``UserRole`` (see that class's
+    docstring): a plain DB ``UNIQUE(user_id, permission_key)`` constraint means
+    exactly one row per pair for the table's lifetime; grant / revoke / re-grant
+    are all UPDATEs of that one row, never a fresh INSERT per event. Active ==
+    ``revoked_at IS NULL``. The full grant/revoke history lives in the audit log
+    (``permission.granted`` / ``permission.revoked``), not this table.
+
+    ``reason`` is required non-empty at grant time (governance: every direct
+    escalation must carry a why).
+    """
+
+    __tablename__ = "user_permission_grants"
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission_key", name="uq_user_permission_grants_user_id_permission_key"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    permission_key: Mapped[str] = mapped_column(String(64), index=True)
+    granted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(String(512), default="", nullable=False)

@@ -41,6 +41,18 @@
   --dt-brand-orange-happy: #fcb040; /* Happy Orange - secondary/uplift */
   --dt-brand-red: #bf1e2e; /* Vibrant Red */
   --dt-brand-green: #056839; /* Fun Green */
+  /* Quiet status-badge palette (Sync results, Audit "Sync & Operations").
+     Pale, low-saturation grounds with a subtle same-hue border and a dark,
+     readable text colour - never a bright saturated fill. */
+  --dt-status-success-bg: #edf8f2;
+  --dt-status-success-border: #cce7d9;
+  --dt-status-success-text: #056839;
+  --dt-status-danger-bg: #fdeceb;
+  --dt-status-danger-border: #f3c9c6;
+  --dt-status-danger-text: #a5271f;
+  --dt-status-neutral-bg: #f1f3f6;
+  --dt-status-neutral-border: #e0e4ea;
+  --dt-status-neutral-text: #4a5568;
   --dt-brand-stout: #0f0b0a; /* Stout - grounded near-black */
   --dt-brand-white: #fcfcf7; /* Fluffy White */
   /* The identity-leading warm gradient (deck cover, section dividers,
@@ -151,6 +163,15 @@
   --dt-z-header: 40;
   --dt-z-drawer: 50;
   --dt-z-dropdown: 50;
+  --dt-z-tour: 60;
+  /* Strictly above --dt-z-tour (not merely equal) - the Help drawer opens
+     via "Learn More" while a tour step is still active, and TourOverlay
+     renders via createPortal straight onto <body>, so an equal z-index
+     is a document-order tie it can win, leaving the drawer visible but
+     non-interactive underneath the tour's own full-viewport scrim. A
+     strictly higher value removes the tie instead of depending on paint
+     order. */
+  --dt-z-help-drawer: 70;
 
   --background: var(--dt-surface-50);
   --foreground: var(--dt-text-primary);
@@ -266,6 +287,131 @@ body {
   box-shadow: var(--dt-shadow-card);
 }
 
+/*
+ * Guided tour popover + spotlight.
+ *
+ * ROUND 5 ROOT-CAUSE FIX: `.dt-tour-popover` previously declared its own
+ * `position: relative`, as plain unlayered CSS. Tailwind v4 (this file
+ * opens with `@import "tailwindcss"`) compiles its own utilities inside
+ * native CSS cascade layers (`@layer theme, base, components,
+ * utilities`) - and per the Cascade Layers spec, ANY unlayered style
+ * unconditionally beats anything inside a named layer, regardless of
+ * source order or specificity. So that one unlayered `position:
+ * relative` silently beat the `fixed` Tailwind utility TourOverlay.tsx
+ * applies via className, on every anchored (non-sheet) render: the
+ * popover never actually became `position: fixed`, fell into normal
+ * document flow whatever it happened to be portaled next to, and only
+ * became reachable when a browser's default focus-scroll-into-view
+ * kicked in on Tab - exactly the reported "background blocked, card not
+ * visible, Tab briefly reveals it" symptom. Fixed by (a) dropping that
+ * stray declaration entirely and (b) wrapping every custom tour rule in
+ * `@layer components`, so Tailwind utilities can always intentionally
+ * override them and this exact class of bug becomes structurally
+ * impossible going forward. Positioning authority is now single and
+ * explicit: `position: fixed` comes from the `fixed` utility class
+ * (anchored) or `.dt-tour-popover--sheet` (mobile) - never both, never
+ * this file - and `top`/`left` come only from Floating UI's inline
+ * style in the anchored case, or `.dt-tour-popover--sheet`'s own
+ * `left`/`right`/`bottom` in the mobile case. No rule below sets
+ * `position`, `top`, or `left` outside of those two single sources of
+ * truth.
+ *
+ * Visual notes (round 3 correction, unchanged): a light, glossy,
+ * ~95%-opaque Portal surface, deliberately single-theme regardless of
+ * `prefers-color-scheme` (the reviewed-as-black card was the OS dark-
+ * mode variant this correction removed) - blur is a secondary effect
+ * layered on top of that solid base, never a substitute for it.
+ */
+@layer components {
+  .dt-tour-popover {
+    background: linear-gradient(165deg, rgba(255, 255, 255, 0.97) 0%, rgba(250, 250, 248, 0.95) 100%);
+    border: 1px solid rgba(241, 89, 42, 0.2);
+    border-radius: var(--dt-radius-lg);
+    box-shadow: var(--dt-shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    /* Theme-independent text tokens - deliberately never inherit an
+       ambient dark-mode color, the round-3 bug this correction fixes. */
+    --dt-tour-text-title: #16120f;
+    --dt-tour-text-body: #3a332e;
+    --dt-tour-text-muted: #7a716a;
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .dt-tour-popover {
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+  }
+  .dt-tour-step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    padding: 0 0.4rem;
+    border-radius: var(--dt-radius-pill);
+    background: linear-gradient(135deg, var(--dt-brand-orange), var(--dt-brand-orange-happy));
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .dt-tour-spotlight {
+    border-radius: var(--dt-radius-md);
+    box-shadow:
+      0 0 0 3px rgba(241, 89, 42, 0.55),
+      0 0 0 9999px rgba(15, 23, 42, 0.46),
+      0 0 24px rgba(241, 89, 42, 0.35);
+    transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dt-tour-spotlight { transition: none; }
+  }
+
+  /*
+   * Responsive tour-card layout. The card has a capped height with its
+   * body scrollable and its action footer always visible - Next/Back/
+   * Skip/Maybe later must never be clippable by a short viewport.
+   * `.dt-tour-popover--sheet` is the small-screen variant: a bottom
+   * sheet anchored to the viewport edge, with its own complete,
+   * self-contained position/left/right/bottom - never combined with
+   * Floating UI's top/left inline style (TourOverlay.tsx never sets
+   * both at once).
+   */
+  .dt-tour-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .dt-tour-footer {
+    position: sticky;
+    bottom: 0;
+    background: inherit;
+    border-top: 1px solid rgba(241, 89, 42, 0.15);
+    /* The footer is an opaque sticky child pinned to the card's bottom
+       edge - without its own matching bottom radius, its square corners
+       visibly override the parent `.dt-tour-popover`'s rounded ones. */
+    border-radius: 0 0 var(--dt-radius-lg) var(--dt-radius-lg);
+  }
+  .dt-tour-popover--sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    border-radius: var(--dt-radius-lg) var(--dt-radius-lg) 0 0;
+    /* Tightened from 80vh (round 9 mobile review): the card was leaving
+       very little of the highlighted target visible above it. 65vh still
+       comfortably fits the content (body itself scrolls if it's ever
+       taller) while keeping more of the page - and the thing being
+       explained - in view at the same time. */
+    max-height: 65vh;
+  }
+  /* Bottom-sheet footer sits flush against the real device edge - add
+     the safe-area inset so the action buttons clear a notched/gesture-
+     bar phone's home indicator instead of sitting under it. */
+  .dt-tour-popover--sheet .dt-tour-footer {
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* Skeleton loading shimmer - subtle, no layout shift once real content arrives. */
 @keyframes dt-shimmer {
   0% { background-position: -200% 0; }
@@ -339,3 +485,225 @@ body {
   overflow: hidden;
 }
 .dt-rich-clamp p { display: inline; margin: 0; }
+/* Shared Dijital Team inline activity indicator. The conic fill uses the
+   brand orange/yellow/red palette and does not depend on an external GIF. */
+.dt-inline-loader {
+  border-color: rgba(252, 176, 64, 0.24);
+  border-top-color: var(--dt-brand-orange-happy, #fcb040);
+  border-right-color: var(--dt-brand-red, #bf1e2e);
+  animation: dt-inline-loader-spin 0.8s linear infinite;
+}
+
+/* Management workspace polish -------------------------------------------------
+   Deliberately scoped to Management component IDs. These rules unify the
+   visual hierarchy without changing component state, requests or permissions. */
+#admin-overview button,
+#admin-users button,
+#admin-relationships button,
+#admin-effective-access button,
+#admin-derived-access button,
+#admin-team button,
+#admin-preassignments button,
+#admin-announcements button,
+#admin-sync button,
+#admin-invitations button,
+#admin-viewas button,
+#admin-audit button,
+#admin-retention button,
+#admin-explorer button,
+[aria-label="Access and Relationships sections"] button,
+[aria-label="Team Assignment sections"] a {
+  cursor: pointer;
+}
+
+#admin-overview button:disabled,
+#admin-users button:disabled,
+#admin-relationships button:disabled,
+#admin-effective-access button:disabled,
+#admin-derived-access button:disabled,
+#admin-team button:disabled,
+#admin-preassignments button:disabled,
+#admin-announcements button:disabled,
+#admin-sync button:disabled,
+#admin-invitations button:disabled,
+#admin-viewas button:disabled,
+#admin-audit button:disabled,
+#admin-retention button:disabled,
+#admin-explorer button:disabled {
+  cursor: not-allowed;
+}
+
+#admin-sync,
+#admin-invitations,
+#admin-viewas,
+#admin-audit,
+#admin-explorer {
+  --management-soft-border: #eadfd8;
+}
+
+/*
+ * Admin section <h2> headings render with the same plain treatment in every
+ * section (Overview, Access & Relationships, Team Assignments, Dashboard
+ * Content, Data Explorer, ...). Sync / Portal Invitations / Impersonation /
+ * Audit Log previously carried an extra `border-left` accent here, which read
+ * as a second stray gradient bar beside the standard heading. Removed so all
+ * administration sections share one consistent heading accent.
+ */
+
+#admin-sync table,
+#admin-invitations table,
+#admin-audit table,
+#admin-explorer table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+#admin-sync thead,
+#admin-invitations thead,
+#admin-audit thead,
+#admin-explorer thead {
+  background: linear-gradient(90deg, #fff7ed, #fffdf7) !important;
+}
+
+#admin-sync tbody tr,
+#admin-invitations tbody tr,
+#admin-audit tbody tr,
+#admin-explorer tbody tr {
+  transition: background-color 140ms ease;
+}
+
+#admin-sync tbody tr:hover,
+#admin-invitations tbody tr:hover,
+#admin-audit tbody tr:hover,
+#admin-explorer tbody tr:hover {
+  background: rgba(255, 247, 237, .72);
+}
+
+#admin-sync select,
+#admin-invitations select,
+#admin-viewas input,
+#admin-audit input,
+#admin-explorer input,
+#admin-explorer select {
+  border-radius: .625rem;
+}
+
+#admin-retention {
+  background: linear-gradient(115deg, #fffaf5 0%, #fff 45%, #fffbeb 100%);
+  box-shadow: 0 10px 30px rgba(120, 53, 15, .06);
+}
+
+#admin-effective-access input[type="checkbox"] {
+  accent-color: var(--dt-brand-orange-happy, #f15a29);
+}
+
+#admin-effective-access section {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .035);
+}
+
+/* ---------------------------------------------------------------------------
+   Branded action buttons — a restrained middle ground between the old
+   saturated red→orange gradient and a plain white outline: a low-intensity,
+   semi-transparent Dijital Team red / orange / yellow wash on white, a subtle
+   brand border, minimal shadow, and dark readable text (>= 7:1 on the wash).
+
+   `.dt-btn-branded`          compact branded secondary action  ("Manage roles")
+   `.dt-btn-branded--strong`  slightly stronger confirmation     ("Save roles",
+                              Audit-retention "Save") — same family, a touch
+                              more presence, still never a solid saturated fill.
+
+   These classes own only the *surface* (colour / border / background / shadow /
+   focus / disabled). Geometry (height / padding / font-size / radius) stays on
+   each call site so existing button dimensions are preserved. They are fully
+   self-contained: do NOT combine them with `admin-primary-btn` /
+   `rowPrimaryBtnCls`, whose `.admin-alive .admin-primary-btn` rule forces the
+   strong gradient with `!important`. Dropping that class at the call site is
+   the fix — there is deliberately no `!important` here. */
+.dt-btn-branded {
+  --dt-btn-branded-wash: linear-gradient(
+    105deg,
+    rgba(191, 30, 46, 0.07) 0%,
+    rgba(241, 89, 42, 0.07) 45%,
+    rgba(252, 176, 64, 0.11) 100%
+  );
+  color: #8a1f14;
+  border: 1px solid rgba(191, 30, 46, 0.28);
+  background-color: #ffffff;
+  background-image: var(--dt-btn-branded-wash);
+  box-shadow: none;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-image 150ms ease,
+    box-shadow 150ms ease;
+}
+.dt-btn-branded:hover:not(:disabled) {
+  --dt-btn-branded-wash: linear-gradient(
+    105deg,
+    rgba(191, 30, 46, 0.13) 0%,
+    rgba(241, 89, 42, 0.13) 45%,
+    rgba(252, 176, 64, 0.19) 100%
+  );
+  color: #6f1610;
+  border-color: rgba(191, 30, 46, 0.42);
+  box-shadow: 0 1px 2px rgba(120, 35, 20, 0.1);
+}
+.dt-btn-branded:focus-visible {
+  outline: 2px solid rgba(241, 89, 42, 0.65);
+  outline-offset: 2px;
+}
+.dt-btn-branded:disabled {
+  color: #9aa1ab;
+  border-color: #e2e6ec;
+  background-color: #f7f8fa;
+  background-image: none;
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+.dt-btn-branded--strong {
+  --dt-btn-branded-wash: linear-gradient(
+    105deg,
+    rgba(191, 30, 46, 0.14) 0%,
+    rgba(241, 89, 42, 0.14) 45%,
+    rgba(252, 176, 64, 0.21) 100%
+  );
+  color: #7a1c15;
+  border-color: rgba(191, 30, 46, 0.42);
+  box-shadow: 0 1px 2px rgba(120, 35, 20, 0.1);
+}
+.dt-btn-branded--strong:hover:not(:disabled) {
+  --dt-btn-branded-wash: linear-gradient(
+    105deg,
+    rgba(191, 30, 46, 0.21) 0%,
+    rgba(241, 89, 42, 0.21) 45%,
+    rgba(252, 176, 64, 0.3) 100%
+  );
+  color: #5f120d;
+  border-color: rgba(191, 30, 46, 0.58);
+  box-shadow: 0 2px 6px rgba(120, 35, 20, 0.14);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dt-btn-branded {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #admin-sync tbody tr,
+  #admin-invitations tbody tr,
+  #admin-audit tbody tr,
+  #admin-explorer tbody tr {
+    transition: none;
+  }
+}
+
+@keyframes dt-inline-loader-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-inline-loader {
+    animation: none;
+    border-color: var(--dt-brand-orange-happy, #fcb040);
+    border-right-color: var(--dt-brand-red, #bf1e2e);
+  }
+}

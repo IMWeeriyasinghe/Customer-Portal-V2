@@ -1,10 +1,11 @@
 """
 org_wide_viewer role: manager-equivalent read across every EXTERNAL client,
-excluding internal-bench/needs-review, minus date_of_birth (architecture plan
-§4/§6). Layered on the shared seeded/client_factory fixtures
+excluding internal-bench/needs-review (architecture plan §4/§6). As of the
+2026-09 correction it also sees date_of_birth for employees within its
+authorised scope, identical to a Client Manager - never for an out-of-scope
+employee. Layered on the shared seeded/client_factory fixtures
 (tests/authorization/conftest.py) - additionally seeds the RBAC catalogue and
-grants the role via a direct DB row (the grant API endpoint doesn't exist
-until a later PR).
+grants the role via a direct DB row.
 """
 from datetime import UTC, date, datetime
 
@@ -43,7 +44,7 @@ def viewer_seeded(seeded):
         )
     )
     # date_of_birth + a manager_email on the external emp_a1, so the DOB
-    # redaction test has real data to redact/retain around.
+    # visibility test has real data to assert on.
     seeded["employees"]["a1"].date_of_birth = date(1985, 5, 20)
     seeded["employees"]["a1"].manager_email = "bp.manager@example.com"
     db.commit()
@@ -69,7 +70,9 @@ def test_scope_sees_every_external_client_and_employee_but_not_bench(viewer_seed
 
     assert scope.all_clients_read is True
     assert scope.unrestricted is False
-    assert scope.hr_detail_visible is False
+    # 2026-09 correction: org_wide_viewer keeps manager-equivalent HR detail
+    # (date_of_birth visible for in-scope employees), like a Client Manager.
+    assert scope.hr_detail_visible is True
 
     external_client_ids = {c.id for c in viewer_seeded["clients"].values()}
     external_employee_ids = {e.id for e in viewer_seeded["employees"].values()}
@@ -115,7 +118,23 @@ def test_org_wide_viewer_permissions_are_baseline_only(viewer_seeded):
     assert not result.has("sync.run")
 
 
-def test_staff_list_and_detail_redact_date_of_birth_only(viewer_seeded, client_factory):
+def test_me_reports_org_wide_client_scope_kind(viewer_seeded, client_factory):
+    """/me.client_scope_kind is a distinct "org_wide" bucket so the dashboard
+    can label the (external-only) client / team-member counts accordingly -
+    the counts themselves are unchanged."""
+    viewer_seeded["grant_role"]("no_relationship", ROLE_ORG_WIDE_VIEWER)
+    client = client_factory("no_relationship")
+
+    me = client.get("/api/v1/me").json()
+    assert me["client_scope_kind"] == "org_wide"
+    assert me["is_portal_admin"] is False
+    assert me["visible_client_count"] >= 1
+    assert me["visible_employee_count"] >= 1
+
+
+def test_staff_list_and_detail_expose_date_of_birth_for_in_scope_employee(viewer_seeded, client_factory):
+    """2026-09 correction: an Organisation-wide Viewer sees date_of_birth for
+    employees within its authorised scope, exactly as a Client Manager does."""
     viewer_seeded["grant_role"]("no_relationship", ROLE_ORG_WIDE_VIEWER)
     client = client_factory("no_relationship")
 
@@ -124,20 +143,31 @@ def test_staff_list_and_detail_redact_date_of_birth_only(viewer_seeded, client_f
     rows = list_resp.json()
     assert len(rows) >= 5  # every external employee-client assignment row
     a1_row = next(r for r in rows if r["employee_id"] == str(viewer_seeded["employees"]["a1"].id))
-    assert a1_row["date_of_birth"] is None  # redacted
-    assert a1_row["mobile_phone"] == viewer_seeded["employees"]["a1"].mobile_phone  # retained
-    assert a1_row["hire_date"] is None or "hire_date" in a1_row  # field still present, no crash
+    assert a1_row["date_of_birth"] == "1985-05-20"  # visible - in scope
+    assert a1_row["mobile_phone"] == viewer_seeded["employees"]["a1"].mobile_phone
 
     detail_resp = client.get(f"/api/v1/staff/{viewer_seeded['employees']['a1'].id}")
     assert detail_resp.status_code == 200
     detail = detail_resp.json()
-    assert detail["date_of_birth"] is None  # redacted
-    # Manager-equivalent read: everything else a manager already sees is
-    # retained, per the confirmed privacy decision (no coarse leave buckets,
-    # no additional redaction beyond date_of_birth).
+    assert detail["date_of_birth"] == "1985-05-20"  # visible - in scope
+    # Manager-equivalent read: everything a manager already sees is retained.
     assert detail["manager_email"] == "bp.manager@example.com"
     assert detail["work_email"] == viewer_seeded["employees"]["a1"].work_email
     assert detail["employee_number"] == viewer_seeded["employees"]["a1"].employee_number
+
+
+def test_org_wide_viewer_never_sees_dob_for_out_of_scope_employee(viewer_seeded, client_factory):
+    """Privacy regression: the bench employee is outside the viewer's scope, so
+    the row is never returned at all - and therefore no date_of_birth leaks."""
+    viewer_seeded["grant_role"]("no_relationship", ROLE_ORG_WIDE_VIEWER)
+    client = client_factory("no_relationship")
+
+    list_resp = client.get("/api/v1/staff")
+    ids = {row["employee_id"] for row in list_resp.json()}
+    assert str(viewer_seeded["bench_employee"].id) not in ids
+
+    detail_resp = client.get(f"/api/v1/staff/{viewer_seeded['bench_employee'].id}")
+    assert detail_resp.status_code == 404  # out of scope - no row, no DOB
 
 
 def test_bench_employee_never_appears_for_org_wide_viewer(viewer_seeded, client_factory):

@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customer Portal V2 — What shipped, end to end</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #FBF6EF;
+    color: #2A2420;
+    font-family: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+  h1, h2, h3, .serif { font-family: Georgia, "Times New Roman", serif; }
+  .page {
+    width: 210mm;
+    min-height: 297mm;
+    padding: 18mm 16mm;
+    position: relative;
+    page-break-after: always;
+  }
+  .page:last-child { page-break-after: auto; }
+
+  /* ---- Cover ---- */
+  .cover {
+    padding: 0;
+    background: linear-gradient(135deg, #c43a24 0%, #f1592a 55%, #f3883f 100%);
+    color: #fff;
+  }
+  .cover-inner { padding: 22mm 18mm; display: flex; flex-direction: column; height: 297mm; }
+  .cover .wordmark { font-weight: 700; letter-spacing: 0.12em; font-size: 10pt; opacity: 0.95; }
+  .cover .spacer { flex: 1; }
+  .cover h1 { font-size: 30pt; font-weight: 700; line-height: 1.15; margin: 0 0 6mm 0; max-width: 140mm; }
+  .cover .sub { font-size: 12pt; max-width: 130mm; opacity: 0.92; margin-bottom: 10mm; }
+  .cover .stats { display: flex; gap: 14mm; margin-top: 4mm; }
+  .cover .stat-label { font-size: 8pt; letter-spacing: 0.1em; opacity: 0.75; text-transform: uppercase; }
+  .cover .stat-value { font-size: 12pt; font-weight: 700; margin-top: 1mm; }
+  .cover .footer { font-size: 8.5pt; opacity: 0.8; margin-top: auto; }
+
+  /* ---- Running header/footer ---- */
+  .runhead { font-size: 8pt; color: #9a8f82; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4mm; }
+  .pagefoot { position: absolute; bottom: 10mm; left: 16mm; right: 16mm; display: flex; justify-content: space-between; font-size: 8pt; color: #9a8f82; border-top: 1px solid #E7DDD0; padding-top: 2mm; }
+
+  h2.section-title { font-size: 20pt; margin: 2mm 0 6mm 0; color: #1f1b17; }
+  .eyebrow { color: #e05a2b; font-weight: 700; font-size: 8.5pt; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 2mm; }
+  p { margin: 0 0 4mm 0; }
+  .lede { color: #4a4038; font-size: 11pt; }
+
+  .callout {
+    background: #FBEEE2;
+    border: 1px solid #F0D9C2;
+    border-radius: 3mm;
+    padding: 5mm 6mm;
+    margin: 5mm 0;
+  }
+  .callout .title { color: #d2531f; font-weight: 700; font-size: 8.5pt; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 2mm; }
+  .callout ul { margin: 0; padding-left: 4.5mm; }
+  .callout li { margin-bottom: 1.5mm; }
+
+  .two-col { display: flex; gap: 6mm; }
+  .two-col > div { flex: 1; }
+
+  table.tidy { width: 100%; border-collapse: collapse; margin: 3mm 0 5mm 0; }
+  table.tidy th { text-align: left; font-size: 8pt; letter-spacing: 0.06em; text-transform: uppercase; color: #8a7d6e; padding: 2.5mm 3mm; border-bottom: 1px solid #E7DDD0; }
+  table.tidy td { padding: 3mm; border-bottom: 1px dashed #E7DDD0; font-size: 10pt; }
+  table.tidy tr:last-child td { border-bottom: none; }
+  .pill { display: inline-block; background: #E4F4E6; color: #1f7a3c; border-radius: 10mm; padding: 0.5mm 3mm; font-size: 8.5pt; font-weight: 600; }
+
+  .toc-item { display: flex; justify-content: space-between; padding: 2.5mm 0; border-bottom: 1px dotted #E0D4C4; font-size: 10.5pt; }
+
+  /* Release section */
+  .release-head { display: flex; align-items: baseline; gap: 5mm; margin-bottom: 2mm; }
+  .version-num { font-family: Georgia, serif; font-size: 30pt; font-weight: 700; color: #e05a2b; line-height: 1; }
+  .release-title { font-size: 15pt; font-weight: 700; }
+  .release-date { color: #8a7d6e; font-size: 9pt; margin-bottom: 4mm; }
+  .feature {
+    border-left: 2.5pt solid #e05a2b;
+    padding-left: 5mm;
+    margin: 4mm 0 5mm 0;
+  }
+  .feature h3 { font-size: 11.5pt; margin: 0 0 1.5mm 0; font-family: inherit; font-weight: 700; }
+  .shot {
+    width: 100%; border: 1px solid #E7DDD0; border-radius: 2mm; margin: 3mm 0;
+    box-shadow: 0 1mm 3mm rgba(0,0,0,0.08);
+  }
+  .caption { font-size: 8.5pt; color: #8a7d6e; margin-top: -1mm; margin-bottom: 4mm; }
+  .trace {
+    background: #FBEEE2; border: 1px solid #F0D9C2; border-radius: 3mm;
+    padding: 4mm 5mm; font-size: 9pt; color: #5a4e42; margin-top: 3mm;
+  }
+  .trace .t-title { color: #d2531f; font-weight: 700; font-size: 8pt; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 1.5mm; }
+  code.mono { font-family: Consolas, "Courier New", monospace; background: #F0E4D6; padding: 0.3mm 1.5mm; border-radius: 1mm; font-size: 8.5pt; }
+
+  /* simple timeline */
+  .timeline { display: flex; gap: 2mm; margin: 4mm 0; }
+  .tl-step { flex: 1; text-align: center; }
+  .tl-date { font-size: 8pt; color: #8a7d6e; margin-bottom: 1.5mm; }
+  .tl-box { background: #FBEEE2; border: 1px solid #F0D9C2; border-radius: 2mm; padding: 2.5mm 1.5mm; font-size: 8.5pt; font-weight: 600; }
+
+  /* simple architecture box diagram */
+  .arch { display: flex; flex-direction: column; align-items: center; gap: 2mm; margin: 5mm 0; }
+  .arch-box { border: 1px solid #e05a2b; background: #FBEEE2; border-radius: 2mm; padding: 3mm 6mm; font-size: 9.5pt; text-align: center; }
+  .arch-arrow { font-size: 8pt; color: #8a7d6e; }
+  .arch-row { display: flex; gap: 6mm; }
+</style>
+</head>
+<body>
+
+<!-- PAGE 1: COVER -->
+<div class="page cover">
+  <div class="cover-inner">
+    <div class="wordmark">DIJITAL TEAM</div>
+    <div class="spacer"></div>
+    <h1>Customer Portal V2 — What shipped, end to end</h1>
+    <div class="sub">A plain-language walkthrough of everything delivered between v2.11.1 and v2.14.0 — three releases, real screenshots from a live test environment, and the reasoning behind each change.</div>
+    <div class="stats">
+      <div><div class="stat-label">Coverage</div><div class="stat-value">v2.11.1 → v2.14.0</div></div>
+      <div><div class="stat-label">Releases</div><div class="stat-value">3</div></div>
+      <div><div class="stat-label">Environments</div><div class="stat-value">Dev · UAT · Production</div></div>
+    </div>
+    <div class="footer">Prepared 15 October 2026 · Customer Portal V2 · Internal distribution</div>
+  </div>
+</div>
+
+<!-- PAGE 2: OVERVIEW -->
+<div class="page">
+  <div class="eyebrow">Overview</div>
+  <h2 class="section-title">What this document covers</h2>
+  <p class="lede">Since v2.11.1, three releases went out — each one verified on Dev, then UAT, then Production, in that order, with no step skipped. This document walks through what each release actually changed, why, and what it looks like in the running application.</p>
+
+  <div class="two-col">
+    <div>
+      <div class="callout">
+        <div class="title">Timeline</div>
+        <table class="tidy" style="margin:0;">
+          <tr><td style="font-weight:700; width:22mm;">v2.12.0</td><td>Leave Management client-accuracy fix</td></tr>
+          <tr><td style="font-weight:700;">v2.13.0</td><td>Entra Directory matching for Invitations</td></tr>
+          <tr><td style="font-weight:700;">v2.14.0</td><td>Onboarding, Help Center &amp; Invitations UX</td></tr>
+        </table>
+      </div>
+    </div>
+    <div>
+      <div class="callout">
+        <div class="title">At a glance</div>
+        <p style="margin:0;">One new onboarding/help system (guided tours, searchable Help Center, What's New), one identity-verification capability, and a data-accuracy fix — all delivered with automated test coverage and zero data migrations requiring downtime.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3 class="serif" style="font-size:13pt; margin-top:6mm;">Contents</h3>
+  <div class="toc-item"><span>1. The three releases, visually</span></div>
+  <div class="toc-item"><span>2. v2.12.0 — More accurate Leave numbers</span></div>
+  <div class="toc-item"><span>3. v2.13.0 / v2.13.2 — Entra Directory matching</span></div>
+  <div class="toc-item"><span>4. v2.14.0 — Onboarding, Help Center &amp; Invitations UX</span></div>
+  <div class="toc-item"><span>5. Where it's running today</span></div>
+  <div class="toc-item"><span>6. A note on the screenshots</span></div>
+
+  <div class="callout" style="margin-top:6mm; border-color:#F0D9C2;">
+    <strong>Who this is for:</strong> this is a business-facing summary — it explains what changed and what it looks like, not line-by-line code detail. Technical references (commit SHAs, migration ids) are included in small print for traceability, but the narrative is written for anyone using or overseeing the portal.
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 2</span></div>
+</div>
+
+<!-- PAGE 3: TIMELINE -->
+<div class="page">
+  <div class="eyebrow">Section 1</div>
+  <h2 class="section-title">The three releases, visually</h2>
+  <p class="lede">Each release was scoped to a single theme and fully verified — on Dev, then UAT, then Production — before the next began.</p>
+
+  <div class="timeline">
+    <div class="tl-step"><div class="tl-date">v2.12.0</div><div class="tl-box">Leave client-accuracy fix</div></div>
+    <div class="tl-step"><div class="tl-date">v2.13.0 → v2.13.2</div><div class="tl-box">Entra Directory matching</div></div>
+    <div class="tl-step"><div class="tl-date">v2.14.0</div><div class="tl-box">Onboarding, Help &amp; Invitations UX</div></div>
+  </div>
+
+  <h3 class="serif" style="font-size:12.5pt; margin-top:6mm;">Why three releases instead of one big one</h3>
+  <p>Each release was independently testable and, if something had gone wrong, independently reversible — rather than one large batch where a single defect could hold up everything else.</p>
+
+  <div class="callout">
+    <div class="title">What stayed constant throughout</div>
+    <ul>
+      <li>No database schema change required downtime across any of the three releases — all were purely additive migrations.</li>
+      <li>Every release was verified with automated tests before going out, and re-verified live in each environment afterward.</li>
+      <li>No customer data, invitations, or BambooHR synchronization was touched by any release process itself — only the application code changed.</li>
+    </ul>
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 3</span></div>
+</div>
+
+<!-- PAGE 4: 2.12.0 -->
+<div class="page">
+  <div class="eyebrow">Section 2 · Release 1 of 3</div>
+  <div class="release-head">
+    <span class="version-num">2.12.0</span>
+    <span class="release-title">More accurate Leave numbers</span>
+  </div>
+  <div class="release-date">6 October 2026</div>
+  <p>On the Leave Management dashboard, the "Client" shown for an employee's balances and requests could occasionally go blank or look out of date, even though the correct client was visible elsewhere in the Portal.</p>
+
+  <div class="feature">
+    <h3>A real, always-current client</h3>
+    <p>Leave now always resolves an employee's <em>current</em> client relationship(s) the same way the Assigned Team screen already did, instead of a denormalized value captured once at sync time. Someone working across more than one client is now correctly shown against all of them, not just one.</p>
+  </div>
+
+  <img class="shot" src="{{IMG_LEAVE}}" alt="Leave Management dashboard">
+  <div class="caption">The Leave Management dashboard — balances and client now resolved live, matching Assigned Team.</div>
+
+  <div class="trace">
+    <div class="t-title">Traceability</div>
+    PR #81 · <code class="mono">a5cb316</code><br>
+    Classification: minor (additive field) · No migration required
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 4</span></div>
+</div>
+
+<!-- PAGE 5: 2.13.0 -->
+<div class="page">
+  <div class="eyebrow">Section 3 · Release 2 of 3</div>
+  <div class="release-head">
+    <span class="version-num">2.13.x</span>
+    <span class="release-title">Entra Directory matching for Invitations</span>
+  </div>
+  <div class="release-date">12 October 2026</div>
+  <p>When inviting someone to the Portal, there was previously no way to confirm their identity against the organisation's own directory before sending.</p>
+
+  <div class="feature">
+    <h3>Verify before you invite</h3>
+    <p>Admins can now check directly against Microsoft Entra to confirm a recipient's identity. A "Refresh directory" button checks for up-to-date matches on demand, and every eligible recipient shows whether they were matched by ID (strongest), matched by email, not yet checked, or not found — so there's no guessing about whether an invite will actually reach the right person.</p>
+  </div>
+
+  <img class="shot" src="{{IMG_ENTRA}}" alt="Entra directory matching status">
+  <div class="caption">Portal Invitations — Entra match status shown per recipient, with an on-demand directory refresh.</div>
+
+  <div class="trace">
+    <div class="t-title">Traceability</div>
+    PRs #84–#87 · <code class="mono">ebc632a</code> (v2.13.2)<br>
+    Classification: minor · Additive migration, applied without downtime
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 5</span></div>
+</div>
+
+<!-- PAGE 6: 2.14.0 intro + tours -->
+<div class="page">
+  <div class="eyebrow">Section 4 · Release 3 of 3</div>
+  <div class="release-head">
+    <span class="version-num">2.14.0</span>
+    <span class="release-title">Onboarding, Help Center &amp; Invitations UX</span>
+  </div>
+  <div class="release-date">14 October 2026</div>
+  <p>The largest release in this period: a complete new onboarding and help system, plus a cleaner Portal Invitations screen.</p>
+
+  <div class="feature">
+    <h3>Guided product tours</h3>
+    <p>First-time users are now walked through key features step by step, tailored to their role — a Client Manager and a Portal Admin see different walkthroughs built around what they actually do. Tours can be skipped and replayed any time from the user menu.</p>
+  </div>
+
+  <img class="shot" src="{{IMG_TOURS}}" alt="Product Tours menu">
+  <div class="caption">The Product Tours / Help library in the user menu, grouped by category.</div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 6</span></div>
+</div>
+
+<!-- PAGE 7: Help Center + Invitations UX -->
+<div class="page">
+  <div class="eyebrow">Section 4 (continued)</div>
+
+  <div class="feature">
+    <h3>A searchable Help Center</h3>
+    <p>A full, role-aware User Guide is now built into the Portal at Help, with a how-to page and real screenshots for every feature, searchable by what you're trying to do. Clicking "Learn more" on a tour step opens the matching Help page in a side panel without losing your place in the tour.</p>
+  </div>
+
+  <img class="shot" src="{{IMG_HELP}}" alt="Help Center">
+  <div class="caption">The searchable, role-filtered User Guide at /help.</div>
+
+  <div class="feature" style="margin-top:6mm;">
+    <h3>A clearer Portal Invitations screen</h3>
+    <p>The Eligible Recipients screen has been reorganized into two rows (search/refresh on top, filters underneath), gained a visible Entra sync status line in place of a hidden hover-only icon, and a one-click Clear button that resets every filter. No change to how invitations are sent, approved, or tracked.</p>
+  </div>
+
+  <img class="shot" src="{{IMG_INVITATIONS}}" alt="Portal Invitations screen">
+  <div class="caption">The two-row Eligible Recipients toolbar.</div>
+
+  <div class="trace">
+    <div class="t-title">Traceability</div>
+    PR #88 · <code class="mono">980636e</code><br>
+    Classification: minor · One additive migration (<code class="mono">user_tour_states</code>), applied without downtime
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 7</span></div>
+</div>
+
+<!-- PAGE 8: Where it's running -->
+<div class="page">
+  <div class="eyebrow">Section 5</div>
+  <h2 class="section-title">Where it's running today</h2>
+  <p class="lede">All three environments are on the same, latest commit as of this writing.</p>
+
+  <table class="tidy">
+    <tr><th>Environment</th><th>Version</th><th>Commit</th><th>Verified</th></tr>
+    <tr><td style="font-weight:700;">Dev</td><td>v2.14.0</td><td><code class="mono">980636e</code></td><td><span class="pill">Live &amp; verified</span></td></tr>
+    <tr><td style="font-weight:700;">UAT</td><td>v2.14.0</td><td><code class="mono">980636e</code></td><td><span class="pill">Live &amp; verified</span></td></tr>
+    <tr><td style="font-weight:700;">Production</td><td>v2.14.0</td><td><code class="mono">980636e</code></td><td><span class="pill">Live &amp; verified</span></td></tr>
+  </table>
+
+  <div class="callout">
+    <div class="title">Release discipline applied throughout this period</div>
+    <ul>
+      <li>Every release promoted Dev → UAT → Production in strict order, never skipping a step.</li>
+      <li>Every release was covered by an automated test suite before going out — backend and frontend.</li>
+      <li>No release sent a real email, invitation, or triggered a BambooHR synchronization as part of its own process.</li>
+      <li>No real Production customer data was created or modified by any release process — only application code changed.</li>
+    </ul>
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 8</span></div>
+</div>
+
+<!-- PAGE 9: Note on screenshots -->
+<div class="page">
+  <div class="eyebrow">Section 6</div>
+  <h2 class="section-title">A note on the screenshots in this document</h2>
+  <p class="lede">Every screenshot in this document is a genuine capture of the real, running Customer Portal V2 application — not a mockup or an illustration.</p>
+
+  <div class="callout">
+    <div class="title">How they were taken</div>
+    <p style="margin:0;">The application was run against a synthetic test database — fictional people, fictional clients, no real personnel information — signed in through its own development-only identity selector (visible as the amber "DEV MODE" banner). This gave a fully working, authenticated session of the actual production code to photograph, without touching any real customer data.</p>
+  </div>
+
+  <div class="callout">
+    <div class="title">What isn't shown</div>
+    <p style="margin:0;">No screenshot in this document shows real Production data, a real customer's information, or a real Microsoft Entra sign-in — all of that remains exactly as private and untouched as it was before this document was prepared.</p>
+  </div>
+
+  <div class="pagefoot"><span>Customer Portal V2 — Release Summary</span><span>Page 9</span></div>
+</div>
+
+</body>
+</html>
