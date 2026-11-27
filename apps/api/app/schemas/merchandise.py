@@ -301,3 +301,32 @@ class DirectoryOwnerMatchOut(DirectoryPersonOut):
     hubspot_owner_id: str | None = None
     hubspot_owner_active: bool = False
     hubspot_match_status: str = "no_match"
+
+
+class DirectoryGroupOut(BaseModel):
+    """A mail-enabled Entra group usable as a notification recipient."""
+    object_id: str
+    display_name: str
+    email: str | None = None
+    group_types: list[str] = []
+    is_unified: bool = False  # M365 group (groupTypes contains "Unified")
+
+
+class DirectoryRecipientOut(BaseModel):
+    """A person or mail-enabled group discovered through Entra directory search."""
+    object_id: str
+    display_name: str
+    email: str | None = None
+    upn: str | None = None
+    recipient_type: str  # "person" | "group"
+    job_title: str | None = None
+    department: str | None = None
+    has_photo: bool = False
+    # Group-only fields
+    is_unified: bool = False
+
+
+class DirectoryRecipientSearchOut(BaseModel):
+    results: list[DirectoryRecipientOut]
+    query: str
+    group_search_available: bool = True

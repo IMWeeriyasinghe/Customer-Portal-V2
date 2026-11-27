@@ -2,21 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
-import { formatDate, formatFileSize } from "@/components/services/servicesShared";
+import { formatDate } from "@/components/services/servicesShared";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import {
   api,
   ApiError,
   type AdminMerchandiseRequest,
+  type AdminMerchandiseRequestListItem,
   type AuthHeaders,
   type DirectoryOwnerMatch,
-  type DirectoryPerson,
   type HubSpotCheck,
   type HubSpotCheckItem,
   type MerchandiseStatus,
 } from "@/lib/api";
-import { DirectorySearchInput } from "@/components/admin/DirectorySearchInput";
+import { DirectoryOwnerCombobox, DirectoryRecipientCombobox } from "@/components/admin/DirectoryCombobox";
+import type { DirectoryRecipient } from "@/lib/api";
 
 const PAGE_SIZE = 25;
 const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
@@ -27,22 +28,6 @@ const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
   { value: "FAILED", label: "Failed" },
   { value: "PENDING", label: "In progress" },
 ];
-const DETAIL_LABELS: Record<string, string> = {
-  size: "Size",
-  colour: "Colour",
-  design: "Design",
-  value: "Value (AUD)",
-  message: "Message",
-  delivery_date: "Delivery date",
-};
-
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
 const STATUS_STYLE: Record<MerchandiseStatus, string> = {
   SUBMITTED: "bg-green-100 text-green-900",
   RECORDED_ONLY: "bg-slate-100 text-slate-700",
@@ -50,6 +35,204 @@ const STATUS_STYLE: Record<MerchandiseStatus, string> = {
   FAILED: "bg-red-100 text-red-800",
   PENDING: "bg-blue-100 text-blue-900",
 };
+
+const STAGE_STYLE: Record<string, string> = {
+  New: "bg-blue-100 text-blue-800",
+  "In Progress": "bg-yellow-100 text-yellow-900",
+  "Waiting on Client": "bg-orange-100 text-orange-900",
+  Ordered: "bg-teal-100 text-teal-800",
+  Completed: "bg-green-100 text-green-800",
+};
+
+function MerchandiseRequestCard({
+  r,
+  viewAsActive,
+  busyId,
+  onAction,
+  border,
+}: {
+  r: AdminMerchandiseRequestListItem;
+  viewAsActive: boolean;
+  busyId: string | null;
+  onAction: (action: "reconcile" | "resolve", id: string, mode?: "link" | "release") => void;
+  border: { borderColor: string };
+}) {
+  const busy = busyId === r.id;
+  const statusLabel = STATUSES.find((s) => s.value === r.status)?.label ?? r.status;
+  const stageLabel = r.fulfilment_stage_name;
+  const productTitle = r.product_snapshot?.product_name
+    ? `${r.product_snapshot.product_name}${r.product_snapshot.variant_label ? ` — ${r.product_snapshot.variant_label}` : ""}`
+    : r.item_label + (r.custom_item_name ? `: ${r.custom_item_name}` : "");
+
+  return (
+    <li className="rounded-xl border bg-white overflow-hidden" style={border}>
+      <div className="flex gap-3 p-3">
+        {/* Thumbnail */}
+        <div className="shrink-0">
+          {r.thumbnail_url ? (
+            <img
+              src={r.thumbnail_url}
+              alt=""
+              className="h-14 w-14 rounded-lg object-cover"
+            />
+          ) : (
+            <div className="h-14 w-14 rounded-lg bg-slate-100 flex items-center justify-center">
+              <span className="text-2xl">🛍️</span>
+            </div>
+          )}
+        </div>
+
+        {/* Main info */}
+        <div className="min-w-0 flex-1 text-sm">
+          <p className="font-semibold truncate" style={{ color: "var(--dt-text-primary)" }}>
+            {productTitle}
+          </p>
+          <p className="text-slate-600 truncate">
+            {r.client_name} · Qty {r.quantity ?? 1}
+          </p>
+          <p className="text-slate-500 text-xs mt-0.5">
+            <span className="font-mono">{r.reference}</span>
+          </p>
+          <p className="text-slate-400 text-xs">
+            {r.requester_name} · {formatDate(r.created_at)}
+          </p>
+        </div>
+
+        {/* Status / actions */}
+        <div className="shrink-0 flex flex-col items-end gap-1.5 text-xs">
+          {stageLabel ? (
+            <span className={`rounded-full px-2 py-0.5 font-medium ${STAGE_STYLE[stageLabel] ?? "bg-slate-100 text-slate-700"}`}>
+              {stageLabel}
+            </span>
+          ) : (
+            <span className={`rounded-full px-2 py-0.5 font-medium ${STATUS_STYLE[r.status as MerchandiseStatus] ?? "bg-slate-100 text-slate-600"}`}>
+              {statusLabel}
+            </span>
+          )}
+          {stageLabel && (
+            <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status as MerchandiseStatus] ?? "bg-slate-100 text-slate-500"} opacity-75`}>
+              {statusLabel}
+            </span>
+          )}
+          {r.hubspot_ticket_url && (
+            <a
+              href={r.hubspot_ticket_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-blue-600 underline-offset-2 hover:underline"
+            >
+              HubSpot ↗
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* UNCERTAIN resolution panel */}
+      {r.status === "UNCERTAIN" && (
+        <div className="border-t px-3 pb-3 pt-2.5 flex flex-wrap gap-2" style={border}>
+          <button
+            type="button"
+            disabled={viewAsActive || busy}
+            onClick={() => onAction("reconcile", r.id)}
+            className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-60"
+            style={border}
+          >
+            {busy ? "Checking…" : "Check HubSpot again"}
+          </button>
+          <button
+            type="button"
+            disabled={viewAsActive || busy}
+            onClick={() => onAction("resolve", r.id, "link")}
+            className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-60"
+            style={border}
+          >
+            Link a ticket
+          </button>
+          <button
+            type="button"
+            disabled={viewAsActive || busy}
+            onClick={() => onAction("resolve", r.id, "release")}
+            className="rounded-md border border-red-200 px-2.5 py-1 text-xs text-red-800 disabled:opacity-60"
+          >
+            No ticket — allow retry
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function ResolutionPanel({
+  resolvingItem: r,
+  mode,
+  busy,
+  note,
+  ticketId,
+  onNoteChange,
+  onTicketIdChange,
+  onConfirm,
+  onCancel,
+  border,
+}: {
+  resolvingItem: AdminMerchandiseRequestListItem;
+  mode: "release" | "link";
+  busy: boolean;
+  note: string;
+  ticketId: string;
+  onNoteChange: (v: string) => void;
+  onTicketIdChange: (v: string) => void;
+  onConfirm: (id: string, mode: "release" | "link", ticketId: string, note: string) => void;
+  onCancel: () => void;
+  border: { borderColor: string };
+}) {
+  return (
+    <div className="rounded-xl border p-4" style={border}>
+      <p className="text-sm font-medium mb-3" style={{ color: "var(--dt-text-primary)" }}>
+        {mode === "release" ? `Release ${r.reference} for retry` : `Link a HubSpot ticket to ${r.reference}`}
+      </p>
+      <div className="grid gap-2 sm:max-w-lg">
+        {mode === "link" && (
+          <>
+            <label htmlFor={`ticket-${r.id}`} className="text-sm font-medium">HubSpot ticket id</label>
+            <input
+              id={`ticket-${r.id}`}
+              inputMode="numeric"
+              value={ticketId}
+              onChange={(e) => onTicketIdChange(e.target.value.replace(/\D/g, ""))}
+              className="rounded-md border px-3 py-1.5 text-sm"
+              style={border}
+            />
+          </>
+        )}
+        <label htmlFor={`note-${r.id}`} className="text-sm font-medium">
+          {mode === "release" ? "How did you confirm no ticket exists?" : "Note"}
+        </label>
+        <input
+          id={`note-${r.id}`}
+          value={note}
+          maxLength={300}
+          onChange={(e) => onNoteChange(e.target.value)}
+          className="rounded-md border px-3 py-1.5 text-sm"
+          style={border}
+        />
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={busy || note.trim().length < 3 || (mode === "link" && !ticketId)}
+            onClick={() => onConfirm(r.id, mode, ticketId, note)}
+            className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+            style={{ background: "var(--dt-brand-orange)" }}
+          >
+            Confirm
+          </button>
+          <button type="button" onClick={onCancel} className="rounded-md border px-3 py-1.5 text-sm" style={border}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Management → Merchandise Requests (merchandise_requests.view). A read-only
@@ -70,7 +253,7 @@ export function MerchandiseRequestsSection({
   const [adminTab, setAdminTab] = useState<"requests" | "settings">("requests");
   const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
   const [page, setPage] = useState(1);
-  const [items, setItems] = useState<AdminMerchandiseRequest[]>([]);
+  const [items, setItems] = useState<AdminMerchandiseRequestListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -88,7 +271,7 @@ export function MerchandiseRequestsSection({
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await api.listAdminMerchandiseRequests(headers, {
+      const res = await api.listAdminMerchandiseRequestsEnriched(headers, {
         status: statusFilter || undefined,
         page,
         pageSize: PAGE_SIZE,
@@ -123,24 +306,6 @@ export function MerchandiseRequestsSection({
       setNotice({ kind: "error", text: err instanceof ApiError ? err.message : "The action failed." });
     } finally {
       setBusyId(null);
-    }
-  }
-
-  async function downloadArtwork(r: AdminMerchandiseRequest) {
-    if (!r.artwork) return;
-    setNotice(null);
-    try {
-      const blob = await api.downloadMerchandiseArtwork(headers, r.id);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = r.artwork.original_filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-    } catch (err) {
-      setNotice({ kind: "error", text: err instanceof ApiError ? err.message : "The artwork could not be downloaded." });
     }
   }
 
@@ -230,136 +395,57 @@ export function MerchandiseRequestsSection({
       ) : items.length === 0 ? (
         <EmptyState title="No merchandise requests found." />
       ) : (
-        <ul className="space-y-2" aria-label="Merchandise requests" aria-busy={loading}>
-          {items.map((r) => {
-            const busy = busyId === r.id;
-            const label = STATUSES.find((s) => s.value === r.status)?.label ?? r.status;
-            return (
-              <li key={r.id} className="rounded-xl border bg-white p-4" style={border}>
-                <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0 text-sm">
-                    <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                      <span className="font-mono">{r.reference}</span> · {r.item_label}
-                      {r.custom_item_name ? `: ${r.custom_item_name}` : ""} · Qty {r.quantity ?? 1} · {r.client_name}
-                    </p>
-                    <p className="text-slate-600">
-                      {r.requester_name} &lt;{r.requester_email}&gt; · {formatDateTime(r.created_at)}
-                    </p>
-                    {r.product_snapshot && (
-                      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600" aria-label="Product specification">
-                        {(
-                          [
-                            ["Product", r.product_snapshot.product_name],
-                            ["Type", r.product_snapshot.product_type],
-                            ["Option", r.product_snapshot.variant_label],
-                            ["Size", r.product_snapshot.size],
-                            ["Colour", r.product_snapshot.colour],
-                            ["SKU", r.product_snapshot.variant_sku || r.product_snapshot.product_sku],
-                            ...Object.entries(r.product_snapshot.measurements_cm ?? {}).map(([k, v]) => [k, `${v} cm`]),
-                          ] as [string, string | null | undefined][]
-                        )
-                          .filter(([, v]) => v)
-                          .map(([k, v]) => (
-                            <div key={k} className="flex gap-1">
-                              <dt className="font-medium">{k}:</dt>
-                              <dd>{v}</dd>
-                            </div>
-                          ))}
-                      </dl>
-                    )}
-                    {r.artwork && (
-                      <p className="mt-1 flex flex-wrap items-center gap-2 text-slate-600">
-                        <span>
-                          Artwork: {r.artwork.original_filename} ({formatFileSize(r.artwork.size_bytes)})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void downloadArtwork(r)}
-                          className="rounded-md border px-2 py-0.5 text-xs font-medium"
-                          style={border}
-                        >
-                          Download artwork
-                        </button>
-                      </p>
-                    )}
-                    {r.details && Object.keys(r.details).length > 0 && (
-                      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600" aria-label="Request details">
-                        {Object.entries(r.details).map(([k, v]) => (
-                          <div key={k} className="flex gap-1">
-                            <dt className="font-medium">{DETAIL_LABELS[k] ?? k}:</dt>
-                            <dd>{v}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
-                    {r.comment && <p className="mt-1 text-slate-600">&ldquo;{r.comment}&rdquo;</p>}
-                    <p className="mt-1 text-xs text-slate-500">
-                      {r.hubspot_ticket_id ? `HubSpot ticket ${r.hubspot_ticket_id} · ` : ""}
-                      {r.attempt_count} attempt{r.attempt_count === 1 ? "" : "s"}
-                      {r.last_error ? ` · ${r.last_error}` : ""}
-                      {r.reconciled_at ? ` · last checked ${formatDate(r.reconciled_at)}` : ""}
-                    </p>
-                  </div>
-                  <span className={`shrink-0 self-start rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[r.status]}`}>
-                    {label}
-                  </span>
-                </div>
+        <>
+          <ul className="space-y-2" aria-label="Merchandise requests" aria-busy={loading}>
+            {items.map((r) => (
+              <MerchandiseRequestCard
+                key={r.id}
+                r={r}
+                viewAsActive={viewAsActive}
+                busyId={busyId}
+                onAction={(action, id, mode) => {
+                  if (action === "reconcile") {
+                    void run(
+                      id,
+                      () => api.reconcileMerchandiseRequest(headers, id),
+                      (x) => x.status === "SUBMITTED"
+                        ? `${x.reference}: ticket ${x.hubspot_ticket_id} found.`
+                        : `${x.reference}: no ticket found yet - HubSpot search can lag; check HubSpot directly before releasing.`,
+                    );
+                  } else {
+                    setResolving({ id, mode: mode! });
+                  }
+                }}
+                border={border}
+              />
+            ))}
+          </ul>
 
-                {r.status === "UNCERTAIN" && (
-                  <div className="mt-3 border-t pt-3" style={border}>
-                    {resolving?.id === r.id ? (
-                      <div className="grid gap-2 sm:max-w-lg">
-                        {resolving.mode === "link" && (
-                          <>
-                            <label htmlFor={`ticket-${r.id}`} className="text-sm font-medium">HubSpot ticket id</label>
-                            <input id={`ticket-${r.id}`} inputMode="numeric" value={ticketId} onChange={(e) => setTicketId(e.target.value.replace(/\D/g, ""))} className="rounded-md border px-3 py-1.5 text-sm" style={border} />
-                          </>
-                        )}
-                        <label htmlFor={`note-${r.id}`} className="text-sm font-medium">
-                          {resolving.mode === "release" ? "How did you confirm no ticket exists?" : "Note"}
-                        </label>
-                        <input id={`note-${r.id}`} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} className="rounded-md border px-3 py-1.5 text-sm" style={border} />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={busy || note.trim().length < 3 || (resolving.mode === "link" && !ticketId)}
-                            onClick={() =>
-                              void run(
-                                r.id,
-                                () =>
-                                  resolving.mode === "release"
-                                    ? api.releaseMerchandiseRequest(headers, r.id, note.trim())
-                                    : api.linkMerchandiseTicket(headers, r.id, ticketId, note.trim()),
-                                (x) => (resolving.mode === "release" ? `${x.reference} released - the requester can submit again.` : `${x.reference} linked to ticket ${x.hubspot_ticket_id}.`),
-                              )
-                            }
-                            className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-                            style={{ background: "var(--dt-brand-orange)" }}
-                          >
-                            Confirm
-                          </button>
-                          <button type="button" onClick={() => setResolving(null)} className="rounded-md border px-3 py-1.5 text-sm" style={border}>Cancel</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <button type="button" disabled={viewAsActive || busy} onClick={() => void run(r.id, () => api.reconcileMerchandiseRequest(headers, r.id), (x) => (x.status === "SUBMITTED" ? `${x.reference}: ticket ${x.hubspot_ticket_id} found.` : `${x.reference}: no ticket found yet - HubSpot search can lag; check HubSpot directly before releasing.`))} className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60" style={border}>
-                          {busy ? "Checking…" : "Check HubSpot again"}
-                        </button>
-                        <button type="button" disabled={viewAsActive || busy} onClick={() => setResolving({ id: r.id, mode: "link" })} className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-60" style={border}>
-                          Link a ticket
-                        </button>
-                        <button type="button" disabled={viewAsActive || busy} onClick={() => setResolving({ id: r.id, mode: "release" })} className="rounded-md border border-red-200 px-3 py-1.5 text-sm text-red-800 disabled:opacity-60">
-                          No ticket exists - allow retry
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+          {resolving && items.some((x) => x.id === resolving.id) && (
+            <ResolutionPanel
+              resolvingItem={items.find((x) => x.id === resolving.id)!}
+              mode={resolving.mode}
+              busy={busyId === resolving.id}
+              note={note}
+              ticketId={ticketId}
+              onNoteChange={setNote}
+              onTicketIdChange={setTicketId}
+              onConfirm={(rid, mode, tid, n) =>
+                void run(
+                  rid,
+                  () => mode === "release"
+                    ? api.releaseMerchandiseRequest(headers, rid, n)
+                    : api.linkMerchandiseTicket(headers, rid, tid, n),
+                  (x) => mode === "release"
+                    ? `${x.reference} released - the requester can submit again.`
+                    : `${x.reference} linked to ticket ${x.hubspot_ticket_id}.`,
+                )
+              }
+              onCancel={() => setResolving(null)}
+              border={border}
+            />
+          )}
+        </>
       )}
 
       {pages > 1 && (
@@ -522,8 +608,7 @@ function HubSpotOwnerPanel({
       .finally(() => setLoading(false));
   }, [headers]);
 
-  function handleOwnerSelect(person: DirectoryPerson) {
-    const match = person as DirectoryOwnerMatch;
+  function handleOwnerSelect(match: DirectoryOwnerMatch) {
     if (match.hubspot_match_status === "no_match") {
       setNotice({ kind: "error", text: `${match.display_name} does not have a matching active HubSpot owner account.` });
       setSelectedMatch(null);
@@ -611,9 +696,8 @@ function HubSpotOwnerPanel({
               <button type="button" onClick={() => setSelectedMatch(null)} className="text-xs text-blue-700 underline">Cancel</button>
             </div>
           )}
-          <DirectorySearchInput
+          <DirectoryOwnerCombobox
             headers={headers}
-            mode="owner"
             placeholder="Search directory for ticket owner…"
             disabled={viewAsActive || saving}
             onSelect={handleOwnerSelect}
@@ -684,8 +768,8 @@ function NotificationRecipientsPanel({
     setInputErr(null);
   }
 
-  function handleDirectorySelect(person: DirectoryPerson) {
-    const email = person.email || person.upn;
+  function handleDirectorySelect(recipient: DirectoryRecipient) {
+    const email = recipient.email || recipient.upn;
     if (!email) {
       setInputErr("Selected person has no email address.");
       return;
@@ -750,10 +834,9 @@ function NotificationRecipientsPanel({
           )}
           <div className="space-y-2">
             <label className="block text-sm font-medium">Search directory</label>
-            <DirectorySearchInput
+            <DirectoryRecipientCombobox
               headers={headers}
-              mode="person"
-              placeholder="Search by name or email…"
+              placeholder="Search by name, email, or group…"
               disabled={viewAsActive || saving || emails.length >= 10}
               onSelect={handleDirectorySelect}
             />

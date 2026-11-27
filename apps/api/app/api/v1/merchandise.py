@@ -69,6 +69,8 @@ from app.schemas.merchandise import (
     AdminResolveIn,
     DirectoryOwnerMatchOut,
     DirectoryPersonOut,
+    DirectoryRecipientOut,
+    DirectoryRecipientSearchOut,
     DirectorySearchOut,
     HubSpotCheckItemOut,
     HubSpotCheckOut,
@@ -114,6 +116,7 @@ from app.services.merchandise_catalogue import (
 from app.services.merchandise_products import (
     CatalogueUnavailable,
     customer_products,
+    primary_image_url_for_product,
     resolve_selection,
     selection_snapshot,
 )
@@ -374,7 +377,7 @@ def create_merchandise_request(
                 selection = resolve_selection(db, payload.product_id, payload.variant_id)
             except CatalogueUnavailable as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message) from None
-            product_snapshot = selection_snapshot(selection)
+            product_snapshot = selection_snapshot(selection, db)
         if payload.artwork_id is not None:
             artwork = (
                 db.query(MerchandiseRequestArtwork)
@@ -611,6 +614,7 @@ def _my_request_out(
     settings: Settings,
     artwork: MerchandiseRequestArtwork | None,
     client_name: str = "",
+    db: "Session | None" = None,
 ) -> MerchandiseMyRequestOut:
     snap = req.product_snapshot or {}
     item_label = _LABELS.get(req.item_key, req.item_key)
@@ -631,7 +635,10 @@ def _my_request_out(
         product_snapshot=snap or None,
         product_name=snap.get("product_name"),
         variant_description=snap.get("variant_label"),
-        product_thumbnail_url=snap.get("thumbnail_url") or snap.get("image_url"),
+        product_thumbnail_url=(
+            _resolve_thumbnail(db, req) if db is not None
+            else _thumbnail_url_from_snapshot(snap or {})
+        ),
         has_artwork=artwork is not None,
         artwork=_artwork_out(artwork),
         submitted_at=req.submitted_at,
@@ -679,7 +686,10 @@ def list_my_requests(
     )
     next_cursor = _encode_cursor(page[-1].created_at, page[-1].id) if has_more and page else None
     return MerchandiseMyRequestsPage(
-        items=[_my_request_out(r, settings, artworks.get(r.id), client_names.get(r.client_id, "")) for r in page],
+        items=[
+            _my_request_out(r, settings, artworks.get(r.id), client_names.get(r.client_id, ""), db=db)
+            for r in page
+        ],
         next_cursor=next_cursor,
         total_count=total_count,
     )
@@ -703,7 +713,7 @@ def get_my_request(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
     artwork = _artworks(db, [req.id]).get(req.id)
     client_name = db.query(Client.name).filter(Client.id == req.client_id).scalar() or ""
-    return _my_request_out(req, settings, artwork, client_name)
+    return _my_request_out(req, settings, artwork, client_name, db=db)
 
 
 # --------------------------------------------------------------------------- #
@@ -736,7 +746,26 @@ def _hubspot_ticket_url(ticket_id: str | None) -> str | None:
 def _thumbnail_url_from_snapshot(snapshot: dict | None) -> str | None:
     if not snapshot:
         return None
-    return snapshot.get("thumbnail_url") or snapshot.get("image_url")
+    # v2.25.3+: product_image_url captured at submission time
+    return (
+        snapshot.get("product_image_url")
+        or snapshot.get("thumbnail_url")
+        or snapshot.get("image_url")
+    )
+
+
+def _resolve_thumbnail(db: Session, req: "MerchandiseRequest") -> str | None:
+    """Return the best available thumbnail URL for a request.
+
+    Prefers the URL frozen in the snapshot (captured since v2.25.3).
+    Falls back to a live lookup from product_id for historical requests.
+    """
+    from_snap = _thumbnail_url_from_snapshot(req.product_snapshot)
+    if from_snap:
+        return from_snap
+    if req.product_id is not None:
+        return primary_image_url_for_product(db, req.product_id)
+    return None
 
 
 def _admin_out(db: Session, rows: list[MerchandiseRequest]) -> list[AdminMerchandiseRequestOut]:
@@ -998,7 +1027,7 @@ def _admin_list_item_out(
             fulfilment_stage=r.fulfilment_stage,
             fulfilment_stage_name=r.fulfilment_stage_name,
             fulfilment_last_sync_at=r.fulfilment_last_sync_at,
-            thumbnail_url=_thumbnail_url_from_snapshot(r.product_snapshot),
+            thumbnail_url=_resolve_thumbnail(db, r),
             hubspot_ticket_url=_hubspot_ticket_url(r.hubspot_ticket_id),
         )
         for r in rows
@@ -1091,7 +1120,7 @@ def admin_get_request_detail(
         fulfilment_stage=req.fulfilment_stage,
         fulfilment_stage_name=req.fulfilment_stage_name,
         fulfilment_last_sync_at=req.fulfilment_last_sync_at,
-        thumbnail_url=_thumbnail_url_from_snapshot(req.product_snapshot),
+        thumbnail_url=_resolve_thumbnail(db, req),
         hubspot_ticket_url=_hubspot_ticket_url(req.hubspot_ticket_id),
         stage_transitions=[
             StageTransitionOut(
@@ -1377,4 +1406,95 @@ def admin_directory_photo(
         content=photo_bytes,
         media_type="image/jpeg",
         headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+# All-Staff group object IDs to exclude from recipient search results (prevents
+# accidentally emailing the entire organisation). IDs are tenant-specific —
+# populated dynamically via settings or env if needed; hardcoding is avoided.
+_ALL_STAFF_DISPLAY_NAMES = frozenset({"all staff", "everyone", "all company", "all users"})
+
+
+def _group_from_graph(g: dict) -> DirectoryRecipientOut:
+    group_types = g.get("groupTypes") or []
+    is_unified = "Unified" in group_types
+    return DirectoryRecipientOut(
+        object_id=g.get("id", ""),
+        display_name=g.get("displayName", ""),
+        email=(g.get("mail") or "").strip().lower() or None,
+        recipient_type="group",
+        is_unified=is_unified,
+        group_types=group_types,
+    )
+
+
+def _is_all_staff_group(g: dict) -> bool:
+    name = (g.get("displayName") or "").strip().lower()
+    return name in _ALL_STAFF_DISPLAY_NAMES
+
+
+@admin_router.get("/directory/search-recipients", response_model=DirectoryRecipientSearchOut)
+def admin_directory_search_recipients(
+    q: str = Query("", min_length=0, max_length=100),
+    admin: User = Depends(_view),
+    settings: Settings = Depends(get_settings),
+) -> DirectoryRecipientSearchOut:
+    """Search Entra directory for both users and mail-enabled groups.
+
+    Requires ``User.Read.All`` (always consented) for user results.
+    Requires ``Group.Read.All`` for group results — if that permission is
+    not consented the group search silently returns an empty group list
+    rather than raising an error (so user results still work).
+    """
+    from app.integrations.graph.directory_client import GraphDirectoryClient, GraphPermissionError
+
+    query = q.strip()
+    if len(query) < 2:
+        return DirectoryRecipientSearchOut(results=[], query=query, group_search_available=True)
+
+    client = GraphDirectoryClient()
+    results: list[DirectoryRecipientOut] = []
+
+    # Users (always available)
+    try:
+        raw_users = client.search_users(query, limit=10)
+        for u in raw_users:
+            if not u.get("id"):
+                continue
+            p = _person_from_graph(u)
+            results.append(DirectoryRecipientOut(
+                object_id=p.object_id,
+                display_name=p.display_name,
+                email=p.email,
+                upn=p.upn,
+                recipient_type="person",
+                job_title=p.job_title,
+                department=p.department,
+                has_photo=False,
+            ))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("directory recipient user search failed: %s", exc)
+
+    # Groups (Group.Read.All — may not be consented; degrade gracefully)
+    group_search_available = True
+    try:
+        raw_groups = client.search_groups(query, limit=10)
+        for g in raw_groups:
+            if not g.get("id"):
+                continue
+            if _is_all_staff_group(g):
+                continue
+            if not g.get("mailEnabled"):
+                continue
+            results.append(_group_from_graph(g))
+    except GraphPermissionError:
+        group_search_available = False
+        logger.info("Group.Read.All not consented — group search skipped for this tenant")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("directory group search failed: %s", exc)
+
+    return DirectoryRecipientSearchOut(
+        results=results,
+        query=query,
+        group_search_available=group_search_available,
     )

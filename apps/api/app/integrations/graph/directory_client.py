@@ -207,3 +207,68 @@ class GraphDirectoryClient:
         except Exception:  # noqa: BLE001
             pass
         return None
+
+    def search_groups(self, query: str, *, limit: int = 15) -> list[dict]:
+        """Search mail-enabled groups by display name or email.
+
+        Requires ``Group.Read.All`` application permission on the managed
+        identity.  Returns up to ``limit`` results.  Each result dict
+        includes at minimum:
+          id, displayName, mail, groupTypes, mailEnabled, securityEnabled.
+
+        Raises ``GraphPermissionError`` on 401/403 (permission not consented).
+        Returns ``[]`` on other non-fatal errors.
+        """
+        if not query or not query.strip():
+            return []
+        token = self._acquire_token()
+        q = query.strip().replace("'", "''")
+        _GROUP_SELECT = "id,displayName,mail,groupTypes,mailEnabled,securityEnabled,description"
+        # Only return mail-enabled groups (can receive email).
+        filter_url = (
+            f"{self._base_url}/groups?"
+            f"$select={_GROUP_SELECT}"
+            f"&$top={limit}"
+            f"&$filter=mailEnabled eq true"
+            f" and (startswith(displayName,'{q}') or startswith(mail,'{q}'))"
+        )
+        try:
+            data = self._request_with_retry(filter_url, token=token)
+            results = data.get("value", [])
+        except GraphPermissionError:
+            raise
+        except Exception:  # noqa: BLE001
+            results = []
+        if results:
+            return results[:limit]
+        # Fallback: $search with eventual consistency for substring matching.
+        search_url = (
+            f"{self._base_url}/groups?"
+            f"$select={_GROUP_SELECT}"
+            f"&$top={limit}"
+            f"&$filter=mailEnabled eq true"
+            f"&$search=\"displayName:{q}\" OR \"mail:{q}\""
+        )
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "ConsistencyLevel": "eventual",
+        }
+        for attempt in range(1, self._max_retries + 1):
+            try:
+                response = self._get(search_url, headers=headers)
+            except Exception:  # noqa: BLE001
+                if attempt < self._max_retries:
+                    self._sleep(self._backoff_base * (2 ** (attempt - 1)))
+                continue
+            status_code = getattr(response, "status_code", 0)
+            if status_code in (401, 403):
+                raise GraphPermissionError(f"group search returned {status_code}")
+            if status_code == 429 or status_code >= 500:
+                if attempt < self._max_retries:
+                    self._sleep(self._backoff_base * (2 ** (attempt - 1)))
+                continue
+            if status_code >= 400:
+                return []
+            return (response.json().get("value", []))[:limit]
+        return []
