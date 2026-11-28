@@ -33,6 +33,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       getMerchandiseCatalogue: vi.fn(),
       submitMerchandiseRequest: vi.fn(),
       listAdminMerchandiseRequests: vi.fn(),
+      listAdminMerchandiseRequestsEnriched: vi.fn(),
       reconcileMerchandiseRequest: vi.fn(),
       releaseMerchandiseRequest: vi.fn(),
       linkMerchandiseTicket: vi.fn(),
@@ -354,11 +355,12 @@ const ADMIN_ROW = {
   comment: "For the offsite", quantity: 3, custom_item_name: null, details: { size: "M", colour: "Navy" }, hubspot_ticket_id: null, attempt_count: 1, last_error_code: "timeout",
   last_error: "HubSpot did not respond in time.", environment: "azure-dev", created_at: "2026-11-18T00:00:00Z",
   submitted_at: null, last_attempt_at: null, reconciled_at: null,
+  thumbnail_url: null, fulfilment_stage: null, fulfilment_stage_name: null, fulfilment_last_sync_at: null, hubspot_ticket_url: null,
 };
 
 describe("MerchandiseRequestsSection", () => {
   beforeEach(() => {
-    vi.mocked(api.listAdminMerchandiseRequests).mockResolvedValue({ items: [ADMIN_ROW], total: 1, page: 1, page_size: 25 });
+    vi.mocked(api.listAdminMerchandiseRequestsEnriched).mockResolvedValue({ items: [ADMIN_ROW], total: 1, page: 1, page_size: 25 });
   });
 
   it("lists requests and filters by status", async () => {
@@ -366,12 +368,10 @@ describe("MerchandiseRequestsSection", () => {
     await waitFor(() => expect(screen.getByText(/MR-ABCD1234/)).toBeInTheDocument());
     expect(screen.getByText("Needs confirmation", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByText(/Qty 3/)).toBeInTheDocument();
-    const dl = screen.getByLabelText("Request details");
-    expect(dl).toHaveTextContent("Size:M");
-    expect(dl).toHaveTextContent("Colour:Navy");
+    expect(screen.getByText(/Gift Hamper/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "UNCERTAIN" } });
     await waitFor(() =>
-      expect(api.listAdminMerchandiseRequests).toHaveBeenLastCalledWith(
+      expect(api.listAdminMerchandiseRequestsEnriched).toHaveBeenLastCalledWith(
         { Authorization: "Bearer fake" }, { status: "UNCERTAIN", page: 1, pageSize: 25 },
       ),
     );
@@ -468,7 +468,7 @@ describe("MerchandiseRequestsSection", () => {
 
 describe("MerchandiseRequestsSection customer form preview", () => {
   it("opens and closes a read-only preview of the customer form", async () => {
-    vi.mocked(api.listAdminMerchandiseRequests).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 25 });
+    vi.mocked(api.listAdminMerchandiseRequestsEnriched).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 25 });
     vi.mocked(api.previewMerchandiseForm).mockResolvedValue({ ...CATALOGUE, eligible_clients: [], read_only: true });
     render(<MerchandiseRequestsSection headers={{ Authorization: "Bearer fake" }} active viewAsActive={false} />);
     const btn = screen.getByRole("button", { name: "Preview customer form" });

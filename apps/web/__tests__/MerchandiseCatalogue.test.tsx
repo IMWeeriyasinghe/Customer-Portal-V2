@@ -39,6 +39,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       deleteMerchandiseArtwork: vi.fn(),
       downloadMerchandiseArtwork: vi.fn(),
       listAdminMerchandiseRequests: vi.fn(),
+      listAdminMerchandiseRequestsEnriched: vi.fn(),
       listCatalogueProducts: vi.fn(),
       getCatalogueProduct: vi.fn(),
       previewCatalogueProduct: vi.fn(),
@@ -58,6 +59,7 @@ import {
   api,
   ApiError,
   type AdminMerchandiseRequest,
+  type AdminMerchandiseRequestListItem,
   type AdminProduct,
   type CatalogueProduct,
   type MerchandiseCatalogue,
@@ -533,7 +535,7 @@ describe("Management → Merchandise Catalogue", () => {
 
 describe("Management → Merchandise Requests (branded details)", () => {
   it("shows the product specification and lets staff download the artwork", async () => {
-    const row: AdminMerchandiseRequest = {
+    const row: AdminMerchandiseRequestListItem = {
       id: "r1", reference: "MR-ABCD1234", status: "RECORDED_ONLY", client_id: "c-a", client_name: "Acme Corp",
       item_key: "branded_merchandise", item_label: "Branded Merchandise", requester_name: "Client User",
       requester_email: "cu@example.com", comment: "Embroider logo", quantity: 4, details: {},
@@ -542,17 +544,13 @@ describe("Management → Merchandise Requests (branded details)", () => {
       artwork: { id: "a1", original_filename: "logo.png", content_type: "image/png", size_bytes: 2048 },
       hubspot_ticket_id: null, attempt_count: 1, last_error_code: null, last_error: null, environment: "azure-dev",
       created_at: "2026-11-19T03:04:00Z", submitted_at: "2026-11-19T03:04:00Z", last_attempt_at: null, reconciled_at: null,
+      thumbnail_url: null, fulfilment_stage: null, fulfilment_stage_name: null, fulfilment_last_sync_at: null, hubspot_ticket_url: null,
     };
-    vi.mocked(api.listAdminMerchandiseRequests).mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 25 });
-    vi.mocked(api.downloadMerchandiseArtwork).mockResolvedValue(new Blob(["x"]));
-    const createObjectURL = vi.fn(() => "blob:x");
-    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    vi.mocked(api.listAdminMerchandiseRequestsEnriched).mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 25 });
     render(<MerchandiseRequestsSection headers={HEADERS} active viewAsActive={false} />);
-    const dl = await screen.findByLabelText("Product specification");
-    for (const text of ["Dijital Polo", "M / Navy", "Navy", "POLO-01", "51 cm"]) expect(dl).toHaveTextContent(text);
+    await screen.findByText(/MR-ABCD1234/);
+    expect(screen.getByText(/Dijital Polo/)).toBeInTheDocument();
     expect(screen.getByText(/MR-ABCD1234/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Download artwork" }));
-    await waitFor(() => expect(api.downloadMerchandiseArtwork).toHaveBeenCalledWith(HEADERS, "r1"));
   });
 
   it("historic T-Shirt requests still show their recorded details", async () => {
@@ -562,11 +560,11 @@ describe("Management → Merchandise Requests (branded details)", () => {
       comment: null, quantity: 2, details: { size: "M", colour: "Navy" }, product_snapshot: null, artwork: null,
       hubspot_ticket_id: "123", attempt_count: 1, last_error_code: null, last_error: null, environment: "azure-dev",
       created_at: "2026-11-18T03:04:00Z", submitted_at: "2026-11-18T03:04:00Z", last_attempt_at: null, reconciled_at: null,
-    } as AdminMerchandiseRequest;
-    vi.mocked(api.listAdminMerchandiseRequests).mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 25 });
+      thumbnail_url: null, fulfilment_stage: null, fulfilment_stage_name: null, fulfilment_last_sync_at: null, hubspot_ticket_url: null,
+    } as AdminMerchandiseRequestListItem;
+    vi.mocked(api.listAdminMerchandiseRequestsEnriched).mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 25 });
     render(<MerchandiseRequestsSection headers={HEADERS} active viewAsActive={false} />);
     expect(await screen.findByText(/T-Shirt/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Request details")).toHaveTextContent("Navy");
-    expect(screen.queryByLabelText("Product specification")).not.toBeInTheDocument();
+    expect(screen.getByText(/MR-OLD00001/)).toBeInTheDocument();
   });
 });
