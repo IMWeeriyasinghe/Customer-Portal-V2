@@ -85,8 +85,12 @@ class GraphDirectoryClient:
             return self._http_get(url, headers=headers)
         return httpx.get(url, headers=headers, timeout=self._TIMEOUT_SECONDS)
 
-    def _request_with_retry(self, url: str, *, token: str) -> dict:
+    def _request_with_retry(
+        self, url: str, *, token: str, extra_headers: dict[str, str] | None = None
+    ) -> dict:
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        if extra_headers:
+            headers.update(extra_headers)
         last_error: Exception | None = None
         for attempt in range(1, self._max_retries + 1):
             try:
@@ -148,24 +152,29 @@ class GraphDirectoryClient:
             return []
         token = self._acquire_token()
         q = query.strip().replace("'", "''")
+        # Graph requires ConsistencyLevel: eventual + $count=true for $filter with
+        # startswith() across multiple properties (OR conditions). Without these headers
+        # Graph returns 400 "Request_UnsupportedQuery".
+        _eventual = {"ConsistencyLevel": "eventual"}
         filter_url = (
             f"{self._base_url}/users?"
             f"$select={_SEARCH_SELECT_FIELDS}"
             f"&$top={limit}"
+            f"&$count=true"
             f"&$filter=startswith(displayName,'{q}')"
             f" or startswith(mail,'{q}') or startswith(userPrincipalName,'{q}')"
-            f"&$orderby=displayName"
         )
-        data = self._request_with_retry(filter_url, token=token)
+        data = self._request_with_retry(filter_url, token=token, extra_headers=_eventual)
         results = data.get("value", [])
         if results:
             return results[:limit]
+        # Fallback: $search supports substring matching (not just startswith).
         search_url = (
             f"{self._base_url}/users?"
             f"$select={_SEARCH_SELECT_FIELDS}"
             f"&$top={limit}"
+            f"&$count=true"
             f"&$search=\"displayName:{q}\" OR \"mail:{q}\""
-            f"&$orderby=displayName"
         )
         headers = {
             "Authorization": f"Bearer {token}",
@@ -224,16 +233,19 @@ class GraphDirectoryClient:
         token = self._acquire_token()
         q = query.strip().replace("'", "''")
         _GROUP_SELECT = "id,displayName,mail,groupTypes,mailEnabled,securityEnabled,description"
-        # Only return mail-enabled groups (can receive email).
+        # ConsistencyLevel: eventual + $count=true required for $filter with startswith()
+        # on group properties — same constraint as user search.
+        _eventual = {"ConsistencyLevel": "eventual"}
         filter_url = (
             f"{self._base_url}/groups?"
             f"$select={_GROUP_SELECT}"
             f"&$top={limit}"
+            f"&$count=true"
             f"&$filter=mailEnabled eq true"
             f" and (startswith(displayName,'{q}') or startswith(mail,'{q}'))"
         )
         try:
-            data = self._request_with_retry(filter_url, token=token)
+            data = self._request_with_retry(filter_url, token=token, extra_headers=_eventual)
             results = data.get("value", [])
         except GraphPermissionError:
             raise
@@ -246,6 +258,7 @@ class GraphDirectoryClient:
             f"{self._base_url}/groups?"
             f"$select={_GROUP_SELECT}"
             f"&$top={limit}"
+            f"&$count=true"
             f"&$filter=mailEnabled eq true"
             f"&$search=\"displayName:{q}\" OR \"mail:{q}\""
         )

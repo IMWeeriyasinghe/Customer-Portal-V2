@@ -116,7 +116,7 @@ export function DirectoryOwnerCombobox({
         filterMode="server"
         onQueryChange={handleQueryChange}
         loading={loading}
-        menuWidth={360}
+        menuWidth={480}
         emptyMessage={query.trim().length >= MIN_QUERY && !loading ? "No matches found." : "Type to search…"}
       />
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
@@ -218,13 +218,13 @@ export function DirectoryRecipientCombobox({
         filterMode="server"
         onQueryChange={handleQueryChange}
         loading={loading}
-        menuWidth={360}
+        menuWidth={480}
         emptyMessage="No matches found."
       />
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
       {!groupsAvailable && (
         <p className="mt-1 text-xs text-amber-700">
-          Group search unavailable — individual users only.
+          Group search unavailable — searching individual users only. Contact your administrator to enable group search (requires Group.Read.All consent).
         </p>
       )}
     </div>

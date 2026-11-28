@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useAuthContext } from "@/lib/AuthContext";
+import { AuthenticatedImage } from "@/components/ui/AuthenticatedImage";
 import {
   api,
   ApiError,
@@ -62,7 +63,7 @@ function MyRequestCard({
   return (
     <li className="flex gap-3 rounded-xl border bg-white p-4" style={border}>
       {r.product_thumbnail_url ? (
-        <img
+        <AuthenticatedImage
           src={r.product_thumbnail_url}
           alt=""
           className="h-10 w-10 shrink-0 rounded-md object-cover"
@@ -119,7 +120,7 @@ function MyRequestDetail({
       <div className="rounded-xl border bg-white p-5" style={border}>
         <div className="flex gap-4">
           {r.product_thumbnail_url ? (
-            <img
+            <AuthenticatedImage
               src={r.product_thumbnail_url}
               alt=""
               className="h-20 w-20 shrink-0 rounded-lg object-cover"

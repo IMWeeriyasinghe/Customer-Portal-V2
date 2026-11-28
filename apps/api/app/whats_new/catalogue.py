@@ -52,6 +52,41 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.25.4",
+        title="Directory search and thumbnail fixes",
+        summary="Fixes organisation directory search for ticket owner and notification recipient selection, and resolves broken product thumbnails in the admin request list.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.25.4-directory-search",
+                title="Directory search now works correctly",
+                description=(
+                    "Ticket owner and notification recipient directory search now correctly "
+                    "finds users by name, partial name, or email address."
+                ),
+                category="merchandise",
+                icon="search",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
+                ),
+                route="/admin",
+            ),
+            Feature(
+                id="wn-2.25.4-thumbnails",
+                title="Product thumbnails in admin request list",
+                description=(
+                    "Product thumbnails now load correctly in the admin merchandise request list."
+                ),
+                category="merchandise",
+                icon="image",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
+                ),
+                route="/admin",
+            ),
+        ),
+    ),
+    Release(
         version="2.25.3",
         title="Merchandise UI improvements",
         summary="Product images now appear in My Requests, the admin request list has a cleaner card layout, and directory search fields now use a proper searchable combobox with group support.",
@@ -76,7 +111,7 @@ RELEASES: tuple[Release, ...] = (
                 title="Improved admin request cards",
                 description=(
                     "The admin merchandise request list now shows fulfilment stage, "
-                    "HubSpot link, and a compact visual card layout with product thumbnails."
+                    "ticket link, and a compact visual card layout with product thumbnails."
                 ),
                 category="merchandise",
                 icon="list",
