@@ -4,10 +4,13 @@ import { useEffect, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { config } from "@/lib/config";
 
-const LOCAL_MEDIA_PREFIX = "/api/v1/dashboard/media/";
+const AUTH_REQUIRED_PREFIXES = [
+  "/api/v1/dashboard/media/",
+  "/api/v1/merchandise/catalogue/images/",
+];
 
 function isLocallyStoredUrl(src: string): boolean {
-  return src.startsWith(LOCAL_MEDIA_PREFIX);
+  return AUTH_REQUIRED_PREFIXES.some((p) => src.startsWith(p));
 }
 
 /**
@@ -82,7 +85,7 @@ export function AuthenticatedImage({
         role="img"
         aria-label={`${alt || "Image"} unavailable`}
       >
-        <span className="text-xs">Image unavailable</span>
+        <span className="text-lg">🛍️</span>
       </div>
     );
   }

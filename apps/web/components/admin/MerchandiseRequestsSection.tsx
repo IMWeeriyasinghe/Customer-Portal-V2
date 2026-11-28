@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
+import { AuthenticatedImage } from "@/components/ui/AuthenticatedImage";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import {
@@ -67,10 +68,10 @@ function MerchandiseRequestCard({
   return (
     <li className="rounded-xl border bg-white overflow-hidden" style={border}>
       <div className="flex gap-3 p-3">
-        {/* Thumbnail */}
+        {/* Thumbnail — image endpoint requires auth; use AuthenticatedImage not <img> */}
         <div className="shrink-0">
           {r.thumbnail_url ? (
-            <img
+            <AuthenticatedImage
               src={r.thumbnail_url}
               alt=""
               className="h-14 w-14 rounded-lg object-cover"
