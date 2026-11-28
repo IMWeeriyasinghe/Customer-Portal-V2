@@ -220,10 +220,10 @@ class GraphDirectoryClient:
     def search_groups(self, query: str, *, limit: int = 15) -> list[dict]:
         """Search mail-enabled groups by display name or email.
 
-        Requires ``Group.Read.All`` application permission on the managed
-        identity.  Returns up to ``limit`` results.  Each result dict
-        includes at minimum:
-          id, displayName, mail, groupTypes, mailEnabled, securityEnabled.
+        Requires ``Group.ReadBasic.All`` application permission on the managed
+        identity (minimum; covers id, displayName, mail, groupTypes,
+        mailEnabled, securityEnabled, description).  Returns up to ``limit``
+        results.
 
         Raises ``GraphPermissionError`` on 401/403 (permission not consented).
         Returns ``[]`` on other non-fatal errors.

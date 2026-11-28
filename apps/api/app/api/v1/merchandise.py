@@ -1442,7 +1442,7 @@ def admin_directory_search_recipients(
     """Search Entra directory for both users and mail-enabled groups.
 
     Requires ``User.Read.All`` (always consented) for user results.
-    Requires ``Group.Read.All`` for group results — if that permission is
+    Requires ``Group.ReadBasic.All`` for group results — if that permission is
     not consented the group search silently returns an empty group list
     rather than raising an error (so user results still work).
     """
@@ -1475,7 +1475,7 @@ def admin_directory_search_recipients(
     except Exception as exc:  # noqa: BLE001
         logger.warning("directory recipient user search failed: %s", exc)
 
-    # Groups (Group.Read.All — may not be consented; degrade gracefully)
+    # Groups (Group.ReadBasic.All — may not be consented; degrade gracefully)
     group_search_available = True
     try:
         raw_groups = client.search_groups(query, limit=10)
@@ -1489,7 +1489,7 @@ def admin_directory_search_recipients(
             results.append(_group_from_graph(g))
     except GraphPermissionError:
         group_search_available = False
-        logger.info("Group.Read.All not consented — group search skipped for this tenant")
+        logger.info("Group.ReadBasic.All not consented — group search skipped for this tenant")
     except Exception as exc:  # noqa: BLE001
         logger.warning("directory group search failed: %s", exc)
 
