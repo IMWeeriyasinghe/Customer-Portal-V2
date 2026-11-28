@@ -52,6 +52,42 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.25.3",
+        title="Merchandise UI improvements",
+        summary="Product images now appear in My Requests, the admin request list has a cleaner card layout, and directory search fields now use a proper searchable combobox with group support.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.25.3-product-images",
+                title="Product images in My Requests",
+                description=(
+                    "Merchandise requests now show the product thumbnail in both My Requests "
+                    "and the admin management view."
+                ),
+                category="merchandise",
+                icon="image",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services/merchandise",
+            ),
+            Feature(
+                id="wn-2.25.3-admin-card",
+                title="Improved admin request cards",
+                description=(
+                    "The admin merchandise request list now shows fulfilment stage, "
+                    "HubSpot link, and a compact visual card layout with product thumbnails."
+                ),
+                category="merchandise",
+                icon="list",
+                applies=Applicability(
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
+                ),
+                route="/admin",
+            ),
+        ),
+    ),
+    Release(
         version="2.25.0",
         title="Client Services for Everyone + Fulfilment Tracking",
         summary="Client Services is now visible to all portal users, with live fulfilment stage tracking.",

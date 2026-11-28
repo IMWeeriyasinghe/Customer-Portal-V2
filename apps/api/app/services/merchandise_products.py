@@ -376,12 +376,16 @@ def resolve_selection(db: Session, product_id: uuid.UUID, variant_id: uuid.UUID)
     return ResolvedSelection(product, variant)
 
 
-def selection_snapshot(sel: ResolvedSelection) -> dict:
-    """What was requested, frozen at submission (plain JSON)."""
+def selection_snapshot(sel: ResolvedSelection, db: Session | None = None) -> dict:
+    """What was requested, frozen at submission (plain JSON).
+
+    Passing ``db`` captures the primary photo URL so My Requests and admin
+    views can display the image without an extra query at read time.
+    """
     p, v = sel.product, sel.variant
     measured = dict((p.measurements or {}).get(v.size or UNSIZED_KEY, {}))
     measured.update(v.measurements or {})
-    return {
+    snap: dict = {
         "product_name": p.name,
         "product_type": p.product_type,
         "product_sku": p.sku,
@@ -391,3 +395,37 @@ def selection_snapshot(sel: ResolvedSelection) -> dict:
         "variant_sku": v.sku,
         "measurements_cm": measured,
     }
+    if db is not None:
+        primary = (
+            db.query(MerchandiseProductImage)
+            .filter(
+                MerchandiseProductImage.product_id == p.id,
+                MerchandiseProductImage.kind == IMAGE_KIND_PHOTO,
+            )
+            .order_by(MerchandiseProductImage.display_order, MerchandiseProductImage.created_at)
+            .first()
+        )
+        if primary is not None:
+            snap["product_image_id"] = str(primary.id)
+            snap["product_image_url"] = f"{IMAGE_URL_PREFIX}{primary.id}?v={primary.sha256[:12]}"
+    return snap
+
+
+def primary_image_url_for_product(db: Session, product_id: uuid.UUID) -> str | None:
+    """Return the primary photo URL for a product, or None if no photo exists.
+
+    Used to resolve images for historical requests whose snapshot pre-dates
+    image capture.
+    """
+    img = (
+        db.query(MerchandiseProductImage)
+        .filter(
+            MerchandiseProductImage.product_id == product_id,
+            MerchandiseProductImage.kind == IMAGE_KIND_PHOTO,
+        )
+        .order_by(MerchandiseProductImage.display_order, MerchandiseProductImage.created_at)
+        .first()
+    )
+    if img is None:
+        return None
+    return f"{IMAGE_URL_PREFIX}{img.id}?v={img.sha256[:12]}"

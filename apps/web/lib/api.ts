@@ -477,6 +477,24 @@ export interface AdminMerchandiseRequestPage {
   page_size: number;
 }
 
+/** v2.25.1 enriched list item — includes thumbnail, fulfilment stage, HubSpot URL. */
+export interface AdminMerchandiseRequestListItem extends AdminMerchandiseRequest {
+  thumbnail_url: string | null;
+  fulfilment_stage: string | null;
+  fulfilment_stage_name: string | null;
+  fulfilment_last_sync_at: string | null;
+  hubspot_ticket_url: string | null;
+  last_attempt_at: string | null;
+  reconciled_at: string | null;
+}
+
+export interface AdminMerchandiseRequestListPage {
+  items: AdminMerchandiseRequestListItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 /** v2.25.0 customer-facing request (no internal fields). */
 export interface MerchandiseMyRequestOut {
   id: string;
@@ -571,6 +589,24 @@ export interface DirectoryOwnerMatch extends DirectoryPerson {
   hubspot_owner_id: string | null;
   hubspot_owner_active: boolean;
   hubspot_match_status: "matched" | "inactive" | "no_match";
+}
+
+export interface DirectoryRecipient {
+  object_id: string;
+  display_name: string;
+  email: string | null;
+  upn: string | null;
+  recipient_type: "person" | "group";
+  job_title: string | null;
+  department: string | null;
+  has_photo: boolean;
+  is_unified: boolean;
+}
+
+export interface DirectoryRecipientSearchResult {
+  results: DirectoryRecipient[];
+  query: string;
+  group_search_available: boolean;
 }
 
 export interface AdminClientDocumentPage {
@@ -2332,6 +2368,18 @@ export const api = {
     const qs = p.toString();
     return apiFetch<AdminMerchandiseRequestPage>(`/api/v1/admin/merchandise-requests${qs ? `?${qs}` : ""}`, auth);
   },
+  listAdminMerchandiseRequestsEnriched: (
+    auth: AuthHeaders,
+    opts: { status?: string; page?: number; pageSize?: number; clientId?: string } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.status) p.set("status", opts.status);
+    if (opts.page) p.set("page", String(opts.page));
+    if (opts.pageSize) p.set("page_size", String(opts.pageSize));
+    if (opts.clientId) p.set("client_id", opts.clientId);
+    const qs = p.toString();
+    return apiFetch<AdminMerchandiseRequestListPage>(`/api/v1/admin/merchandise-requests/enriched${qs ? `?${qs}` : ""}`, auth);
+  },
   checkHubSpotSetup: (auth: AuthHeaders) =>
     apiFetch<HubSpotCheck>("/api/v1/admin/merchandise-requests/hubspot-check", auth),
   reconcileMerchandiseRequest: (auth: AuthHeaders, id: string) =>
@@ -2823,6 +2871,8 @@ export const api = {
     }),
 
   // --- v2.25.2: Entra directory search ---
+  searchDirectoryRecipients: (auth: AuthHeaders, q: string) =>
+    apiFetch<DirectoryRecipientSearchResult>(`/api/v1/admin/merchandise-requests/directory/search-recipients?q=${encodeURIComponent(q)}`, auth),
   searchDirectory: (auth: AuthHeaders, q: string) =>
     apiFetch<DirectorySearchResult>(`/api/v1/admin/merchandise-requests/directory/search?q=${encodeURIComponent(q)}`, auth),
   searchDirectoryOwners: (auth: AuthHeaders, q: string) =>
