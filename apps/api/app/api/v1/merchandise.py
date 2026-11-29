@@ -737,10 +737,11 @@ except ImportError:
     _owners_cache = {}  # type: ignore[assignment]
 
 
-def _hubspot_ticket_url(ticket_id: str | None) -> str | None:
+def _hubspot_ticket_url(ticket_id: str | None, portal_id: str = "") -> str | None:
     if not ticket_id:
         return None
-    return f"https://app.hubspot.com/contacts/deals/{ticket_id}"
+    pid = portal_id or "0"
+    return f"https://app.hubspot.com/contacts/{pid}/record/0-5/{ticket_id}"
 
 
 def _thumbnail_url_from_snapshot(snapshot: dict | None) -> str | None:
@@ -989,6 +990,7 @@ def admin_link(
 def _admin_list_item_out(
     db: Session,
     rows: list[MerchandiseRequest],
+    portal_id: str = "",
 ) -> list[AdminMerchandiseRequestListItem]:
     artworks = _artworks(db, [r.id for r in rows])
     names = (
@@ -1028,7 +1030,7 @@ def _admin_list_item_out(
             fulfilment_stage_name=r.fulfilment_stage_name,
             fulfilment_last_sync_at=r.fulfilment_last_sync_at,
             thumbnail_url=_resolve_thumbnail(db, r),
-            hubspot_ticket_url=_hubspot_ticket_url(r.hubspot_ticket_id),
+            hubspot_ticket_url=_hubspot_ticket_url(r.hubspot_ticket_id, portal_id),
         )
         for r in rows
     ]
@@ -1042,6 +1044,7 @@ def admin_list_requests_enriched(
     client_id: uuid.UUID | None = Query(default=None),
     admin: User = Depends(_view),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AdminMerchandiseRequestListPage:
     """Enriched paginated list with fulfilment stage, thumbnail, HubSpot URL."""
     query = db.query(MerchandiseRequest)
@@ -1059,7 +1062,7 @@ def admin_list_requests_enriched(
         .all()
     )
     return AdminMerchandiseRequestListPage(
-        items=_admin_list_item_out(db, rows),
+        items=_admin_list_item_out(db, rows, portal_id=settings.hubspot_expected_portal_id),
         total=total,
         page=page,
         page_size=page_size,
@@ -1071,6 +1074,7 @@ def admin_get_request_detail(
     request_id: uuid.UUID,
     admin: User = Depends(_view),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AdminMerchandiseRequestDetailOut:
     """Enriched detail view with fulfilment timeline (stage transitions + notification events)."""
     req = _admin_get(db, request_id)
@@ -1121,7 +1125,7 @@ def admin_get_request_detail(
         fulfilment_stage_name=req.fulfilment_stage_name,
         fulfilment_last_sync_at=req.fulfilment_last_sync_at,
         thumbnail_url=_resolve_thumbnail(db, req),
-        hubspot_ticket_url=_hubspot_ticket_url(req.hubspot_ticket_id),
+        hubspot_ticket_url=_hubspot_ticket_url(req.hubspot_ticket_id, settings.hubspot_expected_portal_id),
         stage_transitions=[
             StageTransitionOut(
                 id=t.id,

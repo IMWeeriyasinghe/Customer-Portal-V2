@@ -90,14 +90,14 @@ def _new_request_html(req: MerchandiseRequest, portal_url: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     display_name = req.custom_item_name or item_label
-    request_url = f"{portal_url}/admin/merchandise-requests/{req.id}" if portal_url else ""
+    request_url = f"{portal_url}/admin?tab=merchandise&request={req.id}" if portal_url else ""
     link_html = (
         f'<a href="{request_url}" style="color:#E84C1E;">View request →</a>'
         if request_url else ""
     )
     return f"""<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>New Merchandise Request – {req.reference}</title></head>  # noqa: RUF001 E501
+<head><meta charset="UTF-8"><title>New Merchandise Request – {req.reference}</title></head>
 <body style="margin:0;padding:0;background:#f5f5f5;font-family:Arial,Helvetica,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f5;padding:32px 0;">
 <tr><td align="center">
@@ -154,7 +154,7 @@ def _new_request_text(req: MerchandiseRequest) -> str:
 
 def _stage_transition_html(req: MerchandiseRequest, transition: MerchandiseStageTransition, portal_url: str) -> str:  # noqa: E501
     stage_name = transition.to_stage_name or transition.to_stage
-    request_url = f"{portal_url}/services/merchandise" if portal_url else ""
+    request_url = f"{portal_url}/services/merchandise?tab=requests" if portal_url else ""
     link_html = (
         f'<a href="{request_url}" style="color:#E84C1E;">View your requests →</a>'
         if request_url else ""
@@ -167,7 +167,7 @@ def _stage_transition_html(req: MerchandiseRequest, transition: MerchandiseStage
     display_name = req.custom_item_name or item_label
     return f"""<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>Your Merchandise Request – {req.reference}</title></head>  # noqa: RUF001 E501
+<head><meta charset="UTF-8"><title>Your Merchandise Request – {req.reference}</title></head>
 <body style="margin:0;padding:0;background:#f5f5f5;font-family:Arial,Helvetica,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f5;padding:32px 0;">
 <tr><td align="center">
@@ -299,29 +299,25 @@ def _process_event(
         html_body = _new_request_html(req, portal_url)
         text_body = _new_request_text(req)
 
-        delivered: list[str] = []
-        any_error = False
-        for recipient in emails:
-            msg = MailMessage(
-                to=recipient,
-                subject=subject,
-                html_body=html_body,
-                text_body=text_body,
-                correlation_id=str(event.id),
-                policy_approved=True,
-                inline_images=(_logo_image(),),
-            )
-            try:
-                result = transport.send(msg)
-                if result.status in ("submitted", "logged"):
-                    delivered.append(recipient)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("notification send failed for %s: %s", recipient, exc)
-                any_error = True
-
-        if not delivered and any_error:
+        deduped = list(dict.fromkeys(e for e in emails if e))
+        msg = MailMessage(
+            to=deduped[0],
+            to_list=tuple(deduped),
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+            correlation_id=str(event.id),
+            policy_approved=True,
+            inline_images=(_logo_image(),),
+        )
+        try:
+            result = transport.send(msg)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification send failed: %s", exc)
             return _ST_RETRY
-        event.delivered_to = json.dumps({"emails": delivered})
+        if result.status not in ("submitted", "logged"):
+            return _ST_RETRY
+        event.delivered_to = json.dumps({"emails": deduped})
         event.sent_at = now
         return _ST_SIMULATED if transport.name == "null" else _ST_SENT
 
@@ -352,29 +348,25 @@ def _process_event(
         html_body = _stage_transition_html(req, transition, portal_url)
         text_body = _stage_transition_text(req, transition)
 
-        delivered = []
-        any_error = False
-        for recipient in emails:
-            msg = MailMessage(
-                to=recipient,
-                subject=subject,
-                html_body=html_body,
-                text_body=text_body,
-                correlation_id=str(event.id),
-                policy_approved=True,
-                inline_images=(_logo_image(),),
-            )
-            try:
-                result = transport.send(msg)
-                if result.status in ("submitted", "logged"):
-                    delivered.append(recipient)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("notification send failed for %s: %s", recipient, exc)
-                any_error = True
-
-        if not delivered and any_error:
+        deduped = list(dict.fromkeys(e for e in emails if e))
+        msg = MailMessage(
+            to=deduped[0],
+            to_list=tuple(deduped),
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+            correlation_id=str(event.id),
+            policy_approved=True,
+            inline_images=(_logo_image(),),
+        )
+        try:
+            result = transport.send(msg)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification send failed: %s", exc)
             return _ST_RETRY
-        event.delivered_to = json.dumps({"emails": delivered})
+        if result.status not in ("submitted", "logged"):
+            return _ST_RETRY
+        event.delivered_to = json.dumps({"emails": deduped})
         event.sent_at = now
         return _ST_SIMULATED if transport.name == "null" else _ST_SENT
 

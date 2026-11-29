@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
-import { AuthenticatedImage } from "@/components/ui/AuthenticatedImage";
+import { MerchandiseItemImage } from "@/components/ui/MerchandiseItemImage";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import {
@@ -51,12 +51,14 @@ function MerchandiseRequestCard({
   busyId,
   onAction,
   border,
+  highlighted = false,
 }: {
   r: AdminMerchandiseRequestListItem;
   viewAsActive: boolean;
   busyId: string | null;
   onAction: (action: "reconcile" | "resolve", id: string, mode?: "link" | "release") => void;
   border: { borderColor: string };
+  highlighted?: boolean;
 }) {
   const busy = busyId === r.id;
   const statusLabel = STATUSES.find((s) => s.value === r.status)?.label ?? r.status;
@@ -66,21 +68,19 @@ function MerchandiseRequestCard({
     : r.item_label + (r.custom_item_name ? `: ${r.custom_item_name}` : "");
 
   return (
-    <li className="rounded-xl border bg-white overflow-hidden" style={border}>
+    <li
+      id={`merch-req-${r.id}`}
+      className={`rounded-xl border bg-white overflow-hidden${highlighted ? " ring-2 ring-orange-400" : ""}`}
+      style={border}
+    >
       <div className="flex gap-3 p-3">
         {/* Thumbnail — image endpoint requires auth; use AuthenticatedImage not <img> */}
         <div className="shrink-0">
-          {r.thumbnail_url ? (
-            <AuthenticatedImage
-              src={r.thumbnail_url}
-              alt=""
-              className="h-14 w-14 rounded-lg object-cover"
-            />
-          ) : (
-            <div className="h-14 w-14 rounded-lg bg-slate-100 flex items-center justify-center">
-              <span className="text-2xl">🛍️</span>
-            </div>
-          )}
+          <MerchandiseItemImage
+            itemKey={r.item_key}
+            thumbnailUrl={r.thumbnail_url}
+            className="h-14 w-14 rounded-lg"
+          />
         </div>
 
         {/* Main info */}
@@ -246,10 +246,12 @@ export function MerchandiseRequestsSection({
   headers,
   active,
   viewAsActive,
+  initialOpenRequestId,
 }: {
   headers: AuthHeaders;
   active: boolean;
   viewAsActive: boolean;
+  initialOpenRequestId?: string;
 }) {
   const [adminTab, setAdminTab] = useState<"requests" | "settings">("requests");
   const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
@@ -292,6 +294,12 @@ export function MerchandiseRequestsSection({
   useEffect(() => {
     if (active) void load();
   }, [active, load]);
+
+  useEffect(() => {
+    if (!initialOpenRequestId || loading || items.length === 0) return;
+    const el = document.getElementById(`merch-req-${initialOpenRequestId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [initialOpenRequestId, loading, items]);
 
   async function run(id: string, action: () => Promise<AdminMerchandiseRequest>, done: (r: AdminMerchandiseRequest) => string) {
     setBusyId(id);
@@ -404,6 +412,7 @@ export function MerchandiseRequestsSection({
                 r={r}
                 viewAsActive={viewAsActive}
                 busyId={busyId}
+                highlighted={r.id === initialOpenRequestId}
                 onAction={(action, id, mode) => {
                   if (action === "reconcile") {
                     void run(
@@ -667,6 +676,7 @@ function HubSpotOwnerPanel({
       <p className="mt-0.5 text-sm text-slate-500">
         Search the organisation directory to find the person who should own new HubSpot tickets.
         The selected person must have an active HubSpot account.
+        HubSpot tickets support one owner — this setting controls the default for all new requests.
       </p>
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>

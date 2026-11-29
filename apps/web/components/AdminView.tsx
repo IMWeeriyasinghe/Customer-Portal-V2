@@ -1738,6 +1738,7 @@ export function AdminView() {
           headers={headers}
           active={activeCategory === SECTION_CATEGORY["admin-merchandise"]}
           viewAsActive={Boolean(me?.viewing_as)}
+          initialOpenRequestId={searchParams.get("request") ?? undefined}
         />
       </section>
 

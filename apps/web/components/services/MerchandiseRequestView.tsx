@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { useAuthContext } from "@/lib/AuthContext";
-import { AuthenticatedImage } from "@/components/ui/AuthenticatedImage";
+import { MerchandiseItemImage } from "@/components/ui/MerchandiseItemImage";
 import {
   api,
   ApiError,
@@ -62,15 +62,12 @@ function MyRequestCard({
   const title = [r.item_display_name, r.product_name, r.variant_description].filter(Boolean).join(" — ");
   return (
     <li className="flex gap-3 rounded-xl border bg-white p-4" style={border}>
-      {r.product_thumbnail_url ? (
-        <AuthenticatedImage
-          src={r.product_thumbnail_url}
-          alt=""
-          className="h-10 w-10 shrink-0 rounded-md object-cover"
-        />
-      ) : (
-        <div className="h-10 w-10 shrink-0 rounded-md bg-slate-100" />
-      )}
+      <MerchandiseItemImage
+        itemKey={r.item_key}
+        thumbnailUrl={r.product_thumbnail_url}
+        className="h-10 w-10 shrink-0 rounded-md"
+        iconSize="text-xl"
+      />
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>{title}</p>
         <p className="text-slate-600">{r.client_name} · Qty {r.quantity}</p>
@@ -119,15 +116,12 @@ function MyRequestDetail({
       </button>
       <div className="rounded-xl border bg-white p-5" style={border}>
         <div className="flex gap-4">
-          {r.product_thumbnail_url ? (
-            <AuthenticatedImage
-              src={r.product_thumbnail_url}
-              alt=""
-              className="h-20 w-20 shrink-0 rounded-lg object-cover"
-            />
-          ) : (
-            <div className="h-20 w-20 shrink-0 rounded-lg bg-slate-100" />
-          )}
+          <MerchandiseItemImage
+            itemKey={r.item_key}
+            thumbnailUrl={r.product_thumbnail_url}
+            className="h-20 w-20 shrink-0 rounded-lg"
+            iconSize="text-3xl"
+          />
           <div className="text-sm">
             <p className="text-lg font-semibold" style={{ color: "var(--dt-text-primary)" }}>
               {[r.item_display_name, r.product_name, r.variant_description].filter(Boolean).join(" — ")}

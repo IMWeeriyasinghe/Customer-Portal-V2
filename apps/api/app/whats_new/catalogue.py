@@ -52,6 +52,32 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.25.5",
+        title="Notification and fulfilment link fixes",
+        summary=(
+            "Fixes fulfilment ticket links, notification deep-links, "
+            "email rendering artefacts, and adds category icons to merchandise images."
+        ),
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.25.5-category-icons",
+                title="Category icons for merchandise items",
+                description=(
+                    "Merchandise requests without a product image now show a category icon "
+                    "(gift voucher, hamper, wellness pack, branded merchandise) "
+                    "instead of a plain grey placeholder."
+                ),
+                category="merchandise",
+                icon="image",
+                applies=Applicability(
+                    client_services=(SERVICE_MERCHANDISE,),
+                ),
+                route="/services/merchandise",
+            ),
+        ),
+    ),
+    Release(
         version="2.25.4",
         title="Directory search and thumbnail fixes",
         summary="Fixes organisation directory search for ticket owner and notification recipient selection, and resolves broken product thumbnails in the admin request list.",

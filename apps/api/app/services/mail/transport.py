@@ -67,6 +67,10 @@ class MailMessage:
     cc: tuple[str, ...] = ()
     # Inline (cid:) images referenced by the HTML body.
     inline_images: tuple[InlineImage, ...] = ()
+    # When set, overrides `to` and sends a single email to all listed addresses
+    # in one Graph toRecipients array. `to` must still be supplied for compat
+    # but is ignored by the transport when to_list is non-empty.
+    to_list: tuple[str, ...] = ()
 
 
 # The invitation email's brand logo, embedded as an inline cid: attachment so
@@ -149,12 +153,14 @@ def _guard_allowlist(message: MailMessage, settings: Settings) -> None:
     # production policy - neither is in the env MAIL_ALLOWLIST).
     if message.policy_approved:
         return
-    if not _allowlisted(message.to, settings):
-        # User-facing: no internal configuration names / env-var instructions.
-        raise NotAllowlistedError(
-            "Invitation not sent. This email address is not currently approved for "
-            "portal invitations. Add it to the Mail Allowlist and try again."
-        )
+    recipients = list(message.to_list) if message.to_list else [message.to]
+    for addr in recipients:
+        if not _allowlisted(addr, settings):
+            # User-facing: no internal configuration names / env-var instructions.
+            raise NotAllowlistedError(
+                "Invitation not sent. This email address is not currently approved for "
+                "portal invitations. Add it to the Mail Allowlist and try again."
+            )
 
 
 class NullMailTransport:
@@ -173,10 +179,11 @@ class NullMailTransport:
 
     def send(self, message: MailMessage) -> MailResult:
         _guard_allowlist(message, self._settings)
+        to_field = list(message.to_list) if message.to_list else message.to
         record = {
             "at": datetime.now(UTC).isoformat(),
             "transport": "null",
-            "to": message.to,
+            "to": to_field,
             "cc": list(message.cc),
             "subject": message.subject,
             "correlation_id": message.correlation_id,
@@ -187,7 +194,8 @@ class NullMailTransport:
                 fh.write(json.dumps(record) + "\n")
         except OSError:  # pragma: no cover - never fail a send on a log write
             logger.warning("dev_outbox write failed", exc_info=True)
-        logger.info("NullMailTransport 'sent' to %s (subject=%r)", message.to, message.subject)
+        log_to = ", ".join(message.to_list) if message.to_list else message.to
+        logger.info("NullMailTransport 'sent' to %s (subject=%r)", log_to, message.subject)
         return MailResult(status="logged", provider_message_id="", detail="null transport - nothing sent")
 
     def health(self) -> dict:
@@ -271,10 +279,11 @@ class GraphMailTransport:
                 detail=f"managed-identity token acquisition failed: {type(exc).__name__}",
             )
 
+        to_addresses = list(message.to_list) if message.to_list else [message.to]
         graph_message: dict = {
             "subject": message.subject,
             "body": {"contentType": "HTML", "content": message.html_body},
-            "toRecipients": [{"emailAddress": {"address": message.to}}],
+            "toRecipients": [{"emailAddress": {"address": addr}} for addr in to_addresses],
         }
         # MAIL_FROM_NAME is a server-side Settings value - a caller/request
         # can never supply or override it. Sanitized defensively (strips
@@ -320,8 +329,9 @@ class GraphMailTransport:
 
         status_code = getattr(resp, "status_code", 0)
         if status_code == 202:
+            log_to = ", ".join(to_addresses)
             logger.info(
-                "GraphMailTransport submitted invitation to %s from %s (HTTP 202)", message.to, mailbox
+                "GraphMailTransport submitted message to %s from %s (HTTP 202)", log_to, mailbox
             )
             return MailResult(
                 status="submitted",
