@@ -495,6 +495,12 @@ export interface AdminMerchandiseRequestListPage {
   page_size: number;
 }
 
+/** v2.25.5 enriched detail — includes fulfilment timeline and notification events. */
+export interface AdminMerchandiseRequestDetailOut extends AdminMerchandiseRequestListItem {
+  stage_transitions: StageTransitionOut[];
+  notification_events: NotificationEventSummaryOut[];
+}
+
 /** v2.25.0 customer-facing request (no internal fields). */
 export interface MerchandiseMyRequestOut {
   id: string;
@@ -2380,6 +2386,8 @@ export const api = {
     const qs = p.toString();
     return apiFetch<AdminMerchandiseRequestListPage>(`/api/v1/admin/merchandise-requests/enriched${qs ? `?${qs}` : ""}`, auth);
   },
+  getAdminMerchandiseRequestDetail: (auth: AuthHeaders, id: string) =>
+    apiFetch<AdminMerchandiseRequestDetailOut>(`/api/v1/admin/merchandise-requests/${id}/detail`, auth),
   checkHubSpotSetup: (auth: AuthHeaders) =>
     apiFetch<HubSpotCheck>("/api/v1/admin/merchandise-requests/hubspot-check", auth),
   reconcileMerchandiseRequest: (auth: AuthHeaders, id: string) =>

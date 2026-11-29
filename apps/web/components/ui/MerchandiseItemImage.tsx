@@ -27,18 +27,20 @@ export function MerchandiseItemImage({
   className = "h-14 w-14 rounded-lg",
   iconSize = "text-2xl",
 }: MerchandiseItemImageProps) {
+  const iconFallback = (
+    <div className={`${className} bg-slate-100 flex items-center justify-center`}>
+      <span className={iconSize}>{categoryIcon(itemKey)}</span>
+    </div>
+  );
   if (thumbnailUrl) {
     return (
       <AuthenticatedImage
         src={thumbnailUrl}
         alt=""
         className={`${className} object-cover`}
+        fallback={iconFallback}
       />
     );
   }
-  return (
-    <div className={`${className} bg-slate-100 flex items-center justify-center`}>
-      <span className={iconSize}>{categoryIcon(itemKey)}</span>
-    </div>
-  );
+  return iconFallback;
 }

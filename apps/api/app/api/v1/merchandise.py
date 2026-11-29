@@ -738,10 +738,9 @@ except ImportError:
 
 
 def _hubspot_ticket_url(ticket_id: str | None, portal_id: str = "") -> str | None:
-    if not ticket_id:
+    if not ticket_id or not portal_id:
         return None
-    pid = portal_id or "0"
-    return f"https://app.hubspot.com/contacts/{pid}/record/0-5/{ticket_id}"
+    return f"https://app.hubspot.com/contacts/{portal_id}/record/0-5/{ticket_id}"
 
 
 def _thumbnail_url_from_snapshot(snapshot: dict | None) -> str | None:

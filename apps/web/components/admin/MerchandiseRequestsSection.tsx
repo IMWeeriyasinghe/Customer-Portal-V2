@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
 import { MerchandiseItemImage } from "@/components/ui/MerchandiseItemImage";
@@ -10,12 +10,15 @@ import {
   api,
   ApiError,
   type AdminMerchandiseRequest,
+  type AdminMerchandiseRequestDetailOut,
   type AdminMerchandiseRequestListItem,
   type AuthHeaders,
   type DirectoryOwnerMatch,
   type HubSpotCheck,
   type HubSpotCheckItem,
   type MerchandiseStatus,
+  type NotificationEventSummaryOut,
+  type StageTransitionOut,
 } from "@/lib/api";
 import { DirectoryOwnerCombobox, DirectoryRecipientCombobox } from "@/components/admin/DirectoryCombobox";
 import type { DirectoryRecipient } from "@/lib/api";
@@ -50,6 +53,7 @@ function MerchandiseRequestCard({
   viewAsActive,
   busyId,
   onAction,
+  onViewDetail,
   border,
   highlighted = false,
 }: {
@@ -57,6 +61,7 @@ function MerchandiseRequestCard({
   viewAsActive: boolean;
   busyId: string | null;
   onAction: (action: "reconcile" | "resolve", id: string, mode?: "link" | "release") => void;
+  onViewDetail: (id: string) => void;
   border: { borderColor: string };
   highlighted?: boolean;
 }) {
@@ -125,6 +130,13 @@ function MerchandiseRequestCard({
               HubSpot ↗
             </a>
           )}
+          <button
+            type="button"
+            onClick={() => onViewDetail(r.id)}
+            className="text-xs text-slate-500 hover:text-slate-800 underline-offset-2 hover:underline"
+          >
+            Details →
+          </button>
         </div>
       </div>
 
@@ -235,6 +247,207 @@ function ResolutionPanel({
   );
 }
 
+const NOTIF_STATUS_STYLE: Record<string, string> = {
+  sent: "bg-green-100 text-green-900",
+  simulated: "bg-slate-100 text-slate-700",
+  skipped: "bg-yellow-100 text-yellow-900",
+  failed: "bg-red-100 text-red-800",
+  retry: "bg-orange-100 text-orange-900",
+  processing: "bg-blue-100 text-blue-900",
+  pending: "bg-gray-100 text-gray-700",
+  uncertain: "bg-purple-100 text-purple-800",
+};
+
+function MerchandiseDetailDrawer({
+  id,
+  headers,
+  onClose,
+  border,
+}: {
+  id: string;
+  headers: AuthHeaders;
+  onClose: () => void;
+  border: { borderColor: string };
+}) {
+  const [detail, setDetail] = useState<AdminMerchandiseRequestDetailOut | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    setError(null);
+    api
+      .getAdminMerchandiseRequestDetail(headers, id)
+      .then((d) => {
+        setDetail(d);
+        setLoading(false);
+      })
+      .catch((e) => {
+        setError(e instanceof ApiError ? e.message : "Could not load request details.");
+        setLoading(false);
+      });
+  }, [id, headers]);
+
+  const snap = detail?.product_snapshot;
+  const transitions: StageTransitionOut[] = detail?.stage_transitions ?? [];
+  const notifEvents: NotificationEventSummaryOut[] = detail?.notification_events ?? [];
+
+  return (
+    <div className="rounded-xl border bg-white mt-2" style={border}>
+      <div className="flex items-center justify-between px-4 py-3 border-b" style={border}>
+        <h3 className="font-semibold text-sm" style={{ color: "var(--dt-text-primary)" }}>
+          Request Details{detail ? ` — ${detail.reference}` : ""}
+        </h3>
+        <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 text-lg leading-none px-1">
+          ✕
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="p-4 text-sm text-slate-500">Loading…</div>
+      ) : error ? (
+        <div className="p-4 text-sm text-red-700">{error}</div>
+      ) : detail ? (
+        <div className="p-4 space-y-4 text-sm">
+          {/* Product info */}
+          <section>
+            <h4 className="font-medium text-xs uppercase text-slate-500 mb-2">Product</h4>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-slate-500">Item type</dt>
+              <dd className="font-medium">{detail.item_label}{detail.custom_item_name ? `: ${detail.custom_item_name}` : ""}</dd>
+              {snap?.product_name && (
+                <>
+                  <dt className="text-slate-500">Product</dt>
+                  <dd>{snap.product_name}</dd>
+                </>
+              )}
+              {snap?.variant_label && (
+                <>
+                  <dt className="text-slate-500">Variant</dt>
+                  <dd>{snap.variant_label}</dd>
+                </>
+              )}
+              {snap?.size && (
+                <>
+                  <dt className="text-slate-500">Size</dt>
+                  <dd>{snap.size}</dd>
+                </>
+              )}
+              {snap?.colour && (
+                <>
+                  <dt className="text-slate-500">Colour</dt>
+                  <dd>{snap.colour}</dd>
+                </>
+              )}
+              {(snap?.product_sku || snap?.variant_sku) && (
+                <>
+                  <dt className="text-slate-500">SKU</dt>
+                  <dd className="font-mono text-xs">{snap.variant_sku ?? snap.product_sku}</dd>
+                </>
+              )}
+              {snap?.measurements_cm && Object.keys(snap.measurements_cm).length > 0 && (
+                <>
+                  <dt className="text-slate-500">Measurements</dt>
+                  <dd>{Object.entries(snap.measurements_cm).map(([k, v]) => `${k}: ${v}cm`).join(", ")}</dd>
+                </>
+              )}
+              <dt className="text-slate-500">Quantity</dt>
+              <dd>{detail.quantity ?? 1}</dd>
+              {detail.comment && (
+                <>
+                  <dt className="text-slate-500">Special req.</dt>
+                  <dd className="whitespace-pre-wrap">{detail.comment}</dd>
+                </>
+              )}
+            </dl>
+          </section>
+
+          {/* Artwork */}
+          {detail.artwork && (
+            <section>
+              <h4 className="font-medium text-xs uppercase text-slate-500 mb-2">Artwork</h4>
+              <div className="flex items-center gap-3">
+                <span className="text-slate-700 text-xs font-mono">{detail.artwork.original_filename}</span>
+                <span className="text-slate-400 text-xs">({(detail.artwork.size_bytes / 1024).toFixed(0)} KB)</span>
+              </div>
+            </section>
+          )}
+
+          {/* Requester */}
+          <section>
+            <h4 className="font-medium text-xs uppercase text-slate-500 mb-2">Requester</h4>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-slate-500">Name</dt>
+              <dd>{detail.requester_name}</dd>
+              <dt className="text-slate-500">Email</dt>
+              <dd>{detail.requester_email}</dd>
+              <dt className="text-slate-500">Client</dt>
+              <dd>{detail.client_name}</dd>
+              <dt className="text-slate-500">Submitted</dt>
+              <dd>{formatDate(detail.submitted_at ?? detail.created_at)}</dd>
+            </dl>
+          </section>
+
+          {/* Fulfilment stage history */}
+          <section>
+            <h4 className="font-medium text-xs uppercase text-slate-500 mb-2">
+              Stage History {transitions.length > 0 ? `(${transitions.length})` : ""}
+            </h4>
+            {transitions.length === 0 ? (
+              <p className="text-slate-400 text-xs">No stage transitions recorded yet.</p>
+            ) : (
+              <ol className="space-y-1.5">
+                {transitions.map((t) => (
+                  <li key={t.id} className="flex items-start gap-2 text-xs">
+                    <span className="mt-0.5 h-2 w-2 rounded-full bg-orange-400 shrink-0" />
+                    <div>
+                      <span className="font-medium">{t.to_stage_name ?? t.to_stage}</span>
+                      {t.from_stage && (
+                        <span className="text-slate-400"> from {t.from_stage}</span>
+                      )}
+                      <span className="text-slate-400 ml-1">· {formatDate(t.observed_at)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          {/* Notification history */}
+          <section>
+            <h4 className="font-medium text-xs uppercase text-slate-500 mb-2">
+              Notifications {notifEvents.length > 0 ? `(${notifEvents.length})` : ""}
+            </h4>
+            {notifEvents.length === 0 ? (
+              <p className="text-slate-400 text-xs">No notification events.</p>
+            ) : (
+              <ol className="space-y-1.5">
+                {notifEvents.map((n) => (
+                  <li key={n.id} className="flex items-center gap-2 text-xs flex-wrap">
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-medium ${NOTIF_STATUS_STYLE[n.status] ?? "bg-slate-100 text-slate-600"}`}
+                    >
+                      {n.status}
+                    </span>
+                    <span className="text-slate-600">{n.event_type.replace(/_/g, " ")}</span>
+                    {n.sent_at && <span className="text-slate-400">· {formatDate(n.sent_at)}</span>}
+                    {n.recipient_count != null && (
+                      <span className="text-slate-400">· {n.recipient_count} recipient{n.recipient_count !== 1 ? "s" : ""}</span>
+                    )}
+                    {n.attempts > 1 && (
+                      <span className="text-slate-400">· {n.attempts} attempts</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Management → Merchandise Requests (merchandise_requests.view). A read-only
  * log plus the reconciliation tools for requests whose HubSpot outcome is
@@ -265,6 +478,7 @@ export function MerchandiseRequestsSection({
   const [resolving, setResolving] = useState<{ id: string; mode: "release" | "link" } | null>(null);
   const [note, setNote] = useState("");
   const [ticketId, setTicketId] = useState("");
+  const [selectedDetailId, setSelectedDetailId] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const generation = useRef(0);
 
@@ -296,7 +510,9 @@ export function MerchandiseRequestsSection({
   }, [active, load]);
 
   useEffect(() => {
-    if (!initialOpenRequestId || loading || items.length === 0) return;
+    if (!initialOpenRequestId || loading) return;
+    setSelectedDetailId(initialOpenRequestId);
+    if (items.length === 0) return;
     const el = document.getElementById(`merch-req-${initialOpenRequestId}`);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [initialOpenRequestId, loading, items]);
@@ -407,27 +623,37 @@ export function MerchandiseRequestsSection({
         <>
           <ul className="space-y-2" aria-label="Merchandise requests" aria-busy={loading}>
             {items.map((r) => (
-              <MerchandiseRequestCard
-                key={r.id}
-                r={r}
-                viewAsActive={viewAsActive}
-                busyId={busyId}
-                highlighted={r.id === initialOpenRequestId}
-                onAction={(action, id, mode) => {
-                  if (action === "reconcile") {
-                    void run(
-                      id,
-                      () => api.reconcileMerchandiseRequest(headers, id),
-                      (x) => x.status === "SUBMITTED"
-                        ? `${x.reference}: ticket ${x.hubspot_ticket_id} found.`
-                        : `${x.reference}: no ticket found yet - HubSpot search can lag; check HubSpot directly before releasing.`,
-                    );
-                  } else {
-                    setResolving({ id, mode: mode! });
-                  }
-                }}
-                border={border}
-              />
+              <Fragment key={r.id}>
+                <MerchandiseRequestCard
+                  r={r}
+                  viewAsActive={viewAsActive}
+                  busyId={busyId}
+                  highlighted={r.id === initialOpenRequestId}
+                  onViewDetail={(id) => setSelectedDetailId((prev) => (prev === id ? null : id))}
+                  onAction={(action, id, mode) => {
+                    if (action === "reconcile") {
+                      void run(
+                        id,
+                        () => api.reconcileMerchandiseRequest(headers, id),
+                        (x) => x.status === "SUBMITTED"
+                          ? `${x.reference}: ticket ${x.hubspot_ticket_id} found.`
+                          : `${x.reference}: no ticket found yet - HubSpot search can lag; check HubSpot directly before releasing.`,
+                      );
+                    } else {
+                      setResolving({ id, mode: mode! });
+                    }
+                  }}
+                  border={border}
+                />
+                {selectedDetailId === r.id && (
+                  <MerchandiseDetailDrawer
+                    id={r.id}
+                    headers={headers}
+                    onClose={() => setSelectedDetailId(null)}
+                    border={border}
+                  />
+                )}
+              </Fragment>
             ))}
           </ul>
 
@@ -464,6 +690,16 @@ export function MerchandiseRequestsSection({
           <span>Page {page} of {pages} · {total} requests</span>
           <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-50" style={border}>Next</button>
         </nav>
+      )}
+
+      {/* Detail drawer for cross-page deep-links: shown when ID is set but not on current page */}
+      {selectedDetailId && !items.some((x) => x.id === selectedDetailId) && (
+        <MerchandiseDetailDrawer
+          id={selectedDetailId}
+          headers={headers}
+          onClose={() => setSelectedDetailId(null)}
+          border={border}
+        />
       )}
       </>
       )}

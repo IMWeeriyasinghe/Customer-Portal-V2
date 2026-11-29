@@ -165,7 +165,13 @@ function MyRequestDetail({
   );
 }
 
-function MyRequestsTab({ headers }: { headers: NonNullable<ReturnType<typeof useAuthContext>["headers"]> }) {
+function MyRequestsTab({
+  headers,
+  initialRef,
+}: {
+  headers: NonNullable<ReturnType<typeof useAuthContext>["headers"]>;
+  initialRef?: string;
+}) {
   const border = { borderColor: "var(--dt-border-base)" };
   const [items, setItems] = useState<MerchandiseMyRequestOut[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -176,6 +182,7 @@ function MyRequestsTab({ headers }: { headers: NonNullable<ReturnType<typeof use
   const [statusFilter, setStatusFilter] = useState<"all" | "in_progress" | "completed">("all");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<MerchandiseMyRequestOut | null>(null);
+  const deepLinked = useRef(false);
 
   const fetchPage = useCallback(
     async (cursor?: string | null) => {
@@ -183,8 +190,10 @@ function MyRequestsTab({ headers }: { headers: NonNullable<ReturnType<typeof use
         const res = await api.getMyMerchandiseRequests(headers, { cursor: cursor ?? undefined, limit: 20 });
         setItems((prev) => (cursor ? [...prev, ...res.items] : res.items));
         setNextCursor(res.next_cursor);
+        return res.items;
       } catch {
         setError("Your requests could not be loaded.");
+        return [];
       } finally {
         setLoading(false);
         setLoadMore(false);
@@ -195,7 +204,26 @@ function MyRequestsTab({ headers }: { headers: NonNullable<ReturnType<typeof use
 
   useEffect(() => {
     setLoading(true);
-    void fetchPage(null);
+    void fetchPage(null).then((loaded) => {
+      if (!initialRef || deepLinked.current) return;
+      const match = loaded.find((r) => r.reference.toUpperCase() === initialRef.toUpperCase());
+      if (match) {
+        deepLinked.current = true;
+        setDetailItem(match);
+        setDetailId(match.id);
+      } else {
+        // Not on first page — fetch by reference via ID lookup fallback
+        api.getMyMerchandiseRequests(headers, { limit: 200 }).then((all) => {
+          const found = all.items.find((r) => r.reference.toUpperCase() === initialRef.toUpperCase());
+          if (found && !deepLinked.current) {
+            deepLinked.current = true;
+            setDetailItem(found);
+            setDetailId(found.id);
+          }
+        }).catch(() => { /* silent */ });
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchPage]);
 
   async function handleLoadMore() {
@@ -580,7 +608,7 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
       )}
 
       {!preview && activeTab === "requests" && headers ? (
-        <MyRequestsTab headers={headers} />
+        <MyRequestsTab headers={headers} initialRef={searchParams.get("ref") ?? undefined} />
       ) : meLoading && !me ? (
         <SkeletonCard className="h-48" />
       ) : !eligible ? (
