@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { config } from "@/lib/config";
 
@@ -27,10 +27,12 @@ export function AuthenticatedImage({
   src,
   alt,
   className,
+  fallback,
 }: {
   src: string;
   alt: string;
   className?: string;
+  fallback?: React.ReactNode;
 }) {
   const { headers } = useAuthContext();
   const local = isLocallyStoredUrl(src);
@@ -78,6 +80,7 @@ export function AuthenticatedImage({
   }, [src, local, headers ? JSON.stringify(headers) : null]);
 
   if (status === "error") {
+    if (fallback !== undefined) return <>{fallback}</>;
     return (
       <div
         className={`flex items-center justify-center ${className ?? ""}`}

@@ -154,7 +154,7 @@ def _new_request_text(req: MerchandiseRequest) -> str:
 
 def _stage_transition_html(req: MerchandiseRequest, transition: MerchandiseStageTransition, portal_url: str) -> str:  # noqa: E501
     stage_name = transition.to_stage_name or transition.to_stage
-    request_url = f"{portal_url}/services/merchandise?tab=requests" if portal_url else ""
+    request_url = f"{portal_url}/services/merchandise?tab=requests&ref={req.reference}" if portal_url else ""
     link_html = (
         f'<a href="{request_url}" style="color:#E84C1E;">View your requests →</a>'
         if request_url else ""
