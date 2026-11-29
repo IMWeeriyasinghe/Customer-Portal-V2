@@ -1,6 +1,6 @@
 {
-  "version": "2.25.4",
-  "classification": "none",
-  "notes": "2.25.4 released. Awaiting next change.",
+  "version": "2.25.5",
+  "classification": "patch",
+  "notes": "v2.25.5: Fix HubSpot ticket URL (Deals → Tickets), fix View request deep-link in notification emails, remove noqa directives from email HTML templates, consolidated multi-recipient email dispatch, category icons in merchandise images, deep-link URL compat redirect.",
   "approved_major": false
 }
