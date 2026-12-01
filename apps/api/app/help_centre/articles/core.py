@@ -35,9 +35,11 @@ ARTICLES: tuple[Article, ...] = (
                 "Use the links on the summary cards to open related pages.",
                 "Use the news controls to change stories, or to pause the rotation.",
             )),
+            Block("dashboard-figure", "figure", "See it on screen", figure_id="dashboard"),
             Block("totals", "note", "About the totals", paragraphs=(
                 "The totals reflect what you are allowed to see, so two people can see different numbers.",
             )),
+            Block("dashboard-mobile-figure", "figure", "See it on screen", figure_id="dashboard-mobile"),
         ),
     ),
     Article(
@@ -62,6 +64,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Use the available role, client and status filters.",
                 "Select the person to open their details.",
             )),
+            Block("assigned-team-figure", "figure", "See it on screen", figure_id="assigned-team"),
             Block("details", "note", "What the details include", paragraphs=(
                 "Details can include contact information, client assignment, work details and leave. Some "
                 "information may be unavailable or hidden because of your access.",
@@ -97,6 +100,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Use the Recent Requests filters to find a request.",
                 "To see requests older than 90 days, select Load full history.",
             )),
+            Block("leave-figure", "figure", "See it on screen", figure_id="leave"),
             Block("exports", "controls", "Downloads", controls=(
                 Control("Export Report", "Downloads a CSV file of the leave requests loaded on the page.",
                         changes_data="No.",
@@ -162,6 +166,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Review any items that need attention.",
                 "Use an available shortcut to open the related area.",
             )),
+            Block("management-overview-figure", "figure", "See it on screen", figure_id="management-overview"),
             Block("access", "note", "What you can see", paragraphs=(
                 "You see only the tabs and information your permissions allow. You do not need to be a "
                 "Portal Administrator to see the Overview.",
@@ -238,6 +243,10 @@ ARTICLES: tuple[Article, ...] = (
                         restrictions="It does not remove someone who is on the team through BambooHR. "
                                      f"{_NO_VIEW_AS}"),
             )),
+            Block(
+                "team-assignments-figure", "figure", "See it on screen", figure_id="team-assignments",
+                applies=_TEAM_ADD,
+            ),
         ),
     ),
     Article(
@@ -346,6 +355,10 @@ ARTICLES: tuple[Article, ...] = (
                     Control("Delete", "Permanently deletes the item.", confirmation="Yes.",
                             changes_data="Yes.", reversible="No.", restrictions=_NO_VIEW_AS),
                 ),
+            ),
+            Block(
+                "dashboard-content-figure", "figure", "See it on screen", figure_id="dashboard-content",
+                applies=_any(p.PERM_DASHBOARD_CONTENT_MANAGE),
             ),
         ),
     ),

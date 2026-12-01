@@ -40,6 +40,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Enter an email address, name or client.",
                 "Choose a result to see its access details and where each one comes from.",
             )),
+            Block("access-lookup-figure", "figure", "See it on screen", figure_id="access-lookup"),
             Block("safe", "note", "Safe to use", paragraphs=(
                 "Access Lookup never grants, revokes, hides, restores, invites or sends anything.",
                 "You only see people within your own permitted scope, so a missing result does not prove "
@@ -92,6 +93,10 @@ ARTICLES: tuple[Article, ...] = (
                         failure="If the portal says it couldn't confirm the update, use Retry refresh and "
                                 "check the roles before trying again."),
             )),
+            Block("users-figure", "figure", "See it on screen", figure_id="users", applies=Applicability(
+                any_permissions=(p.PERM_ACCESS_MANAGE, p.PERM_ACCESS_USERS_MANAGE),
+                roles=(p.ROLE_PORTAL_ADMINISTRATOR,),
+            )),
         ),
     ),
     Article(
@@ -131,6 +136,10 @@ ARTICLES: tuple[Article, ...] = (
                                      "available during View-As.",
                         success="The relationship shows as revoked."),
             )),
+            Block(
+                "relationships-figure", "figure", "See it on screen", figure_id="relationships",
+                applies=_REL_MANAGE,
+            ),
         ),
     ),
     Article(
@@ -161,6 +170,10 @@ ARTICLES: tuple[Article, ...] = (
                 "For a Client Manager, choose Client-wide or Team-scoped. For Team-scoped, select the team.",
                 "Create the preassignment and check it in the list.",
             )),
+            Block(
+                "preassignments-figure", "figure", "See it on screen", figure_id="preassignments",
+                applies=_PRE_MANAGE,
+            ),
             Block("existing", "warning", "If the email already has one", applies=_PRE_MANAGE, paragraphs=(
                 "Each email has one preassignment. Creating another updates the existing one and returns it "
                 "to Pending, so check the list first. One that has already been used must be reopened.",
@@ -213,6 +226,7 @@ ARTICLES: tuple[Article, ...] = (
                 "If access is approved but not set up, ask someone with the right permission to set it up.",
                 "Return to Eligible Recipients and search again.",
             )),
+            Block("eligible-recipients-figure", "figure", "See it on screen", figure_id="eligible-recipients"),
             Block("never", "warning", "Don't grant access just to fill the list", paragraphs=(
                 "Only set up access that has a confirmed business need. Never grant it just to make someone "
                 "appear here.",
@@ -290,6 +304,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Select Send, check the confirmation details, then confirm.",
                 "Check the invitation and delivery statuses.",
             )),
+            Block("invitation-history-figure", "figure", "See it on screen", figure_id="invitation-history"),
             Block("email", "warning", "Sending can email a real person", paragraphs=(
                 "In Production, check the confirmation carefully: once you confirm, the portal attempts to "
                 "email the recipient. Other environments limit who can receive invitations.",

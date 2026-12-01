@@ -78,6 +78,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Use Prev and Next to change month, or Today to return to the current month.",
                 "Select a holiday to find it in both the calendar and the list.",
             )),
+            Block("calendar-figure", "figure", "See it on screen", figure_id="calendar"),
             Block("controls", "controls", "Buttons", controls=(
                 Control("Refresh", "Loads the holidays again.", changes_data="No.",
                         failure="A message appears if the holidays cannot be loaded."),
@@ -111,6 +112,7 @@ ARTICLES: tuple[Article, ...] = (
                 "If you can see more than one client, choose one from the Client list or keep All clients.",
                 "Select View to open the PDF, or Download to save it.",
             )),
+            Block("brochures-figure", "figure", "See it on screen", figure_id="brochures"),
             Block("access", "note", "What you can see", paragraphs=(
                 "Documents are shown only for the client organisations you are eligible to view.",
             )),
@@ -150,6 +152,8 @@ ARTICLES: tuple[Article, ...] = (
                 "Check the details, then select Submit request.",
                 "Keep the reference shown in the confirmation.",
             )),
+            Block("merchandise-request-figure", "figure", "See it on screen", figure_id="merchandise-request"),
+            Block("merchandise-products-figure", "figure", "See it on screen", figure_id="merchandise-products"),
             Block("controls", "controls", "Fields to know", controls=(
                 Control("Quantity", "How many you need.", required="A whole number from 1 to 1,000."),
                 Control("Value (AUD)", "The voucher or gift value, when the item type offers it.",
@@ -236,6 +240,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Select My Requests.",
                 "Find the request by its reference, then open its details.",
             )),
+            Block("merchandise-track-figure", "figure", "See it on screen", figure_id="merchandise-track"),
             Block("statuses", "statuses", "Progress labels", entries=(
                 Entry("Processing", "No fulfilment stage is available yet."),
                 Entry("Received", "The request is at the first fulfilment stage."),

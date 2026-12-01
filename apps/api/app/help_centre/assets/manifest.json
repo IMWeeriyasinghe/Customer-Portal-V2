@@ -1,3 +1,1037 @@
 {
-  "figures": {}
+  "figures": {
+    "dashboard": {
+      "alt": "Dashboard with the main story, the What's New card and the summary tiles.",
+      "caption": "The Dashboard.",
+      "width": 1440,
+      "height": 625,
+      "sha256": "9df9e2bd9a2f97cdb1a1afc7a1b41aef98cda94b3890aec22f92d3d0555b5adb",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Stories and announcements",
+          "x": 18.61,
+          "y": 16.84,
+          "width": 79.17,
+          "height": 46.4
+        },
+        {
+          "number": 2,
+          "label": "Your summary",
+          "x": 19.4,
+          "y": 80.1,
+          "width": 25.49,
+          "height": 17.11
+        }
+      ]
+    },
+    "assigned-team": {
+      "alt": "Assigned Team page with search, role and client filters above the team table.",
+      "caption": "Assigned Team.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "c391424274155d5f7a2e3dc043ee3282a79df77c2351f225f13c81ce5972e04b",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search",
+          "x": 19.51,
+          "y": 31.79,
+          "width": 15.56,
+          "height": 4.67
+        },
+        {
+          "number": 2,
+          "label": "Filter by role",
+          "x": 35.9,
+          "y": 31.79,
+          "width": 15.56,
+          "height": 4.67
+        },
+        {
+          "number": 3,
+          "label": "Filter by client",
+          "x": 52.29,
+          "y": 31.79,
+          "width": 15.56,
+          "height": 4.67
+        },
+        {
+          "number": 4,
+          "label": "Team list: select a person for details",
+          "x": 18.61,
+          "y": 39.68,
+          "width": 79.17,
+          "height": 36.78
+        }
+      ]
+    },
+    "leave": {
+      "alt": "Leave page with the team balances table, search, client filter and export.",
+      "caption": "Team leave balances.",
+      "width": 1440,
+      "height": 1200,
+      "sha256": "daf224c6f576b24832e46d36bb88a93be1f9eeed121bd8ed09eba26e99159fb7",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search team members",
+          "x": 19.79,
+          "y": 45.95,
+          "width": 15.56,
+          "height": 3.5
+        },
+        {
+          "number": 2,
+          "label": "Filter by client",
+          "x": 36.18,
+          "y": 45.95,
+          "width": 15.56,
+          "height": 3.5
+        },
+        {
+          "number": 3,
+          "label": "Export Leave Balances",
+          "x": 50.99,
+          "y": 50.45,
+          "width": 12.16,
+          "height": 3.5
+        },
+        {
+          "number": 4,
+          "label": "Refresh the page data",
+          "x": 80.05,
+          "y": 12.24,
+          "width": 6.37,
+          "height": 3.27
+        }
+      ]
+    },
+    "calendar": {
+      "alt": "Calendar page showing public holidays for the month.",
+      "caption": "The holiday Calendar, with example holidays.",
+      "width": 1440,
+      "height": 1000,
+      "sha256": "389dce1c093dbdd06114c02e387ce7f4a4abe947c696e81fb02ead4b05b5a401",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Previous month",
+          "x": 47.91,
+          "y": 30.22,
+          "width": 5.11,
+          "height": 3.4
+        },
+        {
+          "number": 2,
+          "label": "Today",
+          "x": 53.58,
+          "y": 30.22,
+          "width": 4.35,
+          "height": 3.4
+        },
+        {
+          "number": 3,
+          "label": "Next month",
+          "x": 58.48,
+          "y": 30.22,
+          "width": 5.22,
+          "height": 3.4
+        }
+      ]
+    },
+    "client-services": {
+      "alt": "Client Services page with cards for Brochures and Merchandise Requests.",
+      "caption": "Client Services.",
+      "width": 1440,
+      "height": 600,
+      "sha256": "8ec946c78d4332cd320e91c9c3c0bdb9780f96b3c3d46fe57a7385a004891249",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Open Brochures",
+          "x": 18.61,
+          "y": 31.17,
+          "width": 25.65,
+          "height": 35
+        },
+        {
+          "number": 2,
+          "label": "Open Merchandise Requests",
+          "x": 45.37,
+          "y": 31.17,
+          "width": 25.65,
+          "height": 35
+        }
+      ]
+    },
+    "brochures": {
+      "alt": "Brochures page listing two documents, each with View and Download.",
+      "caption": "Brochures and documents.",
+      "width": 1440,
+      "height": 600,
+      "sha256": "8a264082bb4024c7c3f2d0f805e019753f3b558d1cc7c7c624a0b1afa70da38b",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "View",
+          "x": 85.78,
+          "y": 56,
+          "width": 4.03,
+          "height": 5.67
+        },
+        {
+          "number": 2,
+          "label": "Download",
+          "x": 90.37,
+          "y": 56,
+          "width": 6.23,
+          "height": 5.67
+        }
+      ]
+    },
+    "merchandise-request": {
+      "alt": "Merchandise request form with Gift Voucher selected and the Submit request button.",
+      "caption": "A new merchandise request. This example environment has HubSpot turned off, so it shows a message above the button.",
+      "width": 1440,
+      "height": 1400,
+      "sha256": "3e1d571762368826788eaae0966b99eb4bcdf6315539937a3620e688b91e1366",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "New Request tab",
+          "x": 22.22,
+          "y": 15.36,
+          "width": 8.31,
+          "height": 2.71
+        },
+        {
+          "number": 2,
+          "label": "Quantity",
+          "x": 22.22,
+          "y": 71.86,
+          "width": 8.89,
+          "height": 2.71
+        },
+        {
+          "number": 3,
+          "label": "Submit request",
+          "x": 22.22,
+          "y": 92.21,
+          "width": 9.74,
+          "height": 2.57
+        }
+      ]
+    },
+    "merchandise-products": {
+      "alt": "Branded Merchandise selected, showing the Classic T-shirt and Everyday Hoodie products.",
+      "caption": "Choosing a branded product. This example environment has HubSpot turned off.",
+      "width": 1440,
+      "height": 1300,
+      "sha256": "f8e3d4a6f0c95e351a69eadae53cbe1e60a781c9f4004e5df2e8d57670730f03",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "A product you can choose",
+          "x": 22.01,
+          "y": 67.39,
+          "width": 17.97,
+          "height": 2.77
+        }
+      ]
+    },
+    "merchandise-track": {
+      "alt": "My Requests list with search, a status filter and links to request details.",
+      "caption": "My Requests.",
+      "width": 1440,
+      "height": 760,
+      "sha256": "4cbdb23ca0727a4dfafe918cb4f7489a7740845150b25078c0746210c181394b",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search by reference or item",
+          "x": 22.22,
+          "y": 36.05,
+          "width": 13.61,
+          "height": 4.47
+        },
+        {
+          "number": 2,
+          "label": "Filter by status",
+          "x": 36.39,
+          "y": 36.05,
+          "width": 8.26,
+          "height": 4.47
+        },
+        {
+          "number": 3,
+          "label": "View details",
+          "x": 32.63,
+          "y": 52.76,
+          "width": 7.21,
+          "height": 3.68
+        }
+      ]
+    },
+    "management-overview": {
+      "alt": "Management Overview with the Management tabs above the Needs attention panel.",
+      "caption": "Management Overview.",
+      "width": 1440,
+      "height": 530,
+      "sha256": "015395421ffb03145a2c47b4772696399a73408ead21a06689b3a78cfca5b697",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Management tabs",
+          "x": 18.61,
+          "y": 39.28,
+          "width": 76.39,
+          "height": 13.96
+        },
+        {
+          "number": 2,
+          "label": "Needs attention",
+          "x": 18.68,
+          "y": 84.94,
+          "width": 78.19,
+          "height": 5.28
+        }
+      ]
+    },
+    "access-lookup": {
+      "alt": "Access Lookup with its search box for an email, name or client.",
+      "caption": "Access Lookup.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "5e07ba6c3dc081b945cbafa4ecbf37f3829a36bfd739ddc16e06f7e02a017a1c",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Access Lookup",
+          "x": 19.1,
+          "y": 38.02,
+          "width": 15.3,
+          "height": 5.44
+        },
+        {
+          "number": 2,
+          "label": "Search by email, name or client",
+          "x": 18.61,
+          "y": 60.8,
+          "width": 15.56,
+          "height": 4.67
+        }
+      ]
+    },
+    "users": {
+      "alt": "Users list with search, filters, Manage roles and Deactivate.",
+      "caption": "Managing users.",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "2b858829f3969b86e80e6cf0d78fe3f72b2915f2960718fc1f2797dd383d42fc",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search users",
+          "x": 18.61,
+          "y": 52.38,
+          "width": 20,
+          "height": 3.82
+        },
+        {
+          "number": 2,
+          "label": "Manage roles",
+          "x": 76.6,
+          "y": 64.02,
+          "width": 9.72,
+          "height": 2.91
+        },
+        {
+          "number": 3,
+          "label": "Deactivate",
+          "x": 86.87,
+          "y": 64.02,
+          "width": 9.72,
+          "height": 2.91
+        }
+      ]
+    },
+    "relationships": {
+      "alt": "Relationships page with the user, client and type fields, Grant, and the relationship list.",
+      "caption": "Granting a relationship.",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "1ea510b8d05a7e7e28edc3ce6a2728847f558fb4d79f6899042ad55ed224fa65",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "User",
+          "x": 19.79,
+          "y": 53.47,
+          "width": 15.56,
+          "height": 3.82
+        },
+        {
+          "number": 2,
+          "label": "Client",
+          "x": 36.18,
+          "y": 53.47,
+          "width": 15.56,
+          "height": 3.82
+        },
+        {
+          "number": 3,
+          "label": "Grant",
+          "x": 65.14,
+          "y": 53.47,
+          "width": 4.75,
+          "height": 3.82
+        },
+        {
+          "number": 4,
+          "label": "Revoke",
+          "x": 90.94,
+          "y": 77.38,
+          "width": 4.76,
+          "height": 2.73
+        }
+      ]
+    },
+    "effective-access": {
+      "alt": "Effective Access with a user search, filters and the list of users.",
+      "caption": "Finding a user in Effective Access.",
+      "width": 1440,
+      "height": 1200,
+      "sha256": "4eb198af3d444e2331c110793610bb9a10ed6157fb2c29e8eaea14702b4f5e45",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Find a user",
+          "x": 20.97,
+          "y": 50.6,
+          "width": 22.03,
+          "height": 3.33
+        },
+        {
+          "number": 2,
+          "label": "Filter by role",
+          "x": 20.97,
+          "y": 56.6,
+          "width": 10.74,
+          "height": 3
+        },
+        {
+          "number": 3,
+          "label": "Select the user",
+          "x": 21.46,
+          "y": 76.56,
+          "width": 21.05,
+          "height": 4.83
+        }
+      ]
+    },
+    "derived-access": {
+      "alt": "Derived Access with the preview, reconcile, activate, pause and rollback buttons.",
+      "caption": "Derived Access controls. This is an example environment, so status messages can differ.",
+      "width": 1440,
+      "height": 820,
+      "sha256": "e599613bec4e6d8045e24250baa3652643c980bcd68564c755be618737f80787",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Preview changes",
+          "x": 18.61,
+          "y": 89.41,
+          "width": 9.53,
+          "height": 5.12
+        },
+        {
+          "number": 2,
+          "label": "Reconcile all users",
+          "x": 28.7,
+          "y": 89.41,
+          "width": 10.31,
+          "height": 5.12
+        },
+        {
+          "number": 3,
+          "label": "Emergency rollback",
+          "x": 81.76,
+          "y": 89.41,
+          "width": 10.84,
+          "height": 5.12
+        }
+      ]
+    },
+    "team-assignments": {
+      "alt": "Team Assignments with the manager and employee fields, Add to team, and the team list.",
+      "caption": "Assigning a team member.",
+      "width": 1440,
+      "height": 980,
+      "sha256": "809c7dcb2712aa786cc0912c1a6620c5c054b55af8b595ec859ebcdc08cdb0ed",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Team-scoped manager",
+          "x": 19.79,
+          "y": 76.75,
+          "width": 15.56,
+          "height": 4.29
+        },
+        {
+          "number": 2,
+          "label": "Employee",
+          "x": 19.79,
+          "y": 84.71,
+          "width": 15.56,
+          "height": 4.29
+        },
+        {
+          "number": 3,
+          "label": "Add to team",
+          "x": 19.79,
+          "y": 90.63,
+          "width": 7.82,
+          "height": 4.29
+        }
+      ]
+    },
+    "preassignments": {
+      "alt": "Preassignments form with email, role and client fields, and a pending entry with Approve and Reject.",
+      "caption": "Preassignments.",
+      "width": 1440,
+      "height": 1240,
+      "sha256": "184634ef21aad0faac45f480b10dfcabe51f2905226ced38d66e3e8b11c95524",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Email",
+          "x": 19.79,
+          "y": 64.29,
+          "width": 22.86,
+          "height": 3.39
+        },
+        {
+          "number": 2,
+          "label": "Intended role",
+          "x": 19.79,
+          "y": 70.58,
+          "width": 22.86,
+          "height": 3.39
+        },
+        {
+          "number": 3,
+          "label": "Client",
+          "x": 19.79,
+          "y": 81.06,
+          "width": 15.56,
+          "height": 3.39
+        },
+        {
+          "number": 4,
+          "label": "Create",
+          "x": 19.79,
+          "y": 92.11,
+          "width": 5.26,
+          "height": 3.39
+        },
+        {
+          "number": 5,
+          "label": "Approve",
+          "x": 86.51,
+          "y": 73.81,
+          "width": 5.14,
+          "height": 2.42
+        }
+      ]
+    },
+    "eligible-recipients": {
+      "alt": "Eligible Recipients with search, Entra match filter, directory refresh and Add invitation.",
+      "caption": "Eligible Recipients. This is an example environment, so status messages can differ.",
+      "width": 1440,
+      "height": 1300,
+      "sha256": "c0fb375f785ba8a06b8516f9926f9a688371d9d9ce71b5555f30357a3fb84540",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search recipients",
+          "x": 18.61,
+          "y": 46.78,
+          "width": 20,
+          "height": 3.23
+        },
+        {
+          "number": 2,
+          "label": "Refresh directory",
+          "x": 44,
+          "y": 47.55,
+          "width": 9.93,
+          "height": 2.92
+        },
+        {
+          "number": 3,
+          "label": "Entra match filter",
+          "x": 37.99,
+          "y": 50.63,
+          "width": 11.04,
+          "height": 4.62
+        },
+        {
+          "number": 4,
+          "label": "Add invitation",
+          "x": 87.48,
+          "y": 61.48,
+          "width": 7.05,
+          "height": 2.31
+        }
+      ]
+    },
+    "invitation-history": {
+      "alt": "Invitations and History with an unsent invitation and its Preview, Send and Revoke buttons.",
+      "caption": "An invitation that has not been sent. This is an example environment, so status messages can differ.",
+      "width": 1440,
+      "height": 820,
+      "sha256": "ccc579266f4880b9136c2e2bb996cf97c835395173c5d2b521810d7ca6e31d65",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Preview, Send and Revoke",
+          "x": 84.47,
+          "y": 90.39,
+          "width": 13.24,
+          "height": 4.39
+        }
+      ]
+    },
+    "delivery-controls": {
+      "alt": "Delivery Controls with the recipient email, note and Add recipient button.",
+      "caption": "Delivery Controls (not available in Production).",
+      "width": 1440,
+      "height": 980,
+      "sha256": "f68695e4542e91398bc819f8028222055c559322c37c227fff3afabeafae2978",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Recipient email",
+          "x": 19.79,
+          "y": 74.82,
+          "width": 20,
+          "height": 4.29
+        },
+        {
+          "number": 2,
+          "label": "Add recipient",
+          "x": 56.46,
+          "y": 74.82,
+          "width": 7.13,
+          "height": 3.06
+        }
+      ]
+    },
+    "delivery-test": {
+      "alt": "Delivery Test with the recipient field and the Send test email button.",
+      "caption": "Delivery Test. This is an example environment, so status messages can differ.",
+      "width": 1440,
+      "height": 880,
+      "sha256": "9e71d8daaeaaf05aeb4f5f0e04728a41b2e6b4984dfb0a86b0ed71bd810c59ba",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Recipient email address",
+          "x": 19.79,
+          "y": 71.56,
+          "width": 76.81,
+          "height": 4.77
+        },
+        {
+          "number": 2,
+          "label": "Send test email",
+          "x": 19.79,
+          "y": 77.24,
+          "width": 9.33,
+          "height": 4.77
+        }
+      ]
+    },
+    "impersonation": {
+      "alt": "Impersonation with the person field, reason field and Start preview button.",
+      "caption": "Starting a View-As preview.",
+      "width": 1440,
+      "height": 620,
+      "sha256": "5893fd3074c6dc0ddc85910d618c44584c064f0b66a3b52f82b3b269f052e305",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Choose a person",
+          "x": 19.79,
+          "y": 81.32,
+          "width": 15.56,
+          "height": 6.77
+        },
+        {
+          "number": 2,
+          "label": "Reason",
+          "x": 40.63,
+          "y": 81.32,
+          "width": 17.78,
+          "height": 6.77
+        },
+        {
+          "number": 3,
+          "label": "Start preview",
+          "x": 59.24,
+          "y": 81.32,
+          "width": 8.32,
+          "height": 6.77
+        }
+      ]
+    },
+    "dashboard-content": {
+      "alt": "Dashboard Content editor with formatting tools, the Create button and the content list.",
+      "caption": "Creating Dashboard content.",
+      "width": 1440,
+      "height": 1110,
+      "sha256": "614f3df49691cf788c87f1759ce84cd85f410b20a3eca9b8bee588752955d7b1",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Create new content",
+          "x": 84.54,
+          "y": 37.85,
+          "width": 12.06,
+          "height": 3.78
+        },
+        {
+          "number": 2,
+          "label": "Create",
+          "x": 91.34,
+          "y": 91.44,
+          "width": 5.26,
+          "height": 3.78
+        }
+      ]
+    },
+    "client-documents": {
+      "alt": "Client Documents with the upload form and the list of documents.",
+      "caption": "Uploading a client document.",
+      "width": 1440,
+      "height": 1200,
+      "sha256": "89aba94b898e6bdaa59d5391915da69502ba4c73e59b221a79409c03eb52e1dc",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Choose the client",
+          "x": 19.79,
+          "y": 38.02,
+          "width": 15.56,
+          "height": 3.5
+        },
+        {
+          "number": 2,
+          "label": "Upload document",
+          "x": 86.32,
+          "y": 51.93,
+          "width": 10.28,
+          "height": 3
+        },
+        {
+          "number": 3,
+          "label": "Edit a document",
+          "x": 79.55,
+          "y": 75.77,
+          "width": 3.51,
+          "height": 2.83
+        },
+        {
+          "number": 4,
+          "label": "Remove a document",
+          "x": 91.2,
+          "y": 75.77,
+          "width": 5.4,
+          "height": 2.83
+        }
+      ]
+    },
+    "merchandise-catalogue": {
+      "alt": "Merchandise Catalogue listing published and draft products with their actions.",
+      "caption": "The merchandise catalogue.",
+      "width": 1440,
+      "height": 810,
+      "sha256": "cffd88ac23bd66beaa6c381c76e8ed5ee0dbe7e3b0b3745df4600efa5a86661f",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "New product",
+          "x": 89.73,
+          "y": 53.48,
+          "width": 8.05,
+          "height": 4.44
+        },
+        {
+          "number": 2,
+          "label": "Preview",
+          "x": 79.07,
+          "y": 63.36,
+          "width": 5.34,
+          "height": 4.2
+        },
+        {
+          "number": 3,
+          "label": "Unpublish",
+          "x": 84.96,
+          "y": 63.36,
+          "width": 6.25,
+          "height": 4.2
+        },
+        {
+          "number": 4,
+          "label": "Publish a draft",
+          "x": 86.14,
+          "y": 87.55,
+          "width": 5.07,
+          "height": 4.2
+        }
+      ]
+    },
+    "merchandise-admin": {
+      "alt": "Merchandise requests in Management with the setup check, status filter and request list.",
+      "caption": "Merchandise requests in Management. HubSpot is turned off in this example.",
+      "width": 1440,
+      "height": 1010,
+      "sha256": "d78f6fd770affae10b4dc58da8030b4c0e675fc8194494c83fc555c90d76a6f5",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Check HubSpot setup",
+          "x": 85.01,
+          "y": 45.76,
+          "width": 11.58,
+          "height": 3.37
+        },
+        {
+          "number": 2,
+          "label": "Filter by status",
+          "x": 18.61,
+          "y": 59.33,
+          "width": 15.69,
+          "height": 3.76
+        },
+        {
+          "number": 3,
+          "label": "Details",
+          "x": 92.03,
+          "y": 68.34,
+          "width": 5.12,
+          "height": 2.77
+        }
+      ]
+    },
+    "merchandise-settings": {
+      "alt": "Merchandise settings with the ticket owner and notification recipients.",
+      "caption": "Merchandise settings.",
+      "width": 1440,
+      "height": 1060,
+      "sha256": "7d94f337dc9f9451ce3122c4699fc7ab411222bb0a580febe00709e2e306945d",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search for a ticket owner",
+          "x": 19.79,
+          "y": 55.68,
+          "width": 15.56,
+          "height": 3.96
+        },
+        {
+          "number": 2,
+          "label": "Save owner",
+          "x": 19.79,
+          "y": 60.77,
+          "width": 7.53,
+          "height": 3.4
+        },
+        {
+          "number": 3,
+          "label": "Save recipients",
+          "x": 19.79,
+          "y": 92.09,
+          "width": 9.2,
+          "height": 3.4
+        }
+      ]
+    },
+    "data-sync": {
+      "alt": "Data Synchronization with the dry run option, Run sync now and run history filters.",
+      "caption": "Data Synchronization.",
+      "width": 1440,
+      "height": 710,
+      "sha256": "cf0c3be2fd28a2c8a7250e1a56cbabe2c76acbd0f26ce1631a776e167168282e",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Dry run (no writes)",
+          "x": 21.25,
+          "y": 60.59,
+          "width": 25.2,
+          "height": 4.51
+        },
+        {
+          "number": 2,
+          "label": "Run sync now",
+          "x": 88.07,
+          "y": 61.15,
+          "width": 8.53,
+          "height": 5.92
+        }
+      ]
+    },
+    "data-explorer": {
+      "alt": "Data Explorer with the table selector and row search.",
+      "caption": "Data Explorer.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "6865a60e9aed593e582a843718b877fe68c37a5aa38972bea09435ec2220056b",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Choose a table",
+          "x": 19.79,
+          "y": 49.35,
+          "width": 27.71,
+          "height": 4.67
+        },
+        {
+          "number": 2,
+          "label": "Search rows",
+          "x": 48.33,
+          "y": 49.35,
+          "width": 15.56,
+          "height": 4.67
+        }
+      ]
+    },
+    "audit-log": {
+      "alt": "Audit Log with activity categories, search, filters and the event list.",
+      "caption": "Audit Events.",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "f37783f340e187c4ce4d2b9c55d98aedb004b37cc8ca32f2827e45707ac2e191",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Search",
+          "x": 18.61,
+          "y": 51.65,
+          "width": 15.56,
+          "height": 3.82
+        },
+        {
+          "number": 2,
+          "label": "Filter by actor",
+          "x": 35,
+          "y": 51.65,
+          "width": 15.56,
+          "height": 3.82
+        },
+        {
+          "number": 3,
+          "label": "Reset filters",
+          "x": 18.61,
+          "y": 56.56,
+          "width": 7.87,
+          "height": 3.82
+        }
+      ]
+    },
+    "audit-retention": {
+      "alt": "Retention and Legal Holds with the retention periods and the Place hold form.",
+      "caption": "Retention and legal holds.",
+      "width": 1440,
+      "height": 940,
+      "sha256": "663bc3c11e2dd600cd3fce1618bf8b9c3c89f7b3d234bb27d2b0146b7b8ed5d8",
+      "role": "Portal Administrator",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Save the policy",
+          "x": 52.79,
+          "y": 56.93,
+          "width": 4.61,
+          "height": 4.47
+        },
+        {
+          "number": 2,
+          "label": "Reason for the hold",
+          "x": 40.49,
+          "y": 86.3,
+          "width": 13.06,
+          "height": 4.47
+        },
+        {
+          "number": 3,
+          "label": "Place hold",
+          "x": 54.1,
+          "y": 86.3,
+          "width": 7.14,
+          "height": 4.47
+        }
+      ]
+    },
+    "portal-assistant": {
+      "alt": "Portal Assistant open on the Leave page with suggested questions.",
+      "caption": "The Portal Assistant.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "3ec916076ab8e138c8996b95af4d1a28842d84ca45b3619483d1a8442dd2409e",
+      "role": "Client User",
+      "callouts": [
+        {
+          "number": 1,
+          "label": "Portal Assistant",
+          "x": 70.56,
+          "y": 26.22,
+          "width": 27.78,
+          "height": 71.11
+        }
+      ]
+    },
+    "dashboard-mobile": {
+      "alt": "Dashboard on a phone-sized screen with the menu in the header.",
+      "caption": "The Dashboard on a phone.",
+      "width": 390,
+      "height": 844,
+      "sha256": "33ecea62a07d197162b9a1a836151a3b98f62f2706372f3ad951cd18fbbcf00b",
+      "role": "Client User",
+      "callouts": []
+    }
+  }
 }

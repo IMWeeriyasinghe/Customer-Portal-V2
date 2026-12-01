@@ -49,6 +49,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Start the session and check the name in the banner.",
                 "Review what they can see, then end the session from the banner.",
             )),
+            Block("impersonation-figure", "figure", "See it on screen", figure_id="impersonation"),
             Block("rules", "note", "What to expect", paragraphs=(
                 "Sessions are time-limited, audited and limited to people you are allowed to preview. You "
                 "cannot view as yourself.",
@@ -81,6 +82,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Enter a title, add a description if needed, and choose a PDF.",
                 "Upload it, then check its client and title in the list.",
             )),
+            Block("client-documents-figure", "figure", "See it on screen", figure_id="client-documents"),
             Block("controls", "controls", "Change a document", controls=(
                 Control("Edit details", "Changes the title or description.", changes_data="Yes, audited.",
                         restrictions=f"This does not move a document to another client. {_NO_VIEW_AS}"),
@@ -131,6 +133,10 @@ ARTICLES: tuple[Article, ...] = (
                 "Add photographs and, if needed, a size guide.",
                 "Preview the product, then select Publish. If it isn't ready, the message lists what's missing.",
             )),
+            Block(
+                "merchandise-catalogue-figure", "figure", "See it on screen", figure_id="merchandise-catalogue",
+                applies=_CATALOGUE_MANAGE,
+            ),
             Block("rules", "warning", "Before you change a product", applies=_CATALOGUE_MANAGE, paragraphs=(
                 "A variant that has been requested cannot be removed, and its size and colour cannot change. "
                 "Mark it unavailable, and add a new variant if needed.",
@@ -165,6 +171,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Check the requester, product, artwork, stage history and notification events.",
                 "If there is a ticket link, use it to open the ticket in HubSpot.",
             )),
+            Block("merchandise-admin-figure", "figure", "See it on screen", figure_id="merchandise-admin"),
             Block("statuses", "statuses", "Submission statuses", entries=(
                 Entry("Needs confirmation", "The portal could not confirm whether a ticket was created."),
                 Entry("Submitted to HubSpot", "A ticket was recorded for the request."),
@@ -212,6 +219,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Add or remove notification recipients, then select Save recipients.",
                 "Check that the saved settings are correct.",
             )),
+            Block("merchandise-settings-figure", "figure", "See it on screen", figure_id="merchandise-settings"),
             Block("controls", "controls", "Settings and checks", controls=(
                 Control("Save owner", "Saves the default HubSpot ticket owner for this environment.",
                         changes_data="Yes, audited.", reversible="Yes. Choose another owner or clear it.",
@@ -257,6 +265,10 @@ ARTICLES: tuple[Article, ...] = (
                                      f"environment. {_NO_VIEW_AS}",
                         failure="If one is already running, wait for it to finish before trying again."),
             )),
+            Block(
+                "data-sync-figure", "figure", "See it on screen", figure_id="data-sync",
+                applies=_any(p.PERM_SYNC_RUN),
+            ),
         ),
     ),
     Article(
@@ -277,6 +289,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Choose the table you need.",
                 "Search or move between pages to find the relevant record.",
             )),
+            Block("data-explorer-figure", "figure", "See it on screen", figure_id="data-explorer"),
             Block("privacy", "warning", "Protect personal information", paragraphs=(
                 "Only view the data you need, and do not copy or share it unnecessarily. Use of Data "
                 "Explorer can be audited.",
@@ -306,6 +319,7 @@ ARTICLES: tuple[Article, ...] = (
                 "Use the filters to narrow the results.",
                 "Open the event and check the person, time and details.",
             )),
+            Block("audit-log-figure", "figure", "See it on screen", figure_id="audit-log"),
             Block("limits", "note", "If you can't find an event", paragraphs=(
                 "Clear the filters and check the dates. Some people can see operational events only, so a "
                 "missing event does not prove that nothing happened.",
@@ -350,6 +364,10 @@ ARTICLES: tuple[Article, ...] = (
                         changes_data="Yes, audited. Other active holds still apply.",
                         restrictions=f"Records may become eligible for removal. {_NO_VIEW_AS}"),
             )),
+            Block(
+                "audit-retention-figure", "figure", "See it on screen", figure_id="audit-retention",
+                applies=_HOLDS,
+            ),
         ),
     ),
 )
