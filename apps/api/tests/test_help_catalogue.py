@@ -74,3 +74,15 @@ def test_every_example_question_finds_its_own_article_first():
         if not (found := index.search(question)) or found[0].article_id != article.id
     }
     assert wrong == {}
+
+
+def test_every_original_user_guide_id_still_exists():
+    """Existing /help?section= links, What's New entries and tours depend on these ids."""
+    original = {
+        "dashboard", "assigned-team", "leave", "calendar", "access-lookup", "team-assignments",
+        "team-exclusions", "management-overview", "access-relationships", "portal-invitations", "entra-match",
+        "impersonation", "dashboard-content", "data-synchronization", "data-explorer", "audit-log",
+        "product-tours-help",
+    }
+    assert len(original) == 17
+    assert original - _IDS == set()
