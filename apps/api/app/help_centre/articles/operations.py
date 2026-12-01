@@ -1,0 +1,355 @@
+"""Content, merchandise administration and operations articles, checked against their endpoints."""
+from app.help_centre import features as f
+from app.help_centre.types import Article, Block, Control, Entry
+from app.models import rbac as p
+from app.services.content_applicability import Applicability
+
+
+def _any(*keys: str) -> Applicability:
+    return Applicability(any_permissions=keys)
+
+
+_NO_VIEW_AS = "Not available during View-As."
+_DOCS = Applicability(
+    any_permissions=(p.PERM_CLIENT_DOCUMENTS_MANAGE,), requires_settings=("client_documents_enabled",)
+)
+_REQUESTS = Applicability(
+    any_permissions=(p.PERM_MERCHANDISE_REQUESTS_VIEW,), requires_settings=("merchandise_requests_enabled",)
+)
+_SETTINGS = Applicability(
+    all_permissions=(p.PERM_MERCHANDISE_REQUESTS_VIEW, p.PERM_MERCHANDISE_REQUESTS_MANAGE),
+    requires_settings=("merchandise_requests_enabled",),
+)
+_CATALOGUE_MANAGE = _any(p.PERM_MERCHANDISE_CATALOGUE_MANAGE)
+_HOLDS = Applicability(
+    all_permissions=(p.PERM_SECURITY_AUDIT_VIEW,), roles=(p.ROLE_PORTAL_ADMINISTRATOR,)
+)
+
+ARTICLES: tuple[Article, ...] = (
+    Article(
+        id="impersonation",
+        title="See the portal as another person (View As)",
+        summary="Check what someone can see without changing anything for them.",
+        category="management-access",
+        answer=(
+            "Open Management, Impersonation, choose a person, give a reason and start the session. It is "
+            "read-only, and the banner shows whose view you are using."
+        ),
+        feature_ids=("impersonation",),
+        applies=_any(p.PERM_IMPERSONATION_USE),
+        keywords=("view as", "impersonation", "read-only", "preview user"),
+        questions=("How do I view the portal as another user?", "Can I make changes during View As?",
+                   "Can I preview someone who hasn't signed in?"),
+        related=("access-lookup",),
+        order=60,
+        blocks=(
+            Block("steps", "steps", "Start and end a session", steps=(
+                "Open Management, then Impersonation.",
+                "Choose the person and enter a reason.",
+                "Start the session and check the name in the banner.",
+                "Review what they can see, then end the session from the banner.",
+            )),
+            Block("rules", "note", "What to expect", paragraphs=(
+                "Sessions are time-limited, audited and limited to people you are allowed to preview. You "
+                "cannot view as yourself.",
+                "Some people can be previewed before they first sign in. A preview shows the access they are "
+                "expected to have and does not create an account.",
+                "Help and the Portal Assistant also follow the access of the person you are viewing.",
+            )),
+        ),
+    ),
+    Article(
+        id="client-documents-manage",
+        title="Manage client documents",
+        summary="Upload, update, replace or remove PDFs for a client.",
+        category="management-content",
+        answer=(
+            "Open Management, Client Documents, choose the client and upload a PDF with a clear title. People "
+            "eligible for that client's documents can see it straight away."
+        ),
+        feature_ids=("client-documents",),
+        applies=_DOCS,
+        keywords=("upload document", "upload brochure", "publish document", "replace document",
+                  "remove document"),
+        questions=("How do I upload a brochure?", "How do I replace a client document?",
+                   "How do I publish a document for a client?"),
+        order=20,
+        blocks=(
+            Block("steps", "steps", "Upload a document", steps=(
+                "Open Management, then Client Documents.",
+                "Choose the client. Check this carefully, because it decides who can see the file.",
+                "Enter a title, add a description if needed, and choose a PDF.",
+                "Upload it, then check its client and title in the list.",
+            )),
+            Block("controls", "controls", "Change a document", controls=(
+                Control("Edit details", "Changes the title or description.", changes_data="Yes, audited.",
+                        restrictions=f"This does not move a document to another client. {_NO_VIEW_AS}"),
+                Control("Replace file", "Replaces the PDF and keeps the same document entry.",
+                        changes_data="Yes, audited.",
+                        reversible="No. Keep a copy if you may need the old file.", restrictions=_NO_VIEW_AS),
+                Control("Remove", "Removes the document from the portal.", changes_data="Yes, audited.",
+                        reversible="No. You would need to upload it again.", restrictions=_NO_VIEW_AS),
+            )),
+            Block("limits", "note", "File rules", paragraphs=(
+                "Only valid PDFs within the portal's size limit are accepted. Only active external clients "
+                "can be chosen.",
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-catalogue-manage",
+        title="Manage merchandise products",
+        summary="Understand product statuses and control what customers can request.",
+        category="management-merchandise",
+        answer=(
+            "Open Management, Merchandise Catalogue. New products start as drafts, and customers see only "
+            "published products."
+        ),
+        feature_ids=("merchandise-catalogue",),
+        applies=_any(*f.CATALOGUE),
+        keywords=("catalogue", "product status", "publish product", "archive product", "variant", "size guide",
+                  "product photo", "product visibility"),
+        questions=("What do the product statuses mean?", "Which products can customers see?",
+                   "How do I preview a catalogue product?"),
+        intents=("how_to", "explain"),
+        related=("merchandise-admin-requests",),
+        order=10,
+        blocks=(
+            Block("statuses", "statuses", "Product statuses", entries=(
+                Entry("Draft", "Not published yet. Customers cannot see it."),
+                Entry("Published", "Customers can see it. An available option is needed to request it."),
+                Entry("Unpublished", "Hidden from customers. It can be published again."),
+                Entry("Archived", "Hidden and cannot be edited unless it is restored. Past requests are kept."),
+            )),
+            Block("preview", "note", "Preview a product", paragraphs=(
+                "Select Preview to see how the product will look to customers. This does not publish it.",
+            )),
+            Block("create", "steps", "Create and publish", applies=_CATALOGUE_MANAGE, steps=(
+                "Select New product and create a draft.",
+                "Add its details, sizes and colours, then select Save details and options.",
+                "Set up its variants, then select Save variants.",
+                "Add photographs and, if needed, a size guide.",
+                "Preview the product, then select Publish. If it isn't ready, the message lists what's missing.",
+            )),
+            Block("rules", "warning", "Before you change a product", applies=_CATALOGUE_MANAGE, paragraphs=(
+                "A variant that has been requested cannot be removed, and its size and colour cannot change. "
+                "Mark it unavailable, and add a new variant if needed.",
+                "A published product must stay requestable. Unpublish it before making changes that would "
+                "leave it without a valid option.",
+                "Restoring an archived product makes it unpublished, not published.",
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-admin-requests",
+        title="Review merchandise requests",
+        summary="Check request details and resolve any that need confirmation.",
+        category="management-merchandise",
+        answer=(
+            "Open Management, Merchandise Requests and select Details on a request. Use the confirmation "
+            "actions only when its status is Needs confirmation."
+        ),
+        feature_ids=("merchandise-admin",),
+        applies=_REQUESTS,
+        keywords=("needs confirmation", "hubspot ticket", "link a ticket", "fulfilment", "recorded only",
+                  "process request", "merchandise administration"),
+        questions=("How do I review a merchandise request?", "What does Needs confirmation mean?",
+                   "How do I link a HubSpot ticket?"),
+        intents=("how_to", "explain", "troubleshoot"),
+        related=("merchandise-catalogue-manage", "merchandise-settings"),
+        order=20,
+        blocks=(
+            Block("steps", "steps", "Review a request", steps=(
+                "Open Management, then Merchandise Requests.",
+                "Filter by status if needed, then select Details.",
+                "Check the requester, product, artwork, stage history and notification events.",
+                "If there is a ticket link, use it to open the ticket in HubSpot.",
+            )),
+            Block("statuses", "statuses", "Submission statuses", entries=(
+                Entry("Needs confirmation", "The portal could not confirm whether a ticket was created."),
+                Entry("Submitted to HubSpot", "A ticket was recorded for the request."),
+                Entry("Recorded only (HubSpot off)", "The request was saved without creating a ticket."),
+                Entry("Failed", "Submission did not succeed."),
+                Entry("In progress", "Submission has not finished."),
+            )),
+            Block("confirm", "controls", "Resolve Needs confirmation", controls=(
+                Control("Check HubSpot again", "Searches HubSpot for a matching ticket.",
+                        changes_data="It can update the portal request. It does not change HubSpot.",
+                        integration="Reads HubSpot.",
+                        restrictions=f"Needs confirmation requests only. {_NO_VIEW_AS}"),
+                Control("Link a ticket", "Saves a ticket you have already found against the request.",
+                        when="Only after checking that the ticket belongs to this request.",
+                        changes_data="Yes, in the portal.",
+                        restrictions=f"Needs confirmation requests only. {_NO_VIEW_AS}"),
+                Control("No ticket — allow retry", "Lets the requester try again.",
+                        when="Only after confirming in HubSpot that no ticket exists.",
+                        changes_data="Yes, in the portal.",
+                        restrictions=f"Releasing too early could lead to a duplicate ticket. {_NO_VIEW_AS}"),
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-settings",
+        title="Configure merchandise tickets and notifications",
+        summary="Choose the default HubSpot owner and who receives team notifications.",
+        category="management-merchandise",
+        answer=(
+            "Open Management, Merchandise Requests, Settings to choose the default ticket owner and up to 10 "
+            "notification recipients."
+        ),
+        feature_ids=("merchandise-settings",),
+        applies=_SETTINGS,
+        keywords=("notification recipients", "hubspot owner", "ticket owner", "directory search",
+                  "check hubspot setup"),
+        questions=("How do I change merchandise notification recipients?",
+                   "How do I set the HubSpot ticket owner?", "How do I check the HubSpot setup?"),
+        related=("merchandise-admin-requests",),
+        order=30,
+        blocks=(
+            Block("steps", "steps", "Update the settings", steps=(
+                "Open Management, then Merchandise Requests, then Settings.",
+                "Choose the default owner and select Save owner.",
+                "Add or remove notification recipients, then select Save recipients.",
+                "Check that the saved settings are correct.",
+            )),
+            Block("controls", "controls", "Settings and checks", controls=(
+                Control("Save owner", "Saves the default HubSpot ticket owner for this environment.",
+                        changes_data="Yes, audited.", reversible="Yes. Choose another owner or clear it.",
+                        restrictions=_NO_VIEW_AS),
+                Control("Save recipients", "Saves who receives team notifications in this environment.",
+                        required="Valid email addresses, with no more than 10 recipients.",
+                        changes_data="Yes, audited.", notifies="Saving does not send a notification.",
+                        restrictions=_NO_VIEW_AS),
+                Control("Check HubSpot setup", "Checks the account, pipeline, stage, owner and reference field.",
+                        changes_data="No.", integration="Reads HubSpot only."),
+            )),
+        ),
+    ),
+    Article(
+        id="data-synchronization",
+        title="Review BambooHR synchronization",
+        summary="Check synchronization runs and understand their results.",
+        category="management-operations",
+        answer="Open Management, Data Synchronization to see recent BambooHR runs and their results.",
+        feature_ids=("data-sync",),
+        applies=_any(*f.SYNC),
+        keywords=("bamboohr sync", "synchronization failed", "run sync now", "dry run", "sync history"),
+        questions=("How do I check whether a sync worked?", "Why did the synchronization fail?",
+                   "Where is the sync history?"),
+        intents=("how_to", "troubleshoot"),
+        related=("audit-log",),
+        order=10,
+        blocks=(
+            Block("steps", "steps", "Check a run", steps=(
+                "Open Management, then Data Synchronization.",
+                "Find the run in the history and check its status and mode.",
+                "Review its results and any error message.",
+            )),
+            Block("run", "controls", "Run a synchronization", applies=_any(p.PERM_SYNC_RUN), controls=(
+                Control("Run sync now", "Starts a BambooHR synchronization.",
+                        when="When you need to investigate a problem, or updated data is needed sooner.",
+                        confirmation="Yes. Check whether it is a dry run or a live run.",
+                        changes_data="A live run can update portal data and access derived from BambooHR. A "
+                                     "dry run does not apply data changes.",
+                        integration="Reads BambooHR. It does not write to BambooHR.",
+                        reversible="There is no undo for a live run.",
+                        restrictions="Only one can run at a time. Live runs must be turned on for this "
+                                     f"environment. {_NO_VIEW_AS}",
+                        failure="If one is already running, wait for it to finish before trying again."),
+            )),
+        ),
+    ),
+    Article(
+        id="data-explorer",
+        title="Use Data Explorer safely",
+        summary="Read portal data when investigating a problem.",
+        category="management-operations",
+        answer="Open Management, Data Explorer and choose a table. You can view data here but not change it.",
+        feature_ids=("data-explorer",),
+        applies=_any(p.PERM_DATA_EXPLORER_VIEW),
+        keywords=("data explorer", "portal tables", "diagnostic data"),
+        questions=("How do I use Data Explorer?", "Can I edit data in Data Explorer?",
+                   "What is Data Explorer for?"),
+        order=20,
+        blocks=(
+            Block("steps", "steps", "View a table", steps=(
+                "Open Management, then Data Explorer.",
+                "Choose the table you need.",
+                "Search or move between pages to find the relevant record.",
+            )),
+            Block("privacy", "warning", "Protect personal information", paragraphs=(
+                "Only view the data you need, and do not copy or share it unnecessarily. Use of Data "
+                "Explorer can be audited.",
+            )),
+        ),
+    ),
+    Article(
+        id="audit-log",
+        title="Investigate activity in the Audit Log",
+        summary="Find recorded activity, such as who made a change and when.",
+        category="management-operations",
+        answer=(
+            "Open Management, Audit Log and filter the events. Your permissions decide which types of event "
+            "you can see."
+        ),
+        feature_ids=("audit-log",),
+        applies=_any(*f.AUDIT),
+        keywords=("audit log", "audit event", "who changed", "activity history"),
+        questions=("How do I find out who changed something?", "How do I search the Audit Log?",
+                   "Why can't I see an audit event?"),
+        intents=("how_to", "troubleshoot"),
+        order=30,
+        blocks=(
+            Block("steps", "steps", "Find an event", steps=(
+                "Open Management, then Audit Log.",
+                "Choose an activity category.",
+                "Use the filters to narrow the results.",
+                "Open the event and check the person, time and details.",
+            )),
+            Block("limits", "note", "If you can't find an event", paragraphs=(
+                "Clear the filters and check the dates. Some people can see operational events only, so a "
+                "missing event does not prove that nothing happened.",
+            )),
+        ),
+    ),
+    Article(
+        id="audit-retention",
+        title="Review audit retention and legal holds",
+        summary="Understand retention and see which audit records are protected.",
+        category="management-operations",
+        answer="Open Management, Audit Log, Retention & Legal Holds to review the policy and any active holds.",
+        feature_ids=("audit-retention",),
+        applies=_any(p.PERM_SECURITY_AUDIT_VIEW),
+        keywords=("legal hold", "audit retention", "retention policy", "release a hold"),
+        questions=("What is an audit legal hold?", "Where can I see the audit retention policy?",
+                   "Which audit records are protected?"),
+        intents=("explain", "how_to"),
+        related=("audit-log",),
+        order=40,
+        blocks=(
+            Block("steps", "steps", "Review retention", steps=(
+                "Open Management, then Audit Log.",
+                "Select Retention & Legal Holds.",
+                "Review the policy, the projection and any active holds.",
+            )),
+            Block("meaning", "note", "What these mean", paragraphs=(
+                "The projection is read-only. It shows how many records are past their searchable period and "
+                "does not delete them.",
+                "An active hold protects the records it covers from being removed by the retention process.",
+            )),
+            Block("holds", "controls", "Manage legal holds", applies=_HOLDS, controls=(
+                Control("Place hold", "Protects all audit records, or only those in the scope you choose.",
+                        who="Portal Administrators only.",
+                        required="A reason and a scope. Unless it covers everything, also enter what to protect.",
+                        changes_data="Yes, audited.", reversible="Yes. Release the hold.",
+                        restrictions=_NO_VIEW_AS),
+                Control("Release", "Ends the protection provided by that hold.",
+                        who="Portal Administrators only.",
+                        when="Only after the responsible person confirms it is no longer needed.",
+                        confirmation="None. The hold is released as soon as you select the button.",
+                        changes_data="Yes, audited. Other active holds still apply.",
+                        restrictions=f"Records may become eligible for removal. {_NO_VIEW_AS}"),
+            )),
+        ),
+    ),
+)

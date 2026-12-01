@@ -1,5 +1,5 @@
 """Category order and labels, and the assembled article list."""
-from app.help_centre.articles import access, customer
+from app.help_centre.articles import access, customer, operations
 from app.help_centre.types import Article
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
@@ -22,4 +22,4 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
 )
 CATEGORY_LABELS: dict[str, str] = dict(CATEGORIES)
 
-ARTICLES: tuple[Article, ...] = (*customer.ARTICLES, *access.ARTICLES)
+ARTICLES: tuple[Article, ...] = (*customer.ARTICLES, *access.ARTICLES, *operations.ARTICLES)
