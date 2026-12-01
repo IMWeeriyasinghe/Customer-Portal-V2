@@ -37,4 +37,12 @@ describe("public assets", () => {
   it("the old bundled guide has not returned", () => {
     expect(existsSync(join(web, "lib/docs"))).toBe(false);
   });
+
+  it("guided tour text is served by the API, not bundled", () => {
+    expect(existsSync(join(web, "lib/tours/definitions"))).toBe(false);
+    const bundled = ["app", "components", "lib"]
+      .flatMap((dir) => files(join(web, dir)))
+      .filter((f) => /tour_id:\s*["'](onboarding|release)-/.test(readFileSync(f, "utf8")));
+    expect(bundled).toEqual([]);
+  });
 });

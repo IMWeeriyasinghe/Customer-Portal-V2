@@ -157,3 +157,27 @@ class HelpDestinationOut(BaseModel):
     access: str
     id: str
     href: str
+
+
+class HelpTourStepOut(_Out):
+    id: str
+    target: str
+    heading: str
+    body: str
+    route: str
+    placement: str
+    article_id: str
+
+
+class HelpTourOut(BaseModel):
+    tour_id: str
+    title: str
+    type: str
+    category: str
+    listed: bool
+    steps: list[HelpTourStepOut]
+
+
+class HelpToursOut(BaseModel):
+    access: str
+    tours: list[HelpTourOut]

@@ -52,10 +52,12 @@ async function shot(page: Page, name: string) {
 test.describe("Portal Assistant", () => {
   test.setTimeout(90_000);
 
-  test("is not offered, and makes no help request, before it is opened", async ({ page }) => {
+  test("is not offered when signed out, and loads only the tour list before it is opened", async ({ page }) => {
     const help: string[] = [];
     page.on("request", (r) => {
-      if (r.url().includes("/api/v1/help")) help.push(r.url());
+      // The tour list is the one help request allowed at startup.
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api/v1/help") && pathname !== "/api/v1/help/tours") help.push(pathname);
     });
     await page.goto("/");
     await expect(page.getByLabel("Sign in as a seeded test identity")).toBeVisible({ timeout: 20_000 });

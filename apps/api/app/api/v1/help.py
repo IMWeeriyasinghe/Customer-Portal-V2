@@ -10,6 +10,7 @@ URL or an access log, and they stay available during View-As. Questions are
 never stored, audited or logged.
 """
 from collections import OrderedDict
+from datetime import UTC, datetime
 from threading import Lock
 from typing import Annotated
 
@@ -29,6 +30,7 @@ from app.help_centre.assistant import WELCOME, reply, suggestions
 from app.help_centre.catalogue import CATEGORIES, CATEGORY_LABELS
 from app.help_centre.search import SearchIndex
 from app.help_centre.service import HelpView, Viewer, access_fingerprint, build_view
+from app.help_centre.tours import visible_tours
 from app.help_centre.types import Article
 from app.models.view_as import ViewAsSession
 from app.schemas.help import (
@@ -48,6 +50,9 @@ from app.schemas.help import (
     HelpSearchIn,
     HelpSearchOut,
     HelpSearchResultOut,
+    HelpTourOut,
+    HelpToursOut,
+    HelpTourStepOut,
 )
 from app.services.client_services import client_services_for_me
 from app.services.permissions import PermissionSet
@@ -112,6 +117,7 @@ class HelpContext:
             ),
             settings=settings,
         )
+        self.viewer = viewer
         self.access = access_fingerprint(viewer)
         self.view, self.index = _CACHE.get(self.access, viewer)
 
@@ -231,3 +237,23 @@ def resolve_destination(feature_id: _ItemId, ctx: HelpContext = Depends()) -> He
     if feature is None:
         raise _NOT_FOUND
     return HelpDestinationOut(access=ctx.access, id=feature.id, href=feature.href)
+
+
+@router.get("/tours", response_model=HelpToursOut)
+def read_help_tours(ctx: HelpContext = Depends()) -> HelpToursOut:
+    """Only the tours and steps this viewer may see. Restricted tour text never reaches the browser."""
+    today = datetime.now(UTC).date()
+    return HelpToursOut(
+        access=ctx.access,
+        tours=[
+            HelpTourOut(
+                tour_id=v.tour.id,
+                title=v.tour.title,
+                type=v.tour.type,
+                category=v.tour.category,
+                listed=v.listed,
+                steps=[HelpTourStepOut.model_validate(s) for s in v.tour.steps],
+            )
+            for v in visible_tours(ctx.viewer, ctx.view.articles, today=today)
+        ],
+    )

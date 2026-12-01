@@ -250,3 +250,54 @@ def test_admin_role_rule_covers_role_only_admins_but_not_user_managers(seeded):
 
     assert visible(PermissionSet(roles=frozenset({ROLE_PORTAL_ADMINISTRATOR})))
     assert not visible(PermissionSet(permissions=frozenset({PERM_ACCESS_USERS_MANAGE})))
+
+
+# --------------------------------------------------------------------------- #
+# Guided tours                                                                #
+# --------------------------------------------------------------------------- #
+def _tours(client, headers=None) -> dict[str, dict]:
+    r = client.get("/api/v1/help/tours", headers=headers or {})
+    assert r.status_code == 200, r.text
+    return {t["tour_id"]: t for t in r.json()["tours"]}
+
+
+def test_tours_require_sign_in(client_factory):
+    assert client_factory(None).get("/api/v1/help/tours").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("user_key", "onboarding"),
+    [
+        ("client_user_a", {"onboarding-client-user"}),
+        ("manager_wide_a", {"onboarding-client-manager"}),
+        ("diji_cs_ab", {"onboarding-diji-cs"}),
+        ("no_relationship", set()),
+    ],
+)
+def test_ordinary_users_receive_no_management_tour_text(client_factory, user_key, onboarding):
+    c = client_factory(user_key)
+    tours = _tours(c)
+    assert set(tours) == onboarding | {"release-2.14.0-product-tours-help"}
+    text = c.get("/api/v1/help/tours").text
+    for secret in ("/admin", "Access Lookup", "Entra", "Team Assignments", "Team-scoped"):
+        assert secret not in text
+
+
+def test_tour_steps_are_removed_by_permission(client_factory, seeded):
+    _grant(seeded, "client_user_a", "team_assignments.view")
+    tour = _tours(client_factory("client_user_a"))["release-2.10.0-team-visibility"]
+    assert [s["id"] for s in tour["steps"]] == ["intro", "team-assignments"]
+
+
+def test_learn_more_is_removed_when_the_article_is_not_available(client_factory):
+    # This file's catalogue has none of the real articles, so no link may survive.
+    assert all(
+        s["article_id"] == "" for t in _tours(client_factory("admin")).values() for s in t["steps"]
+    )
+
+
+def test_tours_follow_the_view_as_target(client_factory, seeded):
+    admin = client_factory("admin")
+    assert "onboarding-portal-admin" in _tours(admin)
+    _session_id, headers = _view_as(admin, seeded["users"]["client_user_a"].id)
+    assert set(_tours(admin, headers)) == {"onboarding-client-user", "release-2.14.0-product-tours-help"}

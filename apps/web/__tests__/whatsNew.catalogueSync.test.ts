@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ALL_TOURS } from "@/lib/tours/definitions";
 import { helpArticleIds } from "./helpers/helpCatalogue";
 
 /**
@@ -20,11 +19,6 @@ describe("What's New catalogue references", () => {
   it("references at least one tour and one Help section (the regex is still matching)", () => {
     expect(values("tour_id").length).toBeGreaterThan(0);
     expect(values("doc_section_id").length).toBeGreaterThan(0);
-  });
-
-  it("every tour_id exists", () => {
-    const known = new Set(ALL_TOURS.map((t) => t.tour_id));
-    for (const id of values("tour_id")) expect(known, id).toContain(id);
   });
 
   it("every doc_section_id exists", () => {

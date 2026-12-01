@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type AuthHeaders, type HelpArticle, type HelpHome, type HelpSearchResults } from "../api";
+import { api, type AuthHeaders, type HelpArticle, type HelpHome, type HelpSearchResults, type HelpTours } from "../api";
 import { useAuthContext } from "../AuthContext";
 import { useMe } from "../MeContext";
 import { accessIdentity } from "./access";
@@ -76,6 +76,10 @@ export function useHelpArticle(id: string | null) {
   return useHelpLoad<HelpArticle>(id ? `article:${id}` : null, (headers, signal) =>
     api.getHelpArticle(headers, id ?? "", signal),
   );
+}
+
+export function useHelpTours() {
+  return useHelpLoad<HelpTours>("tours", (headers, signal) => api.getHelpTours(headers, signal));
 }
 
 export function useHelpSearch(query: string) {

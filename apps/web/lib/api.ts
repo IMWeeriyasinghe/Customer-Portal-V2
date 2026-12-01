@@ -282,6 +282,26 @@ export interface HelpSearchResults {
   }[];
 }
 
+export interface HelpTours {
+  access: string;
+  tours: {
+    tour_id: string;
+    title: string;
+    type: "onboarding" | "release";
+    category: "getting-started" | "whats-new" | "team-access" | "leave" | "management";
+    listed: boolean;
+    steps: {
+      id: string;
+      target: string;
+      heading: string;
+      body: string;
+      route: string;
+      placement: "top" | "bottom" | "left" | "right" | "auto";
+      article_id: string;
+    }[];
+  }[];
+}
+
 export interface AssistantSuggestions {
   /** Opaque access fingerprint: a change detector only, never an authorization input. */
   access: string;
@@ -2122,6 +2142,8 @@ export const api = {
   getHelpHome: (auth: AuthHeaders, signal?: AbortSignal) => apiFetch<HelpHome>("/api/v1/help", auth, { signal }),
   getHelpArticle: (auth: AuthHeaders, id: string, signal?: AbortSignal) =>
     apiFetch<HelpArticle>(`/api/v1/help/articles/${encodeURIComponent(id)}`, auth, { signal }),
+  getHelpTours: (auth: AuthHeaders, signal?: AbortSignal) =>
+    apiFetch<HelpTours>("/api/v1/help/tours", auth, { signal }),
   searchHelp: (auth: AuthHeaders, query: string, signal?: AbortSignal) =>
     apiFetch<HelpSearchResults>("/api/v1/help/search", auth, { method: "POST", body: { query }, signal }),
   suggestAssistantQuestions: (auth: AuthHeaders, contextFeatureIds: string[], signal?: AbortSignal) =>
