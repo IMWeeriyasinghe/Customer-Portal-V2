@@ -420,7 +420,7 @@ export function AssistantPanel({
         </form>
         <p className="mt-2 flex flex-wrap justify-between gap-x-3 text-xs" style={{ color: "var(--dt-text-secondary)" }}>
           <span>Powered by the Customer Portal User Guide.</span>
-          <Link href="/help" onClick={followLink} className="underline focus-visible:outline-2">
+          <Link href="/help" onClick={followLink} className="-my-2 inline-flex min-h-11 items-center underline focus-visible:outline-2 sm:my-0 sm:min-h-6">
             Open Help Centre
           </Link>
         </p>

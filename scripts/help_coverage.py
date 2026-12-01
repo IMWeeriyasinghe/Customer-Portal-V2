@@ -10,30 +10,25 @@ meaningful control is "Documented" only when its guide names it.
     apps/api/.venv/bin/python scripts/help_coverage.py          # rewrite the CSVs
     apps/api/.venv/bin/python scripts/help_coverage.py --check  # fail on a gap or an out-of-date file
 
-Importing the catalogue also builds the app's settings, so this first moves to
-an empty folder (no .env is read) and swaps every inherited setting for safe
-values. It never connects to a database or the network.
+Importing the catalogue also builds the app's settings, so it calls
+help_safe.isolate() first.
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
-import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apps/api"))
 
-_EMPTY = tempfile.TemporaryDirectory()
-os.chdir(_EMPTY.name)
-for _name in list(os.environ):
-    if _name not in {"PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT"}:
-        del os.environ[_name]
-os.environ |= {"ENVIRONMENT": "test", "DATABASE_URL": "sqlite:///:memory:"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from help_safe import isolate  # noqa: E402
+
+isolate()  # fails closed: no .env file, no network and no live settings
 
 from app.help_centre.catalogue import ARTICLES  # noqa: E402
 from app.help_centre.features import FEATURES_BY_ID  # noqa: E402

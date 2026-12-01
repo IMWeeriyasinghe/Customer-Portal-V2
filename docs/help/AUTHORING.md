@@ -36,7 +36,7 @@ After changing a control, or a guide that describes one, run:
 
 ```bash
 cd apps/web && node scripts/help-controls.mjs > ../../docs/help/controls.json
-cd ../.. && apps/api/.venv/bin/python scripts/help_coverage.py
+cd ../.. && apps/api/.venv/bin/python -I scripts/help_coverage.py
 ```
 
 This updates `COVERAGE_MATRIX.csv` and `SCREENSHOT_INVENTORY.csv`. CI fails if the control list is out of date, or if
@@ -44,20 +44,43 @@ a guide does not name one of its important controls. For a new component file, a
 `EXCLUDED`, in `scripts/help_coverage.py`.
 
 **What the checks cannot do:** they only find controls that can be read from the source and prove that a control is
-named. They cannot tell whether its description is right, and they do not list options that come from data. A person
-must review the content. Check any new `ROUTINE` match too, because it groups a control instead of requiring its name.
+named. They cannot tell whether its description is right, and they do not list options that come from data, such as
+statuses, roles, table names and limits. A person must check these against the code. Check any new `ROUTINE` match too, because it groups a control instead of requiring its name.
+
+## Safe launcher (required)
+
+Importing anything from `app` builds the app's settings. From `apps/api`, that reads `.env`, which can contain **live
+credentials**. Run every Help script that imports the app through `scripts/help_safe.py`, including seeding, scoring
+and the screenshot API. `scripts/help_coverage.py` already uses the same protection.
+
+The launcher removes inherited settings and turns every integration off. It keeps databases and uploads in
+`tmp/help-safe/`, which Git ignores. It stops the run if anything opens a `.env` file, connects beyond this computer,
+starts another process, or leaves an unsafe setting. It protects against mistakes, but it is **not a security sandbox**
+for untrusted code. Do not use it for the live operator scripts in `apps/api/scripts/`, and never run those for
+documentation work.
 
 ## Screenshots
 
-Use only a new local database and the example data. Run the API with every integration off, and with every upload
-folder inside a temporary folder. Fill the new database with `database/seed/seed_dev.py`. Start the API, then run
-`database/seed/seed_help_examples.py` against it. To capture:
+Use a new database name each time. From the repository root:
+
+```bash
+PY=apps/api/.venv/bin/python
+$PY -I scripts/help_safe.py --db shots-1 -- -m alembic upgrade head
+$PY -I scripts/help_safe.py --db shots-1 -- database/seed/seed_dev.py
+$PY -I scripts/help_safe.py --db shots-1 -- -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+In a second terminal, also from the repository root, run `$PY -I database/seed/seed_help_examples.py
+http://127.0.0.1:8010`. This script uses only the local API and does not import the app. Start the web app on port
+3100 with `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8010`, then capture:
 
 ```bash
 cd apps/web
 HELP_CAPTURE=1 E2E_BASE_URL=http://localhost:3100 E2E_API_URL=http://127.0.0.1:8010 \
   npx playwright test e2e/help_screenshots.spec.ts --workers=1
 ```
+
+The capture starts one View-As session for its image, then ends it. It never submits, sends, syncs or saves.
 
 The capture only runs against this computer, in `dev`, with HubSpot off and the example data in place. It also refuses
 to save an image if it finds an email address that is not example data. It replaces the existing images only if every
@@ -72,37 +95,65 @@ it without signing in.
 When someone's wording does not find the right guide, add it to `example_questions.py`. Use questions that should have
 no answer in `tests/help_questions/tuning_unsupported.txt` to check the cut-offs. Do not store real users' questions.
 
-**Never tune against `verification.txt` or `verification_unsupported.txt`.** Once you use a verification question for
-tuning, it is no longer independent. Move that set into the examples, then write a new one. Before scoring the new set:
+**Never tune against the `verification*` files.** Once you use a set for tuning, it is no longer independent. Choose
+matching settings by cross-validating on the example questions: hide some, score those, and repeat until each has been
+hidden once. **Do not write new sets until one passes.** For a new set:
 
 1. Make sure no question matches an example or anything written in a guide. A test checks this.
-2. Decide which guides are correct answers, then record a checksum.
+2. Decide which guides are correct answers, then **commit the set before scoring it** and add its checksum to the test.
 3. Score it once and record the result, whatever it is. Do not change the accepted answers afterwards.
 
-| Set | Correct top answer | Confident answers to unsupported questions | Now |
-|---|---|---|---|
-| 1 | 175 of 240 (72.9%) | 0 of 30 | Used for tuning |
-| 2 | 225 of 240 (93.8%) | 0 of 30 | Used for tuning |
-| 3 | 217 of 240 (90.4%) | 0 of 30 | Used for tuning |
-| 4 | **215 of 240 (89.6%)** | **0 of 30** | Locked. Never used for tuning |
+| Set | First score (top answer) | Confident wrong answers | Confident answers to unsupported questions | Now |
+|---|---|---|---|---|
+| 1 | 175 of 240 (72.9%) | Not recorded | 0 of 30 | Used for tuning |
+| 2 | 225 of 240 (93.8%) | Not recorded | 0 of 30 | Used for tuning |
+| 3 | 217 of 240 (90.4%) | Not recorded | 0 of 30 | Used for tuning |
+| 4 | **215 of 240 (89.6%)** | 1 | 0 of 30 | Locked. Never used for tuning |
+| 5 | **172 of 180 (95.6%)** | 0 | 0 of 30 | Locked. Committed before its only scoring run |
 
-**The target is 95%, so it has not been met.** In set 4:
+Set 4 was scored again after the matcher was final and is now **224 of 240 (93.3%)**. Current results:
 
-- The right guide was the answer or one of the choices for 232 of 240 questions (96.7%). This is a different measure
-  and does not meet the target.
-- One answer was confident but wrong: "what makes my view different from another person's" opened the View-As guide.
+| Measure | Set 4 | Set 5 |
+|---|---|---|
+| Correct top answer (**target: 95%**) | 93.3% | 95.6% |
+| Correct guide is the answer or one of the choices | 97.9% | 99.4% |
+| Answered directly and correctly | 60 | 41 |
+| Correct guide was the first choice | 164 | 131 |
+| Confident wrong answers | 0 | 0 |
+| No suggestion (fallback) | 4 | 0 |
+| Unsupported: fallback / choices / confident answer | 27 / 3 / 0 | 26 / 4 / 0 |
 
-The test keeps the score at 215 or more. That number only stops accuracy getting worse. **It is not the target.**
+**The 95% target has not been fully met.** Set 5 passes, but only by one question, and 180 questions leave a margin of
+several points. Set 4 is below the target. Together they score 94.3% (396 of 420). In the tests, Set 4's 95% check is a
+strict expected failure, so this gap stays visible. The separate minimum scores only stop results getting worse. They
+are **not** the target.
 
-The same author wrote the guides and all four sets. Sets 1 to 3 kept separate from tuning until they were scored, but
-this is not the same as testing with real users. Questions from people who did not write the guides would be better
-evidence.
+**Safety comes before a direct answer.** In cross-validation, the old rule (a score of 0.72 and a lead of 0.12) gave 12
+wrong direct answers to 1,363 hidden questions. The current rule (0.80 and 0.20) gave 1. More questions now get a short
+list of choices, but the order of the guides does not change.
+
+**Limits:** one author wrote the guides and every set. That author had seen Set 4's earlier mistakes before the final
+changes, although the set was never used to choose them. Questions from business users during DEV and UAT testing would
+be better evidence. Get agreement before collecting them, and do not store real users' questions from the assistant.
 
 ## Tests
 
-Run these in a safe environment, with no live settings or keys:
+Run these in a safe environment, with no live settings or keys. Do not run pytest from `apps/api` if that folder has a
+`.env` file with live values:
 
 ```bash
 cd apps/api && python -m pytest -q tests/test_help_*.py tests/authorization/test_help*.py tests/test_whats_new_service.py
 cd apps/web && npx vitest run --pool=forks
 ```
+
+`e2e/help_scenarios.spec.ts` checks a content change, View-As, a permission change and Production rules against real
+server changes. It needs `e2e/support/scenario_api.py`, which has the command to start it. Then run the spec with
+`HELP_SCENARIOS=1`.
+
+## Request limit
+
+Search and assistant questions share a limit of 60 a minute for each signed-in person, including during View-As. Other
+endpoints are not affected. **This is not a distributed rate limiter.** Each API process keeps its own count, so several
+workers or instances multiply the limit, and a restart resets it. It only stops one person keeping a single process
+busy. A shared limit would need shared storage or a gateway, neither of which is approved. Question length (300
+characters), words (24) and results (20) are also limited.

@@ -83,4 +83,35 @@ test.describe("Help Centre on mobile", () => {
     await page.getByRole("button", { name: "Browse topics" }).click();
     await expect(page.getByRole("link", { name: "Guide home" })).toBeVisible();
   });
+
+  test("keeps keyboard focus inside the help drawer, and returns it afterwards", async ({ page }) => {
+    await signIn(page, CUSTOMER);
+    await page.goto("/leave");
+    const link = page.getByRole("button", { name: /How does this work/ }).first();
+    await link.focus();
+    await page.keyboard.press("Enter");
+    const drawer = page.getByRole("dialog");
+    await expect(drawer.getByText("Understanding leave balances").first()).toBeVisible();
+    const inside = () => page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press(key);
+        expect(await inside(), `${key} ${i + 1} left the drawer`).toBe(true);
+      }
+    }
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await expect(link).toBeFocused();
+  });
+
+  test("gives every assistant control a large enough touch target on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, CUSTOMER);
+    await page.goto("/leave");
+    await page.getByRole("button", { name: "Open Portal Assistant" }).click();
+    const panel = page.getByRole("dialog", { name: "Portal Assistant" });
+    await expect(panel.getByText("Suggested questions")).toBeVisible();
+    const heights = await panel.locator("button, a").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+  });
 });

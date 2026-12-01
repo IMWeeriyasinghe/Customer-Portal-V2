@@ -30,6 +30,28 @@ export function HelpDrawer() {
     panelRef.current?.focus();
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") closeHelpDrawer();
+      // It is a modal dialog, so Tab must stay inside it. An enlarged
+      // screenshot is its own dialog, and handles its own keys.
+      const panel = panelRef.current;
+      if (e.key !== "Tab" || !panel) return;
+      const active = document.activeElement;
+      const otherDialog = active?.closest('[aria-modal="true"]');
+      if (otherDialog && otherDialog !== panel && !otherDialog.contains(panel)) return;
+      const items = Array.from(
+        panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), summary'),
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first) {
+        e.preventDefault();
+        panel.focus();
+      } else if (e.shiftKey && (active === first || active === panel || !panel.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => {

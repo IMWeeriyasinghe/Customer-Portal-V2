@@ -13,6 +13,9 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git push --force`, or delete/rename a shared branch.
 - Overwrite newer work using an older environment's artifact (e.g. redeploying a zip pulled from a running App Service). Diff the commits and port the specific change.
 - Print, log, or commit a credential, bearer token, connection string, Key Vault secret value, `.env` file, `*.har`, local `*.db`, or database backup. If you need a DB connection for a migration, use `sqlcmd --authentication-method ActiveDirectoryAzCli` (no secret) rather than resolving the Key Vault reference.
+- Run a Help script that imports `app` (seeding, scoring, coverage or screenshots) without `scripts/help_safe.py` or
+  its `isolate()`. Importing `app` from `apps/api` reads `.env`, which can contain live credentials. Never run the
+  operator scripts in `apps/api/scripts/` for documentation work.
 - Deploy to any environment other than the one you were explicitly authorized for. Default authorization is **Dev only**.
 - Mark work complete without evidence (test output, build output, live health check, deployment id).
 
