@@ -48,6 +48,16 @@ ARTICLES: tuple[Article, ...] = (
                 "The totals reflect what you are allowed to see, so two people can see different numbers.",
             )),
             Block("dashboard-mobile-figure", "figure", "See it on screen", figure_id="dashboard-mobile"),
+            Block(
+                "fields", "statuses", "Story controls",
+                entries=(
+                    Entry(
+                        "Pause story rotation or Resume story rotation",
+                        "Stops or restarts the news changing by itself. Rotation stays off if your "
+                        "device is set to reduce motion.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -87,6 +97,15 @@ ARTICLES: tuple[Article, ...] = (
                       "Reset the filters and try again. You may not have access to that person. A "
                       "Team-scoped manager sees their own team, not everyone at the client."),
             )),
+            Block(
+                "future", "statuses", "Future starters",
+                entries=(
+                    Entry(
+                        "Future starter",
+                        "Someone whose start date is in the future. Their status appears in the list.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -133,6 +152,16 @@ ARTICLES: tuple[Article, ...] = (
                 "These files contain personal information. Store them securely and share them only with "
                 "people who are allowed to see them.",
             )),
+            Block(
+                "history-button", "statuses", "See older requests",
+                entries=(
+                    Entry(
+                        "Showing last 90 days · Load full history",
+                        "Loads every older leave request you can view. The button disappears once they "
+                        "have loaded.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -169,6 +198,24 @@ ARTICLES: tuple[Article, ...] = (
                 "You can replay a tour after finishing or skipping it, as long as it is still available to "
                 "you. Tours and What's New updates are tracked separately.",
             )),
+            Block(
+                "buttons", "statuses", "Help and tour buttons",
+                entries=(
+                    Entry(
+                        "How does this work?",
+                        "Opens the guide for that part of the page without leaving it.",
+                    ),
+                    Entry("Open full guide or Open full User Guide", "Opens the User Guide."),
+                    Entry("Enlarge screenshot", "Shows a larger picture."),
+                    Entry("Ask a question", "Opens the Portal Assistant."),
+                    Entry("Take the guided tour", "Starts a tour you can use."),
+                    Entry("Play (▶)", "Starts a tour from the Guided Tours list."),
+                    Entry("Learn more", "Opens the related guide."),
+                    Entry("Maybe later", "Closes the tour. It can be offered again after 24 hours."),
+                    Entry("Skip this tour", "Stops the tour being offered. You can still replay it."),
+                    Entry("Explore What's New or See What's New", "Opens the What's New page."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -202,6 +249,16 @@ ARTICLES: tuple[Article, ...] = (
                 "You see only the tabs and information your permissions allow. You do not need to be a "
                 "Portal Administrator to see the Overview.",
             )),
+            Block(
+                "links", "statuses", "Shortcuts",
+                entries=(
+                    Entry(
+                        "Shortcut links",
+                        "Open the Management areas available to you, such as Data Synchronization, Full "
+                        "Audit Log, Impersonation or Invitations.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -287,6 +344,21 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "team-assignments-figure", "figure", "See it on screen", figure_id="team-assignments",
                 applies=_TEAM_ADD,
+            ),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_TEAM_ADD,
+                entries=(
+                    Entry(
+                        "Team-scoped manager relationship",
+                        "The manager and client whose team you want to change.",
+                    ),
+                    Entry("Employee", "The person to add. They must belong to the same client."),
+                    Entry(
+                        "Switch relationship",
+                        "When you open a pending team from Access Lookup, returns to the normal list.",
+                    ),
+                ),
             ),
         ),
     ),
@@ -415,6 +487,32 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "dashboard-content-figure", "figure", "See it on screen", figure_id="dashboard-content",
                 applies=_any(p.PERM_DASHBOARD_CONTENT_MANAGE),
+            ),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_any(p.PERM_DASHBOARD_CONTENT_MANAGE),
+                entries=(
+                    Entry("+ Create new content", "Clears the form so you can add a new item."),
+                    Entry("Announcement title", "The main text. Required."),
+                    Entry("Optional supporting text", "Shown with the title."),
+                    Entry("CTA label and CTA URL", "The text and link for a button. Use https://."),
+                    Entry(
+                        "Upload image and Image alt text",
+                        "Adds a picture and its description for people who use screen readers.",
+                    ),
+                    Entry(
+                        "Upload PDF, Download and Remove",
+                        "Add, check or remove the attachment. Select Save changes to save your edits.",
+                    ),
+                    Entry("Area", "Choose Hero for the main carousel or News for stories."),
+                    Entry("Sort order", "Controls the order of items. Lower numbers come first."),
+                    Entry("Start date and End date", "Control when the item can be shown. Both are optional."),
+                    Entry(
+                        "Deactivate or Activate",
+                        "Hides an item or allows it to be shown again, without deleting it.",
+                    ),
+                    Entry("Edit", "Opens the item in the form."),
+                ),
             ),
         ),
     ),

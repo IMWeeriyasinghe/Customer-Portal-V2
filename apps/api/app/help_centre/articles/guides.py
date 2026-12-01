@@ -77,6 +77,12 @@ ARTICLES: tuple[Article, ...] = (
                 "Microsoft Entra ID confirms who you are. Your portal roles and client links decide what you "
                 "can see. You can sign in successfully and still not see any team members.",
             )),
+            Block(
+                "button", "statuses", "Sign-in button",
+                entries=(
+                    Entry("Sign in with Microsoft", "Opens the Microsoft sign-in page."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -137,6 +143,14 @@ ARTICLES: tuple[Article, ...] = (
                 "Select your name or initials to open your profile menu.",
                 "Choose Help for the User Guide and Guided Tours, or sign out when you finish.",
             )),
+            Block(
+                "items", "statuses", "Menu items",
+                entries=(
+                    Entry("User menu", "Your name or initials at the top of the page."),
+                    Entry("What's New", "Recent improvements to features you can use."),
+                    Entry("Portal logo", "Takes you to the Dashboard."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -181,6 +195,15 @@ ARTICLES: tuple[Article, ...] = (
                 "The assistant cannot look up people, leave or requests, and it cannot change anything. If "
                 "it cannot find a good match, it says so.",
             )),
+            Block(
+                "links", "statuses", "Links in the assistant",
+                entries=(
+                    Entry("Open Portal Assistant", "The round button at the bottom right of the page."),
+                    Entry("View full guide", "Opens the guide used for the answer."),
+                    Entry("Open Help Centre", "Opens the User Guide home page."),
+                    Entry("Minimise Portal Assistant", "Hides the window and keeps the conversation."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -286,6 +309,16 @@ ARTICLES: tuple[Article, ...] = (
                 # The picture shows both services.
                 applies=Applicability(any_of=(_MERCH,), client_services=(SERVICE_BROCHURES,)),
             ),
+            Block(
+                "open", "statuses", "Service cards",
+                entries=(
+                    Entry(
+                        "Open",
+                        "Opens the service. If you can use it for more than one client, the card shows "
+                        "how many.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -323,6 +356,16 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Wellness Pack", "Use Special requirements for anything the team should know."),
                 Entry("Other / Custom Request", "Enter the item name and describe what you need."),
             )),
+            Block(
+                "fields", "statuses", "Fields",
+                entries=(
+                    Entry("Custom item name", "The name of the item you need. Used for Other / Custom Request."),
+                    Entry(
+                        "Use Other / Custom Request",
+                        "Changes to a custom request if the catalogue does not have what you need.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -422,6 +465,12 @@ ARTICLES: tuple[Article, ...] = (
                 "Refresh the page in case your access changed.",
                 "If you still need the feature, ask your usual Dijital Team contact.",
             )),
+            Block(
+                "not-found", "statuses", "If a page cannot be found",
+                entries=(
+                    Entry("Back to Dashboard", "Takes you to a page you can use."),
+                ),
+            ),
         ),
     ),
     Article(

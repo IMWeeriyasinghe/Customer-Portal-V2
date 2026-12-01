@@ -211,6 +211,16 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Merchandise Requests is not available for your account",
                       "Requests can be made by Client Users and Client Managers of an eligible client."),
             )),
+            Block(
+                "buttons", "statuses", "Buttons",
+                entries=(
+                    Entry("Remove", "Removes the selected artwork before you submit the request."),
+                    Entry(
+                        "Submit another request",
+                        "Starts a new form after the first request has been recorded.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -290,6 +300,13 @@ ARTICLES: tuple[Article, ...] = (
                 "A request link in an email opens My Requests at that request. You still need to sign in and "
                 "have access to it.",
             )),
+            Block(
+                "buttons", "statuses", "Buttons",
+                entries=(
+                    Entry("View details", "Shows the request, its status and the information you gave."),
+                    Entry("View in My Requests", "Opens your requests after you submit one."),
+                ),
+            ),
         ),
     ),
 )

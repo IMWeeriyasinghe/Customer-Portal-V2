@@ -48,7 +48,7 @@ Feature(
     id="wn-2.23.0-leave-approvals",  # wn-<version>-<slug>; stable forever, never reused
     title="Approve leave in one click",
     description="Benefit first. No internal terms (endpoint, Azure, migration, HubSpot...).",
-    category="leave",                 # client-services | leave | team-access | management | help
+    category="leave",                 # client-services | merchandise | leave | team-access | management | help
     icon="calendar",                  # a key in components/whats-new/WhatsNewIcon.tsx (unknown -> sparkle)
     applies=Applicability(...),       # step 3
     route="/leave",                   # optional; "Open" when there is no tour
@@ -80,17 +80,16 @@ signed-in user has.
 
 ## 4. Associate a guided tour (optional)
 
-Set `tour_id` to an existing `tour_id` in `apps/web/lib/tours/definitions/`. **Show me** appears
-only when the viewer passes that tour's own applicability and step permissions
-(`canLaunchTour`); otherwise the card offers **Open** (if `route` is set) or nothing.
+Set `tour_id` to an existing tour in `apps/api/app/help_centre/tours.py`. **Show me** appears only when the viewer
+can run that tour. Never change a tour ID, because people's saved progress uses it.
 
 ## 5. Associate documentation (optional)
 
-Set `doc_section_id` to an existing section id in `apps/web/lib/docs/sections/`. **Learn more**
-appears only when that section is visible to the viewer.
+Set `doc_section_id` to an article ID from the Help Centre (`apps/api/app/help_centre/articles/`). **Learn more**
+appears only when the viewer can read that article. For a new feature, set the article's `introduced_in` version too.
+It then appears under **Recently added** and links back to What's New. See `docs/help/AUTHORING.md`.
 
-`apps/web/__tests__/whatsNew.catalogueSync.test.ts` fails if a `tour_id`, `doc_section_id` or
-`route` doesn't exist.
+Backend tests fail if a linked article does not exist.
 
 ## 6. Publish
 

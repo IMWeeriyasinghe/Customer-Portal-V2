@@ -65,6 +65,21 @@ ARTICLES: tuple[Article, ...] = (
                 "expected to have and does not create an account.",
                 "Help and the Portal Assistant also follow the access of the person you are viewing.",
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                entries=(
+                    Entry("Target person", "The person whose view you want to see."),
+                    Entry("Reason (mandatory)", "Explains why you are starting the session."),
+                    Entry(
+                        "Start view-as or Start preview",
+                        "Starts the session. Preview is for someone who has not signed in yet.",
+                    ),
+                    Entry("End view-as or End preview", "Ends the current session."),
+                    Entry("Exit current session", "Ends a session that is already running."),
+                    Entry("End current session and start new one", "Replaces the current session."),
+                    Entry("Exit view or Exit preview", "Ends the session from the banner."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -110,6 +125,17 @@ ARTICLES: tuple[Article, ...] = (
                 "Only valid PDFs within the portal's size limit are accepted. Only active external clients "
                 "can be chosen.",
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                entries=(
+                    Entry("Client", "The client who can see the document. Required."),
+                    Entry("Document name", "The title customers see. Required."),
+                    Entry("PDF file", "A PDF of up to 20 MB. Required."),
+                    Entry("Upload document", "Makes the PDF available to eligible users for that client."),
+                    Entry("Replace file", "Chooses a new PDF for this document."),
+                    Entry("Save", "Saves changes to the name or description."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -164,6 +190,32 @@ ARTICLES: tuple[Article, ...] = (
                 "leave it without a valid option.",
                 "Restoring an archived product makes it unpublished, not published.",
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_CATALOGUE_MANAGE,
+                entries=(
+                    Entry("Product name and Product type", "Required for every product."),
+                    Entry("Description", "Explains the product to customers."),
+                    Entry("Create draft", "Saves a new product that customers cannot see."),
+                    Entry("Available to request", "Clear this to show the product as currently unavailable."),
+                    Entry(
+                        "Add colour, Swatch and Swatch colour",
+                        "Add a colour and, if needed, a colour sample. The name is always shown.",
+                    ),
+                    Entry(
+                        "Offer",
+                        "Makes a size and colour combination a variant. You cannot clear it after that "
+                        "variant has been requested.",
+                    ),
+                    Entry("Available", "Shows whether that variant can be requested now."),
+                    Entry("SKU", "An optional product code for that variant."),
+                    Entry("Make primary", "Uses a photograph as the main picture."),
+                    Entry(
+                        "Move earlier or Move later",
+                        "Changes the order of photographs. Sizes and colours can also be moved earlier.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -204,6 +256,9 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Failed", "Submission did not succeed."),
                 Entry("In progress", "Submission has not finished."),
             )),
+            Block("setup", "note", "Check HubSpot setup", paragraphs=(
+                "Select Check HubSpot setup to check the connection. It does not create or change anything.",
+            )),
             Block("confirm", "controls", "Resolve Needs confirmation", controls=(
                 Control("Check HubSpot again", "Searches HubSpot for a matching ticket.",
                         changes_data="It can update the portal request. It does not change HubSpot.",
@@ -218,6 +273,17 @@ ARTICLES: tuple[Article, ...] = (
                         changes_data="Yes, in the portal.",
                         restrictions=f"Releasing too early could lead to a duplicate ticket. {_NO_VIEW_AS}"),
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_any(p.PERM_MERCHANDISE_REQUESTS_MANAGE),
+                entries=(
+                    Entry("HubSpot ticket id", "The ID of the ticket you found. Use it when linking a ticket."),
+                    Entry(
+                        "How did you confirm no ticket exists?",
+                        "Explain what you checked before allowing a retry.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -262,6 +328,18 @@ ARTICLES: tuple[Article, ...] = (
                 Control("Check HubSpot setup", "Checks the account, pipeline, stage, owner and reference field.",
                         changes_data="No.", integration="Reads HubSpot only."),
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                entries=(
+                    Entry("Search directory", "Finds a person, or a group for notifications."),
+                    Entry(
+                        "Enter manually and Add",
+                        "Adds another email address to the list. Select Save recipients to save it.",
+                    ),
+                    Entry("Remove", "Takes an address off the list. Select Save recipients to save the change."),
+                    Entry("Clear owner", "Removes the default owner. New tickets will not have an owner."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -308,6 +386,17 @@ ARTICLES: tuple[Article, ...] = (
                 "data-sync-figure", "figure", "See it on screen", figure_id="data-sync",
                 applies=_any(p.PERM_SYNC_RUN),
             ),
+            Block(
+                "fields", "statuses", "Run options",
+                applies=_any(p.PERM_SYNC_RUN),
+                entries=(
+                    Entry(
+                        "Dry run (no writes)",
+                        "Shows what would change without saving it. Clear it only for an approved live "
+                        "run.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -339,6 +428,13 @@ ARTICLES: tuple[Article, ...] = (
                 "Only view the data you need, and do not copy or share it unnecessarily. Use of Data "
                 "Explorer can be audited.",
             )),
+            Block(
+                "fields", "statuses", "Fields",
+                entries=(
+                    Entry("Table", "Chooses the data to view."),
+                    Entry("Search", "Finds rows in that table."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -422,6 +518,18 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "audit-retention-figure", "figure", "See it on screen", figure_id="audit-retention",
                 applies=_HOLDS,
+            ),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_HOLDS,
+                entries=(
+                    Entry(
+                        "Save",
+                        "Saves how many days each type of record stays searchable. It does not delete "
+                        "records.",
+                    ),
+                    Entry("Scope value", "The action, actor ID or target ID to protect. Not needed for All."),
+                ),
             ),
         ),
     ),

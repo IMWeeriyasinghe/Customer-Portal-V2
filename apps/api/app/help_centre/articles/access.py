@@ -111,6 +111,25 @@ ARTICLES: tuple[Article, ...] = (
                 any_permissions=(p.PERM_ACCESS_MANAGE, p.PERM_ACCESS_USERS_MANAGE),
                 roles=(p.ROLE_PORTAL_ADMINISTRATOR,),
             )),
+            Block(
+                "reconcile", "statuses", "Update derived access",
+                applies=Applicability(all_permissions=(p.PERM_DERIVED_ACCESS_MANAGE,)),
+                entries=(
+                    Entry(
+                        "Reconcile now",
+                        "Checks this person's derived access against BambooHR information. It can add "
+                        "or revoke grants.",
+                    ),
+                ),
+            ),
+            Block(
+                "role-buttons", "statuses", "Role buttons",
+                applies=_ADMIN_ROLE,
+                entries=(
+                    Entry("Save roles", "Saves the roles you selected."),
+                    Entry("Manage access", "In By Role, opens that user so you can review their access."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -160,6 +179,16 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "relationships-figure", "figure", "See it on screen", figure_id="relationships",
                 applies=_REL_MANAGE,
+            ),
+            Block(
+                "fields", "statuses", "Fields",
+                applies=_REL_MANAGE,
+                entries=(
+                    Entry("User", "The person who needs access."),
+                    Entry("Client", "The client they should be linked to."),
+                    Entry("Type", "Client User, Client Manager or Diji CS."),
+                    Entry("Manager scope", "Shown for Client Managers. Choose Client-wide or Team-scoped."),
+                ),
             ),
         ),
     ),
@@ -225,6 +254,26 @@ ARTICLES: tuple[Article, ...] = (
                       "can try again later."),
                 Entry("It is Rejected", "Rejected preassignments are not used."),
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_PRE_MANAGE,
+                entries=(
+                    Entry("Email address", "The address the person will sign in with."),
+                    Entry("Client", "Required for Client Users and Client Managers."),
+                    Entry(
+                        "Manager access scope or Edit manager access scope",
+                        "Client-wide or Team-scoped. Shown for Client Managers.",
+                    ),
+                    Entry(
+                        "Remove or Remove selection",
+                        "Removes someone from the selected team before you save it.",
+                    ),
+                    Entry(
+                        "Edit team",
+                        "Changes the scope or team while the preassignment is Pending or Approved.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -273,6 +322,19 @@ ARTICLES: tuple[Article, ...] = (
                 "Refresh directory updates the Microsoft Entra details used for matching. It does not create "
                 "portal access or add people to this list.",
             )),
+            Block(
+                "buttons", "statuses", "Buttons",
+                entries=(
+                    Entry(
+                        "Add invitation",
+                        "Adds the person to Invitations & History. It does not send an email.",
+                    ),
+                    Entry(
+                        "Open Delivery Controls",
+                        "Shown only outside Production. It opens the list of approved test recipients.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -383,6 +445,13 @@ ARTICLES: tuple[Article, ...] = (
                 "status records the portal's sending result. It does not prove that the email reached the "
                 "person's inbox or that they have access.",
             )),
+            Block(
+                "production", "statuses", "Production confirmation",
+                applies=Applicability(environments=("prod",)),
+                entries=(
+                    Entry("Send live invitation", "Confirms a real send. Check the recipient carefully first."),
+                ),
+            ),
         ),
     ),
     Article(

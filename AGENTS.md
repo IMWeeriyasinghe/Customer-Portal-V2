@@ -22,6 +22,10 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - Keep changes targeted. Match the surrounding code's style, comment density, and idioms.
 - Migrations: guarded and cross-dialect (SQLite + Azure SQL). One Alembic head. `op.batch_alter_table` for schema changes. A non-reversible `downgrade()` raises `RuntimeError`.
 - Run the focused tests for what you touched, then the full suite for that side (`pytest` / `vitest`), plus `tsc`, `eslint`, `ruff`, and `next build` as applicable — see `CONTRIBUTING.md`.
+- Keep Help up to date in the same change. For every user-visible change, check: articles, screenshots, annotations,
+  keywords and synonyms, whether the Portal Assistant can find it, destinations, permissions, What's New references,
+  guided tours, and the documentation and assistant tests. Follow `docs/help/AUTHORING.md`. Never tune against the
+  verification questions, and never put guide images or restricted Help text in `apps/web`.
 - After a deployment, update `docs/releases/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
 - When something genuinely blocks you (paused/quota-exhausted resource, missing credential, ambiguous authoritative branch, a step that needs paid resources or new authority), **stop and report it** rather than guessing or forcing past it.
 

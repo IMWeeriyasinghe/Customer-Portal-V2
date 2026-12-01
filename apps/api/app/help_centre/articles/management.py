@@ -71,6 +71,15 @@ ARTICLES: tuple[Article, ...] = (
                         who="Portal Administrators only.", changes_data="Yes. It is recorded in the audit log.",
                         restrictions=f"The protected administrator's grants cannot be revoked. {_NO_VIEW_AS}"),
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                applies=_EFFECTIVE_ADMIN,
+                entries=(
+                    Entry("Individual capability grants", "Opens or closes this section."),
+                    Entry("Reason for granting", "Explains why the person needs the permission. Required."),
+                    Entry("Remove grant", "Confirms that you want to revoke the direct grant. Keep it cancels."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -242,6 +251,14 @@ ARTICLES: tuple[Article, ...] = (
                 "manager gets no access from this preassignment: not for part of the team, and not "
                 "Client-wide.",
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                entries=(
+                    Entry("Employee", "The person to add. Shown only if you can add team members."),
+                    Entry("Add to pending team", "Adds that person to the prepared team."),
+                    Entry("Edit team", "If you can manage preassignments, you can also change the team there."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -325,6 +342,16 @@ ARTICLES: tuple[Article, ...] = (
                 "There are limits on how often you can send, and every test is recorded. Accepted does not "
                 f"prove the email reached the inbox. {_NO_VIEW_AS}",
             )),
+            Block(
+                "fields", "statuses", "Fields and buttons",
+                entries=(
+                    Entry("Recipient email address", "Where the test email goes. Plus signs are not accepted."),
+                    Entry(
+                        "Send live diagnostic",
+                        "The final confirmation in Production. It sends a real email.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -370,6 +397,14 @@ ARTICLES: tuple[Article, ...] = (
             Block("sent", "note", "Emails already sent", paragraphs=(
                 "Removing or disabling an address does not affect invitations already sent.",
             )),
+            Block(
+                "fields", "statuses", "Fields",
+                applies=Applicability(is_portal_admin=True),
+                entries=(
+                    Entry("Recipient email to approve", "The address to add. Adding it does not send an email."),
+                    Entry("Enable or Disable", "Allows or stops delivery to an address managed in the portal."),
+                ),
+            ),
         ),
     ),
     Article(
