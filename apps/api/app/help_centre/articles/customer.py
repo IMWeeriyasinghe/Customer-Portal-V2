@@ -1,0 +1,253 @@
+"""Customer-facing articles. Each statement was checked against the component or endpoint it describes."""
+from app.help_centre.types import Article, Block, Control, Entry
+from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
+from app.services.content_applicability import Applicability
+
+_BROCHURES = Applicability(client_services=(SERVICE_BROCHURES,))
+_MERCH = Applicability(client_services=(SERVICE_MERCHANDISE,))
+
+ARTICLES: tuple[Article, ...] = (
+    Article(
+        id="leave-balances",
+        title="Understanding leave balances",
+        summary="What Accrued, Taken, Scheduled, Current Balance and Available Balance mean.",
+        category="leave",
+        answer=(
+            "Select a team member on the Leave page to see each leave type, including TOIL. Available Balance "
+            "and Current Balance are separate figures supplied by BambooHR, and the portal shows each one "
+            "as supplied."
+        ),
+        feature_ids=("leave",),
+        keywords=("leave balance", "available balance", "current balance", "accrued leave", "scheduled leave",
+                  "toil", "toil balance", "negative balance"),
+        synonyms=("time off in lieu", "holiday balance", "available holidays", "check leave"),
+        questions=("What does available leave balance mean?", "How do I check a leave balance?",
+                   "Why does a leave balance show a dash?"),
+        intents=("explain", "how_to"),
+        related=("calendar",),
+        popular=True,
+        order=20,
+        blocks=(
+            Block("steps", "steps", "See someone's balances", steps=(
+                "Open Leave.",
+                "Find the team member in the balances table.",
+                "Select their row to show each leave type.",
+            )),
+            Block("meanings", "statuses", "What each figure means", entries=(
+                Entry("Accrued", "Leave earned, as supplied by BambooHR."),
+                Entry("Taken", "Leave used in the year to date, as supplied by BambooHR."),
+                Entry("Scheduled", "Leave BambooHR reports as scheduled."),
+                Entry("Current Balance", "The current balance BambooHR reports for that leave type."),
+                Entry("Available Balance", "The available balance BambooHR reports. The portal does not "
+                      "calculate it from the other figures."),
+            )),
+            Block("units", "note", "Hours and days", paragraphs=(
+                "Balances are normally in hours and are never converted to days, because working hours differ "
+                "between people. A leave type recorded in another unit keeps that unit and is left out of "
+                "the hours total.",
+                "Balances come from the portal's BambooHR synchronization, so a recent change may not "
+                "appear straight away.",
+            )),
+            Block("faq", "faq", "Common questions", entries=(
+                Entry("Why is there a dash instead of a number?",
+                      "BambooHR has not supplied that figure. A dash does not mean zero."),
+                Entry("Can I approve leave here?",
+                      "No. The portal shows leave information only."),
+            )),
+        ),
+    ),
+    Article(
+        id="calendar",
+        title="Using the Calendar",
+        summary="View public holidays by month and download them.",
+        category="calendar",
+        answer=(
+            "Calendar shows public holidays by month. It does not show team members' leave; use the Leave "
+            "page for that."
+        ),
+        feature_ids=("calendar",),
+        keywords=("public holiday", "holidays", "ics", "download calendar", "calendar entries"),
+        synonyms=("bank holiday",),
+        questions=("How do I see public holidays?", "Does the calendar show team leave?",
+                   "How do I download the holiday calendar?"),
+        related=("leave-balances",),
+        order=10,
+        blocks=(
+            Block("steps", "steps", "View public holidays", steps=(
+                "Open Calendar.",
+                "Use Prev and Next to change month, or Today to return to the current month.",
+                "Select a holiday to find it in both the calendar and the list.",
+            )),
+            Block("controls", "controls", "Buttons", controls=(
+                Control("Refresh", "Loads the holidays again.", changes_data="No.",
+                        failure="A message appears if the holidays cannot be loaded."),
+                Control("Download ICS", "Downloads a file of holidays for use in another calendar app.",
+                        changes_data="No. Later changes in the portal do not update a downloaded file."),
+            )),
+            Block("leave", "note", "Looking for team leave?", paragraphs=(
+                "The Calendar shows public holidays only. Use the Leave page for leave requests.",
+            )),
+            Block("troubleshooting", "troubleshooting", "If no holidays appear", entries=(
+                Entry("Public holiday calendar is not configured",
+                      "Holidays are not set up in this environment, so there is nothing to show."),
+            )),
+        ),
+    ),
+    Article(
+        id="brochures",
+        title="View and download brochures and documents",
+        summary="Open or download the PDFs shared with your organisation.",
+        category="client-services",
+        answer="Open Client Services, choose Brochures & Documents, then select View or Download.",
+        feature_ids=("brochures",),
+        applies=_BROCHURES,
+        keywords=("brochure", "download a document", "client documents", "company documents"),
+        questions=("How do I download a document?", "Where are my company documents?", "How do I find brochures?"),
+        popular=True,
+        order=20,
+        blocks=(
+            Block("steps", "steps", "Open a document", steps=(
+                "Open Client Services and choose Brochures & Documents.",
+                "If you can see more than one client, choose one from the Client list or keep All clients.",
+                "Select View to open the PDF, or Download to save it.",
+            )),
+            Block("access", "note", "What you can see", paragraphs=(
+                "Documents are shown only for the client organisations you are eligible to view.",
+            )),
+            Block("troubleshooting", "troubleshooting", "If a document is missing or won't open", entries=(
+                Entry("No documents have been shared yet",
+                      "Nothing is currently shared with the clients you can view."),
+                Entry("This document is no longer available",
+                      "It may have been removed, or your access may have changed. Refresh the page."),
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-request",
+        title="Submit a merchandise request",
+        summary="Request branded merchandise, vouchers, hampers, wellness packs or a custom item.",
+        category="merchandise",
+        answer=(
+            "Open Client Services, choose Merchandise Requests, then pick an item type, complete the form and "
+            "select Submit request."
+        ),
+        feature_ids=("merchandise",),
+        applies=_MERCH,
+        keywords=("order merchandise", "gift voucher", "gift hamper", "wellness pack", "custom request",
+                  "branded merchandise", "quantity"),
+        synonyms=("order a t-shirt", "buy a gift voucher", "request a gift hamper"),
+        questions=("How do I order merchandise?", "How do I request a gift hamper?",
+                   "How do I buy a gift voucher?"),
+        related=("merchandise-artwork", "merchandise-track"),
+        popular=True,
+        order=10,
+        blocks=(
+            Block("steps", "steps", "Send a request", steps=(
+                "Open Client Services and choose Merchandise Requests.",
+                "On New Request, choose the client if you are asked to.",
+                "Choose an item type. For branded merchandise, also choose a product and an available option.",
+                "Enter the quantity and any details the form asks for.",
+                "Check the details, then select Submit request.",
+                "Keep the reference shown in the confirmation.",
+            )),
+            Block("controls", "controls", "Fields to know", controls=(
+                Control("Quantity", "How many you need.", required="A whole number from 1 to 1,000."),
+                Control("Value (AUD)", "The voucher or gift value, when the item type offers it.",
+                        optional="From 0.01 to 100,000, with up to two decimal places."),
+                Control("Message", "Text to include with the gift, when the item type offers it.",
+                        optional="Up to 500 characters."),
+                Control("Delivery date", "When you would like it, when the item type offers it.",
+                        optional="Cannot be in the past.",
+                        restrictions="A requested date, not a delivery guarantee."),
+                Control("Custom item name and Request description",
+                        "Describe what you need when you choose Other / Custom Request.",
+                        required="A name of at least 2 characters and a description of at least 10."),
+                Control("Submit request", "Sends the request.", when="After checking the details.",
+                        confirmation="There is no second confirmation step.",
+                        changes_data="Yes. It records a request for the selected client.",
+                        integration="Where ticketing is on, it also creates a ticket for Dijital Team.",
+                        restrictions="Unavailable while viewing the portal as another person.",
+                        success="You see an outcome message with a reference.",
+                        failure="A message explains the problem. If Try again appears, it retries the same "
+                                "request without creating a duplicate."),
+            )),
+            Block("outcomes", "statuses", "After you submit", entries=(
+                Entry("Request received", "The request was submitted."),
+                Entry("Request recorded", "The request was saved, but no ticket was created."),
+                Entry("We're confirming your request",
+                      "The result is not confirmed yet. Select Check status; it will not send a duplicate."),
+            )),
+            Block("troubleshooting", "troubleshooting", "If you can't submit", entries=(
+                Entry("The product is unavailable",
+                      "Choose another product, or use Other / Custom Request."),
+                Entry("Merchandise Requests is not available for your account",
+                      "Requests can be made by Client Users and Client Managers of an eligible client."),
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-artwork",
+        title="Add a logo or artwork to a request",
+        summary="Attach a PNG, JPEG or PDF to a branded merchandise request.",
+        category="merchandise",
+        answer=(
+            "Choose Branded Merchandise and an available product, then use Branding artwork to attach a PNG, "
+            "JPEG or PDF."
+        ),
+        feature_ids=("merchandise",),
+        applies=_MERCH,
+        keywords=("artwork", "logo", "upload logo", "upload artwork", "branding"),
+        questions=("How do I upload a logo?", "Which artwork files can I upload?", "Who can see my artwork?"),
+        related=("merchandise-request",),
+        order=20,
+        blocks=(
+            Block("steps", "steps", "Attach artwork", steps=(
+                "Start a merchandise request, choose the client and choose Branded Merchandise.",
+                "Choose an available product.",
+                "Under Branding artwork, choose your file and wait for the upload to finish.",
+                "Complete the request and select Submit request.",
+            )),
+            Block("limits", "note", "File rules", paragraphs=(
+                "Artwork is optional. Use a PNG, JPEG or PDF within the size limit shown on the form.",
+                "To use a different file before submitting, select Remove and upload the new one.",
+                "The form explains that only Dijital Team can see the uploaded file.",
+            )),
+        ),
+    ),
+    Article(
+        id="merchandise-track",
+        title="Track a merchandise request",
+        summary="Find a request in My Requests and understand its progress.",
+        category="merchandise",
+        answer="Open Merchandise Requests and choose My Requests to see your requests and their progress.",
+        feature_ids=("my-requests",),
+        applies=_MERCH,
+        keywords=("request status", "track request", "my orders", "waiting on you", "request reference"),
+        synonyms=("where is my order", "order status", "check my request status"),
+        questions=("How do I track my merchandise request?", "Where are my orders?",
+                   "What does Waiting on You mean?"),
+        intents=("how_to", "explain"),
+        related=("merchandise-request",),
+        popular=True,
+        order=30,
+        blocks=(
+            Block("steps", "steps", "Find a request", steps=(
+                "Open Client Services and choose Merchandise Requests.",
+                "Select My Requests.",
+                "Find the request by its reference, then open its details.",
+            )),
+            Block("statuses", "statuses", "Progress labels", entries=(
+                Entry("Processing", "No fulfilment stage is available yet."),
+                Entry("Received", "The request is at the first fulfilment stage."),
+                Entry("In Progress", "The request is at the In Progress stage."),
+                Entry("Waiting on You", "The request is at the Waiting on Client stage."),
+                Entry("Ordered", "The request is at the Ordered stage."),
+                Entry("Completed", "The request is at the Completed stage."),
+            )),
+            Block("links", "note", "Links in emails", paragraphs=(
+                "A request link in an email opens My Requests at that request. You still need to sign in and "
+                "have access to it.",
+            )),
+        ),
+    ),
+)

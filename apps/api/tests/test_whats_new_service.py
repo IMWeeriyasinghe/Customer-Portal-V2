@@ -230,3 +230,15 @@ def test_unknown_running_version_does_not_hide_the_catalogue():
     common = {"scope": _scope(), "permissions": _perms(), "client_services": {}, "now": datetime.now(UTC)}
     assert visible_releases(settings=_settings(app_version="0.0.0"), releases=releases, **common)
     assert not visible_releases(settings=_settings(app_version="1.9.0"), releases=releases, **common)
+
+
+def test_every_catalogue_category_is_a_declared_category():
+    """D5: "merchandise" was used by the catalogue but missing from the Category type."""
+    from typing import get_args
+
+    from app.whats_new.catalogue import RELEASES as catalogue_releases
+    from app.whats_new.types import Category
+
+    used = {f.category for r in catalogue_releases for f in r.features}
+    assert "merchandise" in used
+    assert used <= set(get_args(Category))

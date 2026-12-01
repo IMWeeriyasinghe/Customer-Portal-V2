@@ -17,10 +17,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from app.core.config import Settings
+from app.services.content_applicability import applies, env_key
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 from app.whats_new.catalogue import NOTIFICATION_BASELINE_VERSION, RELEASES
-from app.whats_new.types import Applicability, EnvKey, Feature, Release
+from app.whats_new.types import EnvKey, Feature, Release
 
 # "New" (unread, counted in the badge) is decided by publication, never by
 # elapsed time (2.24.0): an announcement in a release newer than
@@ -50,14 +51,6 @@ class VisibleRelease:
     features: tuple[VisibleFeature, ...]
 
 
-def env_key(settings: Settings) -> EnvKey:
-    if settings.environment == "uat":
-        return "uat"
-    if settings.environment == "prod":
-        return "prod"
-    return "dev"  # dev, azure-dev, test
-
-
 def _version_tuple(v: str) -> tuple[int, ...]:
     try:
         return tuple(int(p) for p in v.split("."))
@@ -70,39 +63,6 @@ def _parse_iso_date(raw: str) -> date | None:
         return date.fromisoformat(raw.strip()) if raw and raw.strip() else None
     except ValueError:
         return None
-
-
-def applies(
-    rule: Applicability,
-    *,
-    scope: Scope,
-    permissions: PermissionSet,
-    client_services: Mapping[str, list[uuid.UUID]],
-    settings: Settings,
-) -> bool:
-    """Every present condition must hold (AND), matching evaluateTourApplicability."""
-    if rule.is_portal_admin is not None and scope.is_portal_admin != rule.is_portal_admin:
-        return False
-    if rule.is_business_partner is not None and scope.derived_business_partner != rule.is_business_partner:
-        return False
-    if rule.assignment_types:
-        held = {r.assignment_type for r in scope.client_relationships}
-        if not held.intersection(rule.assignment_types):
-            return False
-    if rule.all_permissions and not all(permissions.has(k) for k in rule.all_permissions):
-        return False
-    if rule.any_permissions and not any(permissions.has(k) for k in rule.any_permissions):
-        return False
-    if rule.client_services and not any(client_services.get(k) for k in rule.client_services):
-        return False
-    if rule.requires_settings and not all(bool(getattr(settings, name, False)) for name in rule.requires_settings):
-        return False
-    if rule.client_ids:
-        if not (scope.is_portal_admin or scope.unrestricted):
-            visible = {str(c) for c in scope.visible_client_ids}
-            if not visible.intersection(rule.client_ids):
-                return False
-    return True
 
 
 def _release_date(release: Release, env: EnvKey, settings: Settings) -> date | None:

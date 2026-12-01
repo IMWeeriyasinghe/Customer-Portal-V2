@@ -1,0 +1,233 @@
+"""
+Help Centre and Portal Assistant endpoints.
+
+Every route filters by the EFFECTIVE (View-As-aware) identity, exactly like
+/me - never by require_permission, which checks the real signed-in actor. A
+missing article and one the viewer may not see are indistinguishable (404).
+
+The POST routes only READ. They use POST so a typed question never reaches a
+URL or an access log, and they stay available during View-As. Questions are
+never stored, audited or logged.
+"""
+from collections import OrderedDict
+from threading import Lock
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    get_active_view_as_session,
+    get_client_service_permissions,
+    get_permissions,
+    get_scope,
+)
+from app.core.config import Settings, get_settings
+from app.core.db import get_db
+from app.help_centre import catalogue
+from app.help_centre.assistant import WELCOME, reply, suggestions
+from app.help_centre.catalogue import CATEGORIES, CATEGORY_LABELS
+from app.help_centre.search import SearchIndex
+from app.help_centre.service import HelpView, Viewer, access_fingerprint, build_view
+from app.help_centre.types import Article
+from app.models.view_as import ViewAsSession
+from app.schemas.help import (
+    AssistantChoiceOut,
+    AssistantIn,
+    AssistantOut,
+    AssistantSuggestIn,
+    AssistantSuggestOut,
+    HelpArticleOut,
+    HelpBlockOut,
+    HelpCategoryOut,
+    HelpDestinationOut,
+    HelpFeatureOut,
+    HelpHomeOut,
+    HelpLinkOut,
+    HelpNavArticleOut,
+    HelpSearchIn,
+    HelpSearchOut,
+    HelpSearchResultOut,
+)
+from app.services.client_services import client_services_for_me
+from app.services.permissions import PermissionSet
+from app.services.scope import Scope
+
+router = APIRouter(prefix="/help", tags=["help"])
+
+_ItemId = Annotated[str, Path(max_length=80, pattern=r"^[a-z0-9.-]+$")]
+_NOT_FOUND = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+
+class _ViewCache:
+    """
+    Small per-process LRU of built views. Keys are access fingerprints, so a
+    permission change is simply a different key. It holds only documentation
+    and is recomputed from current access on every request's fingerprint.
+    """
+
+    def __init__(self, size: int) -> None:
+        self._size = size
+        self._items: OrderedDict[str, tuple[tuple[Article, ...], HelpView, SearchIndex]] = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, key: str, viewer: Viewer) -> tuple[HelpView, SearchIndex]:
+        articles = catalogue.ARTICLES
+        with self._lock:
+            cached = self._items.get(key)
+            # Identity check: a replaced catalogue is never served stale.
+            if cached is not None and cached[0] is articles:
+                self._items.move_to_end(key)
+                return cached[1], cached[2]
+        view = build_view(viewer, articles)
+        index = SearchIndex(view)
+        with self._lock:
+            self._items[key] = (articles, view, index)
+            self._items.move_to_end(key)
+            while len(self._items) > self._size:
+                self._items.popitem(last=False)
+        return view, index
+
+
+_CACHE = _ViewCache(size=64)
+
+
+class HelpContext:
+    """The caller's authorized view for this request."""
+
+    def __init__(
+        self,
+        scope: Scope = Depends(get_scope),
+        permissions: PermissionSet = Depends(get_permissions),
+        service_permissions: PermissionSet = Depends(get_client_service_permissions),
+        view_as: ViewAsSession | None = Depends(get_active_view_as_session),
+        db: Session = Depends(get_db),
+        settings: Settings = Depends(get_settings),
+    ) -> None:
+        viewer = Viewer(
+            scope=scope,
+            permissions=permissions,
+            client_services=client_services_for_me(
+                db, scope, service_permissions, settings, view_as_active=view_as is not None
+            ),
+            settings=settings,
+        )
+        self.access = access_fingerprint(viewer)
+        self.view, self.index = _CACHE.get(self.access, viewer)
+
+    def destinations(self, article: Article) -> list[HelpFeatureOut]:
+        return [HelpFeatureOut.model_validate(self.view.features[f]) for f in article.feature_ids]
+
+
+def _ordered(view: HelpView) -> list[Article]:
+    rank = {key: i for i, (key, _label) in enumerate(CATEGORIES)}
+    return sorted(view.articles.values(), key=lambda a: (rank[a.category], a.order, a.id))
+
+
+def _link(article: Article) -> HelpLinkOut:
+    return HelpLinkOut.model_validate(article)
+
+
+@router.get("", response_model=HelpHomeOut)
+def read_help_home(ctx: HelpContext = Depends()) -> HelpHomeOut:
+    """Filtered navigation only - no article bodies."""
+    ordered = _ordered(ctx.view)
+    categories = [
+        HelpCategoryOut(
+            id=key,
+            label=label,
+            articles=[HelpNavArticleOut.model_validate(a) for a in ordered if a.category == key],
+        )
+        for key, label in CATEGORIES
+    ]
+    return HelpHomeOut(
+        access=ctx.access,
+        categories=[c for c in categories if c.articles],
+        features=[HelpFeatureOut.model_validate(f) for f in ctx.view.features.values()],
+    )
+
+
+@router.get("/articles/{article_id}", response_model=HelpArticleOut)
+def read_help_article(article_id: _ItemId, ctx: HelpContext = Depends()) -> HelpArticleOut:
+    article = ctx.view.articles.get(article_id)
+    if article is None:
+        raise _NOT_FOUND
+    ordered = _ordered(ctx.view)
+    position = next(i for i, a in enumerate(ordered) if a.id == article_id)
+    return HelpArticleOut(
+        access=ctx.access,
+        id=article.id,
+        title=article.title,
+        summary=article.summary,
+        category=article.category,
+        category_label=CATEGORY_LABELS[article.category],
+        blocks=[HelpBlockOut.model_validate(b) for b in article.blocks],
+        destinations=ctx.destinations(article),
+        related=[_link(ctx.view.articles[r]) for r in article.related],
+        previous=_link(ordered[position - 1]) if position > 0 else None,
+        next=_link(ordered[position + 1]) if position + 1 < len(ordered) else None,
+        tour_ids=list(article.tour_ids),
+    )
+
+
+@router.post("/search", response_model=HelpSearchOut)
+def search_help(body: HelpSearchIn, ctx: HelpContext = Depends()) -> HelpSearchOut:
+    results = []
+    for hit in ctx.index.search(body.query):
+        article = ctx.view.articles[hit.article_id]
+        results.append(
+            HelpSearchResultOut(
+                article_id=article.id,
+                title=article.title,
+                category_label=CATEGORY_LABELS[article.category],
+                block_id=hit.block_id,
+                snippet=hit.snippet,
+                destinations=ctx.destinations(article),
+            )
+        )
+    return HelpSearchOut(access=ctx.access, results=results)
+
+
+@router.post("/assistant", response_model=AssistantOut)
+def ask_assistant(body: AssistantIn, ctx: HelpContext = Depends()) -> AssistantOut:
+    r = reply(
+        ctx.view,
+        ctx.index,
+        body.query,
+        context_feature_ids=frozenset(body.context_feature_ids),
+        previous_article_id=body.previous_article_id,
+    )
+    return AssistantOut(
+        access=ctx.access,
+        kind=r.kind,
+        text=r.text,
+        article_id=r.article_id,
+        article_title=r.article_title,
+        block_id=r.block_id,
+        steps=list(r.steps),
+        notes=list(r.notes),
+        figure_id=r.figure_id,
+        destinations=[HelpFeatureOut.model_validate(f) for f in r.destinations],
+        choices=[AssistantChoiceOut.model_validate(c) for c in r.choices],
+        features=[HelpFeatureOut.model_validate(f) for f in r.features],
+        follow_ups=list(r.follow_ups),
+        tour_ids=list(r.tour_ids),
+        navigate_to=r.navigate_to,
+    )
+
+
+@router.post("/assistant/suggestions", response_model=AssistantSuggestOut)
+def suggest_questions(body: AssistantSuggestIn, ctx: HelpContext = Depends()) -> AssistantSuggestOut:
+    context = frozenset(f for f in body.context_feature_ids if f in ctx.view.features)
+    return AssistantSuggestOut(
+        access=ctx.access, welcome=WELCOME, suggestions=list(suggestions(ctx.view, context))
+    )
+
+
+@router.get("/destinations/{feature_id}", response_model=HelpDestinationOut)
+def resolve_destination(feature_id: _ItemId, ctx: HelpContext = Depends()) -> HelpDestinationOut:
+    """Rechecked immediately before the browser navigates. Always a fixed registry path."""
+    feature = ctx.view.features.get(feature_id)
+    if feature is None:
+        raise _NOT_FOUND
+    return HelpDestinationOut(access=ctx.access, id=feature.id, href=feature.href)
