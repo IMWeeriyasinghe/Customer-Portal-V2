@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { api, ApiError, type AssistantReply, type HelpFeature } from "@/lib/api";
 import { useAuthContext } from "@/lib/AuthContext";
 import { contextFeatureIds, isPortalPath } from "@/lib/help/context";
+import { articleHref } from "@/lib/help/useHelp";
 import { useMe } from "@/lib/MeContext";
 import { useIsMobile } from "@/lib/useIsMobile";
 
@@ -23,10 +24,6 @@ const chip =
   "min-h-11 rounded-2xl border bg-white px-3 py-2 text-left text-sm transition-colors hover:bg-orange-50 focus-visible:outline-2 disabled:opacity-60 motion-reduce:transition-none";
 const iconButton =
   "flex h-11 w-11 items-center justify-center rounded-md text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white";
-
-function guideHref(articleId: string): string {
-  return `/help?section=${encodeURIComponent(articleId)}`;
-}
 
 /**
  * The conversation lives only in this component's memory. Closing, or any
@@ -538,7 +535,7 @@ function Reply({
             ))}
             {reply.article_id && (
               <Link
-                href={guideHref(reply.article_id)}
+                href={articleHref(reply.article_id, reply.block_id)}
                 onClick={onFollowLink}
                 className="flex min-h-11 items-center rounded-md border px-3 text-sm font-semibold focus-visible:outline-2"
                 style={border}

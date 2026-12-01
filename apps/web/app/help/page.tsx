@@ -1,10 +1,10 @@
 import { AuthGate } from "@/components/AuthGate";
-import { HelpManual } from "@/components/help/HelpManual";
+import { HelpCentre } from "@/components/help/HelpCentre";
 
 export default function HelpPage() {
   return (
     <AuthGate>
-      <HelpManual />
+      <HelpCentre />
     </AuthGate>
   );
 }

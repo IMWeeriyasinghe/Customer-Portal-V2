@@ -65,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {authenticated && <ViewAsBanner />}
       <div className="flex flex-1 items-start">
         {authenticated && !isBelowDesktop && <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapsed} />}
-        <main id="main-content" className="min-w-0 flex-1">
+        <main id="main-content" className={`min-w-0 flex-1 ${authenticated ? "pb-20" : ""}`}>
           {children}
         </main>
       </div>

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { accessIdentity } from "../components/assistant/AssistantLauncher";
+import { accessIdentity } from "../lib/help/access";
 import { AssistantPanel } from "../components/assistant/AssistantPanel";
 import { api, ApiError, type AssistantReply, type Me } from "../lib/api";
 import { contextFeatureIds, isPortalPath } from "../lib/help/context";
@@ -57,7 +57,7 @@ describe("AssistantPanel", () => {
     open();
     await userEvent.click(await screen.findByRole("button", { name: "How do I check leave?" }));
     expect(await screen.findByText("Open Leave.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /View full guide/ })).toHaveAttribute("href", "/help?section=leave-balances");
+    expect(screen.getByRole("link", { name: /View full guide/ })).toHaveAttribute("href", "/help?article=leave-balances");
     expect(ask.mock.calls[0][1]).toMatchObject({ context_feature_ids: ["leave"], previous_article_id: "" });
     expect(push).not.toHaveBeenCalled();
   });

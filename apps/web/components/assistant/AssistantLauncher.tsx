@@ -3,30 +3,13 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
+import { accessIdentity } from "@/lib/help/access";
 import { useHelpDrawer } from "@/lib/help/HelpDrawerContext";
 import { useMe } from "@/lib/MeContext";
-import type { Me } from "@/lib/api";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 
 // The panel's code and every help request wait until the first open.
 const AssistantPanel = dynamic(() => import("./AssistantPanel").then((m) => m.AssistantPanel), { ssr: false });
-
-/**
- * Remounts the panel (dropping the conversation and cancelling requests)
- * whenever the effective identity or its access changes.
- */
-export function accessIdentity(me: Me, viewAsKey: string | null): string {
-  return JSON.stringify([
-    me.user_id,
-    me.email,
-    me.viewing_as?.session_id ?? null,
-    viewAsKey,
-    [...(me.roles ?? [])].sort(),
-    [...(me.permissions ?? [])].sort(),
-    me.client_relationships.map((r) => `${r.client_id}:${r.assignment_type}:${r.manager_scope}`).sort(),
-    me.client_services ?? null,
-  ]);
-}
 
 /** True while another modal surface is open, so the launcher never covers it. */
 function useModalOpen(): boolean {

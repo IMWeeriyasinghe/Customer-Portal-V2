@@ -41,9 +41,9 @@ test.describe("Learn more -> Open full guide", () => {
 
     // The actual bug: the URL must genuinely land on /help and stay
     // there - not snap back to the tour's own route a moment later.
-    await expect(page).toHaveURL(/\/help\?section=/);
+    await expect(page).toHaveURL(/\/help\?article=/);
     await page.waitForTimeout(300);
-    await expect(page).toHaveURL(/\/help\?section=/);
+    await expect(page).toHaveURL(/\/help\?article=/);
 
     // The tour overlay (dialog + full-viewport scrim) must be gone -
     // ended, not just visually hidden behind the help page.

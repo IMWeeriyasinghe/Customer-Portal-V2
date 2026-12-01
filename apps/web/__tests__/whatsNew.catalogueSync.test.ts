@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ALL_TOURS } from "@/lib/tours/definitions";
-import { ALL_DOC_SECTIONS } from "@/lib/docs/sections";
+import { helpArticleIds } from "./helpers/helpCatalogue";
 
 /**
  * The What's New catalogue lives in the API (apps/api/app/whats_new/catalogue.py)
@@ -28,7 +28,8 @@ describe("What's New catalogue references", () => {
   });
 
   it("every doc_section_id exists", () => {
-    const known = new Set(ALL_DOC_SECTIONS.map((s) => s.id));
+    const known = helpArticleIds();
+    expect(known.size).toBeGreaterThan(17);
     for (const id of values("doc_section_id")) expect(known, id).toContain(id);
   });
 

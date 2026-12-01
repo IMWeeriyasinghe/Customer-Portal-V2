@@ -213,6 +213,75 @@ export interface HelpFeature {
   href: string;
 }
 
+export interface HelpLink {
+  id: string;
+  title: string;
+  summary: string;
+}
+
+export interface HelpHome {
+  access: string;
+  categories: {
+    id: string;
+    label: string;
+    articles: (HelpLink & { popular: boolean; workflow: boolean; introduced_in: string })[];
+  }[];
+  features: HelpFeature[];
+}
+
+export interface HelpControl {
+  name: string;
+  what: string;
+  when: string;
+  who: string;
+  required: string;
+  optional: string;
+  confirmation: string;
+  changes_data: string;
+  integration: string;
+  notifies: string;
+  reversible: string;
+  restrictions: string;
+  success: string;
+  failure: string;
+}
+
+export interface HelpBlock {
+  id: string;
+  kind: string;
+  heading: string;
+  paragraphs: string[];
+  steps: string[];
+  controls: HelpControl[];
+  entries: { term: string; detail: string }[];
+  figure_id: string;
+  stages: string[];
+}
+
+export interface HelpArticle extends HelpLink {
+  access: string;
+  category: string;
+  category_label: string;
+  blocks: HelpBlock[];
+  destinations: HelpFeature[];
+  related: HelpLink[];
+  previous: HelpLink | null;
+  next: HelpLink | null;
+  tour_ids: string[];
+}
+
+export interface HelpSearchResults {
+  access: string;
+  results: {
+    article_id: string;
+    title: string;
+    category_label: string;
+    block_id: string;
+    snippet: string;
+    destinations: HelpFeature[];
+  }[];
+}
+
 export interface AssistantSuggestions {
   /** Opaque access fingerprint: a change detector only, never an authorization input. */
   access: string;
@@ -2050,6 +2119,11 @@ export const api = {
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
   listMyTourStates: (auth: AuthHeaders) => apiFetch<TourState[]>("/api/v1/me/tours", auth),
+  getHelpHome: (auth: AuthHeaders, signal?: AbortSignal) => apiFetch<HelpHome>("/api/v1/help", auth, { signal }),
+  getHelpArticle: (auth: AuthHeaders, id: string, signal?: AbortSignal) =>
+    apiFetch<HelpArticle>(`/api/v1/help/articles/${encodeURIComponent(id)}`, auth, { signal }),
+  searchHelp: (auth: AuthHeaders, query: string, signal?: AbortSignal) =>
+    apiFetch<HelpSearchResults>("/api/v1/help/search", auth, { method: "POST", body: { query }, signal }),
   suggestAssistantQuestions: (auth: AuthHeaders, contextFeatureIds: string[], signal?: AbortSignal) =>
     apiFetch<AssistantSuggestions>("/api/v1/help/assistant/suggestions", auth, {
       method: "POST",
