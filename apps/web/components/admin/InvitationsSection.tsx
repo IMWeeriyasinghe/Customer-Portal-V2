@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -481,6 +482,7 @@ export function InvitationsSection({
       <h3 id="admin-invitation-candidates" className="mt-6 scroll-mt-28 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Eligible recipients
       </h3>
+      <HelpLink article="eligible-recipients" about="Eligible recipients" />
       <div className="mt-2 flex flex-wrap items-end gap-3">
         <input
           type="search"
@@ -561,6 +563,9 @@ export function InvitationsSection({
           ? ` · showing ${(candPageClamped - 1) * CAND_PAGE_SIZE + 1}–${Math.min(candPageClamped * CAND_PAGE_SIZE, visibleCandidates.length)}`
           : ""}
       </p>
+      <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+        Entra match: <HelpLink article="entra-match" about="Entra match" />
+      </p>
       <div className="mt-3 overflow-x-auto rounded-xl border bg-white shadow-sm" style={{ borderColor: "#eadfd8" }}>
         <table className="w-full text-left text-sm">
           <thead style={{ background: "var(--dt-surface-50)" }}>
@@ -578,7 +583,8 @@ export function InvitationsSection({
             {visibleCandidates.length === 0 && !candLoading ? (
               <tr>
                 <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
-                  No eligible recipients match.
+                  <span className="block">No eligible recipients match.</span>
+                  <HelpLink article="eligible-recipients" about="Why someone may not be listed" />
                 </td>
               </tr>
             ) : (
@@ -663,6 +669,7 @@ export function InvitationsSection({
       <h3 id="admin-invitation-history" className="mt-6 scroll-mt-28 text-base font-semibold" style={{ color: "var(--dt-text-primary)" }}>
         Invitations
       </h3>
+      <HelpLink article="invitation-statuses" about="Invitation statuses" />
       <div className="mt-2 flex flex-wrap items-end gap-3">
         <input
           type="search"

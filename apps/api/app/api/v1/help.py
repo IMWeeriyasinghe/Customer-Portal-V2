@@ -122,6 +122,14 @@ class HelpContext:
         self.access = access_fingerprint(viewer)
         self.view, self.index = _CACHE.get(self.access, viewer)
 
+    def tour_ids(self, wanted: tuple[str, ...]) -> list[str]:
+        """Only tours this viewer may run, so a restricted tour id is never returned."""
+        if not wanted:
+            return []
+        today = datetime.now(UTC).date()
+        visible = {v.tour.id for v in visible_tours(self.viewer, self.view.articles, today=today)}
+        return [t for t in wanted if t in visible]
+
     def destinations(self, article: Article) -> list[HelpFeatureOut]:
         return [HelpFeatureOut.model_validate(self.view.features[f]) for f in article.feature_ids]
 
@@ -183,7 +191,8 @@ def read_help_article(article_id: _ItemId, ctx: HelpContext = Depends()) -> Help
         related=[_link(ctx.view.articles[r]) for r in article.related],
         previous=_link(ordered[position - 1]) if position > 0 else None,
         next=_link(ordered[position + 1]) if position + 1 < len(ordered) else None,
-        tour_ids=list(article.tour_ids),
+        introduced_in=article.introduced_in,
+        tour_ids=ctx.tour_ids(article.tour_ids),
     )
 
 
@@ -228,7 +237,7 @@ def ask_assistant(body: AssistantIn, ctx: HelpContext = Depends()) -> AssistantO
         choices=[AssistantChoiceOut.model_validate(c) for c in r.choices],
         features=[HelpFeatureOut.model_validate(f) for f in r.features],
         follow_ups=list(r.follow_ups),
-        tour_ids=list(r.tour_ids),
+        tour_ids=ctx.tour_ids(r.tour_ids),
         navigate_to=r.navigate_to,
     )
 

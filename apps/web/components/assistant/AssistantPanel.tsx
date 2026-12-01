@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { api, ApiError, type AssistantReply, type HelpFeature, type HelpFigure } from "@/lib/api";
 import { useAuthContext } from "@/lib/AuthContext";
 import { contextFeatureIds, isPortalPath } from "@/lib/help/context";
+import { TourButtons } from "@/components/help/TourButtons";
 import { HelpFigureView } from "@/components/help/HelpFigureView";
 import { articleHref } from "@/lib/help/useHelp";
 import { useMe } from "@/lib/MeContext";
@@ -354,6 +355,7 @@ export function AssistantPanel({
                 onAsk={ask}
                 onOpen={(id) => void openFeature(id)}
                 onFollowLink={followLink}
+                onStartTour={onMinimise}
               />
             );
           })}
@@ -475,12 +477,14 @@ function Reply({
   onAsk,
   onOpen,
   onFollowLink,
+  onStartTour,
 }: {
   reply: AssistantReply;
   busy: boolean;
   onAsk: (question: string) => void;
   onOpen: (featureId: string) => void;
   onFollowLink: () => void;
+  onStartTour: () => void;
 }) {
   return (
     <div className="space-y-3">
@@ -566,6 +570,7 @@ function Reply({
                 <span className="sr-only">: {reply.article_title}</span>
               </Link>
             )}
+            <TourButtons tourIds={reply.tour_ids} onStart={onStartTour} />
           </div>
         )}
       </Bubble>

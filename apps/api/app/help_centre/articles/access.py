@@ -34,6 +34,7 @@ ARTICLES: tuple[Article, ...] = (
                    "How do I look up a person before inviting them?"),
         related=("preassignments", "entra-match"),
         order=10,
+        tour_ids=("release-2.10.0-team-visibility",),
         blocks=(
             Block("steps", "steps", "Look someone up", steps=(
                 "Open Management, then Access & Relationships, then Access Lookup.",
@@ -218,6 +219,7 @@ ARTICLES: tuple[Article, ...] = (
         related=("entra-match", "preassignments", "customer-onboarding"),
         popular=True,
         order=10,
+        tour_ids=("release-2.13.0-entra-directory-match",),
         blocks=(
             Block("check", "steps", "If someone is missing", steps=(
                 "Check the email address and clear the search and filters.",
@@ -255,6 +257,7 @@ ARTICLES: tuple[Article, ...] = (
         intents=("explain", "how_to"),
         related=("eligible-recipients", "invitation-send"),
         order=20,
+        tour_ids=("release-2.13.0-entra-directory-match",),
         blocks=(
             Block("results", "statuses", "Match results", entries=(
                 Entry("Matched by ID", "Matched using the person's Microsoft Entra ID."),

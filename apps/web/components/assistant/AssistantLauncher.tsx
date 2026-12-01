@@ -33,7 +33,7 @@ export function AssistantLauncher() {
   const { me } = useMe();
   const { viewAsKey } = useAuthContext();
   const { activeTour } = useTourRuntime();
-  const { openSectionId } = useHelpDrawer();
+  const { openSectionId, assistantRequests } = useHelpDrawer();
   const modalOpen = useModalOpen();
   // "closed" unmounts the panel (conversation erased); "minimised" keeps it.
   const [state, setState] = useState<"closed" | "minimised" | "open">("closed");
@@ -53,6 +53,11 @@ export function AssistantLauncher() {
       buttonRef.current?.focus();
     }
   }, [state]);
+
+  // Opened on request, for example from the Help Centre. Never on first load.
+  useEffect(() => {
+    if (assistantRequests > 0) setState("open");
+  }, [assistantRequests]);
 
   if (!me) return null;
   const covered = Boolean(activeTour) || Boolean(openSectionId) || modalOpen;

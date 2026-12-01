@@ -130,6 +130,8 @@ ARTICLES: tuple[Article, ...] = (
                    "How do I clear the new updates badge?"),
         related=("dashboard",),
         order=10,
+        tour_ids=("release-2.14.0-product-tours-help",),
+        introduced_in="2.22.0",
         blocks=(
             Block("steps", "steps", "Find help", steps=(
                 "Open your profile menu and select Help.",
@@ -225,6 +227,7 @@ ARTICLES: tuple[Article, ...] = (
                    "Who can a Team-scoped manager see?"),
         related=("team-exclusions",),
         order=20,
+        tour_ids=("release-2.10.0-team-visibility",),
         blocks=(
             Block("steps", "steps", "Review a team", steps=(
                 "Open Management, then Team Assignments.",
@@ -267,6 +270,7 @@ ARTICLES: tuple[Article, ...] = (
         intents=("how_to", "explain"),
         related=("team-assignments",),
         order=30,
+        tour_ids=("release-2.10.0-team-visibility",),
         blocks=(
             Block("steps", "steps", "Hide or restore someone", steps=(
                 "Open Management, then Team Assignments, and choose the manager and client.",

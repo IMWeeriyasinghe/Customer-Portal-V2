@@ -106,6 +106,7 @@ ARTICLES: tuple[Article, ...] = (
         questions=("How do I download a document?", "Where are my company documents?", "How do I find brochures?"),
         popular=True,
         order=20,
+        introduced_in="2.16.0",
         blocks=(
             Block("steps", "steps", "Open a document", steps=(
                 "Open Client Services and choose Brochures & Documents.",
@@ -143,6 +144,7 @@ ARTICLES: tuple[Article, ...] = (
         related=("merchandise-artwork", "merchandise-track"),
         popular=True,
         order=10,
+        introduced_in="2.17.0",
         blocks=(
             Block("steps", "steps", "Send a request", steps=(
                 "Open Client Services and choose Merchandise Requests.",
@@ -234,6 +236,7 @@ ARTICLES: tuple[Article, ...] = (
         related=("merchandise-request",),
         popular=True,
         order=30,
+        introduced_in="2.25.0",
         blocks=(
             Block("steps", "steps", "Find a request", steps=(
                 "Open Client Services and choose Merchandise Requests.",

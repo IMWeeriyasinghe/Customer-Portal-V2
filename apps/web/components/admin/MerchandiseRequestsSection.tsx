@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
@@ -759,6 +760,7 @@ function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
           <p className="mt-0.5 text-sm text-slate-500">
             Read-only check of the HubSpot account, ticket pipeline, stage and reference property. Nothing is created.
           </p>
+          <HelpLink article="merchandise-admin-requests" about="Confirming a HubSpot result" />
         </div>
         <button
           type="button"
@@ -1050,6 +1052,7 @@ function NotificationRecipientsPanel({
         These addresses receive an internal email for every new merchandise request.
         Search the organisation directory or enter an email address manually.
       </p>
+      <HelpLink article="merchandise-settings" about="Notification recipients" />
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
           {notice.text}

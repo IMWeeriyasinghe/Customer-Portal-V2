@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
@@ -495,6 +496,7 @@ function TeamBalancesSection({
           <TeamMemberIcon />
           Leave Balances by Team Member
         </h2>
+        <HelpLink article="leave-balances" about="Leave balances" />
         <div className="leave-section-line" aria-hidden="true" />
       </div>
 

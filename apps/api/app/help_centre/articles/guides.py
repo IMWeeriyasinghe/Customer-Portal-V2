@@ -22,6 +22,10 @@ ARTICLES: tuple[Article, ...] = (
         related=("navigate-portal", "roles-and-access", "portal-assistant"),
         popular=True,
         order=10,
+        tour_ids=(
+            "onboarding-portal-admin", "onboarding-diji-cs", "onboarding-client-manager", "onboarding-client-user",
+        ),
+        introduced_in="2.26.0",
         blocks=(
             Block("areas", "statuses", "Main areas", entries=(
                 Entry("Dashboard", "Announcements, news and a summary based on your access."),

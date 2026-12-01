@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 import {
@@ -329,6 +330,9 @@ export function EffectiveAccessPanel({
             individual user (additive only - never removes a role-inherited capability). Self-escalation and the
             protected Portal Administrator are enforced by the API.
           </p>
+          <div className="mb-3">
+            <HelpLink article="effective-access" about="Effective Access" />
+          </div>
 
           {catalogueError && <ErrorState message={catalogueError} />}
 

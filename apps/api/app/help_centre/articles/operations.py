@@ -75,6 +75,7 @@ ARTICLES: tuple[Article, ...] = (
         questions=("How do I upload a brochure?", "How do I replace a client document?",
                    "How do I publish a document for a client?"),
         order=20,
+        introduced_in="2.16.0",
         blocks=(
             Block("steps", "steps", "Upload a document", steps=(
                 "Open Management, then Client Documents.",
@@ -116,6 +117,7 @@ ARTICLES: tuple[Article, ...] = (
         intents=("how_to", "explain"),
         related=("merchandise-admin-requests",),
         order=10,
+        introduced_in="2.20.0",
         blocks=(
             Block("statuses", "statuses", "Product statuses", entries=(
                 Entry("Draft", "Not published yet. Customers cannot see it."),
@@ -212,6 +214,7 @@ ARTICLES: tuple[Article, ...] = (
                    "How do I set the HubSpot ticket owner?", "How do I check the HubSpot setup?"),
         related=("merchandise-admin-requests",),
         order=30,
+        introduced_in="2.25.0",
         blocks=(
             Block("steps", "steps", "Update the settings", steps=(
                 "Open Management, then Merchandise Requests, then Settings.",

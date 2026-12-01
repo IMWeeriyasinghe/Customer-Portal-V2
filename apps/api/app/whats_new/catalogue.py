@@ -26,6 +26,7 @@ How to add a release: see docs/releases/WHATS_NEW_AUTHORING.md.
 """
 from datetime import date
 
+from app.help_centre.features import OVERVIEW
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.rbac import (
     PERM_ACCESS_LOOKUP_VIEW,
@@ -52,6 +53,49 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.26.0",
+        title="Help Centre and Portal Assistant",
+        summary="Find step-by-step help for the features you use, or ask the new Portal Assistant.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.26.0-help-centre",
+                title="Find answers in the new Help Centre",
+                description=(
+                    "Search clear guides for the features you can use, with screenshots, step-by-step "
+                    "instructions and help with common problems."
+                ),
+                category="help",
+                icon="search",
+                route="/help",
+                doc_section_id="getting-started",
+            ),
+            Feature(
+                id="wn-2.26.0-portal-assistant",
+                title="Ask the Portal Assistant",
+                description=(
+                    "Ask how something works, see the steps and go straight to the right page. Your "
+                    "questions are not saved."
+                ),
+                category="help",
+                icon="sparkle",
+                doc_section_id="portal-assistant",
+            ),
+            Feature(
+                id="wn-2.26.0-management-workflows",
+                title="Follow step-by-step Management guides",
+                description=(
+                    "Follow guides for the Management areas you can use, with links to help where you need it."
+                ),
+                category="management",
+                icon="sparkle",
+                applies=Applicability(any_permissions=OVERVIEW),
+                route="/help",
+                doc_section_id="management-overview",
+            ),
+        ),
+    ),
+    Release(
         version="2.25.5",
         title="Notification and fulfilment link fixes",
         summary=(
@@ -74,6 +118,7 @@ RELEASES: tuple[Release, ...] = (
                     client_services=(SERVICE_MERCHANDISE,),
                 ),
                 route="/services/merchandise",
+                doc_section_id="merchandise-request",
             ),
         ),
     ),
@@ -96,6 +141,7 @@ RELEASES: tuple[Release, ...] = (
                     any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
                 ),
                 route="/admin",
+                doc_section_id="merchandise-settings",
             ),
             Feature(
                 id="wn-2.25.4-thumbnails",
@@ -109,6 +155,7 @@ RELEASES: tuple[Release, ...] = (
                     any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
                 ),
                 route="/admin",
+                doc_section_id="merchandise-admin-requests",
             ),
         ),
     ),
@@ -131,6 +178,7 @@ RELEASES: tuple[Release, ...] = (
                     client_services=(SERVICE_MERCHANDISE,),
                 ),
                 route="/services/merchandise",
+                doc_section_id="merchandise-track",
             ),
             Feature(
                 id="wn-2.25.3-admin-card",
@@ -145,6 +193,7 @@ RELEASES: tuple[Release, ...] = (
                     any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,),
                 ),
                 route="/admin",
+                doc_section_id="merchandise-admin-requests",
             ),
         ),
     ),
@@ -167,6 +216,7 @@ RELEASES: tuple[Release, ...] = (
                     client_services=(SERVICE_MERCHANDISE,),
                 ),
                 route="/services",
+                doc_section_id="client-services",
             ),
             Feature(
                 id="wn-2.25.0-fulfilment-tracking",
@@ -181,6 +231,7 @@ RELEASES: tuple[Release, ...] = (
                     client_services=(SERVICE_MERCHANDISE,),
                 ),
                 route="/services/merchandise",
+                doc_section_id="merchandise-track",
             ),
             Feature(
                 id="wn-2.25.0-notification-config",
@@ -195,6 +246,7 @@ RELEASES: tuple[Release, ...] = (
                     any_permissions=(PERM_MERCHANDISE_REQUESTS_MANAGE,),
                 ),
                 route="/admin?tab=settings",
+                doc_section_id="merchandise-settings",
             ),
         ),
     ),
@@ -255,6 +307,7 @@ RELEASES: tuple[Release, ...] = (
                 icon="shirt",
                 applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
                 route="/services/merchandise",
+                doc_section_id="merchandise-request",
             ),
             Feature(
                 id="wn-2.20.0-catalogue-management",
@@ -270,6 +323,7 @@ RELEASES: tuple[Release, ...] = (
                     requires_settings=_MERCH_ON,
                 ),
                 route="/admin?tab=catalogue",
+                doc_section_id="merchandise-catalogue-manage",
             ),
         ),
     ),
@@ -290,6 +344,7 @@ RELEASES: tuple[Release, ...] = (
                 icon="form",
                 applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
                 route="/services/merchandise",
+                doc_section_id="merchandise-gifts",
             ),
         ),
     ),
@@ -312,6 +367,7 @@ RELEASES: tuple[Release, ...] = (
                 icon="sparkle",
                 applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
                 route="/services/merchandise",
+                doc_section_id="merchandise-gifts",
             ),
             Feature(
                 id="wn-2.18.0-view-as-client-services",
@@ -323,6 +379,7 @@ RELEASES: tuple[Release, ...] = (
                 category="management",
                 icon="eye",
                 applies=Applicability(all_permissions=(PERM_IMPERSONATION_USE,)),
+                doc_section_id="impersonation",
             ),
         ),
     ),
@@ -343,6 +400,7 @@ RELEASES: tuple[Release, ...] = (
                 icon="gift",
                 applies=Applicability(client_services=(SERVICE_MERCHANDISE,)),
                 route="/services/merchandise",
+                doc_section_id="merchandise-request",
             ),
             Feature(
                 id="wn-2.17.0-merchandise-requests-management",
@@ -354,6 +412,7 @@ RELEASES: tuple[Release, ...] = (
                     any_permissions=(PERM_MERCHANDISE_REQUESTS_VIEW,), requires_settings=_MERCH_ON
                 ),
                 route="/admin?tab=merchandise",
+                doc_section_id="merchandise-admin-requests",
             ),
         ),
     ),
@@ -374,6 +433,7 @@ RELEASES: tuple[Release, ...] = (
                 icon="document",
                 applies=Applicability(client_services=(SERVICE_BROCHURES,)),
                 route="/services/brochures",
+                doc_section_id="brochures",
             ),
             Feature(
                 id="wn-2.16.0-client-documents-management",
@@ -387,6 +447,7 @@ RELEASES: tuple[Release, ...] = (
                     all_permissions=(PERM_CLIENT_DOCUMENTS_MANAGE,), requires_settings=_DOCS_ON
                 ),
                 route="/admin?tab=documents",
+                doc_section_id="client-documents-manage",
             ),
         ),
     ),

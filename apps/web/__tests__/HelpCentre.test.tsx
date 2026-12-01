@@ -1,7 +1,9 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HelpCentre } from "../components/help/HelpCentre";
+import { HelpLink } from "../components/help/HelpLink";
+import { HelpDrawerProvider, useHelpDrawer } from "../lib/help/HelpDrawerContext";
 import { api, ApiError, type HelpArticle, type HelpHome, type Me } from "../lib/api";
 
 const router = { push: vi.fn(), replace: vi.fn() };
@@ -12,6 +14,11 @@ let me: Me;
 
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => params }));
 vi.mock("../lib/AuthContext", () => ({ useAuthContext: () => ({ headers, viewAsKey: null }) }));
+const replay = vi.fn();
+let launchable: string[] = [];
+vi.mock("../lib/tours/TourRuntimeContext", () => ({
+  useTourRuntime: () => ({ canLaunchTour: (id: string) => launchable.includes(id), replay }),
+}));
 vi.mock("../lib/MeContext", () => ({ useMe: () => ({ me, refetchMe }) }));
 
 const home: HelpHome = {
@@ -28,7 +35,7 @@ const home: HelpHome = {
 function article(over: Partial<HelpArticle> = {}): HelpArticle {
   return {
     access: "a1", id: "leave", title: "Use the Leave page", summary: "Review leave.", category: "leave",
-    category_label: "Leave", related: [], previous: null, next: null, tour_ids: [],
+    category_label: "Leave", related: [], previous: null, next: null, introduced_in: "", tour_ids: [],
     destinations: [{ id: "leave", name: "Leave", description: "", module: "Leave", href: "/leave" }],
     blocks: [
       {
@@ -49,6 +56,8 @@ function person(permissions: string[]): Me {
 describe("HelpCentre", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    launchable = [];
+    replay.mockReset();
     router.push.mockReset();
     router.replace.mockReset();
     params = new URLSearchParams();
@@ -62,6 +71,49 @@ describe("HelpCentre", () => {
     render(<HelpCentre />);
     expect(await screen.findByRole("region", { name: "Popular topics" })).toBeInTheDocument();
     expect(api.getHelpArticle).not.toHaveBeenCalled();
+  });
+
+  it("lists the newest features first and opens the assistant on request", async () => {
+    const topic = (id: string, introduced_in: string) => ({
+      id, title: id, summary: "", popular: false, workflow: false, introduced_in,
+    });
+    vi.spyOn(api, "getHelpHome").mockResolvedValue({
+      ...home, categories: [{ id: "x", label: "X", articles: [topic("older", "2.9.0"), topic("newer", "2.26.0"), topic("undated", "")] }],
+    });
+    function Requests() {
+      return <output>{useHelpDrawer().assistantRequests}</output>;
+    }
+    render(<HelpDrawerProvider><HelpCentre /><Requests /></HelpDrawerProvider>);
+    const recent = await screen.findByRole("region", { name: "Recently added" });
+    expect(within(recent).getAllByRole("link").map((a) => a.textContent)).toEqual(["newer", "older"]);
+    expect(screen.getByText("0", { selector: "output" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Ask a question" }));
+    expect(screen.getByText("1", { selector: "output" })).toBeInTheDocument();
+  });
+
+  it("offers a tour only when this person can run it, and links to What's New", async () => {
+    params = new URLSearchParams("article=leave");
+    vi.spyOn(api, "getHelpArticle").mockResolvedValue(article({ tour_ids: ["blocked", "allowed"], introduced_in: "2.26.0" }));
+    const view = render(<HelpCentre />);
+    expect(await screen.findByRole("link", { name: "See What's New" })).toHaveAttribute("href", "/whats-new");
+    expect(screen.queryByRole("button", { name: "Take the guided tour" })).toBeNull();
+    view.unmount();
+
+    launchable = ["allowed"];
+    render(<HelpCentre />);
+    await userEvent.click(await screen.findByRole("button", { name: "Take the guided tour" }));
+    expect(replay).toHaveBeenCalledWith("allowed");
+  });
+
+  it("opens contextual help for one article, and shows nothing outside the portal", async () => {
+    function Opened() {
+      return <output>{useHelpDrawer().openSectionId}</output>;
+    }
+    render(<HelpDrawerProvider><HelpLink article="leave-balances" about="Leave balances" /><Opened /></HelpDrawerProvider>);
+    await userEvent.click(screen.getByRole("button", { name: "How does this work? Leave balances" }));
+    expect(screen.getByText("leave-balances")).toBeInTheDocument();
+    const { container } = render(<HelpLink article="leave" about="Leave" />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("redirects both old link formats", async () => {

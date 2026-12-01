@@ -390,3 +390,17 @@ def test_image_details_exclude_the_capture_role_and_checksum(client_factory, ima
     figure = next(b["figure"] for b in r.json()["blocks"] if b["figure"])
     assert set(figure) == {"id", "alt", "caption", "width", "height", "callouts"}
     assert "secretrole" not in r.text
+
+
+def test_a_restricted_tour_id_is_never_returned(client_factory, monkeypatch):
+    """The customer can read this guide, but the tour is only for Management."""
+    restricted = "release-2.10.0-team-visibility"
+    everyone = "release-2.14.0-product-tours-help"
+    guide = replace(_ARTICLES[0], tour_ids=(restricted, everyone))
+    monkeypatch.setattr(catalogue, "ARTICLES", (guide,))
+    for user, expected in (("client_user_a", [everyone]), ("admin", [restricted, everyone])):
+        c = client_factory(user)
+        page = c.get("/api/v1/help/articles/open-guide").json()
+        answer = c.post("/api/v1/help/assistant", json={"query": "How do I use the open guide?"}).json()
+        assert page["tour_ids"] == expected, user
+        assert answer["tour_ids"] == expected, user

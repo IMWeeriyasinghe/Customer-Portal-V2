@@ -109,6 +109,7 @@ class HelpArticleOut(BaseModel):
     related: list[HelpLinkOut]
     previous: HelpLinkOut | None
     next: HelpLinkOut | None
+    introduced_in: str
     tour_ids: list[str]
 
 

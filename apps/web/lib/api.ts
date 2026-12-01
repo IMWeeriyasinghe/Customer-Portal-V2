@@ -277,6 +277,7 @@ export interface HelpArticle extends HelpLink {
   related: HelpLink[];
   previous: HelpLink | null;
   next: HelpLink | null;
+  introduced_in: string;
   tour_ids: string[];
 }
 

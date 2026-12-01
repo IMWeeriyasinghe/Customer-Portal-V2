@@ -7,7 +7,9 @@ import { api, ApiError, type HelpArticle, type HelpFeature, type HelpHome } from
 import { useAuthContext } from "@/lib/AuthContext";
 import { isPortalPath } from "@/lib/help/context";
 import { articleHref, useHelpArticle, useHelpHome, useHelpSearch } from "@/lib/help/useHelp";
+import { useOptionalHelpDrawer } from "@/lib/help/HelpDrawerContext";
 import { HelpArticleBody } from "./HelpArticleBody";
+import { TourButtons } from "./TourButtons";
 
 const border = { borderColor: "var(--dt-border-base)" };
 const primary = { color: "var(--dt-text-primary)" };
@@ -177,16 +179,42 @@ function GuideNav({ home, activeId }: { home: HelpHome; activeId: string | null 
 }
 
 function Landing({ home }: { home: HelpHome }) {
+  const drawer = useOptionalHelpDrawer();
   const all = home.categories.flatMap((c) => c.articles);
   const popular = all.filter((a) => a.popular && !a.workflow).slice(0, 6);
   const workflows = all.filter((a) => a.workflow);
+  const started = home.categories.find((c) => c.id === "getting-started")?.articles ?? [];
+  const recent = all
+    .filter((a) => a.introduced_in)
+    .sort((a, b) => b.introduced_in.localeCompare(a.introduced_in, "en", { numeric: true }))
+    .slice(0, 6);
   const groups = [
+    { title: "Getting started", articles: started.slice(0, 3) },
     { title: "Popular topics", articles: popular },
     { title: "Step-by-step workflows", articles: workflows },
+    { title: "Recently added", articles: recent },
   ].filter((g) => g.articles.length > 0);
 
   return (
     <div className="space-y-8">
+      <section aria-label="Portal Assistant" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4" style={border}>
+        <div>
+          <h2 className="text-lg font-semibold" style={primary}>
+            Ask the Portal Assistant
+          </h2>
+          <p className="text-sm" style={secondary}>
+            Get quick answers from this guide.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => drawer?.openAssistant()}
+          className="min-h-11 rounded-md px-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2"
+          style={{ background: "#b9341b" }}
+        >
+          Ask a question
+        </button>
+      </section>
       {groups.map(({ title, articles }) => (
         <section key={title} aria-label={title}>
           <h2 className="mb-3 text-lg font-semibold" style={primary}>
@@ -320,6 +348,17 @@ function Article({ id }: { id: string }) {
           {article.summary}
         </p>
         <Destinations features={article.destinations} />
+        <div className="mt-2">
+          <TourButtons tourIds={article.tour_ids} />
+        </div>
+        {article.introduced_in && (
+          <p className="mt-3 text-sm" style={secondary}>
+            Added in version {article.introduced_in}.{" "}
+            <Link href="/whats-new" className="underline">
+              See What&apos;s New
+            </Link>
+          </p>
+        )}
         {sections.length > 1 && (
           <details className="mt-5 rounded-lg border bg-white p-3 xl:hidden" style={border}>
             <summary className="cursor-pointer text-sm font-semibold">On this page</summary>

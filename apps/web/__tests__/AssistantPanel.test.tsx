@@ -7,6 +7,7 @@ import { api, ApiError, type AssistantReply, type Me } from "../lib/api";
 import { contextFeatureIds, isPortalPath } from "../lib/help/context";
 
 const push = vi.fn();
+const replay = vi.fn();
 const refetchMe = vi.fn();
 const headers = { Authorization: "test" };
 const router = { push };
@@ -20,7 +21,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../lib/AuthContext", () => ({ useAuthContext: () => ({ headers, viewAsKey: null }) }));
 vi.mock("../lib/MeContext", () => ({ useMe: () => ({ me: null, refetchMe }) }));
 vi.mock("../lib/useIsMobile", () => ({ useIsMobile: () => false }));
-vi.mock("../lib/tours/TourRuntimeContext", () => ({ useTourRuntime: () => ({ activeTour: null }) }));
+vi.mock("../lib/tours/TourRuntimeContext", () => ({ useTourRuntime: () => ({ activeTour: null, canLaunchTour: (id: string) => id === "tour-ok", replay }) }));
 
 const leave = { id: "leave", name: "Leave", description: "Leave info", module: "Leave", href: "/leave" };
 
@@ -60,6 +61,16 @@ describe("AssistantPanel", () => {
     expect(screen.getByRole("link", { name: /View full guide/ })).toHaveAttribute("href", "/help?article=leave-balances");
     expect(ask.mock.calls[0][1]).toMatchObject({ context_feature_ids: ["leave"], previous_article_id: "" });
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("offers only a tour this person can run, and minimises to show it", async () => {
+    vi.spyOn(api, "askAssistant").mockResolvedValue(answer({ tour_ids: ["tour-no", "tour-ok"] }));
+    const onMinimise = vi.fn();
+    open({ onMinimise });
+    await askQuestion("leave");
+    await userEvent.click(await screen.findByRole("button", { name: "Take the guided tour" }));
+    expect(onMinimise).toHaveBeenCalled();
+    expect(replay).toHaveBeenCalledWith("tour-ok");
   });
 
   it("rechecks access before opening a page and sends the previous article on a follow-up", async () => {
