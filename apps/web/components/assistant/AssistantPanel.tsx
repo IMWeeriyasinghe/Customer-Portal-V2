@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, ApiError, type AssistantReply, type HelpFeature } from "@/lib/api";
+import { api, ApiError, type AssistantReply, type HelpFeature, type HelpFigure } from "@/lib/api";
 import { useAuthContext } from "@/lib/AuthContext";
 import { contextFeatureIds, isPortalPath } from "@/lib/help/context";
+import { HelpFigureView } from "@/components/help/HelpFigureView";
 import { articleHref } from "@/lib/help/useHelp";
 import { useMe } from "@/lib/MeContext";
 import { useIsMobile } from "@/lib/useIsMobile";
@@ -411,6 +412,22 @@ function Bubble({ children }: { children: React.ReactNode }) {
   );
 }
 
+function FigurePreview({ figure }: { figure: HelpFigure }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3">
+      <button type="button" aria-expanded={open} className={chip} style={border} onClick={() => setOpen((v) => !v)}>
+        {open ? "Hide screenshot" : "Show screenshot"}
+      </button>
+      {open && (
+        <div className="mt-2">
+          <HelpFigureView figure={figure} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Suggestions({
   label,
   items,
@@ -493,6 +510,11 @@ function Reply({
             {note}
           </p>
         ))}
+
+        {reply.figure && (
+          // The image is requested only when this is opened.
+          <FigurePreview figure={reply.figure} />
+        )}
 
         {reply.choices.length > 0 && (
           <ul className="mt-3 space-y-2">

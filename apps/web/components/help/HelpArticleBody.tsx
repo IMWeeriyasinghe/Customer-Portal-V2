@@ -1,4 +1,5 @@
 import type { HelpBlock, HelpControl } from "@/lib/api";
+import { HelpFigureView } from "./HelpFigureView";
 
 const CONTROL_FIELDS: [keyof HelpControl, string][] = [
   ["when", "When to use it"],
@@ -116,6 +117,8 @@ function BlockContent({ block }: { block: HelpBlock }) {
           ))}
         </dl>
       );
+    case "figure":
+      return block.figure ? <HelpFigureView figure={block.figure} /> : null;
     case "diagram":
       return (
         <ol className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">

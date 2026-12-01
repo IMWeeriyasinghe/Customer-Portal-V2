@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from threading import Lock
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -25,13 +25,13 @@ from app.api.deps import (
 )
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.help_centre import catalogue
+from app.help_centre import catalogue, figures
 from app.help_centre.assistant import WELCOME, reply, suggestions
 from app.help_centre.catalogue import CATEGORIES, CATEGORY_LABELS
 from app.help_centre.search import SearchIndex
 from app.help_centre.service import HelpView, Viewer, access_fingerprint, build_view
 from app.help_centre.tours import visible_tours
-from app.help_centre.types import Article
+from app.help_centre.types import Article, Block
 from app.models.view_as import ViewAsSession
 from app.schemas.help import (
     AssistantChoiceOut,
@@ -44,6 +44,7 @@ from app.schemas.help import (
     HelpCategoryOut,
     HelpDestinationOut,
     HelpFeatureOut,
+    HelpFigureOut,
     HelpHomeOut,
     HelpLinkOut,
     HelpNavArticleOut,
@@ -134,6 +135,16 @@ def _link(article: Article) -> HelpLinkOut:
     return HelpLinkOut.model_validate(article)
 
 
+def _figure(figure_id: str) -> HelpFigureOut | None:
+    """Callers pass an id taken from an already-filtered block."""
+    figure = figures.FIGURES.get(figure_id)
+    return HelpFigureOut.model_validate(figure) if figure else None
+
+
+def _block(block: Block) -> HelpBlockOut:
+    return HelpBlockOut.model_validate(block).model_copy(update={"figure": _figure(block.figure_id)})
+
+
 @router.get("", response_model=HelpHomeOut)
 def read_help_home(ctx: HelpContext = Depends()) -> HelpHomeOut:
     """Filtered navigation only - no article bodies."""
@@ -167,7 +178,7 @@ def read_help_article(article_id: _ItemId, ctx: HelpContext = Depends()) -> Help
         summary=article.summary,
         category=article.category,
         category_label=CATEGORY_LABELS[article.category],
-        blocks=[HelpBlockOut.model_validate(b) for b in article.blocks],
+        blocks=[_block(b) for b in article.blocks],
         destinations=ctx.destinations(article),
         related=[_link(ctx.view.articles[r]) for r in article.related],
         previous=_link(ordered[position - 1]) if position > 0 else None,
@@ -212,7 +223,7 @@ def ask_assistant(body: AssistantIn, ctx: HelpContext = Depends()) -> AssistantO
         block_id=r.block_id,
         steps=list(r.steps),
         notes=list(r.notes),
-        figure_id=r.figure_id,
+        figure=_figure(r.figure_id),
         destinations=[HelpFeatureOut.model_validate(f) for f in r.destinations],
         choices=[AssistantChoiceOut.model_validate(c) for c in r.choices],
         features=[HelpFeatureOut.model_validate(f) for f in r.features],
@@ -256,4 +267,21 @@ def read_help_tours(ctx: HelpContext = Depends()) -> HelpToursOut:
             )
             for v in visible_tours(ctx.viewer, ctx.view.articles, today=today)
         ],
+    )
+
+
+@router.get("/assets/{figure_id}")
+def read_help_asset(figure_id: _ItemId, ctx: HelpContext = Depends()) -> Response:
+    """
+    A screenshot, only when a block this viewer can see uses it. Unknown,
+    unused and restricted ids are all the same 404. The path comes from the
+    manifest entry, never from the request.
+    """
+    figure = figures.FIGURES.get(figure_id) if figure_id in ctx.view.figure_ids else None
+    if figure is None or not figure.path.is_file():
+        raise _NOT_FOUND
+    return Response(
+        content=figure.path.read_bytes(),
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )

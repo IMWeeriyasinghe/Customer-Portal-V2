@@ -28,7 +28,7 @@ function answer(over: Partial<AssistantReply> = {}): AssistantReply {
   return {
     access: "a1", kind: "answer", text: "Here is how.", article_id: "leave-balances",
     article_title: "Understanding leave balances", block_id: "", steps: ["Open Leave."], notes: [],
-    figure_id: "", destinations: [leave], choices: [], features: [], follow_ups: [], tour_ids: [],
+    figure: null, destinations: [leave], choices: [], features: [], follow_ups: [], tour_ids: [],
     navigate_to: "", ...over,
   };
 }

@@ -246,6 +246,16 @@ export interface HelpControl {
   failure: string;
 }
 
+export interface HelpFigure {
+  id: string;
+  alt: string;
+  caption: string;
+  width: number;
+  height: number;
+  /** Positions are percentages of the image. */
+  callouts: { number: number; label: string; x: number; y: number; width: number; height: number }[];
+}
+
 export interface HelpBlock {
   id: string;
   kind: string;
@@ -254,7 +264,7 @@ export interface HelpBlock {
   steps: string[];
   controls: HelpControl[];
   entries: { term: string; detail: string }[];
-  figure_id: string;
+  figure: HelpFigure | null;
   stages: string[];
 }
 
@@ -318,7 +328,7 @@ export interface AssistantReply {
   block_id: string;
   steps: string[];
   notes: string[];
-  figure_id: string;
+  figure: HelpFigure | null;
   destinations: HelpFeature[];
   choices: { article_id: string; title: string; summary: string }[];
   features: HelpFeature[];

@@ -67,6 +67,24 @@ class HelpEntryOut(_Out):
     detail: str
 
 
+class HelpCalloutOut(_Out):
+    number: int
+    label: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+class HelpFigureOut(_Out):
+    id: str
+    alt: str
+    caption: str
+    width: int
+    height: int
+    callouts: list[HelpCalloutOut]
+
+
 class HelpBlockOut(_Out):
     id: str
     kind: str
@@ -75,7 +93,7 @@ class HelpBlockOut(_Out):
     steps: list[str]
     controls: list[HelpControlOut]
     entries: list[HelpEntryOut]
-    figure_id: str
+    figure: HelpFigureOut | None = None
     stages: list[str]
 
 
@@ -144,7 +162,7 @@ class AssistantOut(BaseModel):
     block_id: str
     steps: list[str]
     notes: list[str]
-    figure_id: str
+    figure: HelpFigureOut | None
     destinations: list[HelpFeatureOut]
     choices: list[AssistantChoiceOut]
     features: list[HelpFeatureOut]

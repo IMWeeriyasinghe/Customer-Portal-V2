@@ -33,7 +33,7 @@ function article(over: Partial<HelpArticle> = {}): HelpArticle {
     blocks: [
       {
         id: "steps", kind: "steps", heading: "Review leave", paragraphs: [], steps: ["Open Leave <b>now</b>."],
-        controls: [], entries: [], figure_id: "", stages: [],
+        controls: [], entries: [], figure: null, stages: [],
       },
     ],
     ...over,

@@ -3,11 +3,12 @@ Help Centre endpoints: content is filtered by the EFFECTIVE identity before it
 is indexed or returned. Marker text proves restricted content never leaks.
 """
 import logging
+from dataclasses import replace
 
 import pytest
 
 from app.core.config import Settings, get_settings
-from app.help_centre import catalogue
+from app.help_centre import catalogue, figures
 from app.help_centre.assistant import FALLBACK
 from app.help_centre.features import FEATURES
 from app.help_centre.types import Article, Block
@@ -301,3 +302,91 @@ def test_tours_follow_the_view_as_target(client_factory, seeded):
     assert "onboarding-portal-admin" in _tours(admin)
     _session_id, headers = _view_as(admin, seeded["users"]["client_user_a"].id)
     assert set(_tours(admin, headers)) == {"onboarding-client-user", "release-2.14.0-product-tours-help"}
+
+
+# --------------------------------------------------------------------------- #
+# Protected screenshots                                                       #
+# --------------------------------------------------------------------------- #
+PNG = b"\x89PNG\r\n\x1a\n-test-image"
+
+
+@pytest.fixture()
+def images(monkeypatch, tmp_path):
+    """One image everyone may see, one behind a manage-only block, and one no article uses."""
+    monkeypatch.setattr(figures, "ASSETS_DIR", tmp_path)
+    ids = ("open-image", "manage-image", "unused-image")
+    for figure_id in ids:
+        (tmp_path / f"{figure_id}.png").write_bytes(PNG)
+    callout = figures.Callout(1, "A button", 1, 2, 3, 4)
+    monkeypatch.setattr(
+        figures,
+        "FIGURES",
+        {i: figures.Figure(i, f"alt {i}", f"caption {i}", 10, 10, "", "secretrole", (callout,)) for i in ids},
+    )
+    manage_only = Applicability(all_permissions=(PERM_ACCESS_USERS_MANAGE,))
+    open_guide, users_guide = _ARTICLES
+    monkeypatch.setattr(
+        catalogue,
+        "ARTICLES",
+        (
+            replace(open_guide, blocks=(*open_guide.blocks, Block("pic", "figure", figure_id="open-image"))),
+            replace(
+                users_guide,
+                blocks=(
+                    *users_guide.blocks,
+                    Block("pic", "figure", figure_id="manage-image", applies=manage_only),
+                ),
+            ),
+        ),
+    )
+
+
+def _asset(client, figure_id, headers=None):
+    return client.get(f"/api/v1/help/assets/{figure_id}", headers=headers or {})
+
+
+def test_an_image_needs_sign_in_and_a_visible_block(client_factory, seeded, images):
+    assert _asset(client_factory(None), "open-image").status_code == 401
+    c = client_factory("client_user_a")
+    ok = _asset(c, "open-image")
+    assert (ok.status_code, ok.content) == (200, PNG)
+    assert ok.headers["content-type"] == "image/png"
+    assert ok.headers["cache-control"] == "private, no-store"
+
+    # View permission opens the article, but the image is in its manage-only block.
+    _grant(seeded, "client_user_a", PERM_ACCESS_USERS_VIEW)
+    assert c.get("/api/v1/help/articles/users-guide").status_code == 200
+    assert _asset(c, "manage-image").status_code == 404
+    assert "manage-image" not in _everything(c)
+    grant = _grant(seeded, "client_user_a", PERM_ACCESS_USERS_MANAGE)
+    assert _asset(c, "manage-image").status_code == 200
+    seeded["db"].delete(grant)
+    seeded["db"].commit()
+    assert _asset(c, "manage-image").status_code == 404
+
+
+def test_restricted_unused_and_unknown_images_look_identical(client_factory, images):
+    c = client_factory("client_user_a")
+    replies = [_asset(c, i) for i in ("manage-image", "unused-image", "no-such-image")]
+    assert {(r.status_code, r.text) for r in replies} == {(404, replies[0].text)}
+    for bad in ("..%2Fmanifest", "manifest.json", "..", "%2Fetc%2Fpasswd"):
+        # Some clients resolve ".." before sending, so check the content, not
+        # just the status: no image and no manifest, whatever is requested.
+        r = _asset(c, bad)
+        assert not r.headers["content-type"].startswith("image/")
+        assert PNG not in r.content and "secretrole" not in r.text
+
+
+def test_images_follow_the_view_as_target(client_factory, seeded, images):
+    admin = client_factory("admin")
+    assert _asset(admin, "manage-image").status_code == 200
+    _session_id, headers = _view_as(admin, seeded["users"]["client_user_a"].id)
+    assert _asset(admin, "manage-image", headers).status_code == 404
+    assert _asset(admin, "open-image", headers).status_code == 200
+
+
+def test_image_details_exclude_the_capture_role_and_checksum(client_factory, images):
+    r = client_factory("client_user_a").get("/api/v1/help/articles/open-guide")
+    figure = next(b["figure"] for b in r.json()["blocks"] if b["figure"])
+    assert set(figure) == {"id", "alt", "caption", "width", "height", "callouts"}
+    assert "secretrole" not in r.text
