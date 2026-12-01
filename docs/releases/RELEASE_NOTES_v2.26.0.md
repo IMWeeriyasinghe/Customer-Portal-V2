@@ -33,6 +33,10 @@ release is not fully accepted and is not ready for Production.
 
 ## Known gaps
 
+- **Remote CI did not run and has not passed.** The owner approved a one-time exception for v2.26.0 and PR #136, DEV
+  only. It does not apply to UAT or Production. See `docs/operations/CI_MAINTENANCE.md`.
+- The question limit applies to each API process. DEV runs two, so one person could send up to about 120 questions a
+  minute.
 - **Assistant accuracy:** the target is 95% correct top answers. Locked Set 4 scores 93.3%, below the target, and Set 5
   scores 95.6%. Neither set had a confident wrong answer. See `docs/help/AUTHORING.md`.
 - VoiceOver has not been tested. Other accessibility checks have been done.

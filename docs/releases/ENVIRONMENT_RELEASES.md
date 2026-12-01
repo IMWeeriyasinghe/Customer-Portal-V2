@@ -383,7 +383,21 @@ explicitly approved before changing".
 
 ## Current
 
-> **Current release (2026-12-01): v2.25.6 in Dev, UAT and Production.** This note takes precedence over the version, commit, build and artifact details in the table below. Its hostnames are still correct.
+> **DEV ahead (2026-12-01): v2.26.0, commit `7cca0fd974430da70ab20b86fe3f64957c541e00`, not yet promoted. Ships the Help Centre and Portal Assistant.** UAT and Production stay on v2.25.6. Not approved for either. This is not final acceptance.
+>
+> - **Version:** v2.26.0, MINOR (new features, backward compatible). PR #136, squash-merged. The merged files are identical to the tested commit, `983f7aa`. Tags: `v2.26.0`, `dev-2.26.0`. **`v2.26.0` identifies the release; it does not approve it for UAT or Production.**
+> - **Build:** `v2.26.0-202612011523`, built 2026-12-01T15:23:46Z, release date 2026-12-01. Alembic head `a1b2c3d4e5v2` (unchanged; no migration).
+> - **DEV-only CI exception:** **remote CI did not run and has not passed.** On 2026-12-01, the owner approved a one-time exception for v2.26.0 and PR #136, DEV only. It does not apply to UAT, Production or later releases. It accepts the local results: backend 2,164 passed, 16 existing failures, 1 expected accuracy failure and 17 tests not run; frontend 678 passed; existing Ruff errors and browser failures. Follow-up work is in `docs/operations/CI_MAINTENANCE.md`.
+> - **Accuracy:** the final target is still 95% correct top answers and is **not fully met**: Set 4 93.3%, Set 5 95.6%, combined 94.3%. There were no confident wrong answers, and no confident answers to unsupported questions. Accepted for DEV validation only.
+> - **API sha256:** `b962895ce720e81845747f714eea53b676bdbeae6f5da0d2cd5e66da3b7423ec`. Deployed first, without `--clean`; reached status 4.
+> - **Web sha256 (Dev):** `522b508659fcaea984958fdc62e72e405f92f77f0cc1c8438ae108610a5f5d82`. Deployed after the API with `--clean true`. Deployment ID `5149cf1d-f414-438e-b3c0-2569e97c2cc7`.
+> - **Settings:** only the five API release metadata settings changed. A before/after fingerprint confirmed that the other 42 did not.
+> - **Verified live, signed out:** web and API commit and build (checked separately), and API health. The Help routes tested and all 49 screenshots return 401. Test identities and an invalid token are refused, and the test-only switches are not deployed. All 28 old image addresses return 404 on both DEV addresses, with and without a cache-busting query, and the folder is not on the web server. The restricted text tested for is not in the scripts checked. Both addresses reach Microsoft's sign-in form without errors. No sign-in was completed.
+> - **Not verified live:** anything after sign-in, including Help, the assistant, roles, View-As, deactivated users, the question limit, tours and What's New. Only local tests with example data covered these, before deployment. Response times after sign-in have not been measured.
+> - **Question limit:** each API process counts separately. DEV runs two workers, so one person could send up to about 120 questions a minute, not 60.
+> - **Rollback:** fix forward if possible. If a rollback is unavoidable, use v2.25.6, and roll back the web app before the API. **Never use web v2.25.5 or earlier.**
+
+> **UAT and Production (2026-12-01): v2.25.6. Dev also ran it until v2.26.0 was deployed.** This note takes precedence over the version, commit, build and artifact details in the table below. Its hostnames are still correct.
 >
 > - **Version:** v2.25.6, PATCH (privacy fix only). Commit `ebd7512a710fc4bda618b8fd0f580a2d56d4bb57` (PR #134). Tags: `v2.25.6`, `dev-2.25.6`, `uat-2.25.6`, `prod-2.25.6`.
 > - **Build:** `v2.25.6-202612010940`, built 2026-12-01T09:40:52Z, release date 2026-12-01. Alembic head `a1b2c3d4e5v2` (unchanged; no migration).
