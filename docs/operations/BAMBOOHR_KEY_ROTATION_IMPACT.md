@@ -41,6 +41,8 @@ were not read.
 2. **Does anything else use the key?** The repository and these three apps cannot show this. Ask the BambooHR
    administrator to check other apps, integrations and reports, including DijiOne. **No link to any other app has been
    found or ruled out.**
+   The release record also lists a resource group outside this system, `rg-dt-customer-portal-bamboo-sync-prod`. Its
+   name suggests that it might use BambooHR. Ask its owner. It was not accessed for this assessment.
 3. **Whose BambooHR user is it?** The new key needs the same access, or syncs could miss data.
 4. **Can both keys work for a while?** If not, syncs will fail from when the old key is revoked until each app uses the
    new one.
