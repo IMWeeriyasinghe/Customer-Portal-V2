@@ -5,7 +5,7 @@
       "caption": "The Dashboard.",
       "width": 1440,
       "height": 625,
-      "sha256": "9df9e2bd9a2f97cdb1a1afc7a1b41aef98cda94b3890aec22f92d3d0555b5adb",
+      "sha256": "15b08016839443ab236602edac4ddc618e14f9337474fba0557f7e8aa253dab1",
       "role": "Client User",
       "callouts": [
         {
@@ -31,7 +31,7 @@
       "caption": "Assigned Team.",
       "width": 1440,
       "height": 900,
-      "sha256": "c391424274155d5f7a2e3dc043ee3282a79df77c2351f225f13c81ce5972e04b",
+      "sha256": "226cb14f4e6c6ff46f397dd5f9a77bc94aaf9a9cd56d320aaf383c4cb49f68c2",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -73,14 +73,14 @@
       "caption": "Team leave balances.",
       "width": 1440,
       "height": 1200,
-      "sha256": "daf224c6f576b24832e46d36bb88a93be1f9eeed121bd8ed09eba26e99159fb7",
+      "sha256": "1467c449cb9489c6984c246220e09212fedb56c6d128b341972f59825398da08",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Search team members",
           "x": 19.79,
-          "y": 45.95,
+          "y": 48.3,
           "width": 15.56,
           "height": 3.5
         },
@@ -88,7 +88,7 @@
           "number": 2,
           "label": "Filter by client",
           "x": 36.18,
-          "y": 45.95,
+          "y": 48.3,
           "width": 15.56,
           "height": 3.5
         },
@@ -96,7 +96,7 @@
           "number": 3,
           "label": "Export Leave Balances",
           "x": 50.99,
-          "y": 50.45,
+          "y": 52.8,
           "width": 12.16,
           "height": 3.5
         },
@@ -115,7 +115,7 @@
       "caption": "The holiday Calendar, with example holidays.",
       "width": 1440,
       "height": 1000,
-      "sha256": "389dce1c093dbdd06114c02e387ce7f4a4abe947c696e81fb02ead4b05b5a401",
+      "sha256": "40d33780e2ebefe17787d512f653fd900b4083011cbe7351169089b30158264c",
       "role": "Client User",
       "callouts": [
         {
@@ -149,7 +149,7 @@
       "caption": "Client Services.",
       "width": 1440,
       "height": 600,
-      "sha256": "8ec946c78d4332cd320e91c9c3c0bdb9780f96b3c3d46fe57a7385a004891249",
+      "sha256": "2adcf60c3cb6532246801f6cb83b888a524566ccb8f829a655d7f81fe291d0f4",
       "role": "Client User",
       "callouts": [
         {
@@ -175,7 +175,7 @@
       "caption": "Brochures and documents.",
       "width": 1440,
       "height": 600,
-      "sha256": "8a264082bb4024c7c3f2d0f805e019753f3b558d1cc7c7c624a0b1afa70da38b",
+      "sha256": "991bcadb0ac689d0502b30175d51135f9096dd91a513cfef81b4a33edbfbbccf",
       "role": "Client User",
       "callouts": [
         {
@@ -201,7 +201,7 @@
       "caption": "A new merchandise request. This example environment has HubSpot turned off, so it shows a message above the button.",
       "width": 1440,
       "height": 1400,
-      "sha256": "3e1d571762368826788eaae0966b99eb4bcdf6315539937a3620e688b91e1366",
+      "sha256": "a2fe53a4a8edc4ccf7ba27d02f3b9dc21f2492dfd4cc4482d931da287351ef3e",
       "role": "Client User",
       "callouts": [
         {
@@ -235,7 +235,7 @@
       "caption": "Choosing a branded product. This example environment has HubSpot turned off.",
       "width": 1440,
       "height": 1300,
-      "sha256": "f8e3d4a6f0c95e351a69eadae53cbe1e60a781c9f4004e5df2e8d57670730f03",
+      "sha256": "ba9b3d8dac3ea89ad6a06ee228ea9dac342fafd7f1ef6621659c2a2f147fdb2d",
       "role": "Client User",
       "callouts": [
         {
@@ -253,14 +253,14 @@
       "caption": "My Requests.",
       "width": 1440,
       "height": 760,
-      "sha256": "4cbdb23ca0727a4dfafe918cb4f7489a7740845150b25078c0746210c181394b",
+      "sha256": "70d5e6314ad51acd79e32f6f6e77f9f001803c6cf881c47a10c7553b7982ff86",
       "role": "Client User",
       "callouts": [
         {
           "number": 1,
           "label": "Search by reference or item",
           "x": 22.22,
-          "y": 36.05,
+          "y": 41.45,
           "width": 13.61,
           "height": 4.47
         },
@@ -268,7 +268,7 @@
           "number": 2,
           "label": "Filter by status",
           "x": 36.39,
-          "y": 36.05,
+          "y": 41.45,
           "width": 8.26,
           "height": 4.47
         },
@@ -276,7 +276,7 @@
           "number": 3,
           "label": "View details",
           "x": 32.63,
-          "y": 52.76,
+          "y": 58.16,
           "width": 7.21,
           "height": 3.68
         }
@@ -287,7 +287,7 @@
       "caption": "Management Overview.",
       "width": 1440,
       "height": 530,
-      "sha256": "015395421ffb03145a2c47b4772696399a73408ead21a06689b3a78cfca5b697",
+      "sha256": "0fda92a181a281b4a7e7f2937c3aefc271a8b8074bdd32162ef1d8160f6e098d",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -301,10 +301,10 @@
         {
           "number": 2,
           "label": "Needs attention",
-          "x": 18.68,
-          "y": 84.94,
-          "width": 78.19,
-          "height": 5.28
+          "x": 18.61,
+          "y": 82.87,
+          "width": 79.17,
+          "height": 14.72
         }
       ]
     },
@@ -313,7 +313,7 @@
       "caption": "Access Lookup.",
       "width": 1440,
       "height": 900,
-      "sha256": "5e07ba6c3dc081b945cbafa4ecbf37f3829a36bfd739ddc16e06f7e02a017a1c",
+      "sha256": "9c87b003f0598b78d6b322eed573bad6de409d7f408a99c2cbdfc23e077d591d",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -339,7 +339,7 @@
       "caption": "Managing users.",
       "width": 1440,
       "height": 1100,
-      "sha256": "2b858829f3969b86e80e6cf0d78fe3f72b2915f2960718fc1f2797dd383d42fc",
+      "sha256": "0e066bd295deaea3e79f35947e947184ef039eda7a788daeabc67103c65885f2",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -373,14 +373,14 @@
       "caption": "Granting a relationship.",
       "width": 1440,
       "height": 1100,
-      "sha256": "1ea510b8d05a7e7e28edc3ce6a2728847f558fb4d79f6899042ad55ed224fa65",
+      "sha256": "7f3aaef3ae4ee8dafade544d11cc38ac05b5a5deca638faa4f54475b6ec7fe06",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "User",
           "x": 19.79,
-          "y": 53.47,
+          "y": 55.74,
           "width": 15.56,
           "height": 3.82
         },
@@ -388,7 +388,7 @@
           "number": 2,
           "label": "Client",
           "x": 36.18,
-          "y": 53.47,
+          "y": 55.74,
           "width": 15.56,
           "height": 3.82
         },
@@ -396,7 +396,7 @@
           "number": 3,
           "label": "Grant",
           "x": 65.14,
-          "y": 53.47,
+          "y": 55.74,
           "width": 4.75,
           "height": 3.82
         },
@@ -404,7 +404,7 @@
           "number": 4,
           "label": "Revoke",
           "x": 90.94,
-          "y": 77.38,
+          "y": 79.65,
           "width": 4.76,
           "height": 2.73
         }
@@ -415,14 +415,14 @@
       "caption": "Finding a user in Effective Access.",
       "width": 1440,
       "height": 1200,
-      "sha256": "4eb198af3d444e2331c110793610bb9a10ed6157fb2c29e8eaea14702b4f5e45",
+      "sha256": "40733b77f0061f07e85651c7770d1fbb734adbaf454e11e2df3d20f952b62e83",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Find a user",
           "x": 20.97,
-          "y": 50.6,
+          "y": 53.68,
           "width": 22.03,
           "height": 3.33
         },
@@ -430,7 +430,7 @@
           "number": 2,
           "label": "Filter by role",
           "x": 20.97,
-          "y": 56.6,
+          "y": 59.68,
           "width": 10.74,
           "height": 3
         },
@@ -438,7 +438,7 @@
           "number": 3,
           "label": "Select the user",
           "x": 21.46,
-          "y": 76.56,
+          "y": 79.64,
           "width": 21.05,
           "height": 4.83
         }
@@ -449,14 +449,14 @@
       "caption": "Derived Access controls. This is an example environment, so status messages can differ.",
       "width": 1440,
       "height": 820,
-      "sha256": "e599613bec4e6d8045e24250baa3652643c980bcd68564c755be618737f80787",
+      "sha256": "03ae28a2a66fac8f86e9529ebe41f7733a6264e591ba0f153ff29b58d3844f4b",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Preview changes",
           "x": 18.61,
-          "y": 89.41,
+          "y": 92.46,
           "width": 9.53,
           "height": 5.12
         },
@@ -464,7 +464,7 @@
           "number": 2,
           "label": "Reconcile all users",
           "x": 28.7,
-          "y": 89.41,
+          "y": 92.46,
           "width": 10.31,
           "height": 5.12
         },
@@ -472,7 +472,7 @@
           "number": 3,
           "label": "Emergency rollback",
           "x": 81.76,
-          "y": 89.41,
+          "y": 92.46,
           "width": 10.84,
           "height": 5.12
         }
@@ -483,7 +483,7 @@
       "caption": "Assigning a team member.",
       "width": 1440,
       "height": 980,
-      "sha256": "809c7dcb2712aa786cc0912c1a6620c5c054b55af8b595ec859ebcdc08cdb0ed",
+      "sha256": "751850dbce71c188019ccc8f670a6f2ab72e27f592cdd9f353f601ae3207b54d",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -517,14 +517,14 @@
       "caption": "Preassignments.",
       "width": 1440,
       "height": 1240,
-      "sha256": "184634ef21aad0faac45f480b10dfcabe51f2905226ced38d66e3e8b11c95524",
+      "sha256": "ec4a555396fecec9a381a94589a359f27f63f961a3ab9acc25bbac217cfc1558",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Email",
           "x": 19.79,
-          "y": 64.29,
+          "y": 66.31,
           "width": 22.86,
           "height": 3.39
         },
@@ -532,7 +532,7 @@
           "number": 2,
           "label": "Intended role",
           "x": 19.79,
-          "y": 70.58,
+          "y": 72.6,
           "width": 22.86,
           "height": 3.39
         },
@@ -540,7 +540,7 @@
           "number": 3,
           "label": "Client",
           "x": 19.79,
-          "y": 81.06,
+          "y": 83.08,
           "width": 15.56,
           "height": 3.39
         },
@@ -548,7 +548,7 @@
           "number": 4,
           "label": "Create",
           "x": 19.79,
-          "y": 92.11,
+          "y": 94.13,
           "width": 5.26,
           "height": 3.39
         },
@@ -556,7 +556,7 @@
           "number": 5,
           "label": "Approve",
           "x": 86.51,
-          "y": 73.81,
+          "y": 75.82,
           "width": 5.14,
           "height": 2.42
         }
@@ -567,14 +567,14 @@
       "caption": "Eligible Recipients. This is an example environment, so status messages can differ.",
       "width": 1440,
       "height": 1300,
-      "sha256": "c0fb375f785ba8a06b8516f9926f9a688371d9d9ce71b5555f30357a3fb84540",
+      "sha256": "d310df510bb13c7cb60a6843b425753d1327675782d75b16b5b8778bcf5cafb9",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Search recipients",
           "x": 18.61,
-          "y": 46.78,
+          "y": 48.71,
           "width": 20,
           "height": 3.23
         },
@@ -582,7 +582,7 @@
           "number": 2,
           "label": "Refresh directory",
           "x": 44,
-          "y": 47.55,
+          "y": 49.48,
           "width": 9.93,
           "height": 2.92
         },
@@ -590,7 +590,7 @@
           "number": 3,
           "label": "Entra match filter",
           "x": 37.99,
-          "y": 50.63,
+          "y": 52.55,
           "width": 11.04,
           "height": 4.62
         },
@@ -598,7 +598,7 @@
           "number": 4,
           "label": "Add invitation",
           "x": 87.48,
-          "y": 61.48,
+          "y": 65.55,
           "width": 7.05,
           "height": 2.31
         }
@@ -609,14 +609,14 @@
       "caption": "An invitation that has not been sent. This is an example environment, so status messages can differ.",
       "width": 1440,
       "height": 820,
-      "sha256": "ccc579266f4880b9136c2e2bb996cf97c835395173c5d2b521810d7ca6e31d65",
+      "sha256": "709fc7140c7e8a9a73501301a39345011e147bd40aa7e89b855d7ee21da11d7a",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Preview, Send and Revoke",
           "x": 84.47,
-          "y": 90.39,
+          "y": 93.44,
           "width": 13.24,
           "height": 4.39
         }
@@ -627,7 +627,7 @@
       "caption": "Delivery Controls (not available in Production).",
       "width": 1440,
       "height": 980,
-      "sha256": "f68695e4542e91398bc819f8028222055c559322c37c227fff3afabeafae2978",
+      "sha256": "a4bca9fddca8dd5a4df9224c18ba4f2fc2352e02da36651a5182118f96cdcc2f",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -653,7 +653,7 @@
       "caption": "Delivery Test. This is an example environment, so status messages can differ.",
       "width": 1440,
       "height": 880,
-      "sha256": "9e71d8daaeaaf05aeb4f5f0e04728a41b2e6b4984dfb0a86b0ed71bd810c59ba",
+      "sha256": "7508bc422ae4826439bc852d6e82f08d517d3b0f26bcf3f9560bdfd659567b14",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -679,14 +679,14 @@
       "caption": "Starting a View-As preview.",
       "width": 1440,
       "height": 620,
-      "sha256": "5893fd3074c6dc0ddc85910d618c44584c064f0b66a3b52f82b3b269f052e305",
+      "sha256": "b9c47a5a1412b45f4e626c222d5762fc8e8e37822acefe02741947992c18e5d0",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Choose a person",
           "x": 19.79,
-          "y": 81.32,
+          "y": 85.35,
           "width": 15.56,
           "height": 6.77
         },
@@ -694,7 +694,7 @@
           "number": 2,
           "label": "Reason",
           "x": 40.63,
-          "y": 81.32,
+          "y": 85.35,
           "width": 17.78,
           "height": 6.77
         },
@@ -702,7 +702,7 @@
           "number": 3,
           "label": "Start preview",
           "x": 59.24,
-          "y": 81.32,
+          "y": 85.35,
           "width": 8.32,
           "height": 6.77
         }
@@ -713,7 +713,7 @@
       "caption": "Creating Dashboard content.",
       "width": 1440,
       "height": 1110,
-      "sha256": "614f3df49691cf788c87f1759ce84cd85f410b20a3eca9b8bee588752955d7b1",
+      "sha256": "f1c8ce0e379caa2bba01b485230c305996d698071399ef6278871a785f347aab",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -739,7 +739,7 @@
       "caption": "Uploading a client document.",
       "width": 1440,
       "height": 1200,
-      "sha256": "89aba94b898e6bdaa59d5391915da69502ba4c73e59b221a79409c03eb52e1dc",
+      "sha256": "781efd5d098647d4de4b8b11f5062f77a6a1a01c7f57ec90894450389842b2d3",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -781,7 +781,7 @@
       "caption": "The merchandise catalogue.",
       "width": 1440,
       "height": 810,
-      "sha256": "cffd88ac23bd66beaa6c381c76e8ed5ee0dbe7e3b0b3745df4600efa5a86661f",
+      "sha256": "4080a62410ad49207961e1c320c8c46bdc8a3f8808d0b781a5bc386dabcc26f0",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -823,7 +823,7 @@
       "caption": "Merchandise requests in Management. HubSpot is turned off in this example.",
       "width": 1440,
       "height": 1010,
-      "sha256": "d78f6fd770affae10b4dc58da8030b4c0e675fc8194494c83fc555c90d76a6f5",
+      "sha256": "3175d5d10132c895f58fdc2831f4044f9d1f911d5cf3d5302198a3a52545058f",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -838,7 +838,7 @@
           "number": 2,
           "label": "Filter by status",
           "x": 18.61,
-          "y": 59.33,
+          "y": 61.8,
           "width": 15.69,
           "height": 3.76
         },
@@ -846,7 +846,7 @@
           "number": 3,
           "label": "Details",
           "x": 92.03,
-          "y": 68.34,
+          "y": 70.81,
           "width": 5.12,
           "height": 2.77
         }
@@ -857,7 +857,7 @@
       "caption": "Merchandise settings.",
       "width": 1440,
       "height": 1060,
-      "sha256": "7d94f337dc9f9451ce3122c4699fc7ab411222bb0a580febe00709e2e306945d",
+      "sha256": "974343cf644ac7f1646d8693c5361b1419d73a8c5e7d0643a101e8f0e46a84cd",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -880,7 +880,7 @@
           "number": 3,
           "label": "Save recipients",
           "x": 19.79,
-          "y": 92.09,
+          "y": 94.45,
           "width": 9.2,
           "height": 3.4
         }
@@ -891,16 +891,16 @@
       "caption": "Data Synchronization.",
       "width": 1440,
       "height": 710,
-      "sha256": "cf0c3be2fd28a2c8a7250e1a56cbabe2c76acbd0f26ce1631a776e167168282e",
+      "sha256": "ef69635b59bc0aac30bf5a1fca2ac5df814a702089e79471b8361c58f2886466",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
           "label": "Dry run (no writes)",
-          "x": 21.25,
-          "y": 60.59,
-          "width": 25.2,
-          "height": 4.51
+          "x": 19.79,
+          "y": 59.74,
+          "width": 67.45,
+          "height": 8.73
         },
         {
           "number": 2,
@@ -917,7 +917,7 @@
       "caption": "Data Explorer.",
       "width": 1440,
       "height": 900,
-      "sha256": "6865a60e9aed593e582a843718b877fe68c37a5aa38972bea09435ec2220056b",
+      "sha256": "bd74dc47f41f451a3e13d8091179b59457c85ff18d2a18dc5ae33140b803d0f8",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -943,7 +943,7 @@
       "caption": "Audit Events.",
       "width": 1440,
       "height": 1100,
-      "sha256": "f37783f340e187c4ce4d2b9c55d98aedb004b37cc8ca32f2827e45707ac2e191",
+      "sha256": "45d20164b2f87c7fe5521c5e3c911fdcfb2ccbcbdffab5840f5484d2b4b6faaa",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -977,7 +977,7 @@
       "caption": "Retention and legal holds.",
       "width": 1440,
       "height": 940,
-      "sha256": "663bc3c11e2dd600cd3fce1618bf8b9c3c89f7b3d234bb27d2b0146b7b8ed5d8",
+      "sha256": "90d28641a5e031d967ce7c554a8167f7e79c4f0a34d12af2f4ab3e0bad5a933c",
       "role": "Portal Administrator",
       "callouts": [
         {
@@ -1011,7 +1011,7 @@
       "caption": "The Portal Assistant.",
       "width": 1440,
       "height": 900,
-      "sha256": "3ec916076ab8e138c8996b95af4d1a28842d84ca45b3619483d1a8442dd2409e",
+      "sha256": "fe79f2bb03975ceaf6d0f1313b187e99dcb2a5ab3d7c3e8e7268188a3353ba3b",
       "role": "Client User",
       "callouts": [
         {

@@ -251,7 +251,9 @@ def build() -> tuple[list[dict], list[str]]:
                 feature_id, article_id = target
                 break
         field = label in _FORM_FIELDS and kind not in _SORTERS and stem not in ("SyncHistoryPanel",)
-        routine = kind in _SORTERS or (bool(ROUTINE.search(label)) and not (field and stem == "AnnouncementsSection"))
+        routine = (kind in _SORTERS
+            or (bool(ROUTINE.search(label)) and not (field and stem == "AnnouncementsSection"))
+        )
         article, feature = BY_ID[article_id], FEATURES_BY_ID.get(feature_id)
         text = guide_text(article_id)
         documented = routine or any(n in text for n in names(VISIBLE.get(label, label)))
