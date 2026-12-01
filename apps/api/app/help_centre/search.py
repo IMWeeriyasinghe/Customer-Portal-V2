@@ -22,7 +22,8 @@ MAX_RESULTS = 20
 
 HIGH_SCORE = 0.72
 HIGH_MARGIN = 0.12
-AMBIGUOUS_SCORE = 0.42
+# Must stay above 0.3, the lowest score the assistant offers as a choice.
+AMBIGUOUS_SCORE = 0.38
 # A result found only through spelling tolerance can never be high confidence.
 FUZZY_ONLY_CAP = HIGH_SCORE - 0.01
 CONTEXT_BOOST = 0.04
@@ -34,6 +35,11 @@ _FIELD_WEIGHTS = {"title": 5.0, "question": 4.0, "keyword": 4.0, "heading": 3.0,
 _MAX_WEIGHT = max(_FIELD_WEIGHTS.values())
 _FUZZY_FACTOR = 0.85
 _SYNONYM_FACTOR = 0.85
+# How much a close match to one of the guide's own phrases counts, beside word matches.
+_PHRASE_SHARE = 0.35
+# How much it counts that a word is central to a guide, not just mentioned in it.
+_FOCUS_SHARE = 0.3
+_FOCUS_FULL = 0.15
 
 _STOPWORDS = frozenset(
     "a an and are as at be been but by can could did do does for from get give had has have hey hi how i if in "
@@ -71,6 +77,48 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "invite": ("invitation",),
     "onboard": ("onboarding",),
     "hide": ("exclusion",),
+    "meaning": ("mean",),
+    "statistic": ("analytic", "chart"),
+    "gone": ("missing",),
+    "preassign": ("preassignment",),
+    "browse": ("search",),
+    "graph": ("chart",),
+    "website": ("portal",),
+    "site": ("portal",),
+    "disappear": ("missing",),
+    "blank": ("empty",),
+    "unable": ("cannot",),
+    "cant": ("cannot",),
+    "coworker": ("colleague", "team"),
+    "account": ("user",),
+    "disable": ("deactivate",),
+    "enable": ("activate",),
+    "delete": ("remove",),
+    "erase": ("remove",),
+    "mail": ("email",),
+    "logo": ("artwork",),
+    "parcel": ("request",),
+    "walkthrough": ("tour",),
+    "broken": ("problem",),
+    "issue": ("problem",),
+    "fail": ("problem", "error"),
+    "vanish": ("missing",),
+    "lost": ("missing",),
+    "confirm": ("check",),
+    "verify": ("check",),
+    "deliver": ("delivery",),
+    "kind": ("type",),
+    "sort": ("type",),
+    "area": ("section",),
+    "decline": ("reject",),
+    "somebody": ("person",),
+    "people": ("person",),
+    "individual": ("person",),
+    "explore": ("investigate",),
+    "appoint": ("assign",),
+    "swap": ("replace",),
+    "modify": ("change", "edit"),
+    "amend": ("change", "edit"),
 }
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -83,14 +131,24 @@ def normalise(text: str) -> str:
 
 
 def stem(word: str) -> str:
-    """Plural folding only - predictable, unlike a full stemmer."""
+    """Light suffix folding, applied to guides and questions alike, so it is predictable."""
     if len(word) > 4 and word.endswith("ies"):
-        return word[:-3] + "y"
-    if len(word) > 4 and word.endswith(("sses", "xes", "ches", "shes")):
-        return word[:-2]
-    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
-        return word[:-1]
-    return word
+        word = word[:-3] + "y"
+    elif len(word) > 4 and word.endswith(("sses", "xes", "ches", "shes")):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    for suffix, shortest in (("ment", 8), ("ing", 6), ("ed", 6)):
+        if len(word) >= shortest and word.endswith(suffix):
+            word = word[: -len(suffix)]
+            if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "ls":
+                word = word[:-1]
+            break
+    return word[:-1] if len(word) > 4 and word.endswith("e") else word
+
+
+# Questions are folded before the lookup, so the keys must be too.
+_STEMMED_SYNONYMS = {stem(word): targets for word, targets in _SYNONYMS.items()}
 
 
 def tokenise(text: str) -> list[str]:
@@ -137,6 +195,10 @@ class _Doc:
     article: Article
     weights: dict[str, float]
     phrases: frozenset[str]
+    # Each phrase's words, with their total weight.
+    phrase_words: list[tuple[frozenset[str], float]]
+    # For each word, how central it is to the guide's own phrases: 0 to 1.
+    focus: dict[str, float]
     blocks: tuple[tuple[str, str, frozenset[str]], ...]  # (id, text, tokens)
 
 
@@ -167,6 +229,10 @@ class SearchIndex:
         total = max(len(self._docs), 1)
         self._idf = {t: 1.0 + math.log((1 + total) / (1 + n)) for t, n in frequency.items()}
         self._unknown_idf = 1.0 + math.log(1 + total)
+        for doc in self._docs:
+            for text in sorted(doc.phrases):
+                words = frozenset(text.split())
+                doc.phrase_words.append((words, sum(self._idf[w] for w in words)))
         # Sorted so typo expansion is deterministic.
         self._vocabulary = sorted(frequency)
 
@@ -180,7 +246,7 @@ class SearchIndex:
 
         features = [view.features[f] for f in article.feature_ids]
         add(article.title, "title")
-        for question in article.questions:
+        for question in (*article.questions, *article.examples):
             add(question, "question")
         for term in (*article.keywords, *article.synonyms):
             add(term, "keyword")
@@ -205,20 +271,25 @@ class SearchIndex:
         # own wording counts as an exact phrase.
         phrases = {
             " ".join(tokenise(p))
-            for p in (article.title, *article.questions, *article.keywords, *article.synonyms)
+            for p in (
+                article.title, *article.questions, *article.examples, *article.keywords, *article.synonyms,
+            )
         }
-        return _Doc(article, weights, frozenset(p for p in phrases if p), tuple(blocks))
+        spread = Counter(word for phrase in phrases for word in set(phrase.split()))
+        focus = {w: min(1.0, n / (len(phrases) * _FOCUS_FULL)) for w, n in spread.items()}
+        return _Doc(article, weights, frozenset(p for p in phrases if p), [], focus, tuple(blocks))
 
     def _expand(self, token: str) -> tuple[list[tuple[str, float]], bool]:
         """Index terms for one query word with their factor, and whether they are typo matches only."""
         terms = [(token, 1.0)] if token in self._idf else []
-        terms += [(stem(s), _SYNONYM_FACTOR) for s in _SYNONYMS.get(token, ()) if stem(s) in self._idf]
+        terms += [(stem(s), _SYNONYM_FACTOR) for s in _STEMMED_SYNONYMS.get(token, ()) if stem(s) in self._idf]
         if terms:
             return terms, False
         limit = _allowed_edits(token)
         if not limit:
             return [], False
-        close = [v for v in self._vocabulary if len(v) >= 4 and within_edits(token, v, limit)]
+        # Typing mistakes rarely change the first letter ("bread" is not "read").
+        close = [v for v in self._vocabulary if len(v) >= 4 and v[0] == token[0] and within_edits(token, v, limit)]
         return [(v, _FUZZY_FACTOR) for v in close], True
 
     def search(
@@ -255,7 +326,8 @@ class SearchIndex:
         for token, terms, fuzzy in expanded:
             best = 0.0
             for term, factor in terms:
-                weight = doc.weights.get(term, 0.0) * factor
+                central = 1 - _FOCUS_SHARE + _FOCUS_SHARE * doc.focus.get(term, 0.0)
+                weight = doc.weights.get(term, 0.0) * factor * central
                 if weight:
                     matched.add(term)
                     literal = literal or not fuzzy
@@ -263,6 +335,7 @@ class SearchIndex:
             earned += best * self._idf.get(token, self._unknown_idf)
 
         score = earned / possible if possible else 0.0
+        score = (1 - _PHRASE_SHARE) * score + _PHRASE_SHARE * self._closest_phrase(doc, expanded)
         exactness = 1 if literal else 0
         if phrase in doc.phrases:
             exactness, score = 3, 1.0
@@ -273,7 +346,7 @@ class SearchIndex:
             if contained:
                 longest = max(len(p.split()) for p in contained)
                 coverage = longest / len(phrase.split())
-                exactness, score = 2, max(score, 0.5 + 0.45 * coverage)
+                exactness, score = 2, max(score, 0.35 * score + 0.65 * (0.4 + 0.55 * coverage))
         if score <= 0:
             return None
         if exactness < 3:
@@ -283,6 +356,19 @@ class SearchIndex:
             score = boosted if exactness else min(boosted, FUZZY_ONLY_CAP)
         block_id, snippet = self._snippet(doc, matched)
         return Hit(doc.article.id, round(score, 4), exactness, block_id, snippet)
+
+    def _closest_phrase(
+        self, doc: _Doc, expanded: list[tuple[str, list[tuple[str, float]], bool]]
+    ) -> float:
+        """Weighted word overlap (Dice) with the guide's most similar title, question or keyword: 0 to 1."""
+        asked = [(self._idf.get(t, self._unknown_idf), terms) for t, terms, _fuzzy in expanded]
+        total = sum(weight for weight, _terms in asked)
+        best = 0.0
+        for words, size in doc.phrase_words:
+            shared = sum(w * max((f for t, f in terms if t in words), default=0.0) for w, terms in asked)
+            if shared:
+                best = max(best, 2 * shared / (total + size))
+        return min(best, 1.0)
 
     @staticmethod
     def _snippet(doc: _Doc, matched: set[str]) -> tuple[str, str]:

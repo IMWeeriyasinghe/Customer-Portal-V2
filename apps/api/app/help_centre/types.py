@@ -91,6 +91,8 @@ class Article:
     keywords: tuple[str, ...] = ()
     synonyms: tuple[str, ...] = ()
     questions: tuple[str, ...] = ()
+    # Other ways people ask for this guide. Used for matching only, never shown.
+    examples: tuple[str, ...] = ()
     intents: tuple[Intent, ...] = ("how_to",)
     related: tuple[str, ...] = ()
     tour_ids: tuple[str, ...] = ()

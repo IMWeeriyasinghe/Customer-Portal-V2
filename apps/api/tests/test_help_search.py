@@ -79,7 +79,7 @@ def test_supported_questions_are_answered_with_high_confidence(index, query, exp
     assert classify(hits) == "high"
 
 
-@pytest.mark.parametrize("query", ["leav balnce", "calender"])
+@pytest.mark.parametrize("query", ["leeve balnce", "calender"])
 def test_typos_find_the_article_but_are_never_high_confidence_alone(index, query):
     hits = index.search(query)
     assert hits[0].exactness == 0

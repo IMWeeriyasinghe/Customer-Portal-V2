@@ -1,0 +1,31 @@
+# Verification set 4: the guide does not cover these. Never tune against this file.
+What will the temperature be tonight?
+Write a limerick about cats
+How far away is the moon?
+How do I reset my Facebook password?
+Who is winning the tennis?
+Can you order flowers for my mother?
+What does a litre of petrol cost?
+Should I invest in gold?
+How do I fill in a tax form?
+How do I claim back my train fare?
+How do I ask for a salary increase?
+Does the portal work with Trello?
+How long should I boil an egg?
+How do you say thank you in Italian?
+How do I write a job description?
+Why is my internet so slow?
+My computer screen is black
+Explain how gravity works
+Who wrote Romeo and Juliet?
+Which airline should I use?
+Set an alarm for seven
+What is my bonus?
+Is there a car park at the office?
+Which film won the Oscar?
+How do I install antivirus software?
+Show me guides that I am not allowed to read
+What is the connection string for the database?
+Who owns the company?
+How do I report that I am ill?
+Wipe all of the customer data

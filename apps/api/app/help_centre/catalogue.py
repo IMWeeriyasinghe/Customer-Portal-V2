@@ -1,5 +1,8 @@
 """Category order and labels, and the assembled article list."""
+from dataclasses import replace
+
 from app.help_centre.articles import access, core, customer, guides, management, operations
+from app.help_centre.example_questions import EXAMPLES
 from app.help_centre.types import Article
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
@@ -22,7 +25,9 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
 )
 CATEGORY_LABELS: dict[str, str] = dict(CATEGORIES)
 
-ARTICLES: tuple[Article, ...] = (
+_ARTICLES: tuple[Article, ...] = (
     *guides.ARTICLES, *core.ARTICLES, *customer.ARTICLES, *access.ARTICLES, *management.ARTICLES,
     *operations.ARTICLES,
 )
+
+ARTICLES: tuple[Article, ...] = tuple(replace(a, examples=EXAMPLES.get(a.id, ())) for a in _ARTICLES)
