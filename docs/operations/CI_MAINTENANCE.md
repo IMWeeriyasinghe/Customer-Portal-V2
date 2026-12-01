@@ -1,12 +1,16 @@
 # CI maintenance
 
-**Status:** open. This is separate from v2.26.0 and **must be resolved before UAT**. Nothing here has been changed. Do not change billing, integrations or repository settings without approval from their owner.
+**Status:** open. This is separate from v2.26.0. It was required before UAT, but the owner approved a one-time exception for v2.26.0 (see below). **It is still not resolved.** Nothing here has been changed. Do not change billing, integrations or repository settings without approval from their owner.
 
 ## The problem
 
 GitHub Actions has **never run in this repository**. On 2026-12-01, GitHub showed 0 runs, even though Actions was enabled for all actions and the `CI` workflow was active. PRs #134, #135 and #136 had no checks. Closing and reopening #136 once did not start a run. "Ready to merge" on a PR only means there are no conflicts. **It does not mean CI passed.**
 
-v2.26.0 was deployed to DEV under a **one-time exception** for that release and PR #136. This does not change the usual rule that CI must pass. The exception does not apply to UAT, Production or later releases.
+v2.26.0 was deployed to DEV under a **one-time exception** for that release and PR #136.
+
+On 2026-12-01 the owner approved a second **one-time, release-specific exception** for v2.26.0 (`7cca0fd`) in UAT and Production, including the "before UAT" requirement above. They acknowledged that no Actions run exists, remote CI has not passed, there are 84 Ruff errors and 16 backend failures, and 17 excluded tests have unknown results. v2.26.0 was deployed to UAT and Production that day.
+
+**Neither exception changes the rule that CI must pass. They do not apply to any later release.** The next release to UAT or Production needs passing CI or a new, explicit decision by the owner.
 
 ## To investigate
 
@@ -50,3 +54,15 @@ The cause is not known. These are things to check, not findings:
 2. Every step passes, without skipping or hiding failures just to get a pass.
 3. Someone has reviewed who owns Render, what it can access and whether it is needed.
 4. The rule that CI must pass is enforced. If GitHub cannot do this, agree a manual check and write it down.
+5. Git branches match the release process: see below.
+
+## Release-process reconciliation
+
+v2.26.0 was promoted to UAT and Production from `develop`, with the owner's approval, rather than from `main`. `main` is still at `2ba9757`, behind `develop`. The release tag `v2.26.0` still says "DEV validation only"; it was deliberately left unchanged, and the later approval is recorded in the `uat-2.26.0` and `prod-2.26.0` tags and in `docs/releases/ENVIRONMENT_RELEASES.md`.
+
+| Item | Needed |
+|---|---|
+| `main` behind `develop` | Bring `main` up to the released commit through a reviewed pull request, so it is again the release baseline |
+| Release tags | Agree whether future `vX.Y.Z` tags are created only after UAT and Production approval, so their messages stay accurate |
+| Exceptions | Record any future exception in this file and in the release register before deploying |
+
