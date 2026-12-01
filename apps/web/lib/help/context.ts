@@ -24,6 +24,24 @@ const INVITATION_TABS: Record<string, string> = {
   test: "delivery-test",
 };
 
+/** Sub-tab parameter and its feature for each value, per Management tab. */
+const SUBTABS: Record<string, { param: string; features: Record<string, string> }> = {
+  access: {
+    param: "acctab",
+    features: {
+      lookup: "access-lookup",
+      users: "users",
+      relationships: "relationships",
+      effective: "effective-access",
+      derived: "derived-access",
+    },
+  },
+  team: { param: "teamtab", features: { assignments: "team-assignments", preassignments: "preassignments" } },
+  invitations: { param: "invtab", features: INVITATION_TABS },
+  merchandise: { param: "merchtab", features: { requests: "merchandise-admin", settings: "merchandise-settings" } },
+  audit: { param: "audittab", features: { events: "audit-log", retention: "audit-retention" } },
+};
+
 const PAGES: Record<string, string[]> = {
   "/": ["dashboard"],
   "/staff": ["assigned-team"],
@@ -39,8 +57,9 @@ export function contextFeatureIds(pathname: string | null, search: string): stri
   const params = new URLSearchParams(search);
   if (pathname === "/admin") {
     const tab = params.get("tab") ?? "overview";
-    const invitationTab = tab === "invitations" ? INVITATION_TABS[params.get("invtab") ?? ""] : undefined;
-    return invitationTab ? [invitationTab] : (MANAGEMENT_TABS[tab] ?? []);
+    const subtab = SUBTABS[tab];
+    const feature = subtab?.features[params.get(subtab.param) ?? ""];
+    return feature ? [feature] : (MANAGEMENT_TABS[tab] ?? []);
   }
   if (pathname === "/services/merchandise") {
     return [params.get("tab") === "requests" ? "my-requests" : "merchandise"];

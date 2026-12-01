@@ -164,6 +164,8 @@ describe("assistant access identity and page context", () => {
     expect(contextFeatureIds("/", "")).toEqual(["dashboard"]);
     expect(contextFeatureIds("/services/merchandise", "tab=requests")).toEqual(["my-requests"]);
     expect(contextFeatureIds("/admin", "tab=invitations&invtab=history")).toEqual(["invitation-history"]);
+    expect(contextFeatureIds("/admin", "tab=access&acctab=effective")).toEqual(["effective-access"]);
+    expect(contextFeatureIds("/admin", "tab=audit&audittab=retention")).toEqual(["audit-retention"]);
     expect(contextFeatureIds("/admin", "tab=nope")).toEqual([]);
     // The API accepts at most five context ids.
     expect(contextFeatureIds("/admin", "tab=access").length).toBeLessThanOrEqual(5);

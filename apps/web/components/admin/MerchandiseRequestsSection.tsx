@@ -22,6 +22,9 @@ import {
 } from "@/lib/api";
 import { DirectoryOwnerCombobox, DirectoryRecipientCombobox } from "@/components/admin/DirectoryCombobox";
 import type { DirectoryRecipient } from "@/lib/api";
+import { useUrlSubtab } from "@/lib/useUrlSubtab";
+
+const MERCHANDISE_SUBTABS = ["requests", "settings"] as const;
 
 const PAGE_SIZE = 25;
 const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
@@ -466,7 +469,7 @@ export function MerchandiseRequestsSection({
   viewAsActive: boolean;
   initialOpenRequestId?: string;
 }) {
-  const [adminTab, setAdminTab] = useState<"requests" | "settings">("requests");
+  const [adminTab, setAdminTab] = useUrlSubtab("merchtab", MERCHANDISE_SUBTABS, "requests");
   const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<AdminMerchandiseRequestListItem[]>([]);
