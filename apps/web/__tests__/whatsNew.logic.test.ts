@@ -3,8 +3,6 @@ import type { Me, WhatsNewFeature, WhatsNewRelease, WhatsNewResponse } from "@/l
 import { formatReleaseDate, highlightSegments, newForYou, resolveFeatureActions, searchFeatures, splitReleases } from "@/lib/whatsNew/actions";
 import { FLUSH_DELAY_MS, ReadTracker, SEEN_DWELL_MS } from "@/lib/whatsNew/readTracker";
 import { applyAcknowledged, whatsNewKey } from "@/lib/whatsNew/useWhatsNew";
-import { canLaunchTour } from "@/lib/tours/predicate";
-import { ALL_TOURS } from "@/lib/tours/definitions";
 
 function feature(overrides: Partial<WhatsNewFeature> = {}): WhatsNewFeature {
   return {
@@ -125,25 +123,6 @@ describe("whatsNewKey", () => {
       ),
     ).not.toBe(base);
     expect(whatsNewKey(me())).toBe(base);
-  });
-});
-
-describe("canLaunchTour", () => {
-  const tour = (id: string) => ALL_TOURS.find((t) => t.tour_id === id)!;
-
-  it("lets an eligible viewer replay an aged-out release tour", () => {
-    const admin = me({ permissions: ["portal_invitations.manage"] });
-    expect(canLaunchTour(admin, tour("release-2.13.0-entra-directory-match"))).toBe(true);
-  });
-
-  it("refuses a tour the viewer isn't eligible for", () => {
-    expect(canLaunchTour(me(), tour("release-2.13.0-entra-directory-match"))).toBe(false);
-    expect(canLaunchTour(me(), tour("release-2.10.0-team-visibility"))).toBe(false);
-    expect(canLaunchTour(null, tour("release-2.10.0-team-visibility"))).toBe(false);
-  });
-
-  it("allows the general tour for everyone signed in", () => {
-    expect(canLaunchTour(me(), tour("release-2.14.0-product-tours-help"))).toBe(true);
   });
 });
 

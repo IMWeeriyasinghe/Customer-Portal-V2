@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
+import { useUrlSubtab } from "@/lib/useUrlSubtab";
 import { useMe } from "@/lib/MeContext";
 import { getStoredRibbonExpanded, setStoredRibbonExpanded } from "@/lib/ribbonPreference";
 import {
@@ -302,6 +303,11 @@ const TEAM_SUBTAB_PERMISSIONS = {
     PERMISSIONS.teamAssignmentsView, PERMISSIONS.teamAssignmentsManageAssignments,
   ],
 } as const;
+
+// Allowlisted values for the linkable sub-tab parameters.
+const TEAM_SUBTABS = ["assignments", "preassignments"] as const;
+const INVITATION_SUBTABS = ["eligible", "history", "controls", "test"] as const;
+const AUDIT_SUBTABS = ["events", "retention"] as const;
 
 function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
   const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
@@ -626,14 +632,18 @@ export function AdminView() {
   // open /admin?tab=access) was previously silently ignored. Re-read the
   // URL after every navigation and follow it, mirroring what goToCategory
   // already does in the other direction (state -> URL).
+  //
+  // Keyed on the `tab` VALUE, not the whole query string: a section changing
+  // its own parameter (sub-tab, search, page) must not re-apply a `tab` that
+  // is about to be replaced. Otherwise this effect and the state -> URL one
+  // below undo each other forever.
+  const requestedTab = searchParams.get("tab");
   useEffect(() => {
-    const wanted = searchParams.get("tab");
     const ids = ADMIN_CATEGORIES.map((c) => c.id) as string[];
-    if (wanted && ids.includes(wanted) && wanted !== activeCategory) {
-      setActiveCategory(wanted as AdminCategoryId);
+    if (requestedTab && ids.includes(requestedTab)) {
+      setActiveCategory(requestedTab as AdminCategoryId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, searchParams]);
+  }, [pathname, requestedTab]);
 
   // Collapsible/pinnable Management ribbon (item 3): an Office-style
   // "Pin expanded" / "Unpin (collapse)" control on the sticky tab ribbon,
@@ -663,8 +673,8 @@ export function AdminView() {
     setStoredRibbonExpanded(next);
   }, []);
 
-  const [accessSubsection, setAccessSubsection] = useState<"users" | "relationships" | "effective" | "derived" | "lookup">("users");
-  const [teamSubsection, setTeamSubsection] = useState<"assignments" | "preassignments">("assignments");
+  const [accessSubsection, setAccessSubsection] = useUrlSubtab("acctab", ACCESS_SUBTAB_ORDER, "users");
+  const [teamSubsection, setTeamSubsection] = useUrlSubtab("teamtab", TEAM_SUBTABS, "assignments");
   // "Manage team visibility" (v2.10.0 §3): lifted navigation state from
   // Access Lookup into Team Assignments' prospective mode - deliberately
   // plain component state, never a URL query param, so a normalized
@@ -673,11 +683,7 @@ export function AdminView() {
   const [prospectiveTarget, setProspectiveTarget] = useState<{ email_normalized: string; client_id: string } | null>(
     null,
   );
-  const [invitationSubsection, setInvitationSubsection] = useState<"eligible" | "history" | "controls" | "test">(() => {
-    if (typeof window === "undefined") return "eligible";
-    const wanted = new URLSearchParams(window.location.search).get("invtab");
-    return wanted === "controls" || wanted === "history" || wanted === "test" ? wanted : "eligible";
-  });
+  const [invitationSubsection, setInvitationSubsection] = useUrlSubtab("invtab", INVITATION_SUBTABS, "eligible");
   // Whether Portal Invitations is running under the `production` delivery
   // policy - decides the sub-tab set (Production has no Delivery Controls
   // workflow: there is no allowlist to manage there) and their order. This
@@ -710,14 +716,7 @@ export function AdminView() {
     if (invitationDeliveryEnv === "production" && invitationSubsection === "controls") {
       setInvitationSubsection("eligible");
     }
-  }, [invitationDeliveryEnv, invitationSubsection]);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("invtab") === invitationSubsection) return;
-    params.set("invtab", invitationSubsection);
-    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
-  }, [invitationSubsection]);
+  }, [invitationDeliveryEnv, invitationSubsection, setInvitationSubsection]);
   const canTestDelivery = hasPermission(me, PERMISSIONS.portalInvitationsTestDelivery);
   const invitationTabs: Array<[typeof invitationSubsection, string, string]> = [
     ...(invitationDeliveryEnv === "non_production"
@@ -736,7 +735,19 @@ export function AdminView() {
         >)
       : []),
   ];
-  const [auditSubsection, setAuditSubsection] = useState<"events" | "retention">("events");
+  const [auditSubsection, setAuditSubsection] = useUrlSubtab("audittab", AUDIT_SUBTABS, "events");
+  // Retention needs security_audit.view: never leave a link on an empty panel.
+  useEffect(() => {
+    if (me && auditSubsection === "retention" && !hasPermission(me, PERMISSIONS.securityAuditView)) {
+      setAuditSubsection("events");
+    }
+  }, [me, auditSubsection, setAuditSubsection]);
+  // Same for Delivery Test.
+  useEffect(() => {
+    if (me && invitationSubsection === "test" && !hasPermission(me, PERMISSIONS.portalInvitationsTestDelivery)) {
+      setInvitationSubsection("eligible");
+    }
+  }, [me, invitationSubsection, setInvitationSubsection]);
   // The tabs this caller is actually permitted to see (RBAC §8), in the
   // canonical ADMIN_CATEGORIES order. Keyboard nav + the tab list + the
   // active-category fallback below all operate on this, not the full set.
@@ -767,7 +778,7 @@ export function AdminView() {
     if (permittedAccessSubtabs.length > 0 && !permittedAccessSubtabs.includes(accessSubsection)) {
       setAccessSubsection(permittedAccessSubtabs[0]);
     }
-  }, [permittedAccessSubtabs, accessSubsection]);
+  }, [permittedAccessSubtabs, accessSubsection, setAccessSubsection]);
 
   const permittedTeamSubtabs = useMemo<(keyof typeof TEAM_SUBTAB_PERMISSIONS)[]>(() => {
     return (Object.keys(TEAM_SUBTAB_PERMISSIONS) as (keyof typeof TEAM_SUBTAB_PERMISSIONS)[]).filter((id) =>
@@ -778,7 +789,7 @@ export function AdminView() {
     if (permittedTeamSubtabs.length > 0 && !permittedTeamSubtabs.includes(teamSubsection)) {
       setTeamSubsection(permittedTeamSubtabs[0]);
     }
-  }, [permittedTeamSubtabs, teamSubsection]);
+  }, [permittedTeamSubtabs, teamSubsection, setTeamSubsection]);
 
   // Reflect the active tab into `?tab=` (merging, so a section's own
   // search/sort/filter/page params are left untouched). Covers every entry

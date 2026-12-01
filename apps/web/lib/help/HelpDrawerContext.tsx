@@ -6,6 +6,9 @@ interface HelpDrawerValue {
   openSectionId: string | null;
   openHelpDrawer: (sectionId: string) => void;
   closeHelpDrawer: () => void;
+  /** Increases each time something asks for the assistant to be opened. */
+  assistantRequests: number;
+  openAssistant: () => void;
 }
 
 const HelpDrawerContext = createContext<HelpDrawerValue | null>(null);
@@ -27,10 +30,16 @@ const HelpDrawerContext = createContext<HelpDrawerValue | null>(null);
 export function HelpDrawerProvider({ children }: { children: React.ReactNode }) {
   const [openSectionId, setOpenSectionId] = useState<string | null>(null);
 
+  const [assistantRequests, setAssistantRequests] = useState(0);
+
+  const openAssistant = useCallback(() => setAssistantRequests((n) => n + 1), []);
   const openHelpDrawer = useCallback((sectionId: string) => setOpenSectionId(sectionId), []);
   const closeHelpDrawer = useCallback(() => setOpenSectionId(null), []);
 
-  const value = useMemo(() => ({ openSectionId, openHelpDrawer, closeHelpDrawer }), [openSectionId, openHelpDrawer, closeHelpDrawer]);
+  const value = useMemo(
+    () => ({ openSectionId, openHelpDrawer, closeHelpDrawer, assistantRequests, openAssistant }),
+    [openSectionId, openHelpDrawer, closeHelpDrawer, assistantRequests, openAssistant],
+  );
 
   return <HelpDrawerContext.Provider value={value}>{children}</HelpDrawerContext.Provider>;
 }
@@ -39,4 +48,9 @@ export function useHelpDrawer(): HelpDrawerValue {
   const ctx = useContext(HelpDrawerContext);
   if (!ctx) throw new Error("useHelpDrawer must be used within HelpDrawerProvider");
   return ctx;
+}
+
+/** For shared components that may also be shown outside the portal shell. */
+export function useOptionalHelpDrawer(): HelpDrawerValue | null {
+  return useContext(HelpDrawerContext);
 }

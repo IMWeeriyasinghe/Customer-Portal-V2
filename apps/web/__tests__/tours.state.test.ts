@@ -62,7 +62,7 @@ describe("hasUnacknowledgedReleaseTour", () => {
     tour_id: "r1",
     title: "R",
     type: "release",
-    introduced_in: "0",
+    listed: true,
     category: "whats-new",
     steps: [{ id: "s", target: "t", heading: "h", body: "b" }],
   };

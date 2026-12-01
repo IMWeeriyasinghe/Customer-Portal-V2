@@ -80,6 +80,17 @@ implies, so an operator/CI can `python scripts/check_version.py --compute
    is not at `HEAD`. `check_version.py` uses the newest `v*` tag as "the last
    release" for classification.
 
+## Help Centre releases
+
+- Guide, assistant and tour content comes from the API. **Deploy the API before the web app** when a release needs
+  both, starting with v2.26.0. Make sure the API package includes every image in `app/help_centre/assets/`.
+- Before release, review the Help impact (`docs/help/AUTHORING.md`), the coverage check, and the assistant's accuracy
+  result.
+- After deployment, check that old `/docs/screenshots/*` addresses return 404 and that images under
+  `/api/v1/help/assets/` need sign-in.
+- **Never roll the web app back to v2.25.5 or earlier.** That would make old guide images, including one with personal
+  details, public again. Fix forward instead.
+
 ## Rollback / hotfix
 
 - **Rollback**: redeploy the previous release commit. Its `VERSION` file carries

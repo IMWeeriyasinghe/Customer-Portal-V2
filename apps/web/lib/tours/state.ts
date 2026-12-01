@@ -27,7 +27,7 @@ function updatedAt(tourId: string, states: readonly TourState[]): string | null 
  * (no cap on repeat deferrals - it only ever delays, never permanently
  * suppresses). "started" -> yes (resume). "completed"/"skipped" -> never
  * again - those stop auto-prompting forever, but the tour stays
- * permanently available for manual replay via resolveEligibleTours.
+ * available for manual replay while the API lists it.
  */
 export function shouldAutoOffer(tourId: string, states: readonly TourState[], now: Date = new Date()): boolean {
   const status = resolveStatus(tourId, states);

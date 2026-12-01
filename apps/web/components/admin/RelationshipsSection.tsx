@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { useCallback, useState } from "react";
 
 import {
@@ -117,7 +118,7 @@ export function RelationshipsSection({
   return (
     <section id="admin-relationships" className="scroll-mt-36 mt-8 border-t pt-7" style={{ borderColor: "var(--dt-border-base)" }} hidden={hidden} role="tabpanel" aria-labelledby="admin-tab-access">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Client access scope</p><h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Relationships</h2><p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>Connect Client Users, Client Managers and Diji CS users to the clients they are authorised to access.</p></div>
+        <div><p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: "var(--dt-brand-red, #c92a2a)" }}>Client access scope</p><h2 className="mt-1 text-xl font-semibold" style={{ color: "var(--dt-text-primary)" }}>Relationships</h2><p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>Connect Client Users, Client Managers and Diji CS users to the clients they are authorised to access.</p><HelpLink article="manager-scope" about="Client Manager scope" /></div>
         <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>{table.totalCount ?? "—"} relationship{table.totalCount === 1 ? "" : "s"}</span>
       </div>
 

@@ -6,6 +6,7 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from "@/lib/sidebarPreference";
 import { TourRuntimeProvider } from "@/lib/tours/TourRuntimeContext";
 import { HelpDrawerProvider } from "@/lib/help/HelpDrawerContext";
+import { AssistantLauncher } from "../assistant/AssistantLauncher";
 import { HelpDrawer } from "../help/HelpDrawer";
 import { TourOverlay } from "../tours/TourOverlay";
 import { MobileDrawer } from "./MobileDrawer";
@@ -64,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {authenticated && <ViewAsBanner />}
       <div className="flex flex-1 items-start">
         {authenticated && !isBelowDesktop && <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapsed} />}
-        <main id="main-content" className="min-w-0 flex-1">
+        <main id="main-content" className={`min-w-0 flex-1 ${authenticated ? "pb-20" : ""}`}>
           {children}
         </main>
       </div>
@@ -73,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
       {authenticated && <TourOverlay />}
       {authenticated && <HelpDrawer />}
+      {authenticated && <AssistantLauncher />}
     </div>
   );
 

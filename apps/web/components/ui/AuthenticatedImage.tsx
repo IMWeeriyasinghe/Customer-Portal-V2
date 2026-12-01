@@ -7,6 +7,7 @@ import { config } from "@/lib/config";
 const AUTH_REQUIRED_PREFIXES = [
   "/api/v1/dashboard/media/",
   "/api/v1/merchandise/catalogue/images/",
+  "/api/v1/help/assets/",
 ];
 
 function isLocallyStoredUrl(src: string): boolean {

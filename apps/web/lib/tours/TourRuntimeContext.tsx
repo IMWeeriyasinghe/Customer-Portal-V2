@@ -6,8 +6,8 @@ import { api, ApiError, type TourState } from "../api";
 import { useAuthContext } from "../AuthContext";
 import { useMe } from "../MeContext";
 import { useResource } from "../useResource";
-import { ALL_TOURS } from "./definitions";
-import { canLaunchTour as canLaunchTourFor, resolveEligibleTours, resolveTourSteps } from "./predicate";
+import { useHelpTours } from "../help/useHelp";
+import { toTourDefinitions } from "./fromApi";
 import { hasUnacknowledgedReleaseTour, pickOnboardingTour, resolveStatus, shouldAutoOffer } from "./state";
 import type { TourDefinition, TourStep } from "./types";
 
@@ -74,7 +74,11 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
   );
   const tourStates = useMemo(() => statesResource.data ?? [], [statesResource.data]);
 
-  const eligibleTours = useMemo(() => resolveEligibleTours(me, ALL_TOURS), [me]);
+  // Only tours the API says this viewer may see. If they can't be loaded there
+  // are simply no tours: the portal itself is never blocked.
+  const { data: toursData } = useHelpTours();
+  const availableTours = useMemo(() => toTourDefinitions(toursData), [toursData]);
+  const eligibleTours = useMemo(() => availableTours.filter((t) => t.listed), [availableTours]);
 
   const [activeTourId, setActiveTourId] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
@@ -121,17 +125,14 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
   const activeTour: ActiveTour | null = useMemo(() => {
     if (!activeTourId) return null;
     // A tour outside the recency window may still be replayed (e.g. from
-    // What's New), but only when the viewer passes its applicability gate -
-    // a stored breadcrumb or a replay() call can never run a tour this
-    // viewer is not eligible for.
-    const tour =
-      eligibleTours.find((t) => t.tour_id === activeTourId) ??
-      ALL_TOURS.find((t) => t.tour_id === activeTourId && canLaunchTourFor(me, t));
+    // What's New), but a stored breadcrumb or a replay() call can never run
+    // a tour the API did not return for this viewer.
+    const tour = availableTours.find((t) => t.tour_id === activeTourId);
     if (!tour) return null;
-    const steps = resolveTourSteps(me, tour);
+    const { steps } = tour;
     if (steps.length === 0) return null;
     return { tour, steps, stepIndex: Math.min(stepIndex, steps.length - 1) };
-  }, [activeTourId, stepIndex, eligibleTours, me]);
+  }, [activeTourId, stepIndex, availableTours]);
 
   const start = useCallback(
     (tourId: string) => {
@@ -238,11 +239,8 @@ export function TourRuntimeProvider({ children }: { children: React.ReactNode })
   const hasBadge = useMemo(() => hasUnacknowledgedReleaseTour(eligibleTours, tourStates), [eligibleTours, tourStates]);
 
   const canLaunchTour = useCallback(
-    (tourId: string) => {
-      const tour = ALL_TOURS.find((t) => t.tour_id === tourId);
-      return !!tour && canLaunchTourFor(me, tour);
-    },
-    [me],
+    (tourId: string) => availableTours.some((t) => t.tour_id === tourId),
+    [availableTours],
   );
 
   const value: TourRuntimeValue = {

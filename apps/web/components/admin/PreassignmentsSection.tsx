@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -379,6 +380,7 @@ export function PreassignmentsSection({
             <p className="mt-1 max-w-3xl text-sm" style={{ color: "var(--dt-text-muted)" }}>
               Record approved access for someone who has not signed in yet. Approved access activates automatically on their first Entra login.
             </p>
+            <HelpLink article="preassignments" about="Preassignments" />
           </div>
           <span className="rounded-full border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-50)" }}>
             {table.totalCount ?? "—"} preassignment{table.totalCount === 1 ? "" : "s"}

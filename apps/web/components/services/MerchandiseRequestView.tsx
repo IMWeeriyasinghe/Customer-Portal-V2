@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
@@ -264,6 +265,7 @@ function MyRequestsTab({
 
   return (
     <div className="space-y-4">
+      <HelpLink article="merchandise-track" about="Request statuses" />
       <div className="flex flex-wrap gap-2">
         <input
           type="search"

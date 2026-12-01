@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -170,6 +171,7 @@ export function DerivedAccessSection({
         Details) access. Work through the guided steps: preview, reconcile everyone, review, activate, then turn on
         automatic maintenance.
       </p>
+      <HelpLink article="derived-access" about="Derived Access" />
 
       {status.emergency_disable_active && (
         <div className="mt-3 rounded-lg border p-3 text-sm" style={{ borderColor: "#fca5a5", background: "#fef2f2" }}>

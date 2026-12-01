@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { useState } from "react";
 
 import { api, ApiError, type AuthHeaders, type ViewAsCandidate, type ViewAsSession } from "@/lib/api";
@@ -83,6 +84,7 @@ export function ImpersonationSection({
         time-limited, and every session is recorded in the Audit Log. Each option shows that
         user&apos;s current client relationship(s), if any.
       </p>
+      <HelpLink article="impersonation" about="View-As" />
 
       {activeViewAsSession ? (
         <div

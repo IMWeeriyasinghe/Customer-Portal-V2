@@ -2395,6 +2395,31 @@ describe("AdminView", () => {
       expect(labels.map((l) => l.textContent)).toContain("Actor");
     });
 
+    it("changing a sub-tab and then the main tab settles instead of looping", async () => {
+      // Regression: the tab -> URL and URL -> tab effects undid each other
+      // forever once a sub-tab wrote its own parameter. Throws rather than
+      // hanging the test run if that ever returns.
+      const user = userEvent.setup();
+      const original = window.history.replaceState.bind(window.history);
+      let writes = 0;
+      const spy = vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+        writes += 1;
+        if (writes > 40) throw new Error("URL update loop");
+        original(...args);
+      });
+      try {
+        render(<AdminView />);
+        await openTab(user, "Access & Relationships");
+        await user.click(screen.getByRole("tab", { name: "Relationships" }));
+        await openTab(user, /Team Assignments/);
+        expect(await screen.findByRole("button", { name: "Add to team" })).toBeInTheDocument();
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("team");
+        expect(writes).toBeLessThan(15);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it("Relationships, Team Assignment and Preassignment controls use the shared control system", async () => {
       const user = userEvent.setup();
       vi.mocked(api.listAdminClients).mockResolvedValue([

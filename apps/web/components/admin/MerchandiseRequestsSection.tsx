@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpLink } from "@/components/help/HelpLink";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { MerchandiseRequestView } from "@/components/services/MerchandiseRequestView";
 import { formatDate } from "@/components/services/servicesShared";
@@ -22,6 +23,9 @@ import {
 } from "@/lib/api";
 import { DirectoryOwnerCombobox, DirectoryRecipientCombobox } from "@/components/admin/DirectoryCombobox";
 import type { DirectoryRecipient } from "@/lib/api";
+import { useUrlSubtab } from "@/lib/useUrlSubtab";
+
+const MERCHANDISE_SUBTABS = ["requests", "settings"] as const;
 
 const PAGE_SIZE = 25;
 const STATUSES: { value: "" | MerchandiseStatus; label: string }[] = [
@@ -466,7 +470,7 @@ export function MerchandiseRequestsSection({
   viewAsActive: boolean;
   initialOpenRequestId?: string;
 }) {
-  const [adminTab, setAdminTab] = useState<"requests" | "settings">("requests");
+  const [adminTab, setAdminTab] = useUrlSubtab("merchtab", MERCHANDISE_SUBTABS, "requests");
   const [statusFilter, setStatusFilter] = useState<"" | MerchandiseStatus>("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<AdminMerchandiseRequestListItem[]>([]);
@@ -756,6 +760,7 @@ function HubSpotCheckPanel({ headers }: { headers: AuthHeaders }) {
           <p className="mt-0.5 text-sm text-slate-500">
             Read-only check of the HubSpot account, ticket pipeline, stage and reference property. Nothing is created.
           </p>
+          <HelpLink article="merchandise-admin-requests" about="Confirming a HubSpot result" />
         </div>
         <button
           type="button"
@@ -1047,6 +1052,7 @@ function NotificationRecipientsPanel({
         These addresses receive an internal email for every new merchandise request.
         Search the organisation directory or enter an email address manually.
       </p>
+      <HelpLink article="merchandise-settings" about="Notification recipients" />
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-2 rounded-md border px-3 py-2 text-sm ${notice.kind === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-green-200 bg-green-50 text-green-900"}`}>
           {notice.text}

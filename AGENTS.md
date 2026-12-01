@@ -13,6 +13,9 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git push --force`, or delete/rename a shared branch.
 - Overwrite newer work using an older environment's artifact (e.g. redeploying a zip pulled from a running App Service). Diff the commits and port the specific change.
 - Print, log, or commit a credential, bearer token, connection string, Key Vault secret value, `.env` file, `*.har`, local `*.db`, or database backup. If you need a DB connection for a migration, use `sqlcmd --authentication-method ActiveDirectoryAzCli` (no secret) rather than resolving the Key Vault reference.
+- Run a Help script that imports `app` (seeding, scoring, coverage or screenshots) without `scripts/help_safe.py` or
+  its `isolate()`. Importing `app` from `apps/api` reads `.env`, which can contain live credentials. Never run the
+  operator scripts in `apps/api/scripts/` for documentation work.
 - Deploy to any environment other than the one you were explicitly authorized for. Default authorization is **Dev only**.
 - Mark work complete without evidence (test output, build output, live health check, deployment id).
 
@@ -22,6 +25,10 @@ This repo is worked on by both people and AI coding agents. Follow these rules.
 - Keep changes targeted. Match the surrounding code's style, comment density, and idioms.
 - Migrations: guarded and cross-dialect (SQLite + Azure SQL). One Alembic head. `op.batch_alter_table` for schema changes. A non-reversible `downgrade()` raises `RuntimeError`.
 - Run the focused tests for what you touched, then the full suite for that side (`pytest` / `vitest`), plus `tsc`, `eslint`, `ruff`, and `next build` as applicable — see `CONTRIBUTING.md`.
+- Keep Help up to date in the same change. For every user-visible change, check: articles, screenshots, annotations,
+  keywords and synonyms, whether the Portal Assistant can find it, destinations, permissions, What's New references,
+  guided tours, and the documentation and assistant tests. Follow `docs/help/AUTHORING.md`. Never tune against the
+  verification questions, and never put guide images or restricted Help text in `apps/web`.
 - After a deployment, update `docs/releases/ENVIRONMENT_RELEASES.md` with the commit/tag, migration head, and verification result.
 - When something genuinely blocks you (paused/quota-exhausted resource, missing credential, ambiguous authoritative branch, a step that needs paid resources or new authority), **stop and report it** rather than guessing or forcing past it.
 

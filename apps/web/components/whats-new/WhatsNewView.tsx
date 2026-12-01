@@ -4,9 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { WhatsNewFeature, WhatsNewRelease } from "@/lib/api";
-import { useMe } from "@/lib/MeContext";
-import { ALL_DOC_SECTIONS } from "@/lib/docs/sections";
-import { resolveEligibleDocSections } from "@/lib/docs/filter";
+import { useHelpHome, visibleArticleIds } from "@/lib/help/useHelp";
 import { useTourRuntime } from "@/lib/tours/TourRuntimeContext";
 import {
   CATEGORY_LABEL,
@@ -42,10 +40,10 @@ const SECONDARY_BTN = "dt-btn border border-slate-300 bg-white text-sm text-slat
  * repeated in the featured release or history below.
  */
 export function WhatsNewView() {
-  const { me } = useMe();
   const { data, error, loading, refetch, readOnly, unreadCount, acknowledge } = useWhatsNew();
   const { canLaunchTour } = useTourRuntime();
-  const visibleDocIds = useMemo(() => new Set(resolveEligibleDocSections(me, ALL_DOC_SECTIONS).map((s) => s.id)), [me]);
+  const { data: helpHome } = useHelpHome();
+  const visibleDocIds = useMemo(() => visibleArticleIds(helpHome), [helpHome]);
 
   const [tracker] = useState(() => new ReadTracker());
   useEffect(() => {

@@ -39,6 +39,13 @@ npx eslint .
 npx next build                   # with the target env's NEXT_PUBLIC_* set
 ```
 
+## Help and documentation
+
+Any user-visible change must include its Help updates. Answer the 10 questions in the pull request template, and follow
+[`docs/help/AUTHORING.md`](docs/help/AUTHORING.md). CI checks that the control list is current, that guides name the
+important controls, and that links, images and access rules are valid. It cannot tell whether a description is
+**right**, so reviewers must check that.
+
 ## Commits
 
 - Imperative subject, ≤ ~72 chars ("Fix N+1 in /admin/employees", not "fixed stuff").

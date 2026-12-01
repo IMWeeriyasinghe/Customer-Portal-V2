@@ -14,6 +14,7 @@ from app.api.v1 import client_documents as client_documents_router
 from app.api.v1 import dashboard as dashboard_router
 from app.api.v1 import data_explorer as data_explorer_router
 from app.api.v1 import dev as dev_router
+from app.api.v1 import help as help_router
 from app.api.v1 import invitations as invitations_router
 from app.api.v1 import leave as leave_router
 from app.api.v1 import me as me_router
@@ -239,13 +240,19 @@ def _json_safe_validation_errors(exc: RequestValidationError) -> list[dict]:
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request, exc: RequestValidationError):
     """Consistent {"detail": "...", "errors": [...]} shape for every 422, instead of FastAPI's bare errors list."""
+    errors = _json_safe_validation_errors(exc)
+    if request.url.path.startswith("/api/v1/help"):
+        # Pydantic echoes the rejected value as "input". Help questions are
+        # private, so these routes say only where and why validation failed.
+        errors = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in errors]
     return JSONResponse(
         status_code=422,
-        content={"detail": "Request validation failed", "errors": _json_safe_validation_errors(exc)},
+        content={"detail": "Request validation failed", "errors": errors},
     )
 
 
 app.include_router(me_router.router, prefix="/api/v1")
+app.include_router(help_router.router, prefix="/api/v1")
 app.include_router(staff_router.router, prefix="/api/v1")
 app.include_router(admin_router.router, prefix="/api/v1")
 app.include_router(invitations_router.router, prefix="/api/v1")

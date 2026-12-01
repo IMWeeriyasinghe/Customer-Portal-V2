@@ -14,6 +14,13 @@ vi.mock("@/lib/MeContext", () => ({ useMe: () => ({ me: mockMe, loading: false }
 vi.mock("@/lib/tours/TourRuntimeContext", () => ({
   useTourRuntime: () => ({ replay, canLaunchTour: (id: string) => launchable.has(id) }),
 }));
+// The API returns only the articles this viewer may open ("entra-match" is not one).
+vi.mock("@/lib/help/useHelp", async (original) => ({
+  ...(await original<typeof import("@/lib/help/useHelp")>()),
+  useHelpHome: () => ({
+    data: { access: "a", features: [], categories: [{ id: "leave", label: "Leave", articles: [{ id: "leave" }] }] },
+  }),
+}));
 vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
   useWhatsNew: () => ({ acknowledge, refetch: vi.fn(), loading: false, error: null, ...mockState }),
 }));

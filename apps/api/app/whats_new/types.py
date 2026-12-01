@@ -12,31 +12,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
-EnvKey = Literal["dev", "uat", "prod"]
+from app.services.content_applicability import Applicability, EnvKey
+
 PublicationStatus = Literal["draft", "published"]
-Category = Literal["client-services", "leave", "team-access", "management", "help"]
-
-
-@dataclass(frozen=True)
-class Applicability:
-    any_permissions: tuple[str, ...] = ()
-    all_permissions: tuple[str, ...] = ()
-    # CLIENT_USER / CLIENT_MANAGER / DIJI_CS - matched against the viewer's
-    # ACTIVE client relationships, any-of.
-    assignment_types: tuple[str, ...] = ()
-    is_portal_admin: bool | None = None
-    is_business_partner: bool | None = None
-    # Service keys from app.services.client_services ("brochures",
-    # "merchandise"): the viewer must be eligible for at least one client
-    # for at least one of them. Already honours each service's Settings
-    # flag and the View-As read rules.
-    client_services: tuple[str, ...] = ()
-    # Names of boolean Settings attributes that must all be true in the
-    # running environment (feature enablement / rollout flags).
-    requires_settings: tuple[str, ...] = ()
-    # Server-only: the viewer must be able to see at least one of these
-    # clients. Never serialized.
-    client_ids: frozenset[str] = field(default_factory=frozenset)
+Category = Literal["client-services", "merchandise", "leave", "team-access", "management", "help"]
 
 
 @dataclass(frozen=True)
@@ -70,3 +49,6 @@ class Release:
     @property
     def id(self) -> str:
         return self.version
+
+
+__all__ = ["Applicability", "Category", "EnvKey", "Feature", "PublicationStatus", "Release"]

@@ -1,0 +1,2437 @@
+[
+ {
+  "file": "app/not-found.tsx",
+  "kind": "Link",
+  "label": "Back to Dashboard"
+ },
+ {
+  "file": "components/AdminView.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/AdminView.tsx",
+  "kind": "button",
+  "label": "Collapse the Management ribbon"
+ },
+ {
+  "file": "components/AdminView.tsx",
+  "kind": "button",
+  "label": "Expand the Management ribbon"
+ },
+ {
+  "file": "components/AdminView.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/AuthErrorState.tsx",
+  "kind": "button",
+  "label": "Choose a dev identity again"
+ },
+ {
+  "file": "components/AuthErrorState.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/AuthGate.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "Next month"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "Previous month"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "Today"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "…: …"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "↻ Refresh"
+ },
+ {
+  "file": "components/CalendarView.tsx",
+  "kind": "button",
+  "label": "📅 Download ICS"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "Link",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "a",
+  "label": "↗"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Go to slide …"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Go to story …"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Next announcement"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Next story"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Pause story rotation / Resume story rotation"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Previous announcement"
+ },
+ {
+  "file": "components/DashboardView.tsx",
+  "kind": "button",
+  "label": "Previous story"
+ },
+ {
+  "file": "components/DevIdentitySelector.tsx",
+  "kind": "select",
+  "label": "Sign in as a seeded test identity"
+ },
+ {
+  "file": "components/DevModeBanner.tsx",
+  "kind": "button",
+  "label": "Switch identity"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "Combobox",
+  "label": "Filter by leave type"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "Combobox",
+  "label": "Filter by status"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "Combobox",
+  "label": "Filter requests by client"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "Combobox",
+  "label": "Filter team balances by client"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Amount"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Client"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "End Date"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Span (calendar days)"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Start Date"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Status"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Team Member"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Type"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "TeamSortTh",
+  "label": "Client"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "TeamSortTh",
+  "label": "Team Member"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "TeamSortTh",
+  "label": "Total Balance"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "Export Leave Balances"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "Loading… / Showing last 90 days · Load full history"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "↻ Refresh"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "⬇ Export Report"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "input:search",
+  "label": "Search recent requests"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "input:search",
+  "label": "Search team members"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "select",
+  "label": "Recent requests rows per page"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "select",
+  "label": "Team balances rows per page"
+ },
+ {
+  "file": "components/SignInButton.tsx",
+  "kind": "button",
+  "label": "Sign in with Microsoft"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "Combobox",
+  "label": "Filter by client"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "Combobox",
+  "label": "Filter by employment status"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "Combobox",
+  "label": "Filter by role"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "SortableTh",
+  "label": "Client"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "SortableTh",
+  "label": "DOB"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "SortableTh",
+  "label": "Name"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "SortableTh",
+  "label": "Role"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "button",
+  "label": "Clear …"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "button",
+  "label": "Close"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "button",
+  "label": "Not yet available · … FUTURE_STARTER"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "button",
+  "label": "Reset filters"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "button",
+  "label": "▲ / ▼ / ⇅"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "input:search",
+  "label": "Search assigned staff"
+ },
+ {
+  "file": "components/StaffTable.tsx",
+  "kind": "select",
+  "label": "Page size"
+ },
+ {
+  "file": "components/admin/AccessLookupSection.tsx",
+  "kind": "Combobox",
+  "label": "Search by email, name or client"
+ },
+ {
+  "file": "components/admin/AccessLookupSection.tsx",
+  "kind": "button",
+  "label": "Clear Access Lookup search"
+ },
+ {
+  "file": "components/admin/AccessLookupSection.tsx",
+  "kind": "button",
+  "label": "Manage team visibility"
+ },
+ {
+  "file": "components/admin/AccessLookupSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "RichTextEditor",
+  "label": "Announcement title — emoji welcome 🎉"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "RichTextEditor",
+  "label": "Optional supporting text"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "button",
+  "label": "+ Create new content"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "button",
+  "label": "Cancel edit"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "button",
+  "label": "Downloading… / Download"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "button",
+  "label": "Save changes / Create"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:date",
+  "label": "End date"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:date",
+  "label": "Start date"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:file",
+  "label": "Uploading… / Upload PDF"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:file",
+  "label": "Uploading… / Upload image"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:number",
+  "label": "Sort order"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:text",
+  "label": "CTA URL"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:text",
+  "label": "CTA label"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:text",
+  "label": "Image"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "input:text",
+  "label": "Image alt text"
+ },
+ {
+  "file": "components/admin/AnnouncementsSection.tsx",
+  "kind": "select",
+  "label": "Area"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "Combobox",
+  "label": "Filter by actor"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "Combobox",
+  "label": "Filter by event type"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "button",
+  "label": "Reset filters"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "button",
+  "label": "Sort by …"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "button",
+  "label": "……"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "input:date",
+  "label": "Audit history date range end"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "input:date",
+  "label": "Audit history date range start"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "input:search",
+  "label": "Search audit history"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "select",
+  "label": "Filter by mode"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "select",
+  "label": "Filter by source"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "select",
+  "label": "Filter by status"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "select",
+  "label": "Sort column"
+ },
+ {
+  "file": "components/admin/AuditHistorySection.tsx",
+  "kind": "select",
+  "label": "Sort order"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Filter by client"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Upload for client"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Edit …"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Keep"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Next"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Previous"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Remove …"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Save"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Try again"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "Uploading… / Upload document"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "button",
+  "label": "View …"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:file",
+  "label": "PDF file (max 20 MB)"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:file",
+  "label": "Replace file for …"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:text",
+  "label": "Document name"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:text",
+  "label": "Search documents"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "textarea",
+  "label": "Description"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "textarea",
+  "label": "Description (optional)"
+ },
+ {
+  "file": "components/admin/DataExplorerSection.tsx",
+  "kind": "button",
+  "label": "Next"
+ },
+ {
+  "file": "components/admin/DataExplorerSection.tsx",
+  "kind": "button",
+  "label": "Previous"
+ },
+ {
+  "file": "components/admin/DataExplorerSection.tsx",
+  "kind": "button",
+  "label": "▲ / ▼ / ▲▼"
+ },
+ {
+  "file": "components/admin/DataExplorerSection.tsx",
+  "kind": "input:search",
+  "label": "Search Data Explorer rows"
+ },
+ {
+  "file": "components/admin/DataExplorerSection.tsx",
+  "kind": "select",
+  "label": "Data Explorer table"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "button",
+  "label": "Adding… / Add recipient"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "button",
+  "label": "Disable / Enable"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "button",
+  "label": "Refresh"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "input:email",
+  "label": "Recipient email to approve"
+ },
+ {
+  "file": "components/admin/DeliveryControlsPanel.tsx",
+  "kind": "input:text",
+  "label": "Note"
+ },
+ {
+  "file": "components/admin/DeliveryTestPanel.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/DeliveryTestPanel.tsx",
+  "kind": "button",
+  "label": "Send live diagnostic"
+ },
+ {
+  "file": "components/admin/DeliveryTestPanel.tsx",
+  "kind": "button",
+  "label": "Sending… / Send test email"
+ },
+ {
+  "file": "components/admin/DeliveryTestPanel.tsx",
+  "kind": "input:email",
+  "label": "Recipient email address"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Activating… / Activate derived access"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Pausing… / Pause derived access"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Previewing… / Preview changes"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Reconciling… / Reconcile all users"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Rolling back… / Emergency rollback"
+ },
+ {
+  "file": "components/admin/DerivedAccessSection.tsx",
+  "kind": "button",
+  "label": "Saving… / Turn off automatic maintenance / Enable automatic maintenance"
+ },
+ {
+  "file": "components/admin/DirectoryCombobox.tsx",
+  "kind": "Combobox",
+  "label": "Search directory for notification recipient"
+ },
+ {
+  "file": "components/admin/DirectoryCombobox.tsx",
+  "kind": "Combobox",
+  "label": "Search directory for ticket owner"
+ },
+ {
+  "file": "components/admin/DirectorySearchInput.tsx",
+  "kind": "input:text",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Grant"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Individual capability grants Effective access (per-user permissions) Preview inherited and"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Keep it"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Remove grant"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "input:checkbox",
+  "label": "Only users with a direct grant"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "input:checkbox",
+  "label": "… …"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "input:text",
+  "label": "Find a user"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "input:text",
+  "label": "Reason for granting …"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "select",
+  "label": "Filter users by effective permission"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "select",
+  "label": "Filter users by role"
+ },
+ {
+  "file": "components/admin/EffectiveAccessPanel.tsx",
+  "kind": "summary",
+  "label": "Revoked direct grants"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "Combobox",
+  "label": "View-As: target person"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "Continue current session"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "End preview / End view-as"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "Ending… / Exit current session"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "Start view-as / Start preview"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "button",
+  "label": "Switching… / End current session and start new one"
+ },
+ {
+  "file": "components/admin/ImpersonationSection.tsx",
+  "kind": "input:text",
+  "label": "Reason (mandatory)"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Cohort"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Email"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Sent at"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Adding… / Add invitation"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Checking Entra directory… / Refresh directory"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Close"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Entra B2B invite"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Open Delivery Controls"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Preview"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Refresh"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Reopening… / Reopen and resend"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Resending… / Resend"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Revoke"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Send live invitation"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Sending… / Send"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "button",
+  "label": "Sort recipients by …"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "input:search",
+  "label": "Search invitations"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "input:search",
+  "label": "Search recipients"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Entra match Any Matched by ID Matched by email Not checked None"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Invitation Any"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Role Any"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Signed in Any Yes No"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Sort Name Email Signed in Entra match Invitation state"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "select",
+  "label": "Status Any"
+ },
+ {
+  "file": "components/admin/InvitationsSection.tsx",
+  "kind": "summary",
+  "label": "Technical details (administrators)"
+ },
+ {
+  "file": "components/admin/ManagementLoader.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Add"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Add colour"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Archive"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Creating… / Create draft"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Edit / View"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Hide preview / Preview as customer"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Make primary"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Move earlier"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Move later"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Move … earlier"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "New product"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Next"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Preview"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Previous"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Publish"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Remove …"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Restore"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Saving… / Save details and options"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Saving… / Save variants"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Search"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "Unpublish"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "button",
+  "label": "← Back to catalogue"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:checkbox",
+  "label": "Available to request (untick to show the product as currently unavailable)"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:checkbox",
+  "label": "Offer …"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:checkbox",
+  "label": "Swatch"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:checkbox",
+  "label": "… available"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:color",
+  "label": "Swatch colour"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:file",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:search",
+  "label": "Search products"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "Colours"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "Product name"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "Product type"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "SKU for …"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "input:text",
+  "label": "…… in centimetres"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "select",
+  "label": "Filter by status"
+ },
+ {
+  "file": "components/admin/MerchandiseCatalogueSection.tsx",
+  "kind": "textarea",
+  "label": "Description"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "a",
+  "label": "HubSpot ↗"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Add"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Checking… / Check HubSpot again"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Checking… / Check HubSpot setup"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Clear owner"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Confirm"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Details →"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Hide customer form preview / Preview customer form"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Link a ticket"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Next"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "No ticket — allow retry"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Previous"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Remove …"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Requests / Settings"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Saving… / Save owner"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "Saving… / Save recipients"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "button",
+  "label": "✕"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "input:email",
+  "label": "e.g. cs@dijitalteam.com"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "input:text",
+  "label": "How did you confirm no ticket exists? / Note"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "input:text",
+  "label": "HubSpot ticket id"
+ },
+ {
+  "file": "components/admin/MerchandiseRequestsSection.tsx",
+  "kind": "select",
+  "label": "Filter by status"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Access →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Clear filters"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Data Synchronization →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Full Audit Log →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Impersonation →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Invitations →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Manage →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Open →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "item(s) need attention →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "need attention →"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "button",
+  "label": "→"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "input:search",
+  "label": "Search recent activity"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "select",
+  "label": "Filter recent activity by category"
+ },
+ {
+  "file": "components/admin/OverviewSection.tsx",
+  "kind": "select",
+  "label": "Sort recent activity"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Preassignment: client / Preassignment: client (optional)"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Email"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Intended role"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Approve"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Clear filters"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Create"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Edit team"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Reject"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Remove selection"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Remove …"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "button",
+  "label": "Save"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "input:checkbox",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "input:email",
+  "label": "Email address"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "input:search",
+  "label": "Search preassignments"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "input:search",
+  "label": "Search team members"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "select",
+  "label": "Edit manager access scope"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "select",
+  "label": "Intended role"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "select",
+  "label": "Manager access scope"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "select",
+  "label": "Role"
+ },
+ {
+  "file": "components/admin/PreassignmentsSection.tsx",
+  "kind": "select",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "Combobox",
+  "label": "Grant relationship: client"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "Combobox",
+  "label": "Grant relationship: user"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Client"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Type"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "SortableTh",
+  "label": "User"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "button",
+  "label": "Granting… / Grant"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "button",
+  "label": "Revoke"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "input:search",
+  "label": "Search relationships"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "select",
+  "label": "Manager scope"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "select",
+  "label": "Source Any"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "select",
+  "label": "Status Any"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "select",
+  "label": "Type"
+ },
+ {
+  "file": "components/admin/RelationshipsSection.tsx",
+  "kind": "select",
+  "label": "Type Any"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "button",
+  "label": "Placing… / Place hold"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "button",
+  "label": "Refresh"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "button",
+  "label": "Saving… / Save"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "button",
+  "label": "… / Release"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "input:number",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "input:text",
+  "label": "reason (required)"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "input:text",
+  "label": "scope value"
+ },
+ {
+  "file": "components/admin/RetentionPanel.tsx",
+  "kind": "select",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "button",
+  "label": "Next →"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "button",
+  "label": "← Previous"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "select",
+  "label": "Mode"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "select",
+  "label": "Source"
+ },
+ {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "select",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/SyncSection.tsx",
+  "kind": "button",
+  "label": "Run sync now"
+ },
+ {
+  "file": "components/admin/SyncSection.tsx",
+  "kind": "input:checkbox",
+  "label": "Dry run (no writes) Preview changes safely before choosing a live synchronization."
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Prospective team: employee"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Team assignment: employee"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "Combobox",
+  "label": "Team assignment: team-scoped manager relationship"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Employee"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Manager"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "SortableTh",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Add to pending team"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Add to team"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Clear filters"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Dismiss"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Hide …"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Remove …"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Restore …"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "button",
+  "label": "Switch relationship"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "input:search",
+  "label": "Search team members"
+ },
+ {
+  "file": "components/admin/TeamAssignmentsSection.tsx",
+  "kind": "select",
+  "label": "Status"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "SortableTh",
+  "label": "Active"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "SortableTh",
+  "label": "Email"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "SortableTh",
+  "label": "Name"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Close roles / Manage roles"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Deactivating… / Activating… / Deactivate / Activate"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Lift suppression"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Reconcile now"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Retry refresh"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "button",
+  "label": "Suppress"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "input:checkbox",
+  "label": "Direct grant only"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "input:search",
+  "label": "Search users"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "select",
+  "label": "Access basis Any"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "select",
+  "label": "Role Any"
+ },
+ {
+  "file": "components/admin/UsersSection.tsx",
+  "kind": "select",
+  "label": "Status Any Active Deactivated"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Clear filters"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Deactivate / Activate"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Delete"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Dismiss notification"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Edit"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Hide assignments / View assignments"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Manage access"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "Save roles"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "▲ / ▼ / ↕"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "button",
+  "label": "▲ / ▼ / ▲▼"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "input:checkbox",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "input:checkbox",
+  "label": "Active only"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "input:search",
+  "label": "Search within this role's assignments"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "input:text",
+  "label": "Search title / subtitle"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "select",
+  "label": "Area"
+ },
+ {
+  "file": "components/admin/adminShared.tsx",
+  "kind": "select",
+  "label": "Status"
+ },
+ {
+  "file": "components/assistant/AssistantLauncher.tsx",
+  "kind": "button",
+  "label": "Open Portal Assistant"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "Link",
+  "label": "Open Help Centre"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "Link",
+  "label": "View full guide :"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Close Portal Assistant and clear the conversation"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Hide screenshot / Show screenshot"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Minimise Portal Assistant"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Open"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Send"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "button",
+  "label": "Try again"
+ },
+ {
+  "file": "components/assistant/AssistantPanel.tsx",
+  "kind": "input:text",
+  "label": "Ask a question"
+ },
+ {
+  "file": "components/help/HelpArticleBody.tsx",
+  "kind": "summary",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "1 article / … articles"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "Go to the guide home page"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "Guide home"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "Next: →"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "See What's New"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "User Guide"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "Link",
+  "label": "← Previous:"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "a",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "button",
+  "label": "Ask a question"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "button",
+  "label": "Hide topics / Browse topics"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "button",
+  "label": "Open"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "button",
+  "label": "Try again"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "input:search",
+  "label": "Search the user guide"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "summary",
+  "label": "( )"
+ },
+ {
+  "file": "components/help/HelpCentre.tsx",
+  "kind": "summary",
+  "label": "On this page"
+ },
+ {
+  "file": "components/help/HelpDrawer.tsx",
+  "kind": "Link",
+  "label": "Open full guide"
+ },
+ {
+  "file": "components/help/HelpDrawer.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/help/HelpDrawer.tsx",
+  "kind": "button",
+  "label": "Close help"
+ },
+ {
+  "file": "components/help/HelpDrawer.tsx",
+  "kind": "button",
+  "label": "Try again"
+ },
+ {
+  "file": "components/help/HelpFigureView.tsx",
+  "kind": "button",
+  "label": "Close"
+ },
+ {
+  "file": "components/help/HelpFigureView.tsx",
+  "kind": "button",
+  "label": "Enlarge screenshot: …"
+ },
+ {
+  "file": "components/help/HelpLink.tsx",
+  "kind": "button",
+  "label": "How does this work?"
+ },
+ {
+  "file": "components/help/TourButtons.tsx",
+  "kind": "button",
+  "label": "Take the guided tour"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "button",
+  "label": "Download …"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "button",
+  "label": "View …"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "select",
+  "label": "Client"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Checking… / Check status"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Copy"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Loading… / Load more"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "New Request / My Requests"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Remove"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Submit another request"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Submitting… / Try again / Submit request"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "Use Other / Custom Request"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "View details →"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "View in My Requests"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "button",
+  "label": "← Back to My Requests"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:date",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:file",
+  "label": "Branding artwork (optional)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:number",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:number",
+  "label": "Quantity"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:radio",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:search",
+  "label": "Search by reference or item…"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:text",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "input:text",
+  "label": "Custom item name"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "select",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "select",
+  "label": "Client"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "select",
+  "label": "Filter by status"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "textarea",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/services/MerchandiseRequestView.tsx",
+  "kind": "textarea",
+  "label": "Request description / Special requirements (optional)"
+ },
+ {
+  "file": "components/services/ServicesHub.tsx",
+  "kind": "Link",
+  "label": "Open · … clients →"
+ },
+ {
+  "file": "components/services/merchandiseProducts.tsx",
+  "kind": "button",
+  "label": "Available / Currently unavailable"
+ },
+ {
+  "file": "components/services/merchandiseProducts.tsx",
+  "kind": "button",
+  "label": "Hide size guide / View size guide"
+ },
+ {
+  "file": "components/services/merchandiseProducts.tsx",
+  "kind": "button",
+  "label": "Show photograph … of …"
+ },
+ {
+  "file": "components/services/merchandiseProducts.tsx",
+  "kind": "input:radio",
+  "label": "(unavailable)"
+ },
+ {
+  "file": "components/services/servicesShared.tsx",
+  "kind": "Link",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/shell/MobileDrawer.tsx",
+  "kind": "Link",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/shell/MobileDrawer.tsx",
+  "kind": "button",
+  "label": "Close navigation"
+ },
+ {
+  "file": "components/shell/Sidebar.tsx",
+  "kind": "Link",
+  "label": "undefined"
+ },
+ {
+  "file": "components/shell/Sidebar.tsx",
+  "kind": "button",
+  "label": "Expand sidebar / Collapse sidebar"
+ },
+ {
+  "file": "components/shell/TopHeader.tsx",
+  "kind": "Link",
+  "label": "Dijital Team Customer Portal - go to Dashboard"
+ },
+ {
+  "file": "components/shell/TopHeader.tsx",
+  "kind": "button",
+  "label": "Open navigation"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "Back"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "Guided Tours"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "Sign out"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "User Guide"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "User menu"
+ },
+ {
+  "file": "components/shell/UserMenu.tsx",
+  "kind": "button",
+  "label": "What's New"
+ },
+ {
+  "file": "components/shell/ViewAsBanner.tsx",
+  "kind": "button",
+  "label": "Exiting… / Exit preview / Exit view"
+ },
+ {
+  "file": "components/tours/ProductToursMenu.tsx",
+  "kind": "button",
+  "label": "Open full User Guide"
+ },
+ {
+  "file": "components/tours/ProductToursMenu.tsx",
+  "kind": "button",
+  "label": "▶"
+ },
+ {
+  "file": "components/tours/TourOverlay.tsx",
+  "kind": "button",
+  "label": "Back"
+ },
+ {
+  "file": "components/tours/TourOverlay.tsx",
+  "kind": "button",
+  "label": "Finish / Next"
+ },
+ {
+  "file": "components/tours/TourOverlay.tsx",
+  "kind": "button",
+  "label": "Learn more"
+ },
+ {
+  "file": "components/tours/TourOverlay.tsx",
+  "kind": "button",
+  "label": "Maybe later"
+ },
+ {
+  "file": "components/tours/TourOverlay.tsx",
+  "kind": "button",
+  "label": "Skip this tour"
+ },
+ {
+  "file": "components/ui/Combobox.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/ui/Combobox.tsx",
+  "kind": "input:text",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/ui/EmptyState.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
+  "file": "components/ui/Pagination.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/ui/Pagination.tsx",
+  "kind": "button",
+  "label": "Next page"
+ },
+ {
+  "file": "components/ui/Pagination.tsx",
+  "kind": "button",
+  "label": "Previous page"
+ },
+ {
+  "file": "components/ui/RichTextEditor.tsx",
+  "kind": "button",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/whats-new/WhatsNewDiscovery.tsx",
+  "kind": "Link",
+  "label": "Explore What's New →"
+ },
+ {
+  "file": "components/whats-new/WhatsNewDiscovery.tsx",
+  "kind": "button",
+  "label": "Dismiss What's New card"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "Link",
+  "label": "Learn more"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "button",
+  "label": "Clear"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "button",
+  "label": "Mark all as read"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "button",
+  "label": "Open"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "button",
+  "label": "Show me"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "input:search",
+  "label": "Search updates, features or releases"
+ },
+ {
+  "file": "components/whats-new/WhatsNewView.tsx",
+  "kind": "summary",
+  "label": "update / updates ›"
+ }
+]

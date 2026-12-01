@@ -49,6 +49,7 @@ export function splitReleases(releases: readonly WhatsNewRelease[]): {
 
 export const CATEGORY_LABEL: Record<string, string> = {
   "client-services": "Client Services",
+  merchandise: "Merchandise",
   leave: "Leave",
   "team-access": "Team & Access",
   management: "Management",
