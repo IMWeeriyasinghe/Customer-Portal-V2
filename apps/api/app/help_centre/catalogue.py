@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from app.help_centre.articles import access, core, customer, guides, management, operations
-from app.help_centre.example_questions import EXAMPLES
+from app.help_centre.example_questions import AVOID, EXAMPLES
 from app.help_centre.types import Article
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
@@ -30,4 +30,6 @@ _ARTICLES: tuple[Article, ...] = (
     *operations.ARTICLES,
 )
 
-ARTICLES: tuple[Article, ...] = tuple(replace(a, examples=EXAMPLES.get(a.id, ())) for a in _ARTICLES)
+ARTICLES: tuple[Article, ...] = tuple(
+    replace(a, examples=EXAMPLES.get(a.id, ()), avoid=AVOID.get(a.id, ())) for a in _ARTICLES
+)

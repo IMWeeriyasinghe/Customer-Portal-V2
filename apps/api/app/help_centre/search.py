@@ -11,7 +11,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.help_centre.service import HelpView
 from app.help_centre.types import Article, Block
@@ -40,6 +40,15 @@ _PHRASE_SHARE = 0.35
 # How much it counts that a word is central to a guide, not just mentioned in it.
 _FOCUS_SHARE = 0.3
 _FOCUS_FULL = 0.15
+# How much a guide loses when its wording is less like the question than another guide's. This
+# keeps small words and word order ("who can", "what does"), which word matching ignores.
+# Cross-validated on the example questions: it mainly prevents confident wrong answers.
+_WORDING_SHARE = 0.3
+_WORDING_PHRASES = 3
+_SMALL_WORD_WEIGHT = 0.35
+_WORD_PAIR_WEIGHT = 0.5
+# How much a guide loses when the question has one of its `avoid` words.
+_AVOID_PENALTY = 0.12
 
 _STOPWORDS = frozenset(
     "a an and are as at be been but by can could did do does for from get give had has have hey hi how i if in "
@@ -180,6 +189,58 @@ def within_edits(a: str, b: str, limit: int) -> bool:
     return previous[-1] <= limit
 
 
+def _wording(text: str) -> dict[str, float]:
+    """Every word, with small words counting less, plus each pair of neighbouring words."""
+    words = [stem(w) for w in normalise(text).split()]
+    out: Counter[str] = Counter()
+    for word in words:
+        out[word] += _SMALL_WORD_WEIGHT if word in _STOPWORDS else 1.0
+    for first, second in zip(["^", *words], [*words, "$"], strict=True):
+        out[f"{first} {second}"] += _WORD_PAIR_WEIGHT
+    return out
+
+
+class _Wording:
+    """Cosine similarity between a question and each guide's own phrases."""
+
+    def __init__(self, articles: list[Article]) -> None:
+        self._owner: list[str] = []
+        phrases: list[dict[str, float]] = []
+        frequency: Counter[str] = Counter()
+        for a in articles:
+            texts = {normalise(t) for t in (a.title, *a.questions, *a.examples, *a.keywords, *a.synonyms)}
+            for text in sorted(texts):
+                parts = _wording(text)
+                phrases.append(parts)
+                self._owner.append(a.id)
+                frequency.update(parts.keys())
+        total = len(phrases)
+        self._weight = {k: 1 + math.log((1 + total) / (1 + n)) for k, n in frequency.items()}
+        self._index: dict[str, list[tuple[int, float]]] = {}
+        for i, parts in enumerate(phrases):
+            for key, value in self._unit(parts).items():
+                self._index.setdefault(key, []).append((i, value))
+
+    def _unit(self, parts: dict[str, float]) -> dict[str, float]:
+        weighted = {k: v * self._weight[k] for k, v in parts.items() if k in self._weight}
+        size = math.sqrt(sum(v * v for v in weighted.values())) or 1.0
+        return {k: v / size for k, v in weighted.items()}
+
+    def similarity(self, query: str) -> dict[str, float]:
+        """Each guide's average similarity over its closest phrases, 0 to 1."""
+        scores: Counter[int] = Counter()
+        for key, value in self._unit(_wording(query)).items():
+            for i, other in self._index[key]:
+                scores[i] += value * other
+        by_article: dict[str, list[float]] = {}
+        for i, score in scores.items():
+            by_article.setdefault(self._owner[i], []).append(score)
+        return {
+            a: sum(sorted(found, reverse=True)[:_WORDING_PHRASES]) / _WORDING_PHRASES
+            for a, found in by_article.items()
+        }
+
+
 @dataclass(frozen=True)
 class Hit:
     article_id: str
@@ -233,6 +294,11 @@ class SearchIndex:
             for text in sorted(doc.phrases):
                 words = frozenset(text.split())
                 doc.phrase_words.append((words, sum(self._idf[w] for w in words)))
+        self._articles = {d.article.id: d.article for d in self._docs}
+        self._avoid = {
+            a.id: frozenset(stem(w) for w in a.avoid) for a in self._articles.values() if a.avoid
+        }
+        self._wording = _Wording(list(self._articles.values()))
         # Sorted so typo expansion is deterministic.
         self._vocabulary = sorted(frequency)
 
@@ -308,9 +374,28 @@ class SearchIndex:
             hit = self._score(doc, expanded, phrase, possible, context_feature_ids)
             if hit is not None:
                 hits.append(hit)
-        order = {d.article.id: d.article.order for d in self._docs}
-        hits.sort(key=lambda h: (-h.score, -h.exactness, order[h.article_id], h.article_id))
+        hits = self._separate(query[:MAX_QUERY_CHARS], hits)
+        hits.sort(key=lambda h: (-h.score, -h.exactness, self._articles[h.article_id].order, h.article_id))
         return hits[: min(limit, MAX_RESULTS)]
+
+    def _separate(self, query: str, hits: list[Hit]) -> list[Hit]:
+        """Tells similar guides apart. It only lowers scores, so it can never create confidence."""
+        if not hits:
+            return hits
+        # The same cap as word matching, so a very long question costs no more.
+        words = normalise(query).split()[: MAX_TOKENS * 2]
+        similar = self._wording.similarity(" ".join(words))
+        closest = max(similar.get(h.article_id, 0.0) for h in hits)
+        asked = {stem(w) for w in words}
+        out = []
+        for hit in hits:
+            if hit.exactness < 3:
+                penalty = _WORDING_SHARE * (closest - similar.get(hit.article_id, 0.0))
+                if asked & self._avoid.get(hit.article_id, frozenset()):
+                    penalty += _AVOID_PENALTY
+                hit = replace(hit, score=max(0.0, round(hit.score - penalty, 4)))
+            out.append(hit)
+        return out
 
     def _score(
         self,

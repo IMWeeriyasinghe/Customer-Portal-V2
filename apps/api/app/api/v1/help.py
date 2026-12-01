@@ -30,6 +30,7 @@ from app.help_centre.assistant import WELCOME, reply, suggestions
 from app.help_centre.catalogue import CATEGORIES, CATEGORY_LABELS
 from app.help_centre.search import SearchIndex
 from app.help_centre.service import HelpView, Viewer, access_fingerprint, build_view
+from app.help_centre.throttle import limit_help_questions
 from app.help_centre.tours import visible_tours
 from app.help_centre.types import Article, Block
 from app.models.view_as import ViewAsSession
@@ -196,7 +197,7 @@ def read_help_article(article_id: _ItemId, ctx: HelpContext = Depends()) -> Help
     )
 
 
-@router.post("/search", response_model=HelpSearchOut)
+@router.post("/search", response_model=HelpSearchOut, dependencies=[Depends(limit_help_questions)])
 def search_help(body: HelpSearchIn, ctx: HelpContext = Depends()) -> HelpSearchOut:
     results = []
     for hit in ctx.index.search(body.query):
@@ -214,7 +215,7 @@ def search_help(body: HelpSearchIn, ctx: HelpContext = Depends()) -> HelpSearchO
     return HelpSearchOut(access=ctx.access, results=results)
 
 
-@router.post("/assistant", response_model=AssistantOut)
+@router.post("/assistant", response_model=AssistantOut, dependencies=[Depends(limit_help_questions)])
 def ask_assistant(body: AssistantIn, ctx: HelpContext = Depends()) -> AssistantOut:
     r = reply(
         ctx.view,

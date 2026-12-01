@@ -63,6 +63,41 @@ describe("AssistantPanel", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it.each([401, 403])("erases earlier answers when a recheck returns %i", async (status) => {
+    vi.spyOn(api, "askAssistant").mockResolvedValue(answer({ text: "Earlier answer" }));
+    open();
+    await askQuestion("leave");
+    expect(await screen.findByText("Earlier answer")).toBeInTheDocument();
+    vi.spyOn(api, "suggestAssistantQuestions").mockRejectedValue(new ApiError(status, "Account is deactivated"));
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(screen.queryByText("Earlier answer")).toBeNull());
+    expect(refetchMe).toHaveBeenCalled();
+  });
+
+  it("erases earlier answers when a new question is refused", async () => {
+    vi.spyOn(api, "askAssistant")
+      .mockResolvedValueOnce(answer({ text: "Earlier answer" }))
+      .mockRejectedValueOnce(new ApiError(401, "Account is deactivated"));
+    open();
+    await askQuestion("leave");
+    await screen.findByText("Earlier answer");
+    await askQuestion("again");
+    await waitFor(() => expect(screen.queryByText("Earlier answer")).toBeNull());
+    expect(screen.queryByText(/couldn't get an answer/)).toBeNull();
+  });
+
+  it("keeps the conversation and explains when there are too many questions", async () => {
+    vi.spyOn(api, "askAssistant")
+      .mockResolvedValueOnce(answer({ text: "Earlier answer" }))
+      .mockRejectedValueOnce(new ApiError(429, "Too many questions"));
+    open();
+    await askQuestion("leave");
+    await screen.findByText("Earlier answer");
+    await askQuestion("again");
+    expect(await screen.findByText(/asked a lot of questions/)).toBeInTheDocument();
+    expect(screen.getByText("Earlier answer")).toBeInTheDocument();
+  });
+
   it("offers only a tour this person can run, and minimises to show it", async () => {
     vi.spyOn(api, "askAssistant").mockResolvedValue(answer({ tour_ids: ["tour-no", "tour-ok"] }));
     const onMinimise = vi.fn();

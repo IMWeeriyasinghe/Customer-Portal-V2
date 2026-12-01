@@ -48,6 +48,9 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Available Balance", "The available balance BambooHR reports. The portal does not "
                       "calculate it from the other figures."),
             )),
+            Block(
+                "leave-details-figure", "figure", "See it on screen", figure_id="leave-details",
+            ),
             Block("units", "note", "Hours and days", paragraphs=(
                 "Balances are normally in hours and are never converted to days, because working hours differ "
                 "between people. A leave type recorded in another unit keeps that unit and is left out of "
@@ -305,6 +308,25 @@ ARTICLES: tuple[Article, ...] = (
                 entries=(
                     Entry("View details", "Shows the request, its status and the information you gave."),
                     Entry("View in My Requests", "Opens your requests after you submit one."),
+                ),
+            ),
+            Block(
+                "merchandise-track-details-figure", "figure", "See it on screen",
+                figure_id="merchandise-track-details",
+            ),
+            Block(
+                "updates", "statuses", "Progress updates",
+                entries=(
+                    Entry(
+                        "Email updates",
+                        "You may receive an email when the stage changes, if updates are turned on. My "
+                        "Requests shows the latest saved stage.",
+                    ),
+                    Entry(
+                        "Waiting on You",
+                        "Dijital Team needs something from you. Check the request and any messages "
+                        "about it, then reply to your Dijital Team contact.",
+                    ),
                 ),
             ),
         ),

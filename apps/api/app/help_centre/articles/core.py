@@ -92,6 +92,9 @@ ARTICLES: tuple[Article, ...] = (
                 "Details can include contact information, client assignment, work details and leave. Some "
                 "information may be unavailable or hidden because of your access.",
             )),
+            Block(
+                "team-member-details-figure", "figure", "See it on screen", figure_id="team-member-details",
+            ),
             Block("missing", "troubleshooting", "If someone is missing", entries=(
                 Entry("They are not in the list",
                       "Reset the filters and try again. You may not have access to that person. A "
@@ -192,6 +195,9 @@ ARTICLES: tuple[Article, ...] = (
                 "Choose User Guide or Guided Tours.",
                 "For recent updates, open What's New from the main menu.",
             )),
+            Block(
+                "help-centre-figure", "figure", "See it on screen", figure_id="help-centre",
+            ),
             Block("unread", "note", "The new updates badge", paragraphs=(
                 "View an update on the What's New page, or select Mark all as read, to clear it from the "
                 "badge. Hiding the Dashboard card does not mark updates as read.",
@@ -360,6 +366,25 @@ ARTICLES: tuple[Article, ...] = (
                     ),
                 ),
             ),
+            Block(
+                "team-of-manager-figure", "figure", "See it on screen", figure_id="team-of-manager",
+                applies=_TEAM_ADD,
+            ),
+            Block(
+                "sources", "statuses", "Where a team member came from",
+                entries=(
+                    Entry(
+                        "BambooHR",
+                        "The person comes from BambooHR team information. If a manager should not see "
+                        "them, use Hide, not Remove.",
+                    ),
+                    Entry("Portal added", "The person was added in the portal. Remove ends only that link."),
+                    Entry(
+                        "BambooHR + Portal added",
+                        "Both apply. Removing the portal link does not remove the BambooHR link.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -512,6 +537,27 @@ ARTICLES: tuple[Article, ...] = (
                         "Hides an item or allows it to be shown again, without deleting it.",
                     ),
                     Entry("Edit", "Opens the item in the form."),
+                ),
+            ),
+            Block(
+                "content-status", "statuses", "Content statuses",
+                entries=(
+                    Entry("Live", "Active and within its dates."),
+                    Entry("Scheduled", "Active, but its start date is in the future."),
+                    Entry("Expired", "Its end date has passed."),
+                    Entry("Inactive", "Turned off."),
+                ),
+            ),
+            Block(
+                "limits", "statuses", "File limits",
+                applies=_any(p.PERM_DASHBOARD_CONTENT_MANAGE),
+                entries=(
+                    Entry("Image", "Up to 5 MB by default."),
+                    Entry("PDF attachment", "Up to 10 MB by default."),
+                    Entry(
+                        "If a file is too large",
+                        "The upload is refused and the message shows the limit. Choose a smaller file.",
+                    ),
                 ),
             ),
         ),

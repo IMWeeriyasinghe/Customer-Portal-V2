@@ -59,7 +59,8 @@ ARTICLES: tuple[Article, ...] = (
             )),
             Block("impersonation-figure", "figure", "See it on screen", figure_id="impersonation"),
             Block("rules", "note", "What to expect", paragraphs=(
-                "Sessions are time-limited, audited and limited to people you are allowed to preview. You "
+                "Sessions last up to 30 minutes. They are audited and limited to people you are "
+                "allowed to preview. You "
                 "cannot view as yourself.",
                 "Some people can be previewed before they first sign in. A preview shows the access they are "
                 "expected to have and does not create an account.",
@@ -78,6 +79,27 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Exit current session", "Ends a session that is already running."),
                     Entry("End current session and start new one", "Replaces the current session."),
                     Entry("Exit view or Exit preview", "Ends the session from the banner."),
+                ),
+            ),
+            Block(
+                "view-as-banner-figure", "figure", "See it on screen", figure_id="view-as-banner",
+            ),
+            Block(
+                "outcomes", "statuses", "If there is already a session",
+                entries=(
+                    Entry(
+                        "A session is already running",
+                        "Continue it, end it, or end it and start the new one.",
+                    ),
+                    Entry(
+                        "The session expires",
+                        "The portal returns to your own access. Check the banner before you continue.",
+                    ),
+                    Entry(
+                        "An action is blocked",
+                        "View-As is read-only. End the session first, and make only approved changes "
+                        "using your own access.",
+                    ),
                 ),
             ),
         ),
@@ -134,6 +156,13 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Upload document", "Makes the PDF available to eligible users for that client."),
                     Entry("Replace file", "Chooses a new PDF for this document."),
                     Entry("Save", "Saves changes to the name or description."),
+                ),
+            ),
+            Block(
+                "confirm", "statuses", "Removing and replacing",
+                entries=(
+                    Entry("Remove", "Asks you to choose Remove or Keep. Check the document and client first."),
+                    Entry("Replace file", "Uploads the new file as soon as you choose it, so check it first."),
                 ),
             ),
         ),
@@ -196,6 +225,11 @@ ARTICLES: tuple[Article, ...] = (
                 entries=(
                     Entry("Product name and Product type", "Required for every product."),
                     Entry("Description", "Explains the product to customers."),
+                    Entry("Internal reference / SKU", "An optional code for the whole product."),
+                    Entry("Display order", "Controls where the product appears in the list."),
+                    Entry("Sizes and Colours", "Leave either one empty if the product does not have it."),
+                    Entry("Measurements", "All values are in centimetres. Enter only the ones you know."),
+                    Entry("Sizing note", "Optional advice to help customers choose a size."),
                     Entry("Create draft", "Saves a new product that customers cannot see."),
                     Entry("Available to request", "Clear this to show the product as currently unavailable."),
                     Entry(
@@ -214,6 +248,29 @@ ARTICLES: tuple[Article, ...] = (
                         "Move earlier or Move later",
                         "Changes the order of photographs. Sizes and colours can also be moved earlier.",
                     ),
+                ),
+            ),
+            Block(
+                "merchandise-product-editor-figure", "figure", "See it on screen",
+                figure_id="merchandise-product-editor",
+                applies=_CATALOGUE_MANAGE,
+            ),
+            Block(
+                "confirm", "statuses", "Limits and confirmations",
+                applies=_CATALOGUE_MANAGE,
+                entries=(
+                    Entry("Photographs", "Up to 12 for each product. Each image can be up to 5 MB by default."),
+                    Entry(
+                        "Archive",
+                        "Asks you to confirm. Customers can no longer see the product, but past "
+                        "requests are kept.",
+                    ),
+                    Entry("Remove a photograph or size guide", "Asks you to confirm."),
+                    Entry(
+                        "Publish, unpublish or restore",
+                        "There is no confirmation, so check the product first.",
+                    ),
+                    Entry("Leave without saving", "The portal warns you if you have unsaved changes."),
                 ),
             ),
         ),
@@ -275,7 +332,6 @@ ARTICLES: tuple[Article, ...] = (
             )),
             Block(
                 "fields", "statuses", "Fields and buttons",
-                applies=_any(p.PERM_MERCHANDISE_REQUESTS_MANAGE),
                 entries=(
                     Entry("HubSpot ticket id", "The ID of the ticket you found. Use it when linking a ticket."),
                     Entry(
@@ -283,6 +339,27 @@ ARTICLES: tuple[Article, ...] = (
                         "Explain what you checked before allowing a retry.",
                     ),
                 ),
+            ),
+            Block(
+                "check", "statuses", "Which action to use",
+                entries=(
+                    Entry("Check HubSpot again", "Start here. It searches for a ticket without creating one."),
+                    Entry(
+                        "Link a ticket",
+                        "Use this only if you have found the right ticket and checked that its details "
+                        "match.",
+                    ),
+                    Entry(
+                        "No ticket — allow retry",
+                        "Use this only if you have searched HubSpot and there is no ticket. Record how "
+                        "you checked.",
+                    ),
+                    Entry("Preview customer form", "Shows the customer form. You cannot submit it from here."),
+                ),
+            ),
+            Block(
+                "merchandise-admin-details-figure", "figure", "See it on screen",
+                figure_id="merchandise-admin-details",
             ),
         ),
     ),
@@ -338,6 +415,16 @@ ARTICLES: tuple[Article, ...] = (
                     ),
                     Entry("Remove", "Takes an address off the list. Select Save recipients to save the change."),
                     Entry("Clear owner", "Removes the default owner. New tickets will not have an owner."),
+                ),
+            ),
+            Block(
+                "result", "statuses", "What these settings affect",
+                entries=(
+                    Entry("Default owner", "Used for new tickets only."),
+                    Entry(
+                        "Team notifications",
+                        "Used for new requests. If delivery is turned off, no email is sent.",
+                    ),
                 ),
             ),
         ),
@@ -397,6 +484,18 @@ ARTICLES: tuple[Article, ...] = (
                     ),
                 ),
             ),
+            Block(
+                "values", "statuses", "Run details",
+                entries=(
+                    Entry("Status", "Success, Failed or Running."),
+                    Entry("Mode", "Live can update portal data. Dry run does not."),
+                    Entry(
+                        "Source",
+                        "Scheduled runs start automatically. Where the schedule is on, they run at 00:00, "
+                        "06:00, 12:00 and 18:00 UTC. Manual runs are started by a person.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -435,6 +534,20 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Search", "Finds rows in that table."),
                 ),
             ),
+            Block(
+                "tables", "statuses", "Tables you can view",
+                entries=(
+                    Entry("People and clients", "Employees, Clients, Client Managers and Portal Users."),
+                    Entry(
+                        "Client links",
+                        "Employee and client assignments, the managers linked to them, and user and "
+                        "client assignments.",
+                    ),
+                    Entry("Teams", "Managers and their team members."),
+                    Entry("Leave", "Leave types, balances and requests."),
+                    Entry("Columns marked diagnostic", "Technical IDs used to investigate problems."),
+                ),
+            ),
         ),
     ),
     Article(
@@ -470,6 +583,23 @@ ARTICLES: tuple[Article, ...] = (
                 "Clear the filters and check the dates. Some people can see operational events only, so a "
                 "missing event does not prove that nothing happened.",
             )),
+            Block(
+                "categories", "statuses", "Activity categories",
+                entries=(
+                    Entry("Sessions & sign-in", "Sign-in and session activity."),
+                    Entry(
+                        "Users & Access",
+                        "Role, relationship, preassignment, impersonation, derived access, account and "
+                        "Data Explorer activity.",
+                    ),
+                    Entry("Sync & Operations", "Synchronization and other system activity."),
+                    Entry("Dashboard Content", "Changes to announcements and news."),
+                    Entry(
+                        "Default dates",
+                        "The list starts with the last 12 months. Clear Since to search further back.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -529,6 +659,19 @@ ARTICLES: tuple[Article, ...] = (
                         "records.",
                     ),
                     Entry("Scope value", "The action, actor ID or target ID to protect. Not needed for All."),
+                ),
+            ),
+            Block(
+                "classes", "statuses", "Types of record",
+                entries=(
+                    Entry("Authentication & session", "Sign-in and session records."),
+                    Entry("Administrative & access changes", "Changes to users, access and settings."),
+                    Entry("Operational", "Synchronization and other system records."),
+                    Entry(
+                        "Archive status",
+                        "The page says whether archiving is active. Changing the searchable period does "
+                        "not delete records.",
+                    ),
                 ),
             ),
         ),

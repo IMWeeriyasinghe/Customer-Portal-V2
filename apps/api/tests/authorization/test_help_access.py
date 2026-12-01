@@ -231,3 +231,89 @@ def test_signed_out_callers_cannot_load_images_or_tours(client_factory, real_set
     c = client_factory(None)
     for path in ("assets/dashboard", "tours", "articles/dashboard", "destinations/dashboard"):
         assert c.get(f"/api/v1/help/{path}").status_code == 401, path
+
+
+# --- Inactive users and request limits ---------------------------------------- #
+_HELP_GETS = (
+    "", "/articles/dashboard", "/articles/audit-log", "/destinations/leave", "/destinations/audit-log", "/tours",
+    "/assets/dashboard", "/assets/audit-log",
+)
+_HELP_POSTS = (
+    ("/search", {"query": "audit log"}),
+    ("/assistant", {"query": "How do I place a legal hold?"}),
+    ("/assistant", {"query": "Show me", "previous_article_id": "audit-log"}),
+    ("/assistant/suggestions", {"context_feature_ids": ["audit-log"]}),
+)
+
+
+@pytest.fixture
+def signed_in(client_factory, seeded):
+    """Uses the app's real sign-in code (the dev path), which client_factory normally replaces."""
+    settings = _SETTINGS.model_copy(update={"environment": "dev"})
+    app.dependency_overrides[get_settings] = lambda: settings
+    c = client_factory(None)
+
+    def call(key: str, method: str, path: str, body=None):
+        headers = {"X-Dev-User-Email": seeded["users"][key].email}
+        return c.request(method, f"/api/v1/help{path}", json=body, headers=headers)
+
+    yield call
+    app.dependency_overrides.pop(get_settings, None)
+
+
+@pytest.mark.parametrize("key", ["admin", "client_user_a"])
+def test_a_deactivated_user_loses_every_kind_of_help_immediately(signed_in, seeded, key):
+    user, db = seeded["users"][key], seeded["db"]
+    before = signed_in(key, "GET", "").json()["access"]
+    assert signed_in(key, "GET", "/articles/dashboard").status_code == 200
+
+    user.is_active = False
+    db.commit()
+    refused = [signed_in(key, "GET", path) for path in _HELP_GETS]
+    refused += [signed_in(key, "POST", path, body) for path, body in _HELP_POSTS]
+    for response in refused:
+        assert response.status_code == 401, response.request.url
+        # Only the standard refusal: no guide, search, tour, image or destination content.
+        assert response.json() == {
+            "detail": {"error_code": "account_deactivated", "message": "Account is deactivated"}
+        }
+
+    user.is_active = True
+    db.commit()
+    assert signed_in(key, "GET", "").json()["access"] == before
+
+
+def test_too_many_questions_are_refused_before_help_runs(client_factory, real_settings, monkeypatch):
+    from app.api.v1 import help as help_api
+    from app.help_centre import throttle
+
+    monkeypatch.setattr(throttle, "_WINDOW", throttle.RequestWindow(limit=2))
+    c = client_factory("client_user_a")
+    ask = lambda: c.post("/api/v1/help/assistant", json={"query": "leave"})  # noqa: E731
+    assert [ask().status_code, ask().status_code] == [200, 200]
+
+    def must_not_run(*_args):
+        raise AssertionError("Help was built for a refused request")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(help_api._ViewCache, "get", must_not_run)
+        refused = ask()
+    assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
+    assert "leave" not in refused.text
+    # Search shares the limit. Reading guides, other people and other endpoints are not affected.
+    assert c.post("/api/v1/help/search", json={"query": "leave"}).status_code == 429
+    assert c.get("/api/v1/help/articles/dashboard").status_code == 200
+    assert c.get("/api/v1/me").status_code == 200
+    other = client_factory("diji_cs_ab")
+    assert other.post("/api/v1/help/assistant", json={"query": "leave"}).status_code == 200
+
+
+def test_view_as_shares_the_signed_in_persons_limit(client_factory, seeded, real_settings, monkeypatch):
+    from app.help_centre import throttle
+
+    monkeypatch.setattr(throttle, "_WINDOW", throttle.RequestWindow(limit=1))
+    c = client_factory("admin")
+    _, headers = _start_view_as(c, seeded)
+    body = {"query": "leave"}
+    assert c.post("/api/v1/help/search", json=body).status_code == 200
+    assert c.post("/api/v1/help/search", json=body, headers=headers).status_code == 429

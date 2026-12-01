@@ -52,6 +52,23 @@ ARTICLES: tuple[Article, ...] = (
                 "You only see people within your own permitted scope, so a missing result does not prove "
                 "that someone has no access.",
             )),
+            Block(
+                "sections", "statuses", "What the details show",
+                entries=(
+                    Entry("BambooHR relationships", "Links found in BambooHR information."),
+                    Entry("Portal Preassignment", "Access prepared before the person first signs in."),
+                    Entry("Provisioned portal access", "Access already set up in the portal."),
+                    Entry("Portal overrides", "Portal changes that affect who the person can see."),
+                    Entry("Invitation", "The invitation status and, if available, the first sign-in."),
+                    Entry(
+                        "Effective access preview",
+                        "How many people they can see, and where that access comes from.",
+                    ),
+                ),
+            ),
+            Block(
+                "access-lookup-result-figure", "figure", "See it on screen", figure_id="access-lookup-result",
+            ),
         ),
     ),
     Article(
@@ -130,6 +147,66 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Manage access", "In By Role, opens that user so you can review their access."),
                 ),
             ),
+            Block(
+                "user-roles-figure", "figure", "See it on screen", figure_id="user-roles",
+                applies=_ADMIN_ROLE,
+            ),
+            Block(
+                "basis-values", "statuses", "Access basis labels",
+                entries=(
+                    Entry("Portal User", "Basic access that every active user has."),
+                    Entry("Role names", "The person has that role, such as Portal Content Editor."),
+                    Entry(
+                        "Portal Admin (legacy flag)",
+                        "Administrator access from the older account setting, without a saved Portal "
+                        "Administrator role.",
+                    ),
+                    Entry("Direct grant", "One or more permissions given only to this person."),
+                    Entry("Client relationship", "An active client link set up in the portal."),
+                    Entry("Client Manager", "An active Client Manager relationship."),
+                    Entry(
+                        "Client Manager (derived) or Business Partner (derived)",
+                        "Access that comes from BambooHR.",
+                    ),
+                    Entry("Organisation-wide", "Can see all external clients."),
+                    Entry(
+                        "Derived access suppressed",
+                        "An administrator has blocked one or more derived grants.",
+                    ),
+                    Entry(
+                        "Quarantined",
+                        "Automatic derived access updates have been stopped for this person. Ask "
+                        "someone who manages Derived Access to investigate.",
+                    ),
+                ),
+            ),
+            Block(
+                "roles-explained", "statuses", "What each role adds",
+                entries=(
+                    Entry(
+                        "Organisation-wide Viewer",
+                        "Can see all external clients. It adds no Management permissions.",
+                    ),
+                    Entry("Portal Content Editor", "Can view and manage Dashboard content."),
+                    Entry(
+                        "Portal Operations Manager",
+                        "Can view and run synchronization, and can view operational audit events and "
+                        "Derived Access.",
+                    ),
+                    Entry("Portal Administrator", "Has every Management permission."),
+                ),
+            ),
+            Block(
+                "confirm", "statuses", "Deactivation takes effect immediately",
+                applies=_USERS_MANAGE,
+                entries=(
+                    Entry(
+                        "Confirmation",
+                        "The portal asks you to confirm before deactivating someone. They immediately "
+                        "lose access.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -165,7 +242,7 @@ ARTICLES: tuple[Article, ...] = (
             Block("grant", "steps", "Grant a relationship", applies=_REL_MANAGE, steps=(
                 "Agree the person's business role, client and scope first.",
                 "Open Relationships and choose the user and client.",
-                "Choose the relationship type. For a Client Manager, also choose the scope.",
+                "Choose the type: CLIENT_USER, CLIENT_MANAGER or DIJI_CS. For a manager, also choose the scope.",
                 "Grant the relationship, then check it in the list.",
             )),
             Block("revoke", "controls", "Revoke a relationship", applies=_REL_MANAGE, controls=(
@@ -188,6 +265,20 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Client", "The client they should be linked to."),
                     Entry("Type", "Client User, Client Manager or Diji CS."),
                     Entry("Manager scope", "Shown for Client Managers. Choose Client-wide or Team-scoped."),
+                ),
+            ),
+            Block(
+                "relationship-scope-figure", "figure", "See it on screen", figure_id="relationship-scope",
+                applies=_REL_MANAGE,
+            ),
+            Block(
+                "types", "statuses", "Relationship types on screen",
+                entries=(
+                    Entry("CLIENT_USER", "A client contact who can see people across that client."),
+                    Entry("CLIENT_MANAGER", "A client manager with CLIENT_WIDE or TEAM_SCOPED access."),
+                    Entry("DIJI_CS", "A Dijital Team Client Services user for that client."),
+                    Entry("ACTIVE or REVOKED", "Shows whether the relationship is in use."),
+                    Entry("Source", "Shows where the relationship came from, such as Portal."),
                 ),
             ),
         ),
@@ -272,6 +363,31 @@ ARTICLES: tuple[Article, ...] = (
                         "Edit team",
                         "Changes the scope or team while the preassignment is Pending or Approved.",
                     ),
+                ),
+            ),
+            Block(
+                "preassignment-manager-figure", "figure", "See it on screen", figure_id="preassignment-manager",
+                applies=_PRE_MANAGE,
+            ),
+            Block(
+                "statuses", "statuses", "Preassignment statuses",
+                entries=(
+                    Entry("Pending", "Waiting for review. It can still be used at first sign-in."),
+                    Entry("Approved", "Reviewed and ready to use at first sign-in."),
+                    Entry("Rejected", "Will not be used."),
+                    Entry("Converted", "Already used at sign-in."),
+                ),
+            ),
+            Block(
+                "decisions", "statuses", "Approve or reject",
+                applies=_PRE_MANAGE,
+                entries=(
+                    Entry(
+                        "Approve",
+                        "Marks a Pending preassignment as Approved straight away. There is no "
+                        "confirmation.",
+                    ),
+                    Entry("Reject", "Asks you to confirm, then stops the preassignment being used."),
                 ),
             ),
         ),
@@ -440,6 +556,9 @@ ARTICLES: tuple[Article, ...] = (
                         notifies="No. It does not send a Microsoft invitation.",
                         restrictions="Ask the team that manages Microsoft Entra to set up guest accounts."),
             )),
+            Block(
+                "invitation-preview-figure", "figure", "See it on screen", figure_id="invitation-preview",
+            ),
             Block("separate", "note", "Four separate checks", paragraphs=(
                 "Entra match, invitation status, delivery status and portal access are separate. A sent "
                 "status records the portal's sending result. It does not prove that the email reached the "
@@ -512,6 +631,41 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("The customer can sign in but cannot see their team",
                       "Check their client, role and scope. For a Team-scoped manager, also check the team."),
             )),
+            Block(
+                "who", "statuses", "Who does each step",
+                entries=(
+                    Entry("Responsible client team", "Confirms the role, client and scope."),
+                    Entry(
+                        "Microsoft Entra team",
+                        "Sets up or confirms the Microsoft account. The portal does not create guest "
+                        "accounts.",
+                    ),
+                    Entry("Access administrator", "Sets up approved access or a preassignment."),
+                    Entry(
+                        "Invitation administrator",
+                        "Checks eligibility, previews the invitation and confirms that it should be "
+                        "sent.",
+                    ),
+                ),
+            ),
+            Block(
+                "complete", "statuses", "When onboarding is complete",
+                entries=(
+                    Entry(
+                        "Delivery is Sent",
+                        "The mail service accepted the email. It may not have reached the inbox.",
+                    ),
+                    Entry(
+                        "First sign-in is recorded",
+                        "The person has signed in. Their access still needs checking.",
+                    ),
+                    Entry(
+                        "Access is checked",
+                        "The person can see only the approved client and team. A Team-scoped manager "
+                        "can see only the agreed team.",
+                    ),
+                ),
+            ),
         ),
     ),
 )

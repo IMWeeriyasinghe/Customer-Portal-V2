@@ -93,6 +93,8 @@ class Article:
     questions: tuple[str, ...] = ()
     # Other ways people ask for this guide. Used for matching only, never shown.
     examples: tuple[str, ...] = ()
+    # Words that show a question belongs to a similar guide instead. They only lower this guide's score.
+    avoid: tuple[str, ...] = ()
     intents: tuple[Intent, ...] = ("how_to",)
     related: tuple[str, ...] = ()
     tour_ids: tuple[str, ...] = ()

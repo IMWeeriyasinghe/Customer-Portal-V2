@@ -94,6 +94,19 @@ export function AssistantPanel({
     [refetchMe, reset],
   );
 
+  /** Signed out, deactivated or refused: nothing already shown may stay on screen. */
+  const clearIfRefused = useCallback(
+    (err: unknown) => {
+      if (!(err instanceof ApiError) || (err.status !== 401 && err.status !== 403)) return false;
+      accessRef.current = null;
+      reset();
+      setIntro(null);
+      refetchMe();
+      return true;
+    },
+    [refetchMe, reset],
+  );
+
   useEffect(() => () => requestRef.current?.abort(), []);
 
   // Suggestions follow the page, and double as the access recheck.
@@ -108,8 +121,10 @@ export function AssistantPanel({
           setIntro({ welcome: r.welcome, suggestions: r.suggestions });
           setIntroFailed(false);
         })
-        .catch(() => {
-          if (!controller.signal.aborted) setIntroFailed(true);
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          clearIfRefused(err);
+          setIntroFailed(true);
         });
     };
     load();
@@ -118,7 +133,7 @@ export function AssistantPanel({
       window.removeEventListener("focus", load);
       controller.abort();
     };
-  }, [visible, headers, pathname, search, introAttempt, accessUnchanged]);
+  }, [visible, headers, pathname, search, introAttempt, accessUnchanged, clearIfRefused]);
 
   useEffect(() => {
     if (visible) inputRef.current?.focus();
@@ -160,7 +175,10 @@ export function AssistantPanel({
       try {
         await action(controller.signal);
       } catch (err) {
-        if (!controller.signal.aborted) onError(err);
+        if (!controller.signal.aborted) {
+          if (clearIfRefused(err)) setIntroFailed(true);
+          else onError(err);
+        }
       } finally {
         if (requestRef.current === controller) {
           requestRef.current = null;
@@ -168,7 +186,7 @@ export function AssistantPanel({
         }
       }
     },
-    [],
+    [clearIfRefused],
   );
 
   const openFeature = useCallback(
@@ -209,7 +227,15 @@ export function AssistantPanel({
           add({ from: "assistant", reply });
           if (reply.navigate_to) await navigate(reply.navigate_to, signal);
         },
-        () => add({ from: "error", text: "I couldn't get an answer. Please try again.", retry: query }),
+        (err) =>
+          add({
+            from: "error",
+            text:
+              err instanceof ApiError && err.status === 429
+                ? "You've asked a lot of questions in a short time. Please wait a moment, then try again."
+                : "I couldn't get an answer. Please try again.",
+            retry: query,
+          }),
       );
       inputRef.current?.focus();
     },

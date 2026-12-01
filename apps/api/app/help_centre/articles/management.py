@@ -72,12 +72,37 @@ ARTICLES: tuple[Article, ...] = (
                         restrictions=f"The protected administrator's grants cannot be revoked. {_NO_VIEW_AS}"),
             )),
             Block(
+                "effective-access-user-figure", "figure", "See it on screen", figure_id="effective-access-user",
+                applies=_EFFECTIVE_ADMIN,
+            ),
+            Block(
                 "fields", "statuses", "Fields and buttons",
                 applies=_EFFECTIVE_ADMIN,
                 entries=(
                     Entry("Individual capability grants", "Opens or closes this section."),
                     Entry("Reason for granting", "Explains why the person needs the permission. Required."),
                     Entry("Remove grant", "Confirms that you want to revoke the direct grant. Keep it cancels."),
+                ),
+            ),
+            Block(
+                "areas", "statuses", "Permission sources",
+                entries=(
+                    Entry(
+                        "Basic access",
+                        "Every active user has it. It cannot be granted or revoked for one person.",
+                    ),
+                    Entry(
+                        "Inherited",
+                        "Comes from one of the person's roles. Removing a direct grant does not remove "
+                        "it.",
+                    ),
+                    Entry("Direct grant", "Given only to this person."),
+                    Entry(
+                        "Retired permissions",
+                        "Older broad permissions may still work, but cannot be granted again. Use the "
+                        "newer, specific ones.",
+                    ),
+                    Entry("Administrator only", "Available only through the Portal Administrator role."),
                 ),
             ),
         ),
@@ -352,6 +377,20 @@ ARTICLES: tuple[Article, ...] = (
                     ),
                 ),
             ),
+            Block(
+                "limits-detail", "statuses", "Sending limits",
+                entries=(
+                    Entry(
+                        "Default limits",
+                        "Wait 60 seconds between tests, with up to 5 an hour and 20 a day. An "
+                        "environment can use different limits.",
+                    ),
+                    Entry(
+                        "A limit has been reached",
+                        "Wait, then try again. Do not use another account to avoid the limit.",
+                    ),
+                ),
+            ),
         ),
     ),
     Article(
@@ -599,7 +638,6 @@ ARTICLES: tuple[Article, ...] = (
             )),
             Block(
                 "resolve", "warning", "If the result is unclear",
-                applies=_any(p.PERM_MERCHANDISE_REQUESTS_MANAGE),
                 paragraphs=(
                     "Search HubSpot using the request reference before allowing a retry. If there is a "
                     "ticket, link it. Allow a retry only after confirming there is no ticket, or you may "

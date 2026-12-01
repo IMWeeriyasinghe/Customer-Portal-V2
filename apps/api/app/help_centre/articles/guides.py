@@ -51,9 +51,12 @@ ARTICLES: tuple[Article, ...] = (
     Article(
         id="sign-in",
         title="Sign in to the portal",
-        summary="Sign in with your Microsoft account, including as a guest.",
+        summary="Sign in with your Microsoft account, or as a guest.",
         category="getting-started",
-        answer="Open the portal and sign in with the Microsoft account linked to your portal access.",
+        answer=(
+            "Open the portal and sign in with the account you were invited with: your Microsoft account or, if "
+            "you are a guest, possibly your Google account."
+        ),
         keywords=("sign in", "log in", "microsoft account", "guest sign in"),
         synonyms=(
             "login", "logon", "how to access the portal", "log into my account", "sign in steps",
@@ -70,7 +73,8 @@ ARTICLES: tuple[Article, ...] = (
         blocks=(
             Block("steps", "steps", "Sign in", steps=(
                 "Open the portal link you were given.",
-                "Sign in with your Microsoft account.",
+                "Select Sign in with Microsoft. Guests also start here.",
+                "Use your Microsoft account. If you were invited as a guest with a Google account, use that.",
                 "If you have several accounts, choose the one linked to your portal access.",
             )),
             Block("access", "note", "Signing in and access are separate", paragraphs=(
@@ -80,7 +84,8 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "button", "statuses", "Sign-in button",
                 entries=(
-                    Entry("Sign in with Microsoft", "Opens the Microsoft sign-in page."),
+                    Entry("Sign in with Microsoft", "Opens the Microsoft sign-in page. Guests use it too."),
+                    Entry("Passwords", "There is no separate portal password to create or reset."),
                 ),
             ),
         ),
@@ -183,6 +188,9 @@ ARTICLES: tuple[Article, ...] = (
                 "Choose a suggested question, or type your own and select Send.",
                 "Use the links in the answer to open the full guide or the page it describes.",
             )),
+            Block(
+                "assistant-answer-figure", "figure", "See it on screen", figure_id="assistant-answer",
+            ),
             Block("portal-assistant-figure", "figure", "See it on screen", figure_id="portal-assistant"),
             Block("controls", "controls", "Window controls", controls=(
                 Control("Clear", "Removes the conversation.", changes_data="No."),
@@ -190,6 +198,9 @@ ARTICLES: tuple[Article, ...] = (
                         changes_data="No."),
                 Control("Close", "Closes the window and removes the conversation.", changes_data="No."),
             )),
+            Block(
+                "assistant-mobile-figure", "figure", "See it on screen", figure_id="assistant-mobile",
+            ),
             Block("privacy", "note", "Privacy and limits", paragraphs=(
                 "Your questions are not saved. They are not sent to an AI service.",
                 "The assistant cannot look up people, leave or requests, and it cannot change anything. If "
@@ -374,7 +385,7 @@ ARTICLES: tuple[Article, ...] = (
         summary="What to try when you cannot sign in or your session ends.",
         category="troubleshooting",
         answer=(
-            "Try again with the Microsoft account linked to your portal access. If it still fails, ask your "
+            "Try again with the account you were invited with. If it still fails, ask your "
             "usual Dijital Team contact and share the exact message, but never your password."
         ),
         keywords=("cannot sign in", "session expired", "sign in problem", "login error", "locked out"),

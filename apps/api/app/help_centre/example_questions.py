@@ -1029,3 +1029,20 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "change the audit retention settings",
     ),
 }
+
+# Words that show a question is about a similar guide instead.
+AVOID: dict[str, tuple[str, ...]] = {
+    "merchandise-admin-requests": ("my", "our"),
+    "workflow-merchandise": ("my", "our"),
+    "merchandise-request": ("track", "status", "progress", "artwork", "hamper", "voucher", "wellness", "failed",
+                            "error", "duplicate"),
+    "leave-balances": ("export", "download", "spreadsheet", "csv", "approve", "request"),
+    "leave-requests": ("approve", "chart", "graph"),
+    "eligible-recipients": ("uat", "allowlist", "test"),
+    "customer-onboarding": ("preassignment",),
+    "data-synchronization": ("failed", "investigate", "wrong"),
+    "getting-started": ("tour",),
+    "dashboard-content": ("read", "see"),
+    "brochures": ("upload", "publish", "replace", "edit", "manage"),
+    "team-assignments": ("hide", "restore", "pending"),
+}
