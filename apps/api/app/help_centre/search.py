@@ -20,8 +20,10 @@ MAX_QUERY_CHARS = 300
 MAX_TOKENS = 24
 MAX_RESULTS = 20
 
-HIGH_SCORE = 0.72
-HIGH_MARGIN = 0.12
+# Cross-validated on held-out examples: 0.72 and 0.12 gave 12 wrong direct answers in 1,363 questions;
+# these give 1. Anything less certain is offered as a choice instead.
+HIGH_SCORE = 0.80
+HIGH_MARGIN = 0.20
 # Must stay above 0.3, the lowest score the assistant offers as a choice.
 AMBIGUOUS_SCORE = 0.38
 # A result found only through spelling tolerance can never be high confidence.

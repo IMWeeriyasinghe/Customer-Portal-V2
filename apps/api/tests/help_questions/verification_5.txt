@@ -1,0 +1,62 @@
+# Verification set 5. Never tune against this file or copy a question into the examples (see docs/help/AUTHORING.md).
+# article-id[,other guides that fully answer it] | question | question ...
+getting-started | this is my first day using the portal, what can it do for me | which areas of the portal are there and what are they for | give me a beginner's introduction
+sign-in | I was sent an invite, which account should I sign in with | is it possible to sign in with gmail | do I have to set up a portal password before signing in
+roles-and-access | what does a client manager see that a client user does not | my colleague sees more people than I do, why is that | what is it that decides which people are visible to me
+navigate-portal | how do I log off when using my phone | which menu has my name and the sign out option | how do I open the navigation menu on a small screen
+portal-assistant | will the assistant keep a copy of what I ask it | in what ways could the portal assistant help me | how do I wipe my chat with the assistant
+leave-requests | I want to see someone's leave requests from before the last 90 days | how do I show only the approved requests in recent requests | how do I look up leave requests for one employee
+leave-analytics | what is the approval rate on the leave page based on | how should I read the capacity planning chart | what does the leave type distribution chart tell me
+client-services | how do I find the services offered to my company | what will I find when I go to client services | where on the menu is client services
+merchandise-gifts | how do I choose the value of a gift voucher | I need to order a hamper with a message for an employee | what if the item I want is not one of the listed types
+sign-in-problems | I keep being told that my session has expired | what does authentication configuration error mean | nothing happens when I try to sign in, what can I try
+missing-team-data | no employees appear on my team page, what should I check | why is someone in my team not being shown | a person says no leave balance available, why
+feature-missing | why is there no management option in my menu | what do I do when a page I need is not there | why am I told that my account cannot use a service
+request-problems | my merchandise request could not be submitted | I do not know whether my order was sent, should I order again | what should I do if try again appears on my merchandise request
+dashboard | how do I pause the news on the dashboard | where do company announcements appear | why does my dashboard show different totals from a colleague's
+assigned-team | where can I look up the email address of one of my team members | how do I open a team member's details | what is a future starter in the assigned team list
+leave | how do I export a report of leave requests | can I submit a leave request on the leave page | how do I download leave balances for my team
+product-tours-help | how do I run a guided tour a second time | where are the latest changes to the portal listed | what makes the new updates badge go away
+management-overview | where can I see a summary of the management areas | what are the items under needs attention | how do I use the shortcuts on the overview
+access-relationships | how do I pick the right tab in access and relationships | what is each section of access and relationships used for | help me understand the access and relationships area
+team-assignments | how can I add a person to a team-scoped manager's team | what does portal added mean next to a team member | how do I check which employees a manager has on their team
+team-exclusions | how do I stop one manager from seeing a certain employee | can a hidden employee be shown to the manager again | what does hiding a team member change
+portal-invitations | which part of portal invitations should I use | can you describe the different invitation tabs | what is the layout of the portal invitations area
+dashboard-content,workflow-announcement | how do I turn off an announcement without deleting it | what does it mean if dashboard content is scheduled | how can I change the order of hero announcements
+leave-balances | what does the accrued column show | why does available balance show a dash | what is TOIL and where can I see it
+calendar | how can I add the holidays to my own calendar app | which public holidays are still to come this year | how do I look at the holidays in another month
+brochures | how do I read a document Dijital Team has shared with us | where are the brochures for our organisation | how do I save a brochure as a pdf
+merchandise-request | how do I order branded clothing for my team | what is the largest quantity I can request | how do I pick the size and colour for a t-shirt
+merchandise-artwork | how can I attach a logo to my branded order | which file formats are allowed for branding artwork | who is able to see the artwork I upload
+merchandise-track | how can I check how my merchandise order is going | what does it mean when my request is processing | how do I find an earlier order by its reference
+access-lookup | how can I see what access an email address already has | where should I check a person before I set up access | what does the effective access preview in access lookup show
+users | how do I deactivate somebody who has left | which roles can I give to a user | what does access basis mean in the user list
+relationships-manage | how do I give a person access to one of our clients | how do I end someone's access to a client | what does CLIENT_USER mean on the relationships page
+preassignments | how do I get access ready for someone who has never signed in | does a pending preassignment work without approval | what does the status converted mean
+eligible-recipients | why can't I see somebody in the eligible recipients list | where do the people in eligible recipients come from | should I give someone access to make them an eligible recipient
+entra-match | what is the meaning of matched by email | when should I use refresh directory | does an entra match give a person access
+invitation-send | how do I preview an invitation and then send it | how can an invitation be revoked | how do I send a person's invitation a second time
+customer-onboarding | how do I set up a brand new external customer from beginning to end | who needs to create the microsoft guest account for a customer | how do I know when customer onboarding is complete
+effective-access | how do I see which of a user's permissions come from a role | how do I give a single user one more permission | what does it mean when a permission is a direct grant to one user
+derived-access | in what order should I set up derived access | what are the effects of using emergency rollback | how do I keep derived access updated automatically
+derived-access-suppression | how do I block the derived access of one person | what does suppress do to a derived grant | how can I let someone have their suppressed access again
+manager-scope,relationships-manage | should I make a manager client-wide or team-scoped | what can a manager with team-scoped access see | what happens if a team-scoped manager has nobody on their team
+pending-manager-team | how do I choose the team for a manager who has not signed in yet | what is the manage team visibility button for | why does a new manager need a valid team before first sign-in
+invitation-statuses | does sent mean that the person received the invitation | what does not sent, delivery disabled mean | how can I tell if somebody has logged in after their invitation
+delivery-test | how do I send a test email to check delivery | how many test emails can I send in a day | will a delivery test invite the person
+delivery-controls | how do I allow a tester to receive invitations in a test environment | where do I see the approved test recipients | what happens to invitations already sent when I remove a recipient
+workflow-check-access | a customer tells me their team is missing, where do I start | how should I check somebody's access before I change it | what are the steps for investigating an access issue
+workflow-client-manager,relationships-manage | how do I assign a new manager to a client | a manager has moved to another client, how do I update them | what is the process for replacing a client manager
+workflow-announcement,dashboard-content | how do I publish a news story on the dashboard | how can I have an announcement start on a later date | what are the steps for creating a hero announcement
+workflow-client-document,client-documents-manage | how do I give one of our clients a new brochure | what should I do if I uploaded a document for the wrong client | what should I check before sharing a pdf with a client
+workflow-merchandise,merchandise-admin-requests | how do I deal with a new customer merchandise request | what should I do if it is unclear whether a hubspot ticket was made | how can I prevent a second ticket for the same order
+workflow-operations,audit-log | how do I find the person who changed a setting | what should I do when a bamboohr sync fails | the information in the portal is out of date, how do I investigate
+impersonation | how can I look at the portal the way a customer sees it | how long does a view-as session last | how do I end view-as and get back to my own account
+client-documents-manage,workflow-client-document | how do I replace the file of a client document | how can I remove a document that a client can see | what is the biggest pdf I can upload for a client
+merchandise-catalogue-manage | how do I publish a new product for customers | how many photos can a product have | how do I hide a product from customers
+merchandise-admin-requests,workflow-merchandise | where can I see the merchandise requests that customers have made | how do I link a request to a hubspot ticket | what does needs confirmation mean on a merchandise request
+merchandise-settings | how do I choose who is emailed about merchandise requests | how do I change the default owner for hubspot tickets | how many merchandise notification recipients can there be
+data-synchronization | how do I start a bamboohr synchronization | what is the difference between a live run and a dry run | at what times do the automatic syncs run
+data-explorer | which tables are there in data explorer | how do I find a record using data explorer | is it possible to edit anything in data explorer
+audit-log | how do I find out what an administrator did | how do I see audit events that are more than a year old | which activity categories are in the audit log
+audit-retention | how do I protect audit records with a legal hold | what happens when I release a legal hold | does changing the retention period delete any records

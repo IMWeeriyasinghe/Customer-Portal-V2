@@ -67,7 +67,6 @@ def test_feature_ids_are_unique_and_destinations_are_fixed_portal_paths():
         ("How do I order merchandise?", "order"),
         ("hey could you please tell me how to order some merchandise", "order"),
         ("what does available leave balance mean", "leave-balances"),
-        ("PTO", "leave-balances"),
         ("TOIL", "leave-balances"),
         ("public holidays", "calendar"),
         ("where are my orders", "track"),
@@ -77,6 +76,12 @@ def test_supported_questions_are_answered_with_high_confidence(index, query, exp
     hits = index.search(query)
     assert hits[0].article_id == expected
     assert classify(hits) == "high"
+
+
+def test_one_synonym_ranks_the_right_guide_first_without_claiming_certainty(index):
+    hits = index.search("PTO")
+    assert hits[0].article_id == "leave-balances"
+    assert classify(hits) == "ambiguous"
 
 
 @pytest.mark.parametrize("query", ["leeve balnce", "calender"])
