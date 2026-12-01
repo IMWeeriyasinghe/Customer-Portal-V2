@@ -99,17 +99,31 @@ export function DocSectionCard({
 
       {section.images && section.images.length > 0 && (
         <div className="mt-3 space-y-2">
-          {section.images.map((img, i) => (
+          {section.images.map((img, i) => {
+            const { src } = img;
+            if (!src) {
+              return (
+                <p
+                  key={i}
+                  className="rounded-md border border-dashed p-3 text-sm"
+                  style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+                >
+                  <span className="font-semibold">{img.caption ?? img.alt}</span>: this screenshot is temporarily
+                  unavailable. The written guidance still applies.
+                </p>
+              );
+            }
+            return (
             <figure key={i}>
               <button
                 type="button"
-                onClick={() => setEnlargedSrc(img.src)}
+                onClick={() => setEnlargedSrc(src)}
                 aria-label={`Enlarge screenshot: ${img.alt}`}
                 className="block w-full cursor-zoom-in rounded-md border p-0 focus-visible:outline-2"
                 style={{ borderColor: "var(--dt-border-base)" }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={img.src} alt={img.alt} className="w-full rounded-md" loading="lazy" />
+                <img src={src} alt={img.alt} className="w-full rounded-md" loading="lazy" />
               </button>
               {img.caption && (
                 <figcaption className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
@@ -117,7 +131,8 @@ export function DocSectionCard({
                 </figcaption>
               )}
             </figure>
-          ))}
+            );
+          })}
         </div>
       )}
 

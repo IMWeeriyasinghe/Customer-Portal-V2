@@ -38,7 +38,7 @@ async function startTourViaReplay(page: Page) {
 
 async function shot(page: Page, name: string) {
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `public/docs/screenshots/${name}.png`, fullPage: false });
+  await page.screenshot({ path: `test-results/guide/${name}.png`, fullPage: false });
 }
 
 async function waitForTourCard(page: Page) {

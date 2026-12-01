@@ -10,7 +10,11 @@ import type { TourApplicability, TourCategory } from "../tours/types";
 export type DocApplicability = TourApplicability;
 
 export interface DocImage {
-  src: string;
+  /**
+   * Omitted while a screenshot is unavailable: a short text note is shown
+   * instead. Never point this at public/, which is served without sign-in.
+   */
+  src?: string;
   alt: string;
   caption?: string;
 }

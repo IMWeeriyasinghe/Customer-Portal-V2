@@ -85,5 +85,5 @@ for (const vp of VIEWPORTS) {
 test("visual evidence: 390x844 mobile tour card screenshot", async ({ page }) => {
   await startTourThenResize(page, 390, 844);
   await page.waitForTimeout(200);
-  await page.screenshot({ path: "public/docs/screenshots/tour-mobile-390w-round9.png", fullPage: false });
+  await page.screenshot({ path: "test-results/guide/tour-mobile-390w-round9.png", fullPage: false });
 });
