@@ -74,6 +74,9 @@ test.describe("Portal Assistant", () => {
     await ask(page, "How do I order merchandise?");
     await expect(panel.getByRole("link", { name: /View full guide/ })).toBeVisible();
     await expect(panel.getByText("You: How do I order merchandise?")).toBeInViewport();
+    // Scrolling an answer must never scroll the panel's own header away.
+    await expect(panel.getByRole("button", { name: /^Close Portal Assistant/ })).toBeInViewport({ ratio: 1 });
+    expect(await panel.evaluate((el) => el.scrollTop)).toBe(0);
     const header = await page.getByRole("banner").first().boundingBox();
     const box = await panel.boundingBox();
     expect(box!.y).toBeGreaterThanOrEqual(header!.y + header!.height);

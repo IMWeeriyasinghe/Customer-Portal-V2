@@ -58,7 +58,7 @@ export function AssistantPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const latestQuestionRef = useRef<HTMLDivElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const accessRef = useRef<string | null>(null);
   const previousArticleRef = useRef("");
   const requestRef = useRef<AbortController | null>(null);
@@ -128,9 +128,17 @@ export function AssistantPanel({
   useEffect(() => {
     // Keep the latest question at the top, so a long answer is read from its
     // start rather than its end.
+    // Only the message list is scrolled: scrollIntoView would also scroll the
+    // overflow-hidden panel and push its header out of view.
+    const list = scrollRef.current;
     const last = messages[messages.length - 1];
-    if (last?.from === "assistant") latestQuestionRef.current?.scrollIntoView?.({ block: "start" });
-    else if (last) endRef.current?.scrollIntoView?.({ block: "end" });
+    if (!list || !last) return;
+    const question = latestQuestionRef.current;
+    if (last.from === "assistant" && question) {
+      list.scrollTop += question.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+    } else {
+      list.scrollTop = list.scrollHeight;
+    }
   }, [messages, busy]);
 
   const navigate = useCallback(
@@ -280,7 +288,7 @@ export function AssistantPanel({
         </button>
       </header>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4" style={{ background: "var(--dt-surface-50)" }}>
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4" style={{ background: "var(--dt-surface-50)" }}>
         {intro ? (
           <Bubble>
             <p>{intro.welcome}</p>
@@ -309,7 +317,7 @@ export function AssistantPanel({
                 <div
                   key={message.id}
                   ref={message.id === latestQuestionId ? latestQuestionRef : undefined}
-                  className="flex scroll-mt-3 justify-end"
+                  className="flex justify-end"
                 >
                   <p
                     className="max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 text-sm break-words text-white"
@@ -358,7 +366,6 @@ export function AssistantPanel({
             Searching the guide…
           </p>
         )}
-        <div ref={endRef} />
       </div>
 
       <div className="border-t bg-white p-3" style={border}>
