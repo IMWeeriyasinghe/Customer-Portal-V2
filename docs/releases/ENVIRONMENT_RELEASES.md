@@ -383,6 +383,18 @@ explicitly approved before changing".
 
 ## Current
 
+> **Current release (2026-12-01): v2.25.6 in Dev, UAT and Production.** This note takes precedence over the version, commit, build and artifact details in the table below. Its hostnames are still correct.
+>
+> - **Version:** v2.25.6, PATCH (privacy fix only). Commit `ebd7512a710fc4bda618b8fd0f580a2d56d4bb57` (PR #134). Tags: `v2.25.6`, `dev-2.25.6`, `uat-2.25.6`, `prod-2.25.6`.
+> - **Build:** `v2.25.6-202612010940`, built 2026-12-01T09:40:52Z, release date 2026-12-01. Alembic head `a1b2c3d4e5v2` (unchanged; no migration).
+> - **Change:** removed 28 User Guide screenshots that could be opened without signing in. The guide shows a text note in their place. No API code changed. The API was released from the same commit to keep the web and API versions aligned.
+> - **API sha256 (same artifact in all three):** `d014d93b4eac25424e7c436d1a84e9cbc1738b6bc80e4536ed74d183a22e8677`
+> - **Web sha256:** Dev `2f55401a8f5557d5d001979271e3c1f1935f8b3733af09d1433d059860ed8f03`; UAT `15bdae9827450dc0c6e898e738c30ee0b2fbb303bde5436127a2ce83c1d4937e`; Production `8398e457b538c511f1c20543326f9df00d9b587e29934dc83f0279bf7124acaf`. All were deployed with `--clean true`. The API was deployed without it.
+> - **Web deployment IDs:** Dev `82ae6997-5f3b-4d3d-8e31-c5c73461fa82`; UAT `e9036e8d-7cbd-4955-91b4-9e8ff114e7a5`; Production `ff5d2060-6826-4193-8df8-d433375429fd`. All reached status 4, and so did all three API deployments.
+> - **Verified:** web and API metadata (checked separately), API health, and signed-out API requests (401). Each sign-in button opened Microsoft's sign-in page with the correct client ID; no sign-in was completed. All 28 image paths returned 404 on every address checked, with and without a cache-busting query, and the folder is no longer on any web server. The UAT and Production smoke tests each passed 48/48. All API settings other than the five release details are unchanged in all three environments.
+> - **Not verified live:** the User Guide and Guided Tours after sign-in. These were tested locally with synthetic data. On the live sites, only the page response and deployed code were checked.
+> - **Rollback:** do not redeploy v2.25.5 or any earlier release that includes these images, as that would make them public again. Fix forward, or remove the images first.
+
 | Environment | Frontend App Service | API App Service | Git commit / tag | Alembic head | Verification |
 |---|---|---|---|---|---|
 | **Dev** | `app-dt-next-customer-portal-web-dev-cua8bpdjacddhjck.southeastasia-01.azurewebsites.net` (platform-generated hostname suffix, `rg-dt-next-customer-portal-dev`, southeastasia) | `app-dt-next-customer-portal-api-dev-d5byeuezdag3hfc5.southeastasia-01.azurewebsites.net` (same RG) | **`develop` @ `ee3d627`** (commit `ee3d627`, **v2.25.4**, PATCH — Graph advanced query fix (`ConsistencyLevel: eventual` + `$count=true`), `startswith()` user/group search, `AuthenticatedImage` in customer My Requests, `DirectoryCombobox` width 480 px). Tagged `dev-2.25.4`. `build_id v2.25.4-20261128090231`, `build_time 2026-11-28T09:02:31Z`, `release_date 2026-11-28`. API sha256 `303e9a9d06b26e97cc97d42de4f0172dc38e6365a23ab1af2164800946aadc5e`; Dev web sha256 (same build reused for all envs). `HUBSPOT_TRANSPORT=null`. HubSpot ledger **0 of 2** unchanged. Earlier: v2.25.3 `e41e1b4`, v2.25.2 `d78aa7e`, v2.25.1 `e2ba39e`, v2.25.0 `77ea20c`. | `a1b2c3d4e5v2` (unchanged) | 2026-11-28: `/api/v1/version` reports `2.25.4`/`ee3d627`/`v2.25.4-20261128090231`/`a1b2c3d4e5v2`; `/health/ready` db:ok; all auth-required paths return 401. Smoke 48/48. |
