@@ -6,6 +6,7 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from "@/lib/sidebarPreference";
 import { TourRuntimeProvider } from "@/lib/tours/TourRuntimeContext";
 import { HelpDrawerProvider } from "@/lib/help/HelpDrawerContext";
+import { AssistantLauncher } from "../assistant/AssistantLauncher";
 import { HelpDrawer } from "../help/HelpDrawer";
 import { TourOverlay } from "../tours/TourOverlay";
 import { MobileDrawer } from "./MobileDrawer";
@@ -73,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
       {authenticated && <TourOverlay />}
       {authenticated && <HelpDrawer />}
+      {authenticated && <AssistantLauncher />}
     </div>
   );
 

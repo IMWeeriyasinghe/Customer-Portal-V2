@@ -205,6 +205,45 @@ async function apiMultipart<T>(
 }
 
 /** Authenticated binary GET (a plain <a href> cannot carry the bearer token). */
+export interface HelpFeature {
+  id: string;
+  name: string;
+  description: string;
+  module: string;
+  href: string;
+}
+
+export interface AssistantSuggestions {
+  /** Opaque access fingerprint: a change detector only, never an authorization input. */
+  access: string;
+  welcome: string;
+  suggestions: string[];
+}
+
+export interface AssistantReply {
+  access: string;
+  kind: "answer" | "choices" | "features" | "navigate" | "fallback" | "conversation";
+  text: string;
+  article_id: string;
+  article_title: string;
+  block_id: string;
+  steps: string[];
+  notes: string[];
+  figure_id: string;
+  destinations: HelpFeature[];
+  choices: { article_id: string; title: string; summary: string }[];
+  features: HelpFeature[];
+  follow_ups: string[];
+  tour_ids: string[];
+  navigate_to: string;
+}
+
+export interface HelpDestination {
+  access: string;
+  id: string;
+  href: string;
+}
+
 export async function apiFetchBlob(path: string, auth: AuthHeaders): Promise<Blob> {
   if (!auth) {
     throw new ApiError(401, "Not signed in", "not_signed_in");
@@ -2011,6 +2050,19 @@ export const api = {
 
   getMe: (auth: AuthHeaders) => apiFetch<Me>("/api/v1/me", auth),
   listMyTourStates: (auth: AuthHeaders) => apiFetch<TourState[]>("/api/v1/me/tours", auth),
+  suggestAssistantQuestions: (auth: AuthHeaders, contextFeatureIds: string[], signal?: AbortSignal) =>
+    apiFetch<AssistantSuggestions>("/api/v1/help/assistant/suggestions", auth, {
+      method: "POST",
+      body: { context_feature_ids: contextFeatureIds },
+      signal,
+    }),
+  askAssistant: (
+    auth: AuthHeaders,
+    body: { query: string; context_feature_ids: string[]; previous_article_id: string },
+    signal?: AbortSignal,
+  ) => apiFetch<AssistantReply>("/api/v1/help/assistant", auth, { method: "POST", body, signal }),
+  resolveHelpDestination: (auth: AuthHeaders, featureId: string, signal?: AbortSignal) =>
+    apiFetch<HelpDestination>(`/api/v1/help/destinations/${encodeURIComponent(featureId)}`, auth, { signal }),
   getWhatsNew: (auth: AuthHeaders) => apiFetch<WhatsNewResponse>("/api/v1/me/whats-new", auth),
   ackWhatsNew: (auth: AuthHeaders, body: { announcement_ids?: string[]; all?: boolean }) =>
     apiFetch<WhatsNewAckResponse>("/api/v1/me/whats-new/ack", auth, { method: "POST", body }),

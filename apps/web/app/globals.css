@@ -161,6 +161,8 @@
   --dt-z-nav: 30;
   --dt-z-panel: 35;
   --dt-z-header: 40;
+  /* Above the header, below every drawer, dialog, dropdown and tour. */
+  --dt-z-assistant: 45;
   --dt-z-drawer: 50;
   --dt-z-dropdown: 50;
   --dt-z-tour: 60;
