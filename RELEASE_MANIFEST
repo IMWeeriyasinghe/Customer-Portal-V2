@@ -1,6 +1,6 @@
 {
-  "version": "2.25.5",
+  "version": "2.25.6",
   "classification": "patch",
-  "notes": "v2.25.5: Fix HubSpot ticket URL (Deals → Tickets), fix View request deep-link in notification emails, remove noqa directives from email HTML templates, consolidated multi-recipient email dispatch, category icons in merchandise images, deep-link URL compat redirect.",
+  "notes": "v2.25.6: Privacy hotfix. Removes the legacy User Guide screenshots from publicly served files, shows a text note in their place, and adds regression tests to stop documentation images being published without sign-in.",
   "approved_major": false
 }

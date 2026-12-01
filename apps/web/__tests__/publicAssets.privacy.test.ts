@@ -27,6 +27,13 @@ describe("public assets", () => {
     expect(writers).toEqual([]);
   });
 
+  it("is not referenced for screenshots by app code", () => {
+    const users = ["app", "components", "lib"]
+      .flatMap((dir) => files(join(web, dir)))
+      .filter((f) => readFileSync(f, "utf8").includes("/docs/screenshots"));
+    expect(users).toEqual([]);
+  });
+
   it("the old bundled guide has not returned", () => {
     expect(existsSync(join(web, "lib/docs"))).toBe(false);
   });
