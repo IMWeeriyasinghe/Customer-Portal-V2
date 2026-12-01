@@ -1,6 +1,6 @@
 {
   "version": "2.26.0",
   "classification": "minor",
-  "notes": "v2.26.0: Help Centre and Portal Assistant. Adds access-filtered guides, search, protected annotated screenshots, guided-tour links, contextual help and a deterministic assistant that uses the same content. Guide and tour text now comes from the API, so deploy the API before the web app. No migration, new settings or new dependencies.",
+  "notes": "v2.26.0: Help Centre and Portal Assistant. Adds access-filtered guides, search, protected annotated screenshots, guided-tour links, contextual help and a deterministic assistant that uses the same content. Guide and tour text now comes from the API, so deploy the API before the web app. Also adds a small per-process limit on Help questions. Approved for DEV review only: the 95% assistant accuracy target is not fully met. No migration, new settings or new dependencies.",
   "approved_major": false
 }
