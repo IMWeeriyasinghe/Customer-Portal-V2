@@ -36,7 +36,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
   test("dashboard", async ({ page }) => {
     await selectDevIdentity(page, ADMIN);
     await waitForDashboardReady(page);
-    await captureGuideScreenshot(page, "public/docs/screenshots/dashboard.png");
+    await captureGuideScreenshot(page, "test-results/guide/dashboard.png");
   });
 
   test("assigned-team", async ({ page }) => {
@@ -44,7 +44,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Assigned Team" }).click();
     await expect(page).toHaveURL(/\/staff/);
     await waitForTableReady(page, page.locator('[data-tour="staff-table"]'));
-    await captureGuideScreenshot(page, "public/docs/screenshots/assigned-team.png");
+    await captureGuideScreenshot(page, "test-results/guide/assigned-team.png");
   });
 
   test("leave", async ({ page }) => {
@@ -52,7 +52,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Leave" }).click();
     await expect(page).toHaveURL(/\/leave/);
     await waitForTableReady(page, page.locator('[data-tour="leave-balances"]'));
-    await captureGuideScreenshot(page, "public/docs/screenshots/leave.png");
+    await captureGuideScreenshot(page, "test-results/guide/leave.png");
   });
 
   test("calendar", async ({ page }) => {
@@ -61,7 +61,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await expect(page).toHaveURL(/\/calendar/);
     await expect(page.getByRole("heading", { name: /calendar/i })).toBeVisible({ timeout: 10000 });
     await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/calendar.png");
+    await captureGuideScreenshot(page, "test-results/guide/calendar.png");
   });
 
   test("access-relationships", async ({ page }) => {
@@ -71,7 +71,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Access & Relationships" }).click();
     await expect(page).toHaveURL(/tab=access/);
     await waitForTableReady(page, page.locator("#admin-users"));
-    await captureGuideScreenshot(page, "public/docs/screenshots/access-relationships.png");
+    await captureGuideScreenshot(page, "test-results/guide/access-relationships.png");
   });
 
   test("team-assignments", async ({ page }) => {
@@ -80,7 +80,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Team Assignments" }).click();
     await expect(page).toHaveURL(/tab=team/);
     await waitForTableReady(page, page.locator('[data-tour="team-assignments"]'));
-    await captureGuideScreenshot(page, "public/docs/screenshots/team-assignments.png");
+    await captureGuideScreenshot(page, "test-results/guide/team-assignments.png");
   });
 
   test("access-lookup", async ({ page }) => {
@@ -92,7 +92,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     const lookup = page.locator('[data-tour="access-lookup"]');
     await expect(lookup).toBeVisible({ timeout: 10000 });
     await expect(lookup.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/access-lookup.png");
+    await captureGuideScreenshot(page, "test-results/guide/access-lookup.png");
   });
 
   test("portal-invitations", async ({ page }) => {
@@ -102,7 +102,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await expect(page).toHaveURL(/tab=invitations/);
     const invitationsHeading = page.getByRole("heading", { name: "Eligible recipients" });
     await expect(invitationsHeading).toBeVisible({ timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/portal-invitations.png");
+    await captureGuideScreenshot(page, "test-results/guide/portal-invitations.png");
   });
 
   test("management-overview", async ({ page }) => {
@@ -112,7 +112,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Overview" }).click();
     await expect(page.getByRole("heading", { name: "Management" })).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/management-overview.png");
+    await captureGuideScreenshot(page, "test-results/guide/management-overview.png");
   });
 
   test("impersonation", async ({ page }) => {
@@ -121,7 +121,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Impersonation" }).click();
     await expect(page).toHaveURL(/tab=impersonation/);
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/impersonation.png");
+    await captureGuideScreenshot(page, "test-results/guide/impersonation.png");
   });
 
   test("dashboard-content", async ({ page }) => {
@@ -130,7 +130,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Dashboard Content" }).click();
     await expect(page).toHaveURL(/tab=content/);
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/dashboard-content.png");
+    await captureGuideScreenshot(page, "test-results/guide/dashboard-content.png");
   });
 
   test("data-synchronization", async ({ page }) => {
@@ -139,7 +139,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Data Synchronization" }).click();
     await expect(page).toHaveURL(/tab=sync/);
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/data-synchronization.png");
+    await captureGuideScreenshot(page, "test-results/guide/data-synchronization.png");
   });
 
   test("data-explorer", async ({ page }) => {
@@ -148,7 +148,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Data Explorer" }).click();
     await expect(page).toHaveURL(/tab=explorer/);
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/data-explorer.png");
+    await captureGuideScreenshot(page, "test-results/guide/data-explorer.png");
   });
 
   test("audit-log", async ({ page }) => {
@@ -157,7 +157,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     await page.getByRole("tab", { name: "Audit Log" }).click();
     await expect(page).toHaveURL(/tab=audit/);
     await expect(page.getByRole("tabpanel").locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/audit-log.png");
+    await captureGuideScreenshot(page, "test-results/guide/audit-log.png");
   });
 
   test("entra-directory-refresh", async ({ page }) => {
@@ -168,7 +168,7 @@ test.describe("User Guide feature screenshots (admin identity, 1440x900)", () =>
     const refresh = page.locator('[data-tour="invitations-refresh-directory"]');
     await expect(refresh).toBeVisible({ timeout: 10000 });
     await refresh.scrollIntoViewIfNeeded();
-    await captureGuideScreenshot(page, "public/docs/screenshots/entra-directory-refresh.png");
+    await captureGuideScreenshot(page, "test-results/guide/entra-directory-refresh.png");
   });
 });
 
@@ -179,7 +179,7 @@ test.describe("User Guide role-filtered views", () => {
     await page.goto("/help");
     await expect(page.getByRole("heading", { name: "User Guide" })).toBeVisible({ timeout: 10000 });
     await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/help-client-user.png");
+    await captureGuideScreenshot(page, "test-results/guide/help-client-user.png");
   });
 
   test("admin - full guide", async ({ page }) => {
@@ -188,7 +188,7 @@ test.describe("User Guide role-filtered views", () => {
     await page.goto("/help");
     await expect(page.getByRole("heading", { name: "User Guide" })).toBeVisible({ timeout: 10000 });
     await expect(page.locator(".dt-skeleton")).toHaveCount(0, { timeout: 10000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/help-admin.png");
+    await captureGuideScreenshot(page, "test-results/guide/help-admin.png");
   });
 
   test("help search", async ({ page }) => {
@@ -198,7 +198,7 @@ test.describe("User Guide role-filtered views", () => {
     const search = page.getByLabel("Search the user guide").first();
     await search.fill("leave balance");
     await expect(page.getByText(/no matching sections/i)).toHaveCount(0);
-    await captureGuideScreenshot(page, "public/docs/screenshots/help-search.png");
+    await captureGuideScreenshot(page, "test-results/guide/help-search.png");
   });
 });
 
@@ -209,6 +209,6 @@ test.describe("Product Tours library", () => {
     await page.getByRole("button", { name: "User menu" }).click();
     await page.getByRole("menuitem", { name: /Guided Tours/ }).click();
     await expect(page.getByRole("menuitem", { name: /Welcome to the Customer Portal/ })).toBeVisible({ timeout: 5000 });
-    await captureGuideScreenshot(page, "public/docs/screenshots/product-tours-library.png");
+    await captureGuideScreenshot(page, "test-results/guide/product-tours-library.png");
   });
 });
