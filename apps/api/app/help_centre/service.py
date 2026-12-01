@@ -75,8 +75,8 @@ def access_fingerprint(viewer: Viewer) -> str:
     """
     Opaque change detector for the browser and the index cache key.
 
-    It covers every input Applicability can read, and is NEVER used to
-    authorize anything.
+    It covers every per-viewer input Applicability can read (feature flags are
+    fixed for the life of the process), and is NEVER used to authorize anything.
     """
     scope = viewer.scope
     state = {
@@ -89,6 +89,7 @@ def access_fingerprint(viewer: Viewer) -> str:
         ),
         "clients": sorted(str(c) for c in scope.visible_client_ids),
         "permissions": sorted(viewer.permissions.permissions),
+        "roles": sorted(viewer.permissions.roles),
         "services": {k: sorted(str(c) for c in v) for k, v in sorted(viewer.client_services.items())},
         "env": env_key(viewer.settings),
         "version": viewer.settings.app_version,

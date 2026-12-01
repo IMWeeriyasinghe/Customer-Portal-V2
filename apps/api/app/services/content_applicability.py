@@ -27,6 +27,10 @@ class Applicability:
     # CLIENT_USER / CLIENT_MANAGER / DIJI_CS - matched against the viewer's
     # ACTIVE client relationships, any-of.
     assignment_types: tuple[str, ...] = ()
+    # Effective function roles, any-of. Use this, not is_portal_admin, to match
+    # endpoints that require the portal_administrator ROLE: it also covers an
+    # administrator who holds the role without the legacy flag.
+    roles: tuple[str, ...] = ()
     is_portal_admin: bool | None = None
     is_business_partner: bool | None = None
     # Service keys from app.services.client_services ("brochures",
@@ -76,6 +80,8 @@ def applies(
     if rule.all_permissions and not all(permissions.has(k) for k in rule.all_permissions):
         return False
     if rule.any_permissions and not any(permissions.has(k) for k in rule.any_permissions):
+        return False
+    if rule.roles and not permissions.roles.intersection(rule.roles):
         return False
     if rule.client_services and not any(client_services.get(k) for k in rule.client_services):
         return False

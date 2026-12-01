@@ -9,7 +9,7 @@ from app.help_centre.catalogue import ARTICLES, CATEGORY_LABELS
 from app.help_centre.features import FEATURES, FEATURES_BY_ID
 from app.help_centre.search import SearchIndex
 from app.help_centre.service import HelpView
-from app.models.rbac import ALL_PERMISSIONS
+from app.models.rbac import ALL_PERMISSIONS, FIXED_GRANTABLE_ROLES
 
 _IDS = {a.id for a in ARTICLES}
 _SLUG = re.compile(r"^[a-z0-9.-]+$")
@@ -54,6 +54,7 @@ def test_audience_rules_use_real_permissions_and_settings():
     for top in rules:
         for rule in _rules(top):
             assert set(rule.any_permissions + rule.all_permissions) <= set(ALL_PERMISSIONS)
+            assert set(rule.roles) <= set(FIXED_GRANTABLE_ROLES)
             assert all(hasattr(Settings(environment="test"), name) for name in rule.requires_settings)
 
 

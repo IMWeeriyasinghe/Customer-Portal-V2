@@ -12,8 +12,15 @@ from app.help_centre.assistant import FALLBACK
 from app.help_centre.features import FEATURES
 from app.help_centre.types import Article, Block
 from app.main import app
-from app.models.rbac import PERM_ACCESS_USERS_MANAGE, PERM_ACCESS_USERS_VIEW, UserPermissionGrant
-from app.services.content_applicability import Applicability
+from app.models.rbac import (
+    PERM_ACCESS_USERS_MANAGE,
+    PERM_ACCESS_USERS_VIEW,
+    ROLE_PORTAL_ADMINISTRATOR,
+    UserPermissionGrant,
+)
+from app.services.content_applicability import Applicability, applies
+from app.services.permissions import PermissionSet
+from app.services.scope import Scope
 
 VIEW_MARKER = "zebrafinch"
 MANAGE_MARKER = "quokkaberry"
@@ -229,3 +236,17 @@ def test_blank_questions_are_rejected_and_responses_are_not_cached(client_factor
     c = client_factory("client_user_a")
     assert c.post("/api/v1/help/search", json={"query": "   "}).status_code == 422
     assert c.get("/api/v1/help").headers["cache-control"] == "private, no-store"
+
+
+def test_admin_role_rule_covers_role_only_admins_but_not_user_managers(seeded):
+    """Matches _require_actor_is_portal_administrator, not the legacy flag."""
+    rule = Applicability(roles=(ROLE_PORTAL_ADMINISTRATOR,))
+    scope = Scope(user_id=seeded["users"]["no_relationship"].id, is_portal_admin=False)
+
+    def visible(permissions):
+        return applies(
+            rule, scope=scope, permissions=permissions, client_services={}, settings=Settings(environment="test")
+        )
+
+    assert visible(PermissionSet(roles=frozenset({ROLE_PORTAL_ADMINISTRATOR})))
+    assert not visible(PermissionSet(permissions=frozenset({PERM_ACCESS_USERS_MANAGE})))
