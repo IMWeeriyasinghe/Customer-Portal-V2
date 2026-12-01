@@ -104,7 +104,10 @@ test.describe("Portal Assistant", () => {
     await signIn(page, await customerEmail(page));
     const panel = await openAssistant(page);
     await ask(page, "How do I manage roles for portal users?");
-    await expect(panel.getByRole("log").getByText(/couldn't find guidance/)).toBeVisible();
+    // Customers may be offered their own guides, but never Management steps or links.
+    await expect(panel.getByRole("log").getByText(/couldn't find guidance|few topics that might help/)).toBeVisible();
+    await expect(panel.getByText(/Manage roles|Portal Administrator/)).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: /View full guide/ })).toHaveCount(0);
     await expect(panel.getByText(/Management/)).toHaveCount(0);
     await shot(page, "fallback");
   });
