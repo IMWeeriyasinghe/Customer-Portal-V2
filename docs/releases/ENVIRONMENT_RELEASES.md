@@ -383,6 +383,12 @@ explicitly approved before changing".
 
 ## Current
 
+> **DEV ahead (2026-12-02): v2.27.0, commit `6b66169` on `develop`, not yet deployed to DEV. Ships Brochures & Documents audience selection and external link support.** UAT and Production remain on v2.26.0 (`7cca0fd`). Not approved for DEV, UAT or Production deployment.
+>
+> - **Version:** v2.27.0, MINOR (new backward-compatible features — audience field, external_link resource type). PR #139, squash-merged to `develop` 2026-12-02. Version bump rule: **MINOR** — new backward-compatible functionality; no MAJOR approval needed.
+> - **Migration:** `ab1c2d3e4f50` (down-revision `a1b2c3d4e5v2`). Adds `audience`, `resource_type`, `external_url` columns on `client_documents`; makes `client_id` and storage fields nullable. Back-fills existing rows to `client_specific`/`uploaded_file`. Single Alembic head after merge: `ab1c2d3e4f50`. **Migration not yet applied to any environment.**
+> - **Tests (local):** backend 32 new tests all pass; vitest 53/53; tsc clean; eslint clean; next build clean. 11 pre-existing backend failures and 1 pre-existing test_client_classification failure unchanged.
+
 > **All environments on v2.26.0 (2026-12-01): DEV, UAT and Production run commit `7cca0fd974430da70ab20b86fe3f64957c541e00`, build `v2.26.0-202612011523`, Alembic head `a1b2c3d4e5v2`.** There is no DEV/UAT/PROD mismatch. Release: Help Centre and Portal Assistant. **MINOR** bump (new backward-compatible features); no MAJOR approval needed.
 >
 > - **Authorisation:** after testing on DEV, the owner approved UAT and Production with one continuous promotion. They approved a **one-time, release-specific CI exception** for v2.26.0 (`7cca0fd`) in UAT and Production, including the "before UAT" requirement in `docs/operations/CI_MAINTENANCE.md`. **Remote CI has not run and has not passed.** The exception accepts 84 Ruff errors, 16 baseline backend failures and 17 tests not run locally. It is not permanent policy. The owner also approved promoting from `develop` rather than `main` (`main` stays at `2ba9757`).
