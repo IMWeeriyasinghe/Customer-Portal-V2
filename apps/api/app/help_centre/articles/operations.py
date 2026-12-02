@@ -106,56 +106,74 @@ ARTICLES: tuple[Article, ...] = (
     ),
     Article(
         id="client-documents-manage",
-        title="Manage client documents",
-        summary="Upload, update, replace or remove PDFs for a client.",
+        title="Manage client documents and links",
+        summary="Upload PDFs or add external links for one client or all clients.",
         category="management-content",
         answer=(
-            "Open Management, Client Documents, choose the client and upload a PDF with a clear title. People "
-            "eligible for that client's documents can see it straight away."
+            "Open Management, Client Documents. Choose Client Specific to publish for one client, or All Clients "
+            "to share with every portal user. Add a PDF or an external HTTPS link, then give it a clear title."
         ),
         feature_ids=("client-documents",),
         applies=_DOCS,
         keywords=("upload document", "upload brochure", "publish document", "replace document",
-                  "remove document"),
+                  "remove document", "add external link", "all clients document", "audience"),
         synonyms=(
             "edit a client document", "change a document name", "swap a pdf", "delete a client brochure",
             "update a client file", "replace a pdf file", "add a document for a client", "rename a document",
-            "take down a client document",
+            "take down a client document", "share a document with everyone", "add a link for all clients",
         ),
         questions=("How do I upload a brochure?", "How do I replace a client document?",
-                   "How do I publish a document for a client?"),
+                   "How do I publish a document for a client?", "How do I share a document with all clients?",
+                   "How do I add an external link?"),
         order=20,
         introduced_in="2.16.0",
         blocks=(
             Block("steps", "steps", "Upload a document", steps=(
                 "Open Management, then Client Documents.",
-                "Choose the client. Check this carefully, because it decides who can see the file.",
-                "Enter a title, add a description if needed, and choose a PDF.",
-                "Upload it, then check its client and title in the list.",
+                "Set Audience: choose Client Specific (one client) or All Clients (all portal users). "
+                "Check this carefully — it decides who can see the resource.",
+                "If Client Specific, choose the client.",
+                "Set Content type to Uploaded file, enter a title, and choose a PDF.",
+                "Upload it, then check the audience and title in the list.",
+            )),
+            Block("steps-link", "steps", "Add an external link", steps=(
+                "Open Management, then Client Documents.",
+                "Set Audience and, if Client Specific, choose the client.",
+                "Set Content type to External link.",
+                "Enter a title and paste the HTTPS URL.",
+                "Save it. Customers will see an Open Link button.",
             )),
             Block("client-documents-figure", "figure", "See it on screen", figure_id="client-documents"),
             Block("controls", "controls", "Change a document", controls=(
-                Control("Edit details", "Changes the title or description.", changes_data="Yes, audited.",
-                        restrictions=f"This does not move a document to another client. {_NO_VIEW_AS}"),
+                Control("Edit details", "Changes the title, description, audience, or external URL.",
+                        changes_data="Yes, audited.",
+                        restrictions=f"Switching to Client Specific requires choosing a client. {_NO_VIEW_AS}"),
                 Control("Replace file", "Replaces the PDF and keeps the same document entry.",
                         changes_data="Yes, audited.",
                         reversible="No. Keep a copy if you may need the old file.", restrictions=_NO_VIEW_AS),
                 Control("Remove", "Removes the document from the portal.", changes_data="Yes, audited.",
                         reversible="No. You would need to upload it again.", restrictions=_NO_VIEW_AS),
             )),
-            Block("limits", "note", "File rules", paragraphs=(
-                "Only valid PDFs within the portal's size limit are accepted. Only active external clients "
-                "can be chosen.",
+            Block("limits", "note", "File and link rules", paragraphs=(
+                "Only valid PDFs within the portal's size limit are accepted for uploaded files. "
+                "External links must use HTTPS. Only active external clients can be chosen for "
+                "Client Specific resources.",
             )),
             Block(
                 "fields", "statuses", "Fields and buttons",
                 entries=(
-                    Entry("Client", "The client who can see the document. Required."),
+                    Entry("Audience",
+                          "Client Specific (one client) or All Clients (all portal users). "
+                          "Defaults to Client Specific."),
+                    Entry("Content type", "Uploaded file (a PDF) or External link (an HTTPS URL)."),
+                    Entry("Client", "The client who can see the resource. Required for Client Specific audience."),
                     Entry("Document name", "The title customers see. Required."),
-                    Entry("PDF file", "A PDF of up to 20 MB. Required."),
-                    Entry("Upload document", "Makes the PDF available to eligible users for that client."),
+                    Entry("PDF file", "A PDF of up to 20 MB. Required for uploaded files."),
+                    Entry("External URL", "The destination URL for an external link."),
+                    Entry("External URL (HTTPS only)", "URL validation note — only HTTPS addresses are accepted."),
+                    Entry("Upload document", "Makes the PDF available to eligible users."),
                     Entry("Replace file", "Chooses a new PDF for this document."),
-                    Entry("Save", "Saves changes to the name or description."),
+                    Entry("Save", "Saves changes to the name, description, audience, or external URL."),
                 ),
             ),
             Block(

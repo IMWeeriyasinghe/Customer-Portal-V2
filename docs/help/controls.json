@@ -516,6 +516,16 @@
  },
  {
   "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "a",
+  "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "a",
+  "label": "Open …"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
   "kind": "button",
   "label": "Cancel"
  },
@@ -557,12 +567,12 @@
  {
   "file": "components/admin/ClientDocumentsSection.tsx",
   "kind": "button",
-  "label": "Try again"
+  "label": "Saving… / Add link / Upload document"
  },
  {
   "file": "components/admin/ClientDocumentsSection.tsx",
   "kind": "button",
-  "label": "Uploading… / Upload document"
+  "label": "Try again"
  },
  {
   "file": "components/admin/ClientDocumentsSection.tsx",
@@ -588,6 +598,31 @@
   "file": "components/admin/ClientDocumentsSection.tsx",
   "kind": "input:text",
   "label": "Search documents"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:url",
+  "label": "External URL"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "input:url",
+  "label": "External URL (HTTPS only)"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "select",
+  "label": "Audience"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "select",
+  "label": "Content type"
+ },
+ {
+  "file": "components/admin/ClientDocumentsSection.tsx",
+  "kind": "select",
+  "label": "Filter by audience"
  },
  {
   "file": "components/admin/ClientDocumentsSection.tsx",
@@ -2088,6 +2123,11 @@
   "file": "components/help/TourButtons.tsx",
   "kind": "button",
   "label": "Take the guided tour"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "a",
+  "label": "Open Link ↗"
  },
  {
   "file": "components/services/BrochuresView.tsx",
