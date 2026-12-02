@@ -371,26 +371,36 @@ export interface ClientDocument {
   id: string;
   title: string;
   description: string | null;
+  audience: "client_specific" | "all_clients";
+  resource_type: "uploaded_file" | "external_link";
+  /** Only present for external_link resources */
+  external_url: string | null;
   uploaded_at: string;
   updated_at: string;
-  size_bytes: number;
+  /** Only present for uploaded_file resources */
+  size_bytes: number | null;
 }
 
 export interface ClientDocumentGroup {
-  client_id: string;
+  /** null for the "All Clients" group */
+  client_id: string | null;
   client_name: string;
   documents: ClientDocument[];
 }
 
 export interface AdminClientDocument {
   id: string;
-  client_id: string;
-  client_name: string;
+  client_id: string | null;
+  client_name: string | null;
   title: string;
   description: string | null;
-  original_filename: string;
-  size_bytes: number;
-  sha256: string;
+  audience: "client_specific" | "all_clients";
+  resource_type: "uploaded_file" | "external_link";
+  external_url: string | null;
+  /** Only present for uploaded_file resources */
+  original_filename: string | null;
+  size_bytes: number | null;
+  sha256: string | null;
   uploaded_at: string;
   updated_at: string;
   uploaded_by_label: string | null;
@@ -2567,10 +2577,11 @@ export const api = {
     apiFetchBlob(`/api/v1/client-documents/${id}/content?disposition=${disposition}`, auth),
   listAdminClientDocuments: (
     auth: AuthHeaders,
-    opts: { clientId?: string; q?: string; page?: number; pageSize?: number } = {},
+    opts: { clientId?: string; audience?: "client_specific" | "all_clients"; q?: string; page?: number; pageSize?: number } = {},
   ) => {
     const p = new URLSearchParams();
     if (opts.clientId) p.set("client_id", opts.clientId);
+    if (opts.audience) p.set("audience", opts.audience);
     if (opts.q) p.set("q", opts.q);
     if (opts.page) p.set("page", String(opts.page));
     if (opts.pageSize) p.set("page_size", String(opts.pageSize));
@@ -2583,16 +2594,37 @@ export const api = {
     apiFetchBlob(`/api/v1/admin/client-documents/${id}/content?disposition=${disposition}`, auth),
   uploadClientDocument: (
     auth: AuthHeaders,
-    input: { clientId: string; title: string; description?: string; file: File },
-  ) =>
-    apiMultipart<AdminClientDocument>(
+    input: {
+      clientId?: string;
+      title: string;
+      description?: string;
+      audience: "client_specific" | "all_clients";
+      resourceType: "uploaded_file" | "external_link";
+      externalUrl?: string;
+      file?: File;
+    },
+  ) => {
+    const fields: Record<string, string> = {
+      title: input.title,
+      description: input.description ?? "",
+      audience: input.audience,
+      resource_type: input.resourceType,
+    };
+    if (input.clientId) fields.client_id = input.clientId;
+    if (input.externalUrl) fields.external_url = input.externalUrl;
+    return apiMultipart<AdminClientDocument>(
       "/api/v1/admin/client-documents",
       auth,
       "POST",
-      { client_id: input.clientId, title: input.title, description: input.description ?? "" },
+      fields,
       input.file,
-    ),
-  updateClientDocument: (auth: AuthHeaders, id: string, input: { title?: string; description?: string | null }) =>
+    );
+  },
+  updateClientDocument: (
+    auth: AuthHeaders,
+    id: string,
+    input: { title?: string; description?: string | null; audience?: string; client_id?: string | null; external_url?: string },
+  ) =>
     apiFetch<AdminClientDocument>(`/api/v1/admin/client-documents/${id}`, auth, { method: "PATCH", body: input }),
   replaceClientDocumentFile: (auth: AuthHeaders, id: string, file: File) =>
     apiMultipart<AdminClientDocument>(`/api/v1/admin/client-documents/${id}/file`, auth, "PUT", {}, file),

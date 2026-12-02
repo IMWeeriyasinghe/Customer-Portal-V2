@@ -110,31 +110,44 @@ ARTICLES: tuple[Article, ...] = (
     ),
     Article(
         id="brochures",
-        title="View and download brochures and documents",
-        summary="Open or download the PDFs shared with your organisation.",
+        title="View brochures, documents and links",
+        summary="Open or download PDFs, or follow external links shared with your organisation.",
         category="client-services",
-        answer="Open Client Services, choose Brochures & Documents, then select View or Download.",
+        answer=(
+            "Open Client Services, choose Brochures & Documents. "
+            "PDFs have View and Download buttons; external links have an Open Link button."
+        ),
         feature_ids=("brochures",),
         applies=_BROCHURES,
-        keywords=("brochure", "download a document", "client documents", "company documents"),
+        keywords=(
+            "brochure", "download a document", "client documents", "company documents",
+            "external link", "open link", "all clients", "shared resource",
+        ),
         synonyms=(
             "open a company document", "read a brochure", "find a document", "shared documents",
             "save a pdf", "documents from dijital team", "view a shared file", "company brochures",
-            "information documents",
+            "information documents", "open an external link", "resource for all users",
         ),
-        questions=("How do I download a document?", "Where are my company documents?", "How do I find brochures?"),
+        questions=(
+            "How do I download a document?",
+            "Where are my company documents?",
+            "How do I find brochures?",
+            "How do I open an external link in Brochures?",
+        ),
         popular=True,
         order=20,
         introduced_in="2.16.0",
         blocks=(
-            Block("steps", "steps", "Open a document", steps=(
+            Block("steps", "steps", "Open a document or link", steps=(
                 "Open Client Services and choose Brochures & Documents.",
                 "If you can see more than one client, choose one from the Client list or keep All clients.",
-                "Select View to open the PDF, or Download to save it.",
+                "For a PDF, select View to open it or Download to save it.",
+                "For an external link, select Open Link — it opens in a new tab.",
             )),
             Block("brochures-figure", "figure", "See it on screen", figure_id="brochures"),
             Block("access", "note", "What you can see", paragraphs=(
-                "Documents are shown only for the client organisations you are eligible to view.",
+                "Documents shared with All Clients are visible to all portal users. "
+                "Client-specific documents are shown only for the client organisations you are eligible to view.",
             )),
             Block("troubleshooting", "troubleshooting", "If a document is missing or won't open", entries=(
                 Entry("No documents have been shared yet",

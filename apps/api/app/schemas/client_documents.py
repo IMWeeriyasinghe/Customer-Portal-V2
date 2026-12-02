@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -10,13 +11,18 @@ class ClientDocumentOut(BaseModel):
     id: uuid.UUID
     title: str
     description: str | None = None
+    audience: str
+    resource_type: str
+    # Only present for external_link resources
+    external_url: str | None = None
+    # Only present for uploaded_file resources
     uploaded_at: datetime
     updated_at: datetime
-    size_bytes: int
+    size_bytes: int | None = None
 
 
 class ClientDocumentGroupOut(BaseModel):
-    client_id: uuid.UUID
+    client_id: uuid.UUID | None
     client_name: str
     documents: list[ClientDocumentOut]
 
@@ -25,18 +31,22 @@ class AdminClientDocumentOut(BaseModel):
     """Management projection (client_documents.manage only)."""
 
     id: uuid.UUID
-    client_id: uuid.UUID
-    client_name: str
+    client_id: uuid.UUID | None = None
+    client_name: str | None = None
     title: str
     description: str | None = None
-    original_filename: str
-    size_bytes: int
-    sha256: str
+    audience: str
+    resource_type: str
+    external_url: str | None = None
+    # Uploaded-file fields (null for external_link)
+    original_filename: str | None = None
+    size_bytes: int | None = None
+    sha256: str | None = None
+    file_replaced_at: datetime | None = None
     uploaded_at: datetime
     updated_at: datetime
     uploaded_by_label: str | None = None
     updated_by_label: str | None = None
-    file_replaced_at: datetime | None = None
 
 
 class AdminClientDocumentPage(BaseModel):
@@ -49,6 +59,11 @@ class AdminClientDocumentPage(BaseModel):
 class ClientDocumentMetadataUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=1000)
+    audience: Literal["client_specific", "all_clients"] | None = None
+    # client_id may be changed when switching between audiences
+    client_id: uuid.UUID | None = None
+    # external_url may be updated for external_link resources
+    external_url: str | None = Field(default=None, max_length=2048)
 
 
 class DocumentClientOption(BaseModel):

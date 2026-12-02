@@ -53,6 +53,49 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.27.0",
+        title="Brochures & Documents: audience and external links",
+        summary=(
+            "Share resources with every portal user at once using All Clients audience, "
+            "and add external links alongside uploaded PDFs."
+        ),
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.27.0-all-clients-audience",
+                title="Share a resource with all portal users",
+                description=(
+                    "New All Clients audience lets admins publish a document or link so it appears "
+                    "for every authenticated portal user, not just users linked to a specific client."
+                ),
+                category="client-services",
+                icon="document",
+                applies=Applicability(
+                    assignment_types=(CLIENT_USER, CLIENT_MANAGER, DIJI_CS),
+                    requires_settings=_DOCS_ON,
+                ),
+                route="/services/brochures",
+                doc_section_id="brochures",
+            ),
+            Feature(
+                id="wn-2.27.0-external-links",
+                title="Add external links to Brochures & Documents",
+                description=(
+                    "Admins can now add an external HTTPS link as a resource — users open it "
+                    "directly from the Brochures & Documents page without downloading a file."
+                ),
+                category="client-services",
+                icon="link",
+                applies=Applicability(
+                    assignment_types=(CLIENT_USER, CLIENT_MANAGER, DIJI_CS),
+                    requires_settings=_DOCS_ON,
+                ),
+                route="/services/brochures",
+                doc_section_id="brochures",
+            ),
+        ),
+    ),
+    Release(
         version="2.26.0",
         title="Help Centre and Portal Assistant",
         summary="Find step-by-step help for the features you use, or ask the new Portal Assistant.",

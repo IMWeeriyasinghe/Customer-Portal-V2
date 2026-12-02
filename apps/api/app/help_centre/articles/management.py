@@ -568,37 +568,51 @@ ARTICLES: tuple[Article, ...] = (
     ),
     Article(
         id="workflow-client-document",
-        title="Workflow: Share a document with a client",
-        summary="Upload a PDF for the right client and check it safely.",
+        title="Workflow: Share a document or link with clients",
+        summary="Upload a PDF or add an external link, choosing the right audience.",
         category="workflows",
         answer=(
-            "Check the PDF and client, then upload it in Client Documents. Open it from the list to check it."
+            "Open Management then Client Documents. Choose the audience (Client Specific or All Clients), "
+            "the content type (uploaded file or external link), and complete the form."
         ),
         feature_ids=("client-documents",),
         applies=Applicability(
             any_permissions=(p.PERM_CLIENT_DOCUMENTS_MANAGE,), requires_settings=("client_documents_enabled",)
         ),
-        keywords=("share document", "share pdf with client"),
+        keywords=("share document", "share pdf with client", "add external link", "all clients resource"),
         synonyms=(
             "send a client a document", "give a client a brochure", "uploaded to the wrong client",
             "publish a client document safely", "document shared by mistake", "sent the wrong pdf",
             "wrong client document", "make a pdf available to a client",
+            "share a link with all users", "publish a resource for everyone",
         ),
-        questions=("How do I share a document with a client?",
-                   "How do I make sure a document reaches the right client?",
-                   "What if I shared the wrong document?"),
+        questions=(
+            "How do I share a document with a client?",
+            "How do I make sure a document reaches the right client?",
+            "What if I shared the wrong document?",
+            "How do I add an external link to Brochures & Documents?",
+            "How do I share something with all portal users?",
+        ),
         related=("client-documents-manage",),
         workflow=True,
         order=50,
         blocks=(
-            Block("steps", "steps", "Share the document", steps=(
-                "Check that the PDF is approved for that client and has no information about anyone else.",
+            Block("steps-file", "steps", "Upload a PDF", steps=(
+                "Check that the PDF is approved and has no information about anyone else.",
                 "Open Management, then Client Documents.",
-                "Choose the client, enter a clear name, choose the PDF and select Upload document.",
-                "Find it under the correct client, then select View to check the file.",
+                "Set Audience to Client Specific and choose the client, or All Clients to share with everyone.",
+                "Set Content type to Uploaded file, enter a clear name, choose the PDF and "
+                "select Upload document.",
+                "Find it in the list, then select View to check the file.",
             )),
-            Block("wrong", "warning", "If it is the wrong file or client", paragraphs=(
-                "Remove it immediately. Someone may already have downloaded it, so follow your "
+            Block("steps-link", "steps", "Add an external link", steps=(
+                "Open Management, then Client Documents.",
+                "Set Audience (Client Specific for one client, All Clients for all portal users).",
+                "Set Content type to External link, enter the name and the HTTPS URL, then select Add link.",
+                "Find it in the list and select Open to verify the link.",
+            )),
+            Block("wrong", "warning", "If it is the wrong file, client or audience", paragraphs=(
+                "Remove it immediately. Someone may already have downloaded or opened it, so follow your "
                 "organisation's privacy incident process.",
             )),
         ),
