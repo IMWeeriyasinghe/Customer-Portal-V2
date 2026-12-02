@@ -1,34 +1,53 @@
 """
-Client Services - Brochures & Documents (v2.16.0).
+Client Services - Brochures & Documents (v2.16.0, extended v2.26.0).
 
 Two routers:
 
 * `router` (/client-documents) - client-facing, read-only. View-As-aware
-  (get_scope / get_permissions), so an administrator previewing a client
-  user sees exactly that user's documents. Every list and content read is
-  limited to app/services/client_services.py::document_eligible_client_ids -
-  a document of any other client is indistinguishable from a missing one
-  (404), never a 403 that would confirm it exists.
+  (get_scope / get_permissions). Returns:
+  - client_specific documents: limited to document_eligible_client_ids
+  - all_clients documents: visible to any user with PERM_CLIENT_DOCUMENTS_VIEW
 
 * `admin_router` (/admin/client-documents) - Dijital Team management, gated on
   client_documents.manage for the REAL signed-in actor (require_permission),
   with every write refused during View-As.
 
-Storage: app/services/content_storage.py::get_document_storage - a separate
-private container/directory that the any-authenticated-user dashboard media
-proxy cannot read. Files are only ever streamed through these endpoints;
-no blob or SAS URL is ever handed to a browser.
+Content types (resource_type):
+- uploaded_file: PDF stored in the private client-documents blob store. File
+  bytes are only ever streamed through these endpoints; no blob or SAS URL is
+  handed to a browser.
+- external_link: validated HTTPS URL stored in external_url. The URL is never
+  fetched by the backend; it is returned to authenticated users who may open
+  it themselves. Only HTTPS is accepted; javascript:, data:, file: and other
+  unsafe schemes are rejected.
 
-Failure handling (no customer-visible metadata may point at a missing file):
-- upload: blob written first, then the row committed; if the commit fails the
-  new blob is deleted again. A blob write failure leaves no row (503).
-- replace: new blob written under a NEW name, row updated and committed, and
-  only then the old blob deleted. Any failure before the commit leaves the old
-  file and row untouched (and removes the new blob). A failed post-commit
-  cleanup only leaves an unreferenced blob, never a broken document; it is
-  logged and recorded on the audit event for manual cleanup.
-- delete: soft delete (row kept, deleted_at set) committed first, then the
-  blob removed best-effort, with the same logging on failure.
+Audience:
+- client_specific: visible only to users with an active document-eligible
+  relationship to the specific client_id.
+- all_clients: visible to any authenticated user with PERM_CLIENT_DOCUMENTS_VIEW,
+  regardless of client relationships. client_id is null for these resources.
+  Backend enforces this — the client_id check is bypassed server-side, not
+  merely suppressed in the frontend.
+
+Security:
+- Audience restrictions are enforced at the backend. A direct API request for
+  an all_clients resource by an eligible user succeeds; a request for a
+  client_specific resource by a user without an active eligible relationship
+  returns 404 (never 403, to avoid confirming existence).
+- External URLs are validated (HTTPS only, no unsafe schemes) on write. The
+  backend never fetches external URLs.
+- noopener/noreferrer protection is a frontend concern for link rendering;
+  the backend returns the URL as a plain string.
+- No blob or SAS URLs are ever exposed; uploaded files are streamed through
+  authenticated endpoints only.
+
+Failure handling (uploaded_file resources):
+- upload: blob written first, then the row committed; on commit failure the
+  new blob is deleted again.
+- replace: new blob written under a NEW name, row updated and committed, only
+  then the old blob deleted. Any failure before the commit leaves the old file
+  unchanged.
+- delete: soft delete committed first, then the blob removed best-effort.
 """
 import hashlib
 import logging
@@ -36,10 +55,10 @@ import re
 import unicodedata
 import uuid
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import false, func, true
+from sqlalchemy import false, func, or_, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -51,7 +70,13 @@ from app.api.deps import (
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.models.client import Client
-from app.models.client_document import ClientDocument
+from app.models.client_document import (
+    AUDIENCE_ALL_CLIENTS,
+    AUDIENCE_CLIENT_SPECIFIC,
+    RESOURCE_TYPE_EXTERNAL_LINK,
+    RESOURCE_TYPE_UPLOADED_FILE,
+    ClientDocument,
+)
 from app.models.rbac import PERM_CLIENT_DOCUMENTS_MANAGE
 from app.models.user import User
 from app.schemas.client_documents import (
@@ -76,6 +101,12 @@ admin_router = APIRouter(prefix="/admin/client-documents", tags=["admin", "clien
 
 _NOT_FOUND = "Document not found"
 _ADMIN_PAGE_SIZE_MAX = 100
+_MAX_URL_LENGTH = 2048
+_SAFE_URL_SCHEMES = frozenset({"https"})
+_UNSAFE_URL_SCHEMES = frozenset({"javascript", "data", "file", "ftp", "vbscript"})
+
+_ALL_CLIENTS_GROUP_ID = "all_clients"
+_ALL_CLIENTS_GROUP_NAME = "All Clients"
 
 
 # --------------------------------------------------------------------------- #
@@ -87,9 +118,7 @@ def _require_enabled(settings: Settings) -> None:
 
 
 def _content_disposition(disposition: str, filename: str) -> str:
-    """RFC 6266/5987: an ASCII-safe fallback plus the exact UTF-8 name. The
-    stored name is admin-supplied display text, so strip anything that could
-    break out of the header (quotes, backslashes, control characters)."""
+    """RFC 6266/5987: an ASCII-safe fallback plus the exact UTF-8 name."""
     name = filename.strip() or "document.pdf"
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
@@ -103,21 +132,19 @@ def _pdf_response(doc: ClientDocument, body: bytes, disposition: str) -> Respons
         content=body,
         media_type=PDF_CONTENT_TYPE,
         headers={
-            "Content-Disposition": _content_disposition(disposition, doc.original_filename),
+            "Content-Disposition": _content_disposition(disposition, doc.original_filename or "document.pdf"),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
-            # Rendered as a document (inline view), the response gets no
-            # script/same-origin privileges even if opened directly.
             "Content-Security-Policy": "sandbox",
         },
     )
 
 
 def _read_document_bytes(doc: ClientDocument, settings: Settings) -> bytes:
+    if not doc.storage_object_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     body = get_document_storage(settings).read(doc.storage_object_name)
     if body is None:
-        # Metadata without a file should never happen (see module docstring);
-        # treat it as unavailable rather than serving anything else.
         logger.error("client_document %s: stored object missing", doc.id)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     return body
@@ -139,6 +166,43 @@ async def _read_validated_pdf(file: UploadFile, settings: Settings) -> bytes:
             detail="Only complete PDF files are accepted.",
         )
     return body
+
+
+def _validate_external_url(url: str) -> str:
+    """Validate and return the URL. Only HTTPS is accepted; unsafe schemes raise 422."""
+    url = (url or "").strip()
+    if not url:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An external URL is required.",
+        )
+    if len(url) > _MAX_URL_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"The URL is too long (maximum {_MAX_URL_LENGTH} characters).",
+        )
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The URL is not valid."
+        ) from None
+    scheme = (parsed.scheme or "").lower()
+    if scheme in _UNSAFE_URL_SCHEMES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This URL scheme is not allowed for security reasons.",
+        )
+    if scheme not in _SAFE_URL_SCHEMES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only HTTPS URLs are accepted.",
+        )
+    if not parsed.netloc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The URL is not valid."
+        )
+    return url
 
 
 def _store_new_object(body: bytes, settings: Settings) -> str:
@@ -164,13 +228,10 @@ def _delete_object_best_effort(name: str, settings: Settings) -> bool:
 
 
 def _record_cleanup_failure(db: Session, actor_id: uuid.UUID, doc: ClientDocument, object_name: str) -> None:
-    """Audit rows are append-only, so a failed post-commit blob cleanup gets
-    its own event (never an edit of the original one). The document itself
-    is already consistent; this only flags an unreferenced object to remove."""
     record_audit_event(
         db, actor_user_id=actor_id, action="client_document.storage_cleanup_failed",
         correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
-        details={"client_id": str(doc.client_id), "unreferenced_object": object_name},
+        details={"client_id": str(doc.client_id) if doc.client_id else None, "unreferenced_object": object_name},
     )
 
 
@@ -205,17 +266,21 @@ def _labels(db: Session, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
 
 
 def _admin_out(db: Session, docs: list[ClientDocument]) -> list[AdminClientDocumentOut]:
-    client_names = dict(
-        db.query(Client.id, Client.name).filter(Client.id.in_({d.client_id for d in docs})).all()
-    ) if docs else {}
+    client_ids = {d.client_id for d in docs if d.client_id is not None}
+    client_names: dict[uuid.UUID, str] = dict(
+        db.query(Client.id, Client.name).filter(Client.id.in_(client_ids)).all()
+    ) if client_ids else {}
     labels = _labels(db, {d.uploaded_by_user_id for d in docs} | {d.updated_by_user_id for d in docs})
     return [
         AdminClientDocumentOut(
             id=d.id,
             client_id=d.client_id,
-            client_name=client_names.get(d.client_id, ""),
+            client_name=client_names.get(d.client_id) if d.client_id else None,
             title=d.title,
             description=d.description,
+            audience=d.audience,
+            resource_type=d.resource_type,
+            external_url=d.external_url,
             original_filename=d.original_filename,
             size_bytes=d.size_bytes,
             sha256=d.sha256,
@@ -239,8 +304,6 @@ def _live_document(db: Session, document_id: uuid.UUID) -> ClientDocument | None
 
 def _eligible_client_for_upload(db: Session, client_id: uuid.UUID) -> Client:
     client = db.query(Client).filter(Client.id == client_id).first()
-    # Documents are only ever visible for active external clients, so never
-    # accept one that no client user could see.
     if (
         client is None
         or not client.is_active
@@ -252,6 +315,20 @@ def _eligible_client_for_upload(db: Session, client_id: uuid.UUID) -> Client:
             detail="Client not found, inactive, or not an external client.",
         )
     return client
+
+
+def _doc_to_client_out(d: ClientDocument) -> ClientDocumentOut:
+    return ClientDocumentOut(
+        id=d.id,
+        title=d.title,
+        description=d.description,
+        audience=d.audience,
+        resource_type=d.resource_type,
+        external_url=d.external_url,
+        uploaded_at=d.created_at,
+        updated_at=d.updated_at,
+        size_bytes=d.size_bytes,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -267,36 +344,82 @@ def list_my_client_documents(
 ) -> list[ClientDocumentGroupOut]:
     _require_enabled(settings)
     eligible = document_eligible_client_ids(db, scope, permissions, settings)
+
+    # Build filter: include all_clients docs + client_specific docs for eligible clients
     if client_id is not None:
         if client_id not in eligible:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
-        eligible = {client_id}
-    if not eligible:
-        return []
+        # When filtering to one client: show that client's docs + all_clients docs
+        docs_filter = or_(
+            ClientDocument.client_id == client_id,
+            ClientDocument.audience == AUDIENCE_ALL_CLIENTS,
+        )
+    elif eligible:
+        docs_filter = or_(
+            ClientDocument.client_id.in_(eligible),
+            ClientDocument.audience == AUDIENCE_ALL_CLIENTS,
+        )
+    else:
+        # No eligible clients — show only all_clients docs if the user has the permission
+        from app.models.rbac import PERM_CLIENT_DOCUMENTS_VIEW
+        if not permissions.has(PERM_CLIENT_DOCUMENTS_VIEW):
+            return []
+        docs_filter = ClientDocument.audience == AUDIENCE_ALL_CLIENTS
 
-    clients = db.query(Client.id, Client.name).filter(Client.id.in_(eligible)).all()
     docs = (
         db.query(ClientDocument)
-        .filter(ClientDocument.client_id.in_(eligible), ClientDocument.deleted_at.is_(None))
+        .filter(ClientDocument.deleted_at.is_(None), docs_filter)
         .order_by(ClientDocument.created_at.desc())
         .all()
     )
-    by_client: dict[uuid.UUID, list[ClientDocumentOut]] = {c.id: [] for c in clients}
+
+    # Collect client names for client_specific docs
+    seen_client_ids = {d.client_id for d in docs if d.client_id is not None}
+    if client_id is not None:
+        display_clients = list(
+            db.query(Client.id, Client.name).filter(Client.id == client_id).all()
+        )
+    else:
+        display_clients = list(
+            db.query(Client.id, Client.name).filter(Client.id.in_(seen_client_ids)).all()
+        ) if seen_client_ids else []
+
+    # Group documents
+    by_client: dict[uuid.UUID, list[ClientDocumentOut]] = {c.id: [] for c in display_clients}
+    all_clients_docs: list[ClientDocumentOut] = []
+
     for d in docs:
-        by_client[d.client_id].append(
-            ClientDocumentOut(
-                id=d.id,
-                title=d.title,
-                description=d.description,
-                uploaded_at=d.created_at,
-                updated_at=d.updated_at,
-                size_bytes=d.size_bytes,
+        doc_out = _doc_to_client_out(d)
+        if d.audience == AUDIENCE_ALL_CLIENTS:
+            all_clients_docs.append(doc_out)
+        elif d.client_id is not None and d.client_id in by_client:
+            by_client[d.client_id].append(doc_out)
+
+    groups: list[ClientDocumentGroupOut] = []
+
+    # All Clients group first (if any)
+    if all_clients_docs:
+        groups.append(
+            ClientDocumentGroupOut(
+                client_id=None,
+                client_name=_ALL_CLIENTS_GROUP_NAME,
+                documents=all_clients_docs,
             )
         )
-    return [
-        ClientDocumentGroupOut(client_id=c.id, client_name=c.name, documents=by_client[c.id])
-        for c in sorted(clients, key=lambda c: c.name.lower())
-    ]
+
+    # Client-specific groups, sorted by name
+    for c in sorted(display_clients, key=lambda c: c.name.lower()):
+        docs_for_client = by_client.get(c.id, [])
+        if docs_for_client:
+            groups.append(
+                ClientDocumentGroupOut(
+                    client_id=c.id,
+                    client_name=c.name,
+                    documents=docs_for_client,
+                )
+            )
+
+    return groups
 
 
 @router.get("/{document_id}/content")
@@ -310,8 +433,27 @@ def read_my_client_document(
 ) -> Response:
     _require_enabled(settings)
     doc = _live_document(db, document_id)
-    if doc is None or doc.client_id not in document_eligible_client_ids(db, scope, permissions, settings):
+    if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+
+    if doc.resource_type == RESOURCE_TYPE_EXTERNAL_LINK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This document is an external link and has no downloadable content.",
+        )
+
+    # Authorization: all_clients docs are accessible to any user with the permission;
+    # client_specific docs are limited to users with an eligible relationship.
+    if doc.audience == AUDIENCE_CLIENT_SPECIFIC:
+        eligible = document_eligible_client_ids(db, scope, permissions, settings)
+        if doc.client_id not in eligible:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    else:
+        # all_clients: check base permission only (document_eligible_client_ids checks it too)
+        from app.models.rbac import PERM_CLIENT_DOCUMENTS_VIEW
+        if not permissions.has(PERM_CLIENT_DOCUMENTS_VIEW):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+
     return _pdf_response(doc, _read_document_bytes(doc, settings), disposition)
 
 
@@ -327,9 +469,7 @@ def admin_list_document_clients(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[DocumentClientOption]:
-    """The clients a document may be uploaded for (active, external) - its own
-    narrow picker so client_documents.manage never needs /admin/clients/lookup
-    (gated on access/team permissions this capability must not imply)."""
+    """Active external clients available for client_specific documents."""
     _require_enabled(settings)
     rows = (
         db.query(Client.id, Client.name)
@@ -347,6 +487,7 @@ def admin_list_document_clients(
 @admin_router.get("", response_model=AdminClientDocumentPage)
 def admin_list_client_documents(
     client_id: uuid.UUID | None = Query(default=None),
+    audience: str | None = Query(default=None, pattern="^(client_specific|all_clients)$"),
     q: str | None = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=_ADMIN_PAGE_SIZE_MAX),
@@ -358,6 +499,8 @@ def admin_list_client_documents(
     query = db.query(ClientDocument).filter(ClientDocument.deleted_at.is_(None))
     if client_id is not None:
         query = query.filter(ClientDocument.client_id == client_id)
+    if audience is not None:
+        query = query.filter(ClientDocument.audience == audience)
     if q and q.strip():
         term = f"%{q.strip().lower()}%"
         query = query.filter(func.lower(ClientDocument.title).like(term))
@@ -383,15 +526,23 @@ def admin_read_client_document(
     doc = _live_document(db, document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if doc.resource_type == RESOURCE_TYPE_EXTERNAL_LINK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This document is an external link and has no downloadable content.",
+        )
     return _pdf_response(doc, _read_document_bytes(doc, settings), disposition)
 
 
 @admin_router.post("", response_model=AdminClientDocumentOut, status_code=status.HTTP_201_CREATED)
 async def admin_upload_client_document(
-    client_id: uuid.UUID = Form(...),
+    client_id: uuid.UUID | None = Form(default=None),
     title: str = Form(...),
     description: str | None = Form(default=None),
-    file: UploadFile = File(...),
+    audience: str = Form(default=AUDIENCE_CLIENT_SPECIFIC, pattern="^(client_specific|all_clients)$"),
+    resource_type: str = Form(default=RESOURCE_TYPE_UPLOADED_FILE, pattern="^(uploaded_file|external_link)$"),
+    external_url: str | None = Form(default=None),
+    file: UploadFile | None = File(default=None),
     admin: User = Depends(_manage),
     _view_as_guard: None = Depends(require_no_active_view_as),
     db: Session = Depends(get_db),
@@ -400,14 +551,63 @@ async def admin_upload_client_document(
     _require_enabled(settings)
     clean_title = _clean_title(title)
     clean_description = _clean_description(description)
-    client = _eligible_client_for_upload(db, client_id)
-    body = await _read_validated_pdf(file, settings)
 
+    # Audience-specific validation
+    client: Client | None = None
+    if audience == AUDIENCE_CLIENT_SPECIFIC:
+        if client_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A client must be selected for client-specific documents.",
+            )
+        client = _eligible_client_for_upload(db, client_id)
+    # all_clients: client_id is ignored (stored as None)
+
+    # Resource-type-specific validation
+    if resource_type == RESOURCE_TYPE_EXTERNAL_LINK:
+        clean_url = _validate_external_url(external_url or "")
+        doc = ClientDocument(
+            client_id=client.id if client else None,
+            title=clean_title,
+            description=clean_description,
+            audience=audience,
+            resource_type=RESOURCE_TYPE_EXTERNAL_LINK,
+            external_url=clean_url,
+            uploaded_by_user_id=admin.id,
+        )
+        try:
+            db.add(doc)
+            db.flush()
+            record_audit_event(
+                db, actor_user_id=admin.id, action="client_document.link_created",
+                correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
+                details={
+                    "client_id": str(client.id) if client else None,
+                    "audience": audience, "title": clean_title,
+                },
+                commit=False,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        db.refresh(doc)
+        return _admin_out(db, [doc])[0]
+
+    # uploaded_file
+    if file is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A PDF file is required for uploaded-file documents.",
+        )
+    body = await _read_validated_pdf(file, settings)
     object_name = _store_new_object(body, settings)
     doc = ClientDocument(
-        client_id=client.id,
+        client_id=client.id if client else None,
         title=clean_title,
         description=clean_description,
+        audience=audience,
+        resource_type=RESOURCE_TYPE_UPLOADED_FILE,
         original_filename=(file.filename or "document.pdf")[:255],
         storage_object_name=object_name,
         content_type=PDF_CONTENT_TYPE,
@@ -422,7 +622,8 @@ async def admin_upload_client_document(
             db, actor_user_id=admin.id, action="client_document.uploaded",
             correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
             details={
-                "client_id": str(client.id), "client_name": client.name, "title": clean_title,
+                "client_id": str(client.id) if client else None,
+                "audience": audience, "title": clean_title,
                 "size_bytes": len(body), "sha256": doc.sha256,
             },
             commit=False,
@@ -449,24 +650,62 @@ def admin_update_client_document(
     doc = _live_document(db, document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
-    changes: dict[str, dict[str, str | None]] = {}
+    changes: dict[str, dict] = {}
     fields = payload.model_fields_set
+
     if "title" in fields and payload.title is not None:
         new_title = _clean_title(payload.title)
         if new_title != doc.title:
             changes["title"] = {"from": doc.title, "to": new_title}
             doc.title = new_title
+
     if "description" in fields:
         new_desc = _clean_description(payload.description)
         if new_desc != doc.description:
             changes["description"] = {"from": doc.description, "to": new_desc}
             doc.description = new_desc
+
+    if "audience" in fields and payload.audience is not None:
+        if payload.audience != doc.audience:
+            # Switching to all_clients: clear client_id
+            if payload.audience == AUDIENCE_ALL_CLIENTS:
+                changes["audience"] = {"from": doc.audience, "to": payload.audience}
+                changes["client_id"] = {"from": str(doc.client_id) if doc.client_id else None, "to": None}
+                doc.audience = AUDIENCE_ALL_CLIENTS
+                doc.client_id = None
+            # Switching to client_specific: require a client_id
+            else:
+                new_client_id = payload.client_id if "client_id" in fields else doc.client_id
+                if new_client_id is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail="A client_id is required when setting audience to client_specific.",
+                    )
+                _eligible_client_for_upload(db, new_client_id)
+                changes["audience"] = {"from": doc.audience, "to": payload.audience}
+                old_cid = str(doc.client_id) if doc.client_id else None
+                changes["client_id"] = {"from": old_cid, "to": str(new_client_id)}
+                doc.audience = AUDIENCE_CLIENT_SPECIFIC
+                doc.client_id = new_client_id
+
+    if "external_url" in fields and doc.resource_type == RESOURCE_TYPE_EXTERNAL_LINK:
+        if payload.external_url is not None:
+            new_url = _validate_external_url(payload.external_url)
+            if new_url != doc.external_url:
+                changes["external_url"] = {"from": doc.external_url, "to": new_url}
+                doc.external_url = new_url
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="external_url cannot be cleared on an external_link document.",
+            )
+
     if changes:
         doc.updated_by_user_id = admin.id
         record_audit_event(
             db, actor_user_id=admin.id, action="client_document.updated",
             correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
-            details={"client_id": str(doc.client_id), "changes": changes},
+            details={"client_id": str(doc.client_id) if doc.client_id else None, "changes": changes},
             commit=False,
         )
         db.commit()
@@ -487,13 +726,18 @@ async def admin_replace_client_document_file(
     doc = _live_document(db, document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if doc.resource_type == RESOURCE_TYPE_EXTERNAL_LINK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot replace a file on an external_link document.",
+        )
     body = await _read_validated_pdf(file, settings)
 
     new_object = _store_new_object(body, settings)
     old_object, old_sha = doc.storage_object_name, doc.sha256
     try:
         doc.storage_object_name = new_object
-        doc.original_filename = (file.filename or doc.original_filename)[:255]
+        doc.original_filename = (file.filename or doc.original_filename or "document.pdf")[:255]
         doc.size_bytes = len(body)
         doc.sha256 = hashlib.sha256(body).hexdigest()
         doc.file_replaced_at = datetime.now(UTC)
@@ -503,7 +747,7 @@ async def admin_replace_client_document_file(
             db, actor_user_id=admin.id, action="client_document.replaced",
             correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
             details={
-                "client_id": str(doc.client_id), "title": doc.title,
+                "client_id": str(doc.client_id) if doc.client_id else None, "title": doc.title,
                 "previous_sha256": old_sha, "sha256": doc.sha256, "size_bytes": len(body),
             },
             commit=False,
@@ -513,8 +757,7 @@ async def admin_replace_client_document_file(
         db.rollback()
         _delete_object_best_effort(new_object, settings)
         raise
-    # Only after the row points at the new file: remove the old one.
-    if not _delete_object_best_effort(old_object, settings):
+    if old_object and not _delete_object_best_effort(old_object, settings):
         _record_cleanup_failure(db, admin.id, doc, old_object)
     db.refresh(doc)
     return _admin_out(db, [doc])[0]
@@ -537,10 +780,14 @@ def admin_delete_client_document(
     record_audit_event(
         db, actor_user_id=admin.id, action="client_document.deleted",
         correlation_id=str(doc.id), target_type="client_document", target_id=str(doc.id),
-        details={"client_id": str(doc.client_id), "title": doc.title, "sha256": doc.sha256},
+        details={
+            "client_id": str(doc.client_id) if doc.client_id else None,
+            "title": doc.title, "sha256": doc.sha256,
+        },
         commit=False,
     )
     db.commit()
-    if not _delete_object_best_effort(doc.storage_object_name, settings):
-        _record_cleanup_failure(db, admin.id, doc, doc.storage_object_name)
+    if doc.resource_type == RESOURCE_TYPE_UPLOADED_FILE and doc.storage_object_name:
+        if not _delete_object_best_effort(doc.storage_object_name, settings):
+            _record_cleanup_failure(db, admin.id, doc, doc.storage_object_name)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

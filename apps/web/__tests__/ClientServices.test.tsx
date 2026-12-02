@@ -76,17 +76,25 @@ const GROUPS = [
     client_id: "c-a",
     client_name: "Acme Corp",
     documents: [
-      { id: "d1", title: "Acme brochure", description: "2027 range", uploaded_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z", size_bytes: 2048 },
+      { id: "d1", title: "Acme brochure", description: "2027 range", audience: "client_specific" as const, resource_type: "uploaded_file" as const, external_url: null, uploaded_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z", size_bytes: 2048 },
     ],
   },
   {
     client_id: "c-b",
     client_name: "Beta Logistics",
     documents: [
-      { id: "d2", title: "Beta guide", description: null, uploaded_at: "2026-11-02T00:00:00Z", updated_at: "2026-11-02T00:00:00Z", size_bytes: 4096 },
+      { id: "d2", title: "Beta guide", description: null, audience: "client_specific" as const, resource_type: "uploaded_file" as const, external_url: null, uploaded_at: "2026-11-02T00:00:00Z", updated_at: "2026-11-02T00:00:00Z", size_bytes: 4096 },
     ],
   },
 ];
+
+const ALL_CLIENTS_GROUP = {
+  client_id: null,
+  client_name: "All Clients",
+  documents: [
+    { id: "d3", title: "Global policy", description: "Visible to all", audience: "all_clients" as const, resource_type: "external_link" as const, external_url: "https://example.com/policy", uploaded_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z", size_bytes: null },
+  ],
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -154,10 +162,13 @@ describe("ServicesHub", () => {
 
 // ---- brochures ------------------------------------------------------------
 describe("BrochuresView", () => {
-  it("does not call the API for an ineligible user", () => {
+  it("fetches documents for all authenticated users (all_clients docs visible to anyone)", async () => {
+    // With audience support, all authenticated users may see all_clients docs
+    // so we always fetch; a user with no eligible clients gets an empty list.
+    mockServices = {};
+    vi.mocked(api.listClientDocuments).mockResolvedValue([]);
     render(<BrochuresView />);
-    expect(screen.getByText(/not available for your account/)).toBeInTheDocument();
-    expect(api.listClientDocuments).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.listClientDocuments).toHaveBeenCalled());
   });
 
   it("groups documents by client with a client filter for multi-client users", async () => {
@@ -221,6 +232,38 @@ describe("BrochuresView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download Acme brochure" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/no longer available/));
   });
+
+  it("renders an all_clients group with 'All Clients' heading and 'All Users' badge", async () => {
+    mockServices = { brochures: ["c-a"] };
+    vi.mocked(api.listClientDocuments).mockResolvedValue([ALL_CLIENTS_GROUP, GROUPS[0]]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByText("Global policy")).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "All Clients" })).toBeInTheDocument();
+    expect(screen.getByText("All Users")).toBeInTheDocument();
+    expect(screen.getByText("Acme brochure")).toBeInTheDocument();
+  });
+
+  it("renders an external_link document with 'Open Link' instead of View/Download buttons", async () => {
+    mockServices = {};
+    vi.mocked(api.listClientDocuments).mockResolvedValue([ALL_CLIENTS_GROUP]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByText("Global policy")).toBeInTheDocument());
+    const link = screen.getByRole("link", { name: /Open Link/i });
+    expect(link).toHaveAttribute("href", "https://example.com/policy");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
+    expect(screen.queryByRole("button", { name: /View|Download/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the client filter only for multi-client named groups (all_clients group excluded from count)", async () => {
+    // Only one named-client group → no filter even with the all_clients group present
+    mockServices = { brochures: ["c-a"] };
+    vi.mocked(api.listClientDocuments).mockResolvedValue([ALL_CLIENTS_GROUP, GROUPS[0]]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
+    expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
+  });
 });
 
 describe("downloadName", () => {
@@ -234,8 +277,16 @@ describe("downloadName", () => {
 // ---- management -----------------------------------------------------------
 const ADMIN_DOC = {
   id: "d1", client_id: "c-a", client_name: "Acme Corp", title: "Acme brochure", description: "2027 range",
+  audience: "client_specific" as const, resource_type: "uploaded_file" as const, external_url: null,
   original_filename: "acme.pdf", size_bytes: 2048, sha256: "x", uploaded_at: "2026-11-01T00:00:00Z",
   updated_at: "2026-11-01T00:00:00Z", uploaded_by_label: "Admin", updated_by_label: null, file_replaced_at: null,
+};
+
+const ADMIN_LINK_DOC = {
+  id: "d9", client_id: null, client_name: null, title: "Global policy link", description: null,
+  audience: "all_clients" as const, resource_type: "external_link" as const, external_url: "https://policy.example.com",
+  original_filename: null, size_bytes: null, sha256: null, uploaded_at: "2026-11-03T00:00:00Z",
+  updated_at: "2026-11-03T00:00:00Z", uploaded_by_label: "Admin", updated_by_label: null, file_replaced_at: null,
 };
 
 function pdfFile(name = "brochure.pdf", size = 10) {
@@ -281,7 +332,7 @@ describe("ClientDocumentsSection", () => {
         expect.objectContaining({ clientId: "c-b", title: "New guide" }),
       ),
     );
-    expect(await screen.findByText(/Uploaded “New guide”/)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(/Added .New guide./)).toHaveAttribute("role", "status");
     expect(api.listAdminClientDocuments).toHaveBeenCalledTimes(2);
   });
 
@@ -324,7 +375,11 @@ describe("ClientDocumentsSection", () => {
     fireEvent.change(screen.getByLabelText("Document name", { selector: "#edit-title-d1" }), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(api.updateClientDocument).toHaveBeenCalledWith({ Authorization: "Bearer fake" }, "d1", { title: "Renamed", description: "2027 range" }),
+      expect(api.updateClientDocument).toHaveBeenCalledWith(
+        { Authorization: "Bearer fake" },
+        "d1",
+        expect.objectContaining({ title: "Renamed", description: "2027 range" }),
+      ),
     );
 
     await waitFor(() => expect(screen.getByLabelText("Replace file for Acme brochure")).toBeInTheDocument());
@@ -344,6 +399,59 @@ describe("ClientDocumentsSection", () => {
     expect(screen.getByRole("button", { name: "Upload document" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Edit Acme brochure" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove Acme brochure" })).toBeDisabled();
+  });
+
+  it("adds an external link when resource type is 'external_link'", async () => {
+    vi.mocked(api.uploadClientDocument).mockResolvedValue({ ...ADMIN_LINK_DOC, id: "d10" });
+    renderSection();
+    await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
+
+    // Switch audience to All Clients
+    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "all_clients" } });
+    // Switch resource type to External link
+    fireEvent.change(screen.getByLabelText("Content type"), { target: { value: "external_link" } });
+
+    // Client picker should NOT appear for all_clients
+    expect(screen.queryByRole("combobox", { name: "Upload for client" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "Global policy link" } });
+    const urlInput = screen.getByLabelText(/URL/i);
+    fireEvent.change(urlInput, { target: { value: "https://policy.example.com" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add link" }));
+    await waitFor(() =>
+      expect(api.uploadClientDocument).toHaveBeenCalledWith(
+        { Authorization: "Bearer fake" },
+        expect.objectContaining({ audience: "all_clients", resourceType: "external_link", externalUrl: "https://policy.example.com" }),
+      ),
+    );
+  });
+
+  it("shows an 'Open ↗' link for external_link docs in the admin list", async () => {
+    vi.mocked(api.listAdminClientDocuments).mockResolvedValue({ items: [ADMIN_LINK_DOC], total: 1, page: 1, page_size: 25 });
+    renderSection();
+    await waitFor(() => expect(screen.getByText("Global policy link")).toBeInTheDocument());
+    const openLink = screen.getByRole("link", { name: /Open/i });
+    expect(openLink).toHaveAttribute("href", "https://policy.example.com");
+    expect(openLink).toHaveAttribute("target", "_blank");
+    expect(openLink).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    // Replace file button should NOT appear for external_link
+    expect(screen.queryByLabelText(/Replace file/)).not.toBeInTheDocument();
+  });
+
+  it("filters admin list by audience", async () => {
+    vi.mocked(api.listAdminClientDocuments).mockResolvedValue({ items: [ADMIN_DOC], total: 1, page: 1, page_size: 25 });
+    renderSection();
+    await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
+
+    const audienceFilter = screen.getByRole("combobox", { name: "Filter by audience" });
+    fireEvent.change(audienceFilter, { target: { value: "all_clients" } });
+    await waitFor(() =>
+      expect(api.listAdminClientDocuments).toHaveBeenLastCalledWith(
+        { Authorization: "Bearer fake" },
+        expect.objectContaining({ audience: "all_clients" }),
+      ),
+    );
   });
 
   it("ignores a stale list response that resolves after a newer one", async () => {
@@ -396,7 +504,7 @@ describe("ClientDocumentsSection client picker", () => {
   it("explains a legitimately empty client list", async () => {
     vi.mocked(api.listDocumentClients).mockResolvedValue([]);
     renderSection();
-    expect(await screen.findByText("There are no active external clients to upload documents for.")).toBeInTheDocument();
+    expect(await screen.findByText("There are no active external clients.")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Upload for client" })).toHaveAttribute("placeholder", "No eligible clients");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

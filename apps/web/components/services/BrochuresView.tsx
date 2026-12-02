@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
-import { api, ApiError, clientServiceClientIds, type ClientDocument, type ClientDocumentGroup } from "@/lib/api";
+import { api, ApiError, type ClientDocument, type ClientDocumentGroup } from "@/lib/api";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { useResource } from "@/lib/useResource";
@@ -11,24 +11,85 @@ import { downloadName, formatDate, formatFileSize, openOrDownloadPdf, ServicesPa
 
 const ALL = "";
 
+function DocActions({ doc, busy, onAct }: {
+  doc: ClientDocument;
+  busy: string | null;
+  onAct: (doc: ClientDocument, mode: "view" | "download" | "open-link") => void;
+}) {
+  if (doc.resource_type === "external_link" && doc.external_url) {
+    return (
+      <a
+        href={doc.external_url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="rounded-md px-3 py-1.5 text-sm font-medium text-white"
+        style={{ background: "var(--dt-brand-orange)" }}
+      >
+        Open Link ↗
+      </a>
+    );
+  }
+  return (
+    <div className="flex shrink-0 gap-2">
+      <button
+        type="button"
+        onClick={() => onAct(doc, "view")}
+        disabled={busy !== null}
+        aria-label={`View ${doc.title}`}
+        className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-orange-50 disabled:opacity-60"
+        style={{ borderColor: "var(--dt-border-base)" }}
+      >
+        {busy === `${doc.id}:view` ? "Opening…" : "View"}
+      </button>
+      <button
+        type="button"
+        onClick={() => onAct(doc, "download")}
+        disabled={busy !== null}
+        aria-label={`Download ${doc.title}`}
+        className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+        style={{ background: "var(--dt-brand-orange)" }}
+      >
+        {busy === `${doc.id}:download` ? "Downloading…" : "Download"}
+      </button>
+    </div>
+  );
+}
+
+function DocMeta({ doc }: { doc: ClientDocument }) {
+  if (doc.resource_type === "external_link") {
+    return (
+      <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+        External link · Updated {formatDate(doc.updated_at)}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
+      Uploaded {formatDate(doc.uploaded_at)} · PDF
+      {doc.size_bytes != null ? ` · ${formatFileSize(doc.size_bytes)}` : ""}
+    </p>
+  );
+}
+
 export function BrochuresView() {
   const { headers, viewAsKey } = useAuthContext();
   const { me, loading: meLoading } = useMe();
-  const eligible = clientServiceClientIds(me, "brochures").length > 0;
 
-  // View-As-aware cache key, so a previewed identity never sees another's list.
   const resource = useResource<ClientDocumentGroup[]>(
     `client-documents:${me?.user_id ?? "anon"}:${viewAsKey ?? ""}`,
     () => api.listClientDocuments(headers),
-    { enabled: Boolean(headers) && eligible },
+    { enabled: Boolean(headers) && Boolean(me) },
   );
   const [clientFilter, setClientFilter] = useState(ALL);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const groups = useMemo(() => resource.data ?? [], [resource.data]);
-  const shown = clientFilter ? groups.filter((g) => g.client_id === clientFilter) : groups;
-  const multiClient = groups.length > 1;
+  const shown = clientFilter
+    ? groups.filter((g) => g.client_id === clientFilter || g.client_id === null)
+    : groups;
+  const namedGroups = groups.filter((g) => g.client_id !== null);
+  const multiClient = namedGroups.length > 1;
 
   async function act(doc: ClientDocument, mode: "view" | "download") {
     setActionError(null);
@@ -51,21 +112,18 @@ export function BrochuresView() {
     }
   }
 
+  const hasAnyDocs = groups.some((g) => g.documents.length > 0);
+
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <ServicesPageHeader
         title="Brochures & Documents"
-        intro="Brochures and information documents shared with your organisation by Dijital Team."
+        intro="Brochures, information documents and resources shared by Dijital Team."
         breadcrumb={{ href: "/services", label: "Client Services" }}
       />
 
       {meLoading && !me ? (
         <SkeletonCard className="h-40" />
-      ) : !eligible ? (
-        <EmptyState
-          title="Brochures & Documents is not available for your account."
-          subtitle="Documents are shared with users linked to a client organisation."
-        />
       ) : resource.error ? (
         <ErrorState message="The documents could not be loaded." onRetry={() => void resource.refetch()} />
       ) : resource.loading && !resource.data ? (
@@ -88,8 +146,8 @@ export function BrochuresView() {
                 style={{ borderColor: "var(--dt-border-base)" }}
               >
                 <option value={ALL}>All clients</option>
-                {groups.map((g) => (
-                  <option key={g.client_id} value={g.client_id}>
+                {namedGroups.map((g) => (
+                  <option key={g.client_id!} value={g.client_id!}>
                     {g.client_name}
                   </option>
                 ))}
@@ -103,73 +161,82 @@ export function BrochuresView() {
             </p>
           )}
 
-          {shown.every((g) => g.documents.length === 0) ? (
+          {!hasAnyDocs ? (
             <EmptyState
               title="No documents have been shared yet."
-              subtitle="Documents uploaded by Dijital Team for your organisation will appear here."
+              subtitle="Documents and resources uploaded by Dijital Team will appear here."
             />
           ) : (
             <div className="space-y-6">
               {shown
                 .filter((g) => g.documents.length > 0)
-                .map((group) => (
-                  <section key={group.client_id} aria-labelledby={`client-${group.client_id}`}>
-                    {multiClient && (
-                      <h2
-                        id={`client-${group.client_id}`}
-                        className="mb-2 text-sm font-semibold uppercase tracking-wide"
-                        style={{ color: "var(--dt-text-secondary)" }}
-                      >
-                        {group.client_name}
-                      </h2>
-                    )}
-                    <ul className="space-y-2" aria-label={`Documents for ${group.client_name}`}>
-                      {group.documents.map((doc) => (
-                        <li
-                          key={doc.id}
-                          className="flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
-                          style={{ borderColor: "var(--dt-border-base)" }}
-                        >
-                          <div className="min-w-0">
-                            <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
-                              {doc.title}
-                            </p>
-                            {doc.description && (
-                              <p className="mt-0.5 line-clamp-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-                                {doc.description}
-                              </p>
-                            )}
-                            <p className="mt-1 text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                              Uploaded {formatDate(doc.uploaded_at)} · PDF · {formatFileSize(doc.size_bytes)}
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void act(doc, "view")}
-                              disabled={busy !== null}
-                              aria-label={`View ${doc.title}`}
-                              className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-orange-50 disabled:opacity-60"
-                              style={{ borderColor: "var(--dt-border-base)" }}
+                .map((group) => {
+                  const isAllClients = group.client_id === null;
+                  return (
+                    <section key={group.client_id ?? "all_clients"} aria-labelledby={`group-${group.client_id ?? "all_clients"}`}>
+                      {(multiClient || isAllClients) && (
+                        <div className="mb-2 flex items-center gap-2">
+                          {isAllClients && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide"
+                              style={{ background: "var(--dt-brand-orange)", color: "#fff", opacity: 0.9 }}
                             >
-                              {busy === `${doc.id}:view` ? "Opening…" : "View"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void act(doc, "download")}
-                              disabled={busy !== null}
-                              aria-label={`Download ${doc.title}`}
-                              className="rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-                              style={{ background: "var(--dt-brand-orange)" }}
-                            >
-                              {busy === `${doc.id}:download` ? "Downloading…" : "Download"}
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+                              All Users
+                            </span>
+                          )}
+                          <h2
+                            id={`group-${group.client_id ?? "all_clients"}`}
+                            className="text-sm font-semibold uppercase tracking-wide"
+                            style={{ color: "var(--dt-text-secondary)" }}
+                          >
+                            {group.client_name}
+                          </h2>
+                        </div>
+                      )}
+                      <ul className="space-y-2" aria-label={`Documents for ${group.client_name}`}>
+                        {group.documents.map((doc) => (
+                          <li
+                            key={doc.id}
+                            className="flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
+                            style={{ borderColor: "var(--dt-border-base)" }}
+                          >
+                            <div className="min-w-0 flex items-start gap-3">
+                              {doc.resource_type === "external_link" ? (
+                                <span
+                                  className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium"
+                                  style={{ background: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}
+                                  title="External link"
+                                >
+                                  Link
+                                </span>
+                              ) : (
+                                <span
+                                  className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium"
+                                  style={{ background: "#f0fdf4", color: "#166534", border: "1px solid #bbf7d0" }}
+                                  title="PDF document"
+                                >
+                                  PDF
+                                </span>
+                              )}
+                              <div>
+                                <p className="font-medium" style={{ color: "var(--dt-text-primary)" }}>
+                                  {doc.title}
+                                </p>
+                                {doc.description && (
+                                  <p className="mt-0.5 line-clamp-2 text-sm" style={{ color: "var(--dt-text-muted)" }}>
+                                    {doc.description}
+                                  </p>
+                                )}
+                                <DocMeta doc={doc} />
+                              </div>
+                            </div>
+                            <DocActions doc={doc} busy={busy} onAct={(d, mode) => void act(d, mode as "view" | "download")} />
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
             </div>
           )}
         </>
