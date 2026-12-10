@@ -206,7 +206,10 @@ RELEASES: tuple[Release, ...] = (
     Release(
         version="2.25.4",
         title="Directory search and thumbnail fixes",
-        summary="Fixes organisation directory search for ticket owner and notification recipient selection, and resolves broken product thumbnails in the admin request list.",
+        summary=(
+            "Fixes organisation directory search for ticket owner and notification recipient selection, and "
+            "resolves broken product thumbnails in the admin request list."
+        ),
         available_on={},
         features=(
             Feature(
@@ -243,7 +246,10 @@ RELEASES: tuple[Release, ...] = (
     Release(
         version="2.25.3",
         title="Merchandise UI improvements",
-        summary="Product images now appear in My Requests, the admin request list has a cleaner card layout, and directory search fields now use a proper searchable combobox with group support.",
+        summary=(
+            "Product images now appear in My Requests, the admin request list has a cleaner card layout, and "
+            "directory search fields now use a proper searchable combobox with group support."
+        ),
         available_on={},
         features=(
             Feature(
