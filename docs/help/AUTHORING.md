@@ -112,6 +112,8 @@ hidden once. **Do not write new sets until one passes.** For a new set:
 | 5 | **172 of 180 (95.6%)** | 0 | 0 of 30 | Locked. Committed before its only scoring run |
 | 6 | **147 of 183 (80.3%)** | 0 | 0 of 30 | Locked. Committed before its only scoring run. Prepared by independent subagent; awaiting human review/approval |
 
+**Set 6 review status (v2.28.0):** first and only score 147 of 183 (80.3%), recorded as its floor; **not human-approved**. No written rule here or in `docs/releases/RELEASING.md` makes human approval of a verification set a technical release gate: RELEASING.md requires the assistant's accuracy result to be *reviewed* before release, and v2.26.0 went to DEV with the 95% target unmet ("approved for DEV review only"). So Set 6 does not block a DEV deployment, but the owner must review this result before UAT/Production. Improving assistant accuracy is a separate work item; the matcher was not tuned against Set 6.
+
 Set 4 was scored again after the matcher was final and is now **224 of 240 (93.3%)**. Current results:
 
 | Measure | Set 4 | Set 5 |

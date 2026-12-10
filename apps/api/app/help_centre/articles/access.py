@@ -221,6 +221,40 @@ ARTICLES: tuple[Article, ...] = (
                         "A department change in BambooHR applies after the next synchronization. Nobody's "
                         "record is deleted.",
                     ),
+                    Entry(
+                        "In audit history",
+                        "Their names show as Restricted employee. The history itself is kept unchanged.",
+                    ),
+                    Entry(
+                        "If you open one directly",
+                        "You get a Not found message, even with a copied link or ID. Team changes, Derived "
+                        "Access suppressions and other changes for them are refused the same way.",
+                    ),
+                    Entry(
+                        "Portal user accounts",
+                        "Staff who sign in to the portal can still be managed as users. Only their employee "
+                        "records, team links and leave are hidden.",
+                    ),
+                ),
+            ),
+            Block(
+                "admin-safety", "statuses", "Administrator safety checks",
+                applies=_USERS_MANAGE,
+                entries=(
+                    Entry(
+                        "Last administrator",
+                        "You cannot remove the last person with full administrator access. A Portal Super "
+                        "Administrator counts as a full administrator.",
+                    ),
+                    Entry(
+                        "Portal Super Administrator",
+                        "A Portal Administrator cannot give, remove or deactivate this role, and cannot give "
+                        "its permissions one by one. The protected system owner always keeps it.",
+                    ),
+                    Entry(
+                        "View-As",
+                        "While viewing as another user you can only look. Every change is refused.",
+                    ),
                 ),
             ),
             Block(

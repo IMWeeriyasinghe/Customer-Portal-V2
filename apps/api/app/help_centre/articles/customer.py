@@ -177,7 +177,8 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Rejected", "Rejected, in the portal or in BambooHR."),
                 Entry("Cancelled", "The request was cancelled or replaced in BambooHR."),
                 Entry("Confirmation pending", "The decision was sent but BambooHR has not confirmed it yet. "
-                      "Do not submit it again. Use Check status."),
+                      "Do not submit it again. Use Check status. The portal waits for several checks over at "
+                      "least 30 minutes, including a later synchronization, before it lets anyone try again."),
                 Entry("Submission failed", "BambooHR did not accept the decision. Nothing changed, and you "
                       "can try again."),
             )),
@@ -189,6 +190,10 @@ ARTICLES: tuple[Article, ...] = (
                 "link that opens the request.",
                 "While viewing as another user, the tab is hidden and no decisions can be made. View-As is "
                 "read-only.",
+                "The team member sees a short note in BambooHR, for example: Approved in the Customer Portal by "
+                "your name (your client), your comment, and a reference such as Ref CP-0F1E2D3C4B5A.",
+                "The Leave page tells you whether you can act. Approvers see that they can approve or reject "
+                "in Leave Approvals. Everyone else sees Read-only.",
             )),
             Block("faq", "faq", "Common questions", entries=(
                 Entry("Why can't I see the Leave Approvals tab?",
@@ -197,6 +202,12 @@ ARTICLES: tuple[Article, ...] = (
                       "Someone decided it in BambooHR or the portal first. The list shows its current status."),
                 Entry("Why does it say the request has changed?",
                       "The request was edited in BambooHR after you opened it. Review it again before deciding."),
+                Entry("What does actor unconfirmed mean?",
+                      "BambooHR shows the final decision, but the portal cannot prove who made it. It may have "
+                      "been made directly in BambooHR."),
+                Entry("Why do I get Not found for a request?",
+                      "You cannot decide it. It may belong to another client, to a Back of House team member, "
+                      "or to someone you no longer look after."),
             )),
         ),
     ),
