@@ -17,12 +17,18 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.services.scheduler as scheduler_module
-from app.core.config import Settings
+from app.core.config import Settings as _Settings
 from app.core.db import Base
 from app.models.sync import SyncRun
 from app.models.user import User
 from app.services.sync.lock import try_acquire_sync_lock
 from app.services.sync.orchestrator import SyncInput
+
+
+def Settings(**kwargs):  # drop-in for the Settings class in these tests
+    """Settings built ONLY from the arguments given: never from a developer's
+    apps/api/.env (which differs per machine and is absent in CI)."""
+    return _Settings(_env_file=None, **kwargs)
 
 
 def _transient_db_error() -> DBAPIError:
@@ -213,6 +219,7 @@ def test_scheduled_sync_retries_transient_db_error_then_continues(monkeypatch):
         lambda: Settings(
             environment="test", database_url="sqlite:///:memory:",
             bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+            enable_bamboo_sync_writes=True,  # asserts a persisted (LIVE) SyncRun row
         ),
     )
     monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
@@ -337,6 +344,7 @@ def test_scheduled_sync_after_a_failed_tick_still_works_on_the_next_call(monkeyp
         lambda: Settings(
             environment="test", database_url="sqlite:///:memory:",
             bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+            enable_bamboo_sync_writes=True,  # asserts a persisted (LIVE) SyncRun row
         ),
     )
     monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
