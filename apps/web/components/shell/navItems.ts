@@ -12,6 +12,8 @@ export interface NavItem {
   managementOnly?: boolean;
   /** The What's New entry (2.23.0): always shown to signed-in users, with a "New" badge while unread announcements exist. */
   whatsNew?: boolean;
+  /** The Leave entry (2.28.0): carries the Team Member Leave Approval pending badge. */
+  leaveApprovals?: boolean;
 }
 
 /**
@@ -27,7 +29,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Dashboard", icon: "🏠" },
   { href: "/staff", label: "Assigned Team", icon: "👥" },
-  { href: "/leave", label: "Leave", icon: "🏖️" },
+  { href: "/leave", label: "Leave", icon: "🏖️", leaveApprovals: true },
   { href: "/calendar", label: "Calendar", icon: "📆" },
   // A single link: individual services are reached through the /services
   // hub cards, and the item stays highlighted on every /services/* route.

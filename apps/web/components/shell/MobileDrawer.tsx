@@ -7,6 +7,7 @@ import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { CloseIcon } from "./icons";
 import { WhatsNewNavBadge, useWhatsNewNavLabel } from "../whats-new/WhatsNewDiscovery";
+import { LeaveApprovalNavBadge, useLeaveNavLabel } from "../leave/LeaveApprovalIndicators";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
 
@@ -25,6 +26,7 @@ export function MobileDrawer({
   const pathname = usePathname();
   const { me } = useMe();
   const whatsNewLabel = useWhatsNewNavLabel("What's New");
+  const leaveLabel = useLeaveNavLabel("Leave");
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -126,7 +128,7 @@ export function MobileDrawer({
                 <Link
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  aria-label={item.whatsNew ? whatsNewLabel : undefined}
+                  aria-label={item.whatsNew ? whatsNewLabel : item.leaveApprovals && leaveLabel !== item.label ? leaveLabel : undefined}
                   className="flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2"
                   style={
                     active
@@ -145,6 +147,7 @@ export function MobileDrawer({
                   </span>
                   <span>{item.label}</span>
                   {item.whatsNew && <WhatsNewNavBadge collapsed={false} />}
+                  {item.leaveApprovals && <LeaveApprovalNavBadge collapsed={false} />}
                 </Link>
               </div>
             );
