@@ -26,9 +26,12 @@ Each image was opened and checked individually.
 | 11a-super-admin-multi-client-drawer.png | Super Admin drawer | "Clients: Acme Corp, Beta Logistics"; Approve / Reject available |
 | 11b-ordinary-admin-no-approvals.png | Ordinary Portal Administrator, /leave | No Leave Approvals tab and no Leave badge |
 | 13-view-as-read-only.png | Admin viewing as Client User | View-As banner; no Leave Approvals tab and no badge (no actionable indicators during View-As) |
-| 14-dark-mode.png | OS dark color scheme | The portal is single-theme (light); the page stays fully legible under `prefers-color-scheme: dark` |
+| 14-dark-mode.png | OS dark color scheme | **Dark mode: not applicable.** The Customer Portal has no dark theme and none is introduced in this release; this only shows the light theme stays legible when the OS prefers dark. Not a dark-mode verification. |
 | 15a-mobile-list.png | 390 px list | Stacked filters; the table scrolls horizontally |
 | 15b-mobile-drawer.png | 390 px drawer | Full-screen drawer with the title and status visible; Approve / Reject reachable |
+| 16a-header-approver.png | Client User (approver), /leave | Header: "You can approve or reject pending leave requests in Leave Approvals."; no "Read-only" (captured 2026-12-11 at `8bac020`) |
+| 16b-header-ordinary-admin-read-only.png | Ordinary Portal Administrator | Header ends "Read-only."; no Leave Approvals tab (data panels still loading; header is the subject) |
+| 16c-header-view-as-read-only.png | Admin viewing as the Client User | View-As banner; header ends "Read-only."; no Leave Approvals tab even though the target can approve |
 
 Fixed during capture: the review drawer and the confirmation dialog rendered below the sticky app header, which hid the
 drawer title and status, especially on mobile. Both are now portalled to `<body>`.
