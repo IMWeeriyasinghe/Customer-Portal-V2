@@ -74,18 +74,22 @@ ARTICLES: tuple[Article, ...] = (
         category="leave",
         answer=(
             "Open Leave and choose the Leave Approvals tab. Select Review on a request, then Approve or "
-            "Reject and confirm. The decision is sent to BambooHR as final."
+            "Reject and confirm. The decision is sent to BambooHR as final. Approving in BambooHR still works "
+            "as before; the portal is an optional extra way to decide."
         ),
         feature_ids=("leave-approvals",),
         applies=LEAVE_APPROVERS,
         keywords=(
             "leave approval", "approve leave", "reject leave", "deny leave", "pending leave",
             "leave approvals tab", "team member leave approval", "confirmation pending", "check status",
+            "super administrator", "front of house", "back of house",
         ),
         synonyms=(
             "approve a holiday request", "decline time off", "accept a leave request",
             "leave waiting for approval", "approve time off", "leave approval email",
             "who can approve leave", "leave request needs approval", "submission failed",
+            "approve leave in bamboohr instead", "can an administrator approve leave",
+            "client manager from bamboohr", "read only leave approvals",
         ),
         questions=(
             "How do I approve a team member's leave?",
@@ -124,8 +128,8 @@ ARTICLES: tuple[Article, ...] = (
                 ),
                 Control(
                     "Approve", "Approves the leave request in BambooHR.",
-                    who="Client Users and Client Managers for team members they look after, and the Portal "
-                        "Super Administrator.",
+                    who="Client Users and Client Managers, including Client Managers set up from BambooHR, for "
+                        "team members they look after, and the Portal Super Administrator.",
                     optional="A note of up to 500 characters.",
                     confirmation="You must confirm before anything is sent.",
                     changes_data="Yes. The request becomes Approved in BambooHR.",
@@ -154,6 +158,18 @@ ARTICLES: tuple[Article, ...] = (
                 Control("Team Member Leave Approval card", "On the Dashboard, shows how many requests are "
                         "waiting for you and opens the Leave Approvals tab.", changes_data="No."),
             )),
+            Block("who", "statuses", "Who can approve", entries=(
+                Entry("Client User", "Front of House team members currently assigned to your client."),
+                Entry("Client Manager", "Your client's Front of House team members, or only your team if you "
+                      "manage a team."),
+                Entry("Client Manager set up from BambooHR", "The team members BambooHR lists you as Client "
+                      "Manager for. This works without a separate portal relationship."),
+                Entry("Portal Super Administrator", "Front of House team members for every client."),
+                Entry("Portal Administrator", "Cannot approve or reject. Leave balances and requests stay "
+                      "read-only on the Leave page, and there is no Leave Approvals tab."),
+                Entry("Back of House team members", "Their requests never appear here and cannot be decided "
+                      "in the portal by anyone. Use BambooHR."),
+            )),
             Block("statuses", "statuses", "What each status means", entries=(
                 Entry("Pending approval", "Waiting for a decision."),
                 Entry("Processing", "Your decision is being sent to BambooHR."),
@@ -166,11 +182,13 @@ ARTICLES: tuple[Article, ...] = (
                       "can try again."),
             )),
             Block("notes", "note", "Good to know", paragraphs=(
-                "Approving in BambooHR still works as before. The portal is an extra way to decide.",
+                "Approving in BambooHR still works as before. The portal is an optional extra way to decide, and "
+                "a decision made in either place is final in BambooHR.",
                 "Approved and Rejected counts cover the last 90 days.",
                 "When a new request needs your decision, you may get an email with a Review Leave Request "
                 "link that opens the request.",
-                "While viewing as another user, the tab is hidden and no decisions can be made.",
+                "While viewing as another user, the tab is hidden and no decisions can be made. View-As is "
+                "read-only.",
             )),
             Block("faq", "faq", "Common questions", entries=(
                 Entry("Why can't I see the Leave Approvals tab?",

@@ -457,3 +457,38 @@ def test_admin_grant_listing_serializes_real_bp_and_cm_grants(seeded, client_fac
 
     detail = admin_client.get(f"/api/v1/admin/users/{bp_user.id}").json()
     assert detail["derived_grants"][0]["kind"] == "BUSINESS_PARTNER"
+
+
+# --------------------------------------------------------------------------
+# Help / What's New audience for Team Member Leave Approval
+# --------------------------------------------------------------------------
+
+
+def _leave_approval_viewer(db, user):
+    from app.core.config import get_settings
+    from app.help_centre.service import Viewer
+    from app.models.rbac import BASELINE_PERMISSIONS
+    from app.services.permissions import PermissionSet
+
+    return Viewer(
+        scope=compute_scope(db, user),
+        permissions=PermissionSet(frozenset(BASELINE_PERMISSIONS), frozenset()),
+        client_services={},
+        settings=get_settings().model_copy(update={"leave_approval_ui_enabled": True}),
+    )
+
+
+def test_a_derived_client_manager_alone_sees_the_leave_approval_guide(seeded):
+    from app.help_centre.catalogue import ARTICLES
+    from app.help_centre.features import LEAVE_APPROVERS
+    from app.help_centre.service import build_view
+
+    db = seeded["db"]
+    user = seeded["users"]["no_relationship"]
+    assert not _leave_approval_viewer(db, user).can_see(LEAVE_APPROVERS)
+
+    _cm_grant(db, user, seeded["clients"]["a"])
+    viewer = _leave_approval_viewer(db, user)
+    assert viewer.can_see(LEAVE_APPROVERS)  # the same rule What's New uses
+    view = build_view(viewer, ARTICLES)
+    assert "leave-approvals" in view.articles and "leave-approvals" in view.features

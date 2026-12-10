@@ -75,7 +75,9 @@ OVERVIEW = tuple(
 
 _MERCH = Applicability(client_services=(SERVICE_MERCHANDISE,))
 
-# Team Member Leave Approval (v2.28.0): Client Users and Client Managers, or the
+# Team Member Leave Approval (v2.28.0): Client Users and Client Managers (portal or
+# derived from BambooHR - compute_scope adds an ACTIVE derived Client Manager
+# grant as a CLIENT_MANAGER relationship), or the
 # Portal Super Administrator, while the UI flag is on. The endpoints still make
 # the real decision (team scope, Front of House eligibility, View-As).
 LEAVE_APPROVERS = Applicability(
