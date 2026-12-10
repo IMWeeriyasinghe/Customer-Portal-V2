@@ -23,6 +23,7 @@ from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.sync.lock import LOCK_ID, fence_sync_lock
 from app.services.sync.stages import (
+    leave_approval_stage,
     purge_confirmed_inactive_employees_stage,
     reconcile_derived_access_stage,
     reconcile_missing_employees_stage,
@@ -200,6 +201,10 @@ def run_full_sync(
         fence("leave_balances")
         step_results["leave_balances"] = sync_leave_balances_stage(db, sync_input.leave_balance_rows)
         step_results["leave_requests"] = sync_leave_requests_stage(db, sync_input.leave_request_rows)
+        # v2.28.0: Team Member Leave Approval reconciliation/notification
+        # queueing - LIVE only (a DRY_RUN must never queue anything).
+        if mode == MODE_LIVE:
+            step_results["leave_approval"] = leave_approval_stage(db, actor_user_id=sync_input.actor_user_id)
 
         # Runs last: derived Business Partner / Client Manager access is
         # reconciled only after every employee, client, assignment and

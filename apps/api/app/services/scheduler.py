@@ -64,6 +64,7 @@ VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
 ENTRA_DIRECTORY_JOB_ID = "entra_directory_sync"
 MERCH_HUBSPOT_SYNC_JOB_ID = "merchandise_hubspot_sync"
 MERCH_NOTIFICATION_JOB_ID = "merchandise_notification_processor"
+LEAVE_APPROVAL_NOTIFICATION_JOB_ID = "leave_approval_notification_processor"
 
 
 def run_view_as_sweep() -> None:
@@ -360,6 +361,27 @@ def run_merchandise_notification_processor_job() -> None:
         db.close()
 
 
+def run_leave_approval_notification_job() -> None:
+    """v2.28.0 Team Member Leave Approval email delivery. A no-op unless
+    LEAVE_APPROVAL_NOTIFICATIONS_ENABLED (queued rows are never delivered while off)."""
+    from app.services.notifications.leave_approval_notifications import process_leave_approval_notifications
+    settings = get_settings()
+    if not settings.leave_approval_notifications_enabled:
+        return
+    db = SessionLocal()
+    try:
+        result = process_leave_approval_notifications(db, settings)
+        if result.processed:
+            logger.info(
+                "leave_approval_notifications: processed=%d sent=%d skipped=%d failed=%d",
+                result.processed, result.sent, result.skipped, result.failed,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("leave_approval_notifications tick failed: %s", exc)
+    finally:
+        db.close()
+
+
 def start_scheduler(settings: Settings) -> None:
     global _scheduler
     pid = os.getpid()
@@ -447,6 +469,15 @@ def start_scheduler(settings: Settings) -> None:
         coalesce=True,
     )
     logger.info("Merchandise notification processor registered (pid=%s): every 2 minutes.", pid)
+    # v2.28.0: Team Member Leave Approval email delivery (every 2 min). Always
+    # registered; the job itself is a no-op unless the notifications flag is on.
+    _scheduler.add_job(
+        run_leave_approval_notification_job,
+        trigger=IntervalTrigger(minutes=2, timezone=ZoneInfo("UTC")),
+        id=LEAVE_APPROVAL_NOTIFICATION_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
 
     if not want_sync:
         _scheduler.start()

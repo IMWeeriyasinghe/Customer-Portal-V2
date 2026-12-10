@@ -33,6 +33,7 @@ from app.schemas.whats_new import (
 )
 from app.services.client_services import client_services_for_me
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.leave_approval import can_approve_leave
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 from app.services.user_sessions import end_session
@@ -184,6 +185,11 @@ def read_me(
             view_as_active=active_view_as is not None,
         ),
         client_services_read_only=active_view_as is not None,
+        # Team Member Leave Approval (CP-03): the REAL caller's own authority;
+        # always false during View-As (no actionable indicators).
+        can_approve_leave=(
+            active_view_as is None and can_approve_leave(db, real_user, settings)
+        ),
     )
 
 

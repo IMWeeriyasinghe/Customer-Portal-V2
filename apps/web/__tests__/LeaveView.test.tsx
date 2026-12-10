@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+// LeaveView keeps its tab (Overview / Leave Approvals) in the URL (v2.28.0).
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+
 vi.mock("@/lib/AuthContext", () => ({
   useAuthContext: () => ({
     headers: { Authorization: "Bearer fake-token" },

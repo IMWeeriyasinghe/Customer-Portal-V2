@@ -748,6 +748,12 @@ def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -
             end_date=row["end_date"],
             amount=row["amount"],
             units=row.get("units", "hours"),
+            bamboo_created_at=row.get("bamboo_created_at"),
+            bamboo_updated_at=row.get("bamboo_updated_at"),
+            bamboo_last_changed_by=row.get("bamboo_last_changed_by"),
+            approve_action=row.get("approve_action"),
+            bypass_action=row.get("bypass_action"),
+            request_version=row.get("request_version"),
         )
         created += int(was_created)
         updated += int(not was_created)
@@ -757,6 +763,27 @@ def sync_leave_requests_stage(db: Session, request_rows: list[dict[str, Any]]) -
         "skipped": skipped,
         "unresolved_bamboo_id": unresolved_bamboo_id,
     }
+
+
+def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dict[str, Any]:
+    """v2.28.0 Team Member Leave Approval post-sync step (LIVE mode only, runs
+    right after sync_leave_requests_stage): settles open portal decisions from
+    the just-synced BambooHR status (attribution only ever from the ledger),
+    obsoletes notifications for changed/handled requests and, when
+    LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, queues new ones. Flushes only."""
+    from app.core.config import get_settings
+    from app.services.leave_approval import reconcile_open_decisions
+    from app.services.notifications.leave_approval_notifications import queue_leave_approval_notifications
+
+    # Isolated in a savepoint: a failure here must never roll back the
+    # employee/leave data this sync run has already written.
+    try:
+        with db.begin_nested():
+            decisions = reconcile_open_decisions(db)
+            notifications = queue_leave_approval_notifications(db, get_settings(), actor_user_id=actor_user_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "error": type(exc).__name__}
+    return {"status": "ok", "decisions": decisions, "notifications": notifications.as_dict()}
 
 
 def reconcile_derived_access_stage(
@@ -782,6 +809,7 @@ def reconcile_derived_access_stage(
 
 
 __all__ = [
+    "leave_approval_stage",
     "load_known_client_names_normalized",
     "purge_confirmed_inactive_employees_stage",
     "reconcile_derived_access_stage",

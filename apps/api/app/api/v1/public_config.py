@@ -28,6 +28,8 @@ class PublicConfigOut(BaseModel):
     derived_access_read_enabled: bool
     derived_access_login_reconcile_enabled: bool
     derived_access_sync_reconcile_enabled: bool
+    # Team Member Leave Approval (CP-03) UI flag - not sensitive.
+    leave_approval_ui_enabled: bool = False
 
 
 @router.get("/config", response_model=PublicConfigOut)
@@ -38,4 +40,5 @@ def read_public_config(settings: Settings = Depends(get_settings)) -> PublicConf
         derived_access_read_enabled=settings.derived_access_read_enabled,
         derived_access_login_reconcile_enabled=settings.derived_access_login_reconcile_enabled,
         derived_access_sync_reconcile_enabled=settings.derived_access_sync_reconcile_enabled,
+        leave_approval_ui_enabled=settings.leave_approval_ui_enabled,
     )

@@ -248,6 +248,9 @@ def test_only_the_invitations_api_reaches_the_mail_transport():
         root / "services" / "mail" / "__init__.py",
         root / "services" / "mail" / "transport.py",
         root / "services" / "notifications" / "merchandise_notifications.py",
+        # v2.28.0 Team Member Leave Approval notifications (flag-gated,
+        # allowlist-enforced; never an invitation).
+        root / "services" / "notifications" / "leave_approval_notifications.py",
     }
     offenders = []
     for path in root.rglob("*.py"):

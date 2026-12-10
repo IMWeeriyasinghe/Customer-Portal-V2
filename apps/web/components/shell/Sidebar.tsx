@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { hasAnyManagementPermission } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
 import { WhatsNewNavBadge, useWhatsNewNavLabel } from "../whats-new/WhatsNewDiscovery";
+import { LeaveApprovalNavBadge, useLeaveNavLabel } from "../leave/LeaveApprovalIndicators";
 import { MenuIcon } from "./icons";
 import { isNavItemActive, NAV_ITEMS } from "./navItems";
 import { VersionFooter } from "./VersionFooter";
@@ -107,7 +108,8 @@ function NavLink({
   };
   const hideTooltip = () => setTooltipPos(null);
   const whatsNewLabel = useWhatsNewNavLabel(item.label);
-  const accessibleLabel = item.whatsNew ? whatsNewLabel : undefined;
+  const leaveLabel = useLeaveNavLabel(item.label);
+  const accessibleLabel = item.whatsNew ? whatsNewLabel : item.leaveApprovals && leaveLabel !== item.label ? leaveLabel : undefined;
 
   return (
     <Link
@@ -158,6 +160,7 @@ function NavLink({
           )
         : <span className="truncate">{item.label}</span>}
       {item.whatsNew && <WhatsNewNavBadge collapsed={collapsed} />}
+      {item.leaveApprovals && <LeaveApprovalNavBadge collapsed={collapsed} />}
     </Link>
   );
 }
