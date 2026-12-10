@@ -141,8 +141,9 @@ class BambooHRClient:
     def _request_once(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """Exactly one attempt, no retry - for non-idempotent writes.
 
-        Raises BambooHRWriteOutcomeUnknown when the outcome cannot be known
-        (transport error, timeout, 5xx) and BambooHRWriteError for a
+        Returns only on a 2xx. Raises BambooHRWriteOutcomeUnknown when the
+        outcome cannot be known (transport error, timeout, 5xx, any other
+        non-2xx below 400) and BambooHRWriteError for a
         definite 4xx refusal."""
         try:
             response = self._client.request(method, url, **kwargs)
@@ -155,6 +156,10 @@ class BambooHRClient:
                 f"{method} {url} refused with status {response.status_code}: {response.text[:500]}",
                 status_code=response.status_code,
             )
+        if not 200 <= response.status_code < 300:
+            # Only a 2xx is a definitive success; a redirect/informational
+            # answer to a write proves nothing either way.
+            raise BambooHRWriteOutcomeUnknown(f"{method} {url} returned {response.status_code}")
         return response
 
     def list_employees(self, *, page_limit: int = 100) -> list[dict]:

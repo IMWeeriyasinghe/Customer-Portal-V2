@@ -8,6 +8,10 @@
 - leave_approval_notifications: UNIQUE (leave_request_id, recipient_user_id,
   request_version).
 
+  actor_attribution and the pending_* reconciliation columns record WHO
+  caused an outcome separately from whether it is confirmed (added before
+  first deployment; also added to a pre-existing table, guarded).
+
 Guarded and idempotent. Downgrade refuses when either ledger holds rows.
 
 Revision ID: ad3e4f5a6b72
@@ -33,6 +37,21 @@ _NEW_LR_COLUMNS = (
     ("bypass_action", sa.Boolean()),
     ("request_version", sa.String(64)),
 )
+
+
+_DECISION_EXTRA_COLUMNS = (
+    ("actor_attribution", sa.String(16), ""),
+    ("pending_version", sa.String(64), ""),
+    ("pending_reads", sa.Integer(), "0"),
+    ("pending_sync_reads", sa.Integer(), "0"),
+    ("last_pending_read_at", sa.DateTime(timezone=True), None),
+)
+
+
+def _extra_column(name: str, type_, default: str | None) -> sa.Column:
+    if default is None:
+        return sa.Column(name, type_, nullable=True)
+    return sa.Column(name, type_, nullable=False, server_default=default)
 
 
 def _has(table: str) -> bool:
@@ -81,6 +100,7 @@ def upgrade() -> None:
             sa.Column("correlation_id", sa.String(64), nullable=False),
             sa.Column("decided_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+            *[_extra_column(n, t, d) for n, t, d in _DECISION_EXTRA_COLUMNS],
         )
         for col in ("leave_request_id", "bamboo_request_id", "employee_id", "client_id",
                     "actor_user_id", "state", "correlation_id"):
@@ -93,6 +113,14 @@ def upgrade() -> None:
         else:
             op.create_index("ix_leave_approval_decisions_active_key", "leave_approval_decisions",
                             ["active_key"], unique=True)
+
+    else:
+        have = _cols("leave_approval_decisions")
+        add = [(n, t, d) for n, t, d in _DECISION_EXTRA_COLUMNS if n not in have]
+        if add:
+            with op.batch_alter_table("leave_approval_decisions") as batch:
+                for name, type_, default in add:
+                    batch.add_column(_extra_column(name, type_, default))
 
     if not _has("leave_approval_notifications"):
         op.create_table(

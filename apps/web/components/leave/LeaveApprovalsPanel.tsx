@@ -10,11 +10,13 @@
  * with a "Check status" action that only READS BambooHR.
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import {
   api,
   ApiError,
+  type LeaveApprovalDecisionInfo,
   type LeaveApprovalDisplayStatus,
   type LeaveApprovalList,
   type LeaveApprovalRow,
@@ -84,6 +86,31 @@ function formatAmount(row: LeaveApprovalRow): string {
   const unit = (row.units || "hours").toLowerCase();
   const singular = unit.endsWith("s") ? unit.slice(0, -1) : unit;
   return `${Number.isInteger(n) ? n : n.toFixed(2)} ${n === 1 ? singular : unit}`;
+}
+
+/** Every authorised current client (server-resolved); falls back to the primary. */
+export function clientNames(row: LeaveApprovalRow): string[] {
+  const list = row.clients && row.clients.length ? row.clients : row.client ? [row.client] : [];
+  return list.map((c) => c.name);
+}
+
+/** Table label: "-" when none, "Acme" for one, "Acme +1" for several. */
+export function clientLabel(row: LeaveApprovalRow): string {
+  const names = clientNames(row);
+  if (names.length === 0) return "-";
+  const first = row.client?.name && names.includes(row.client.name) ? row.client.name : names[0];
+  return names.length > 1 ? `${first} +${names.length - 1}` : first;
+}
+
+/**
+ * Who decided. "In the portal by X" only when the server confirms the actor;
+ * a matching BambooHR outcome after an unconfirmed portal submission is
+ * never attributed to the portal user.
+ */
+export function decidedLabel(d: LeaveApprovalDecisionInfo): string {
+  if (d.source === "portal") return `In the portal${d.actor_name ? ` by ${d.actor_name}` : ""}`;
+  if (d.portal_attempted) return "In BambooHR · actor unconfirmed";
+  return "In BambooHR";
 }
 
 function errorMessage(err: unknown): string {
@@ -394,7 +421,9 @@ export function LeaveApprovalsPanel() {
               {data.rows.map((row) => (
                 <tr key={row.id} className="border-b last:border-0" style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-primary)" }}>
                   <td className="px-3 py-2 font-medium">{row.employee_name}</td>
-                  {(data.is_global || data.clients.length > 1) && <td className="px-3 py-2">{row.client?.name ?? "-"}</td>}
+                  {(data.is_global || data.clients.length > 1) && (
+                    <td className="px-3 py-2" title={clientNames(row).join(", ") || undefined}>{clientLabel(row)}</td>
+                  )}
                   <td className="px-3 py-2">{row.leave_type}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {formatDate(row.start_date)}
@@ -529,7 +558,9 @@ function ReviewDrawer({
     }
   };
 
-  return (
+  // Portalled to <body>: inside the page's stacking context the sticky
+  // app header would otherwise paint over the overlay.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end" style={{ background: "rgba(15, 11, 10, .35)" }}>
       <div
         role="dialog"
@@ -551,10 +582,10 @@ function ReviewDrawer({
         </div>
 
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 py-4 text-sm">
-          {row.client && (
+          {clientNames(row).length > 0 && (
             <>
-              <dt style={{ color: "var(--dt-text-muted)" }}>Client</dt>
-              <dd>{row.client.name}</dd>
+              <dt style={{ color: "var(--dt-text-muted)" }}>{clientNames(row).length > 1 ? "Clients" : "Client"}</dt>
+              <dd>{clientNames(row).join(", ")}</dd>
             </>
           )}
           <dt style={{ color: "var(--dt-text-muted)" }}>Leave type</dt>
@@ -572,9 +603,7 @@ function ReviewDrawer({
             <>
               <dt style={{ color: "var(--dt-text-muted)" }}>Decided</dt>
               <dd>
-                {row.decision.source === "portal"
-                  ? `In the portal${row.decision.actor_name ? ` by ${row.decision.actor_name}` : ""}`
-                  : "In BambooHR"}
+                {decidedLabel(row.decision)}
                 {row.decision.decided_at ? `, ${formatDate(row.decision.decided_at)}` : ""}
               </dd>
             </>
@@ -653,7 +682,8 @@ function ReviewDrawer({
           onConfirm={() => submit(confirming.decision)}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -684,7 +714,9 @@ function ConfirmDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel, submitting]);
   const verb = decision === "approve" ? "Approve" : "Reject";
-  return (
+  // Portalled to <body>: inside the page's stacking context the sticky
+  // app header would otherwise paint over the overlay.
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: "rgba(15, 11, 10, .45)" }}>
       <div
         role="alertdialog"
@@ -724,6 +756,7 @@ function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

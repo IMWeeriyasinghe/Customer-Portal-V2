@@ -24,6 +24,44 @@ This module owns:
   outcome becomes ``unknown`` and is resolved only by READING BambooHR.
   Attribution of a BambooHR outcome to a portal user comes only from this
   module's own ledger, never from BambooHR's lastChangedByUserId alone.
+
+Outcome vs actor
+----------------
+"The request reached the decision's final status" (``state`` confirmed) and
+"the portal user caused it" (``actor_attribution``) are recorded separately.
+A matching final status is NOT proof the portal caused it - someone may have
+made the same decision natively in BambooHR. ``actor_attribution`` is
+``portal`` only when (a) BambooHR answered this row's own POST with a
+definitive 2xx, or (b) after an ambiguous write, the live request's manager
+note carries this row's unique portal reference (``Portal ref <correlation
+id>``, written by our POST and by nothing else). Otherwise a matching final
+status is recorded as confirmed with attribution ``unconfirmed`` and shown
+as "Decided in BambooHR - actor unconfirmed".
+
+Reconciliation policy (ambiguous outcomes)
+------------------------------------------
+An ``unknown`` row keeps the request's in-flight key, so NO new portal
+decision can be submitted for the request while it exists. It settles:
+
+* to ``confirmed`` as soon as any read shows the decision's final status
+  (attribution as above);
+* to ``superseded`` as soon as any read shows a different non-requested
+  status (decided elsewhere - never attributed);
+* to ``failed`` (which releases the key and allows a fresh, re-reviewed
+  attempt) ONLY when ALL of these hold - one GET that still shows
+  ``requested`` right after an ambiguous write proves nothing, because
+  BambooHR may still be applying it:
+    1. at least ``UNKNOWN_QUIET_PERIOD`` has elapsed since the decision;
+    2. at least ``UNKNOWN_MIN_PENDING_READS`` reads, each at least
+       ``UNKNOWN_READ_SPACING`` after the previous counted one, showed the
+       request still ``requested``;
+    3. at least one of those reads came from a later BambooHR sync run
+       (independent of the user's own check-status calls);
+    4. every counted read saw the SAME request version (BambooHR
+       ``updated`` and the reviewed fields unchanged). A changed version
+       restarts the count.
+  Until then the row stays ``unknown`` ("confirmation pending"); the
+  request can always still be decided natively in BambooHR.
 """
 from __future__ import annotations
 
@@ -56,6 +94,8 @@ from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveRequest
 from app.models.leave_approval import (
     ACTIVE_STATES,
+    ATTRIBUTION_PORTAL,
+    ATTRIBUTION_UNCONFIRMED,
     STATE_CONFIRMED,
     STATE_FAILED,
     STATE_SUBMITTING,
@@ -91,6 +131,13 @@ _AUTHORITY_RANK = {AUTHORITY_CLIENT_MANAGER: 3, AUTHORITY_CLIENT_USER: 2, AUTHOR
 
 # A `submitting` row older than this is a crashed request, not an in-flight one.
 SUBMITTING_STALE_AFTER = timedelta(minutes=10)
+
+# Ambiguous-outcome reconciliation policy (see module docstring).
+UNKNOWN_QUIET_PERIOD = timedelta(minutes=30)
+UNKNOWN_MIN_PENDING_READS = 3
+UNKNOWN_READ_SPACING = timedelta(minutes=5)
+READ_SOURCE_LIVE = "live"
+READ_SOURCE_SYNC = "sync"
 
 
 # --------------------------------------------------------------------------- #
@@ -259,6 +306,18 @@ def decidable_employee_ids(db: Session, authority: ApprovalAuthority) -> set[uui
     if authority.is_super:
         return eligible
     return authority.employee_ids() & eligible
+
+
+def authorised_client_ids(
+    authority: ApprovalAuthority, employee_id: uuid.UUID, current: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The employee's CURRENT clients this caller may see the request under:
+    every current client for the Super Administrator, otherwise only the
+    caller's own authorised clients. Never derived from the (often NULL,
+    possibly stale) LeaveRequest.client_id."""
+    if authority.is_super:
+        return set(current)
+    return {cid for cid, (_, ids) in authority.per_client.items() if cid in current and employee_id in ids}
 
 
 def resolve_request_authority(
@@ -457,12 +516,22 @@ def _expire_stale_submitting(db: Session, leave_request_id: uuid.UUID, now: date
             db.commit()
 
 
-def _manager_note(actor: User, decision: str, authority_kind: str, client_name: str, note: str) -> str:
+def portal_reference(row: LeaveApprovalDecision) -> str:
+    """The unique marker our POST writes into BambooHR's manager note."""
+    return f"Portal ref {row.correlation_id}"
+
+
+def _manager_note(
+    actor: User, decision: str, authority_kind: str, client_name: str, note: str, reference: str
+) -> str:
     who = actor.display_name or actor.email
     verb = "Approved" if decision == "approve" else "Rejected"
     context = f", {client_name}" if client_name else ""
     base = f"{verb} via Dijital Team Customer Portal by {who} ({authority_kind.replace('_', ' ')}{context})."
-    return f"{base} {note}".strip()[:1024] if note else base
+    suffix = f" [{reference}]"
+    body = f"{base} {note}".strip() if note else base
+    # The reference must survive truncation: it is the attribution evidence.
+    return body[: 1024 - len(suffix)] + suffix
 
 
 def submit_decision(
@@ -527,7 +596,8 @@ def submit_decision(
     post = client.approve_time_off_request if decision == "approve" else client.deny_time_off_request
     try:
         post(request.bamboo_request_id,
-             note=_manager_note(actor, decision, authority_kind, client_name, note), bypass=True)
+             note=_manager_note(actor, decision, authority_kind, client_name, note, portal_reference(row)),
+             bypass=True)
     except BambooHRWriteError as exc:
         if exc.status_code == 409:
             try:
@@ -548,6 +618,11 @@ def submit_decision(
         _finish(db, row, STATE_UNKNOWN)
         return DecisionOutcome(state=STATE_UNKNOWN, decision=row, code="confirmation_pending", http_status=202)
 
+    # A definitive 2xx to OUR POST: the actor is established now, before the
+    # confirming read (persisted first so a crash cannot lose the evidence).
+    row.bamboo_http_status = 200
+    row.actor_attribution = ATTRIBUTION_PORTAL
+    db.commit()
     return _confirm(db, client, request, row)
 
 
@@ -565,14 +640,18 @@ def _confirm(
         _finish(db, row, STATE_CONFIRMED, confirmed_status=live.status)
         return DecisionOutcome(state=STATE_CONFIRMED, decision=row)
     row.error_category = "confirmation_pending"
+    if live is not None and live.status == STATUS_REQUESTED:
+        _observe_pending(row, live.version, READ_SOURCE_LIVE, datetime.now(UTC))
     _finish(db, row, STATE_UNKNOWN, confirmed_status=live.status if live else "")
     return DecisionOutcome(state=STATE_UNKNOWN, decision=row, code="confirmation_pending", http_status=202)
 
 
 def resolve_unknown(db: Session, client: BambooHRClient, request: LeaveRequest) -> LeaveApprovalDecision | None:
-    """Reconciles the request's in-flight (`unknown`) ledger row by READING BambooHR:
-    intended final status -> confirmed; still requested -> failed (a new decision is
-    then allowed); anything else -> superseded (decided elsewhere - never attributed)."""
+    """Reconciles the request's in-flight (`unknown`) ledger row by READING
+    BambooHR, under the module's reconciliation policy: the decision's final
+    status -> confirmed (actor attributed only with evidence); another final
+    status -> superseded (never attributed); still requested -> one counted
+    observation (the row fails only once the whole policy is met)."""
     row = (
         db.query(LeaveApprovalDecision)
         .filter(LeaveApprovalDecision.leave_request_id == request.id, LeaveApprovalDecision.state == STATE_UNKNOWN)
@@ -586,16 +665,67 @@ def resolve_unknown(db: Session, client: BambooHRClient, request: LeaveRequest) 
         _finish(db, row, STATE_SUPERSEDED, error="not_found_in_bamboo")
         return row
     apply_live_to_request(request, live)
-    _settle_unknown(db, row, live.status)
+    _settle_unknown(
+        db, row, live.status, version=live.version, source=READ_SOURCE_LIVE,
+        evidence=portal_reference(row) in (live.manager_note or ""),
+    )
     return row
 
 
-def _settle_unknown(db: Session, row: LeaveApprovalDecision, bamboo_status: str, *, commit: bool = True) -> None:
+def _observe_pending(row: LeaveApprovalDecision, version: str, source: str, now: datetime) -> None:
+    """Counts one 'still requested' read toward the failure threshold."""
+    if (row.pending_version or "") != (version or ""):
+        # Something changed in BambooHR: the evidence so far no longer applies.
+        row.pending_version = version or ""
+        row.pending_reads = 0
+        row.pending_sync_reads = 0
+        row.last_pending_read_at = None
+    last = as_utc(row.last_pending_read_at)
+    if last is None or now - last >= UNKNOWN_READ_SPACING:
+        row.pending_reads = (row.pending_reads or 0) + 1
+        row.last_pending_read_at = now
+        if source == READ_SOURCE_SYNC:
+            row.pending_sync_reads = (row.pending_sync_reads or 0) + 1
+    elif source == READ_SOURCE_SYNC and not row.pending_sync_reads:
+        # Too close to the previous read to count again, but it still proves a
+        # sync run independently observed the same version.
+        row.pending_sync_reads = 1
+
+
+def pending_policy_met(row: LeaveApprovalDecision, now: datetime) -> bool:
+    decided = as_utc(row.decided_at) or now
+    return (
+        now - decided >= UNKNOWN_QUIET_PERIOD
+        and (row.pending_reads or 0) >= UNKNOWN_MIN_PENDING_READS
+        and (row.pending_sync_reads or 0) >= 1
+    )
+
+
+def _settle_unknown(
+    db: Session,
+    row: LeaveApprovalDecision,
+    bamboo_status: str,
+    *,
+    version: str,
+    source: str,
+    evidence: bool = False,
+    now: datetime | None = None,
+    commit: bool = True,
+) -> None:
+    now = now or datetime.now(UTC)
     expected = FINAL_STATUS_FOR_DECISION.get(row.decision, ())
     if bamboo_status in expected:
+        if row.actor_attribution != ATTRIBUTION_PORTAL:
+            row.actor_attribution = ATTRIBUTION_PORTAL if evidence else ATTRIBUTION_UNCONFIRMED
         _finish(db, row, STATE_CONFIRMED, confirmed_status=bamboo_status, commit=commit)
     elif bamboo_status == STATUS_REQUESTED:
-        _finish(db, row, STATE_FAILED, error="not_applied", commit=commit)
+        _observe_pending(row, version, source, now)
+        if pending_policy_met(row, now):
+            _finish(db, row, STATE_FAILED, error="not_applied", commit=commit)
+        elif commit:
+            db.commit()
+        else:
+            db.flush()
     else:
         _finish(
             db, row, STATE_SUPERSEDED, error="handled_elsewhere", confirmed_status=bamboo_status, commit=commit
@@ -603,12 +733,13 @@ def _settle_unknown(db: Session, row: LeaveApprovalDecision, bamboo_status: str,
 
 
 def reconcile_open_decisions(db: Session) -> dict[str, int]:
-    """Sync-time reconciliation (no BambooHR call - uses the just-synced status):
-    an `unknown` row is settled from the request's current status; an abandoned
-    `submitting` row whose request is no longer requested is settled the same
-    way. Runs inside the sync's own transaction: flushes only, never commits
-    (the orchestrator commits in LIVE mode and rolls back a DRY_RUN)."""
-    counts = {"confirmed": 0, "failed": 0, "superseded": 0}
+    """Sync-time reconciliation (no BambooHR call - uses the just-synced status
+    and version as one 'sync' read under the reconciliation policy). An
+    abandoned `submitting` row is first turned into `unknown`. No manager note
+    is available here, so a matching final status settles with attribution
+    "unconfirmed" unless the POST already got a definitive 2xx. Runs inside
+    the sync's own transaction: flushes only, never commits."""
+    counts = {"confirmed": 0, "failed": 0, "superseded": 0, "unknown": 0}
     now = datetime.now(UTC)
     rows = db.query(LeaveApprovalDecision).filter(LeaveApprovalDecision.state.in_(ACTIVE_STATES)).all()
     for row in rows:
@@ -617,14 +748,13 @@ def reconcile_open_decisions(db: Session) -> dict[str, int]:
         request = db.get(LeaveRequest, row.leave_request_id)
         if request is None:
             continue
-        if request.status == STATUS_REQUESTED and row.state == STATE_UNKNOWN:
-            # Still pending in BambooHR: leave it for check-status (it may
-            # simply not have propagated yet) unless it has aged out.
-            if (as_utc(row.decided_at) or now) > now - timedelta(hours=1):
-                continue
-        before = row.state
-        row.state = STATE_UNKNOWN if before == STATE_SUBMITTING else before
-        _settle_unknown(db, row, request.status, commit=False)
+        if row.state == STATE_SUBMITTING:
+            row.state = STATE_UNKNOWN
+            row.error_category = row.error_category or "abandoned_submission"
+        _settle_unknown(
+            db, row, (request.status or "").lower(), version=request.request_version or "",
+            source=READ_SOURCE_SYNC, now=now, commit=False,
+        )
         counts[row.state] = counts.get(row.state, 0) + 1
     return counts
 
@@ -646,12 +776,15 @@ __all__ = [
     "ApprovalAuthority",
     "DecisionError",
     "DecisionOutcome",
+    "authorised_client_ids",
     "can_approve_leave",
     "compute_approval_authority",
     "current_client_ids",
     "decidable_employee_ids",
     "employee_display_name",
     "employee_is_eligible",
+    "pending_policy_met",
+    "portal_reference",
     "reconcile_open_decisions",
     "resolve_request_authority",
     "resolve_unknown",

@@ -23,9 +23,13 @@ class ApprovalClientOut(BaseModel):
 
 class ApprovalDecisionOut(BaseModel):
     """The latest portal decision recorded for this request (ledger), if any.
-    `source` is "portal" only when a portal decision was CONFIRMED in BambooHR;
-    a decision made directly in BambooHR shows source "bamboohr" with no actor
-    (BambooHR's last-changed user is never attributed to a portal user)."""
+    `outcome_confirmed` = BambooHR shows the final status; `actor_confirmed`
+    = the ledger proves the portal user caused it (definitive 2xx to our own
+    POST, or our unique reference in the manager note). `source` is "portal"
+    only when both hold; otherwise "bamboohr" with no actor - BambooHR's
+    last-changed user is never attributed to a portal user. `portal_attempted`
+    marks a portal submission whose effect could not be attributed
+    ("Decided in BambooHR - actor unconfirmed")."""
 
     decision: Literal["approve", "reject"] | None = None
     state: str | None = None
@@ -33,6 +37,9 @@ class ApprovalDecisionOut(BaseModel):
     decided_at: datetime | None = None
     source: Literal["portal", "bamboohr"] | None = None
     error_code: str | None = None
+    outcome_confirmed: bool = False
+    actor_confirmed: bool = False
+    portal_attempted: bool = False
 
 
 class LeaveApprovalRow(BaseModel):
@@ -40,7 +47,10 @@ class LeaveApprovalRow(BaseModel):
     bamboo_request_id: str
     employee_id: uuid.UUID
     employee_name: str
+    # Primary client (the caller's acting context when there is one) and
+    # every CURRENT client the caller is authorised to see this request under.
     client: ApprovalClientOut | None = None
+    clients: list[ApprovalClientOut] = Field(default_factory=list)
     leave_type: str
     start_date: date
     end_date: date

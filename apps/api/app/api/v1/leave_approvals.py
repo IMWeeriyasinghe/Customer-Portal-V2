@@ -33,6 +33,7 @@ from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.leave import LeaveRequest, LeaveType
 from app.models.leave_approval import (
     ACTIVE_STATES,
+    ATTRIBUTION_PORTAL,
     STATE_CONFIRMED,
     STATE_FAILED,
     STATE_SUBMITTING,
@@ -54,6 +55,7 @@ from app.schemas.leave_approvals import (
 from app.services.leave_approval import (
     ApprovalAuthority,
     DecisionError,
+    authorised_client_ids,
     compute_approval_authority,
     current_client_ids,
     decidable_employee_ids,
@@ -136,33 +138,52 @@ def _decision_out(
 ) -> ApprovalDecisionOut | None:
     final = (request.status or "").lower() != STATUS_REQUESTED
     if latest is not None and latest.state == STATE_CONFIRMED:
-        actor = db.get(User, latest.actor_user_id)
+        # The final status is confirmed; the ACTOR only when the ledger holds
+        # positive evidence (see app/services/leave_approval.py).
+        if latest.actor_attribution == ATTRIBUTION_PORTAL:
+            actor = db.get(User, latest.actor_user_id)
+            return ApprovalDecisionOut(
+                decision=latest.decision,
+                state=latest.state,
+                actor_name=(actor.display_name or actor.email) if actor else None,
+                decided_at=latest.completed_at or latest.decided_at,
+                source="portal",
+                outcome_confirmed=True,
+                actor_confirmed=True,
+            )
         return ApprovalDecisionOut(
             decision=latest.decision,
             state=latest.state,
-            actor_name=(actor.display_name or actor.email) if actor else None,
-            decided_at=latest.completed_at or latest.decided_at,
-            source="portal",
+            decided_at=request.bamboo_updated_at or latest.completed_at,
+            source="bamboohr",
+            outcome_confirmed=True,
+            actor_confirmed=False,
+            portal_attempted=True,
         )
     if latest is not None and latest.state in (*ACTIVE_STATES, STATE_FAILED) and not final:
         return ApprovalDecisionOut(decision=latest.decision, state=latest.state, decided_at=latest.decided_at,
                                    error_code=latest.error_category or None)
     if final and request.status in ("approved", "denied", "declined"):
-        return ApprovalDecisionOut(source="bamboohr", decided_at=request.bamboo_updated_at)
+        return ApprovalDecisionOut(source="bamboohr", decided_at=request.bamboo_updated_at,
+                                   outcome_confirmed=True, actor_confirmed=False)
     return None
 
 
-def _client_out(
+def _clients_out(
     db: Session, authority: ApprovalAuthority, request: LeaveRequest, current: set[uuid.UUID]
-) -> ApprovalClientOut | None:
+) -> tuple[ApprovalClientOut | None, list[ApprovalClientOut]]:
+    """(primary client, every authorised CURRENT client by name). Resolved from
+    the employee's current client assignments - the same source the rest of
+    the Leave area uses - never from LeaveRequest.client_id, which is often
+    NULL and may be stale. Nothing is written back."""
+    ids = authorised_client_ids(authority, request.employee_id, current)
+    if not ids:
+        return None, []
+    clients = db.query(Client).filter(Client.id.in_(ids)).order_by(Client.name).all()
+    out = [ApprovalClientOut(id=c.id, name=c.name) for c in clients]
     ctx = authority.client_context(request.employee_id, current, preferred=request.client_id)
-    client_id = ctx[0] if ctx else None
-    if client_id is None and authority.is_super:
-        client_id = request.client_id
-    if client_id is None:
-        return None
-    client = db.get(Client, client_id)
-    return ApprovalClientOut(id=client.id, name=client.name) if client else None
+    primary = next((c for c in out if ctx and c.id == ctx[0]), out[0] if out else None)
+    return primary, out
 
 
 def _row(
@@ -182,12 +203,14 @@ def _row(
         and (request.status or "").lower() == STATUS_REQUESTED
         and display in ("pending_approval", "submission_failed")
     )
+    primary, clients = _clients_out(db, authority, request, current)
     return LeaveApprovalRow(
         id=request.id,
         bamboo_request_id=request.bamboo_request_id,
         employee_id=request.employee_id,
         employee_name=employee_display_name(employee) if employee else "",
-        client=_client_out(db, authority, request, current),
+        client=primary,
+        clients=clients,
         leave_type=leave_type.name if leave_type else "",
         start_date=request.start_date,
         end_date=request.end_date,

@@ -75,22 +75,29 @@ class FakeBamboo:
         self.post_error: Exception | None = None
         self.apply_on_unknown = False
         self.confirm = True
+        # When True, an applied decision keeps the POSTed manager note (as
+        # BambooHR does); False models a read that does not expose notes.
+        self.record_note = False
+        self.gets: list[str] = []
 
     def get_time_off_request(self, request_id):
+        self.gets.append(str(request_id))
         return self.rows.get(str(request_id))
 
     def _decide(self, kind, request_id, *, note, bypass):
         self.posts.append((kind, str(request_id), note, bypass))
         if self.post_error is not None:
             if isinstance(self.post_error, BambooHRWriteOutcomeUnknown) and self.apply_on_unknown:
-                self._apply(kind, request_id)
+                self._apply(kind, request_id, note)
             raise self.post_error
         if self.confirm:
-            self._apply(kind, request_id)
+            self._apply(kind, request_id, note)
         return {}
 
-    def _apply(self, kind, request_id):
+    def _apply(self, kind, request_id, note=""):
         row = self.rows[str(request_id)]
+        if self.record_note:
+            row["notes"] = {"employee": "", "manager": note}
         row["status"] = {"status": "approved" if kind == "approve" else "denied", "lastChangedByUserId": "1"}
         row["updated"] = "2026-12-02T10:00:00Z"
 
@@ -441,7 +448,13 @@ def test_outcome_unknown_is_never_retried_and_check_status_resolves(env):
     check = env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status")
     assert check.status_code == 200, check.text
     assert check.json()["display_status"] == "approved"
-    assert env.db.query(LeaveApprovalDecision).one().state == STATE_CONFIRMED
+    row = env.db.query(LeaveApprovalDecision).one()
+    # Outcome confirmed; the actor is NOT (no 2xx, no portal reference seen).
+    assert row.state == STATE_CONFIRMED
+    assert row.actor_attribution == "unconfirmed"
+    d = check.json()["decision"]
+    assert d["outcome_confirmed"] is True and d["actor_confirmed"] is False
+    assert d["source"] == "bamboohr" and d["actor_name"] is None and d["portal_attempted"] is True
 
 
 def test_unconfirmed_post_stays_confirmation_pending(env):
@@ -678,3 +691,297 @@ def test_repository_upsert_never_overwrites_with_older_bamboo_data(env):
     assert r.status == "requested"
     upsert_leave_request(env.db, status="approved", bamboo_updated_at=datetime(2026, 12, 9, tzinfo=UTC), **kwargs)
     assert r.status == "approved"
+
+
+# --------------------------------------------------------------------------- #
+# R2 review: scope, attribution, reconciliation, client column, flags        #
+# --------------------------------------------------------------------------- #
+def test_client_a_user_cannot_see_or_act_on_client_b_and_bamboo_is_never_called(env):
+    r = env.requests["beta1"]
+    c = env.as_user("cu_a")
+    assert c.get(f"/api/v1/leave/approvals/{r.id}").status_code == 404
+    resp = c.post(f"/api/v1/leave/approvals/{r.id}/decision",
+                  json={"decision": "approve", "request_version": r.request_version})
+    assert resp.status_code == 404
+    assert c.post(f"/api/v1/leave/approvals/{r.id}/check-status").status_code == 404
+    assert env.fake.posts == [] and env.fake.gets == []
+    assert env.db.query(LeaveApprovalDecision).count() == 0
+
+
+def test_super_admin_back_of_house_never_reaches_bamboo(env):
+    c = env.as_user("super")
+    r = env.requests["boh"]
+    assert c.post(f"/api/v1/leave/approvals/{r.id}/check-status").status_code == 404
+    assert c.post(f"/api/v1/leave/approvals/{r.id}/decision",
+                  json={"decision": "reject", "request_version": r.request_version}).status_code == 404
+    assert env.fake.posts == [] and env.fake.gets == []
+    assert _rid(env, "boh") not in _ids(c.get("/api/v1/leave/approvals?status=all"))
+
+
+def test_view_as_super_cannot_act_even_on_own_authority(env):
+    c = env.as_user("super")
+    env.state.effective = env.users["super"]
+    env.state.view_as = SimpleNamespace(id="s", target_kind="provisioned")
+    r = env.requests["beta1"]
+    assert c.post(f"/api/v1/leave/approvals/{r.id}/decision",
+                  json={"decision": "approve", "request_version": r.request_version}).status_code == 403
+    assert env.fake.posts == [] and env.fake.gets == []
+
+
+def test_definitive_2xx_attributes_actor_to_portal(env):
+    body = _decide(env, "cu_a", "foh1").json()
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.actor_attribution == "portal" and row.bamboo_http_status == 200
+    assert body["request"]["decision"]["actor_confirmed"] is True
+    assert body["request"]["decision"]["actor_name"] == "Cu A"
+    # The unique portal reference travels in the manager note.
+    assert svc.portal_reference(row) in env.fake.posts[0][2]
+
+
+def test_matching_status_after_unknown_is_not_attributed_even_if_integration_user_changed_it(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    # Approved natively; lastChangedByUserId even equals an integration-like id.
+    row = env.fake.rows[_rid(env, "foh1")]
+    row["status"] = {"status": "approved", "lastChangedByUserId": "1"}
+    row["updated"] = "2026-12-03T10:00:00Z"
+    r = env.requests["foh1"]
+    d = env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status").json()["decision"]
+    assert d["source"] == "bamboohr" and d["actor_confirmed"] is False and d["outcome_confirmed"] is True
+    assert env.db.query(LeaveApprovalDecision).one().actor_attribution == "unconfirmed"
+
+
+def test_unknown_with_portal_reference_in_manager_note_is_attributed(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    env.fake.apply_on_unknown = True
+    env.fake.record_note = True
+    _decide(env, "cu_a", "foh1")
+    r = env.requests["foh1"]
+    d = env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status").json()["decision"]
+    assert d["source"] == "portal" and d["actor_confirmed"] is True
+    assert env.db.query(LeaveApprovalDecision).one().actor_attribution == "portal"
+
+
+def test_other_decisions_note_reference_is_not_evidence(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    row = env.fake.rows[_rid(env, "foh1")]
+    row["status"] = {"status": "approved", "lastChangedByUserId": "1"}
+    row["notes"] = {"manager": "Approved [Portal ref 00000000-0000-0000-0000-000000000000]"}
+    r = env.requests["foh1"]
+    env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status")
+    assert env.db.query(LeaveApprovalDecision).one().actor_attribution == "unconfirmed"
+
+
+def _age(env, minutes_since_decision, minutes_since_read=None):
+    row = env.db.query(LeaveApprovalDecision).one()
+    now = datetime.now(UTC)
+    row.decided_at = now - timedelta(minutes=minutes_since_decision)
+    if minutes_since_read is not None and row.last_pending_read_at is not None:
+        row.last_pending_read_at = now - timedelta(minutes=minutes_since_read)
+    env.db.commit()
+    return row
+
+
+def _check(env, key="foh1"):
+    r = env.requests[key]
+    return env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status")
+
+
+def test_one_immediate_pending_read_never_unblocks_a_new_submission(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    assert _check(env).json()["display_status"] == "confirmation_pending"
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.state == STATE_UNKNOWN and row.pending_reads == 1
+    env.fake.post_error = None
+    resp = _decide(env, "cu_a", "foh1")
+    assert resp.status_code == 409 and resp.json()["detail"]["error_code"] == "decision_in_progress"
+    assert len(env.fake.posts) == 1
+
+
+def test_unknown_fails_only_after_quiet_period_spaced_reads_and_a_sync_read(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    # Many spaced live reads well past the quiet period - still no sync read.
+    for _ in range(4):
+        _age(env, 120, minutes_since_read=10)
+        _check(env)
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.state == STATE_UNKNOWN and row.pending_reads >= 3 and row.pending_sync_reads == 0
+    # A later sync run independently observes the same pending version.
+    _age(env, 120, minutes_since_read=10)
+    svc.reconcile_open_decisions(env.db)
+    env.db.commit()
+    assert row.state == STATE_FAILED and row.error_category == "not_applied" and row.active_key is None
+    env.fake.post_error = None
+    assert _decide(env, "cu_a", "foh1").status_code == 200
+    assert len(env.fake.posts) == 2
+
+
+def test_unknown_reads_too_close_together_or_too_early_do_not_fail(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    for _ in range(5):  # back-to-back reads count once
+        _check(env)
+    svc.reconcile_open_decisions(env.db)
+    env.db.commit()
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.pending_reads == 1 and row.pending_sync_reads == 1
+    # Spaced reads but still inside the quiet period.
+    for _ in range(3):
+        _age(env, 5, minutes_since_read=10)
+        _check(env)
+    assert row.state == STATE_UNKNOWN
+
+
+def test_changed_version_while_pending_restarts_the_count(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    for _ in range(3):
+        _age(env, 120, minutes_since_read=10)
+        _check(env)
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.pending_reads == 3
+    env.fake.rows[_rid(env, "foh1")]["updated"] = "2026-12-04T00:00:00Z"
+    _age(env, 120, minutes_since_read=10)
+    _check(env)
+    assert row.pending_reads == 1 and row.state == STATE_UNKNOWN
+
+
+def test_sync_settles_native_decision_as_superseded(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    r = env.requests["foh1"]
+    r.status = "denied"
+    env.db.commit()
+    counts = svc.reconcile_open_decisions(env.db)
+    env.db.commit()
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert counts["superseded"] == 1 and row.state == STATE_SUPERSEDED and row.actor_attribution == ""
+    d = env.as_user("cu_a").get(f"/api/v1/leave/approvals/{r.id}").json()["decision"]
+    assert d["source"] == "bamboohr" and d["actor_name"] is None
+
+
+def test_sync_matching_status_after_unknown_is_unconfirmed(env):
+    env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
+    _decide(env, "cu_a", "foh1")
+    env.requests["foh1"].status = "approved"
+    env.db.commit()
+    svc.reconcile_open_decisions(env.db)
+    env.db.commit()
+    row = env.db.query(LeaveApprovalDecision).one()
+    assert row.state == STATE_CONFIRMED and row.actor_attribution == "unconfirmed"
+
+
+def test_native_bamboo_decision_without_ledger_is_unaffected(env):
+    r = env.requests["foh2"]
+    r.status = "approved"
+    env.db.commit()
+    d = env.as_user("cu_a").get(f"/api/v1/leave/approvals/{r.id}").json()
+    assert d["can_act"] is False
+    assert d["decision"]["source"] == "bamboohr" and d["decision"]["portal_attempted"] is False
+
+
+def test_second_decision_after_confirmation_never_posts_again(env):
+    assert _decide(env, "cu_a", "foh1").status_code == 200
+    resp = _decide(env, "cm_wide_a", "foh1", decision="reject")
+    assert resp.status_code == 409 and resp.json()["detail"]["error_code"] == "already_handled"
+    assert len(env.fake.posts) == 1
+
+
+def test_concurrent_reservation_admits_exactly_one(env):
+    r = env.requests["foh1"]
+    kwargs = dict(request=r, client_id=env.acme.id, authority_kind="client_user", decision="approve",
+                  note="", request_version=r.request_version)
+    svc.reserve_decision(env.db, actor=env.users["cu_a"], **kwargs)
+    with pytest.raises(svc.DecisionError) as exc:
+        svc.reserve_decision(env.db, actor=env.users["cm_wide_a"], **kwargs)
+    assert exc.value.http_status == 409 and exc.value.code == "decision_in_progress"
+
+
+def test_non_prod_with_empty_test_list_refuses_every_write(env):
+    env.settings.environment = "uat"
+    env.settings.bamboo_leave_writeback_test_request_ids = ""
+    resp = _decide(env, "cu_a", "foh1")
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["error_code"] == "writeback_not_permitted_for_request"
+    assert env.fake.posts == [] and env.fake.gets == []
+
+
+def test_notification_and_writeback_flags_are_independent(env):
+    env.settings.leave_approval_notifications_enabled = False
+    assert _decide(env, "cu_a", "foh1").status_code == 200
+    assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "disabled"
+    env.settings.leave_approval_notifications_enabled = True
+    env.settings.bamboo_leave_writeback_enabled = False
+    assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "baseline_established"
+    assert _decide(env, "cu_a", "foh2").json()["detail"]["error_code"] == "writeback_disabled"
+
+
+def test_recipient_is_revalidated_before_send(env):
+    notif.queue_leave_approval_notifications(env.db, env.settings)  # baseline
+    env.db.add(LeaveRequest(
+        employee_id=env.emps["foh2"].id, leave_type_id=env.requests["foh2"].leave_type_id,
+        bamboo_request_id="900", status="requested", start_date=date(2027, 2, 1), end_date=date(2027, 2, 1),
+        amount=1, units="days", request_version="v900"))
+    env.db.commit()
+    notif.queue_leave_approval_notifications(env.db, env.settings)
+    env.db.commit()
+    # cu_a loses the relationship between queueing and delivery.
+    a = env.db.query(UserClientAssignment).filter_by(user_id=env.users["cu_a"].id).one()
+    a.status = "ENDED"
+    env.db.commit()
+    notif.process_leave_approval_notifications(env.db, env.settings)
+    rows = env.db.query(LeaveApprovalNotification).filter_by(recipient_user_id=env.users["cu_a"].id,
+                                                             request_version="v900").all()
+    assert rows and all(n.status == NOTIFY_SKIPPED and n.last_error == "recipient_not_authorised" for n in rows)
+    assert all(m.to != "cu_a@example.com" for m in env.sent)
+
+
+def _add_current(env, emp_key, client):
+    env.db.add(EmployeeClientAssignment(employee_id=env.emps[emp_key].id, client_id=client.id,
+                                        source_key=f"multi-{emp_key}", status="CURRENT",
+                                        start_date=date(2024, 6, 1)))
+    env.db.commit()
+
+
+def test_client_column_resolves_from_current_assignments_when_request_client_is_null(env):
+    assert env.requests["foh1"].client_id is None
+    rows = {r["bamboo_request_id"]: r for r in env.as_user("super").get("/api/v1/leave/approvals").json()["rows"]}
+    assert rows[_rid(env, "foh1")]["client"]["name"] == "Acme Corp"
+    assert rows[_rid(env, "beta1")]["client"]["name"] == "Beta Logistics"
+    detail = env.as_user("super").get(f"/api/v1/leave/approvals/{env.requests['foh1'].id}").json()
+    assert [c["name"] for c in detail["clients"]] == ["Acme Corp"]
+
+
+def test_multi_client_employee_shows_only_authorised_clients(env):
+    _add_current(env, "foh1", env.beta)
+    rid = env.requests["foh1"].id
+
+    def names(user):
+        return [c["name"] for c in env.as_user(user).get(f"/api/v1/leave/approvals/{rid}").json()["clients"]]
+
+    assert names("super") == ["Acme Corp", "Beta Logistics"]
+    assert names("cu_a") == ["Acme Corp"]
+    assert names("cu_b") == ["Beta Logistics"]
+    assert env.as_user("cu_b").get(f"/api/v1/leave/approvals/{rid}").json()["client"]["name"] == "Beta Logistics"
+    env.db.refresh(env.requests["foh1"])
+    assert env.requests["foh1"].client_id is None  # never invented
+
+
+def test_ended_client_assignment_is_not_shown(env):
+    _add_current(env, "foh1", env.beta)
+    eca = env.db.query(EmployeeClientAssignment).filter_by(source_key="multi-foh1").one()
+    eca.status = "CLOSED"
+    env.db.commit()
+    rid = env.requests["foh1"].id
+    assert [c["name"] for c in env.as_user("super").get(f"/api/v1/leave/approvals/{rid}").json()["clients"]] == [
+        "Acme Corp"]
+
+
+def test_manager_note_reference_survives_truncation(env):
+    row = SimpleNamespace(correlation_id="abc-123")
+    note = svc._manager_note(env.users["cu_a"], "approve", "client_user", "Acme", "x" * 2000,
+                             svc.portal_reference(row))
+    assert len(note) <= 1024 and note.endswith("[Portal ref abc-123]")

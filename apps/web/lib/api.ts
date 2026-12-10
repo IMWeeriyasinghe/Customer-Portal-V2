@@ -2016,6 +2016,12 @@ export interface LeaveApprovalDecisionInfo {
   decided_at: string | null;
   source: "portal" | "bamboohr" | null;
   error_code: string | null;
+  /** BambooHR shows the decision's final status. */
+  outcome_confirmed?: boolean;
+  /** The ledger proves the portal user caused it (never inferred from BambooHR's last actor). */
+  actor_confirmed?: boolean;
+  /** A portal submission was made but its effect could not be attributed. */
+  portal_attempted?: boolean;
 }
 
 export interface LeaveApprovalRow {
@@ -2024,6 +2030,8 @@ export interface LeaveApprovalRow {
   employee_id: string;
   employee_name: string;
   client: LeaveApprovalClient | null;
+  /** Every CURRENT client the caller may see this request under (sorted by name). */
+  clients?: LeaveApprovalClient[];
   leave_type: string;
   start_date: string;
   end_date: string;
