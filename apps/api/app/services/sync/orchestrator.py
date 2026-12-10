@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.models.sync import SOURCE_MANUAL, SyncRun
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
-from app.services.sync.lock import LOCK_ID, fence_sync_lock
+from app.services.sync.lock import LOCK_ID, fence_sync_lock, heartbeat_sync_lock
 from app.services.sync.stages import (
     leave_approval_stage,
     purge_confirmed_inactive_employees_stage,
@@ -146,7 +146,27 @@ def run_full_sync(
     }
 
     def fence(stage: str) -> None:
-        if lock_token is not None and not fence_sync_lock(db, token=lock_token, lock_id=lock_id):
+        """Ownership check before a stage.
+
+        The FINAL check ("commit") always runs inside the sync's own
+        transaction (fence_sync_lock), so the ownership proof and the data
+        commit atomically. Intermediate checks on Azure SQL use a separate,
+        immediately-committed heartbeat session instead: taking the lock
+        row's X-lock inside the long sync transaction would make every
+        concurrent acquire attempt (manual "Run sync now", the other
+        worker's scheduled tick) BLOCK for the whole run instead of being
+        refused at once. SQLite is single-writer, so a second session would
+        just wait on this transaction's write lock - there the in-transaction
+        fence is used throughout (no behavioural difference)."""
+        if lock_token is None:
+            return
+        bind = db.get_bind()
+        if stage != "commit" and bind.dialect.name != "sqlite":
+            with Session(bind=bind) as side:
+                owned = heartbeat_sync_lock(side, token=lock_token, lock_id=lock_id)
+        else:
+            owned = fence_sync_lock(db, token=lock_token, lock_id=lock_id)
+        if not owned:
             raise SyncLockLost(f"{LOCK_LOST_ERROR_PREFIX}: sync lock ownership lost before {stage}")
 
     try:
