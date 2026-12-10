@@ -26,7 +26,7 @@ How to add a release: see docs/releases/WHATS_NEW_AUTHORING.md.
 """
 from datetime import date
 
-from app.help_centre.features import OVERVIEW
+from app.help_centre.features import LEAVE_APPROVERS, OVERVIEW
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.rbac import (
     PERM_ACCESS_LOOKUP_VIEW,
@@ -52,6 +52,27 @@ _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.28.0",
+        title="Team Member Leave Approval",
+        summary="Approve or reject your team members' leave requests from the Leave page.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.28.0-leave-approval",
+                title="Approve team members' leave in the portal",
+                description=(
+                    "A new Leave Approvals tab lists leave waiting for your decision. Review a request, "
+                    "then approve or reject it. Your decision is final and updates the team member's leave record."
+                ),
+                category="leave",
+                icon="check",
+                applies=LEAVE_APPROVERS,
+                route="/leave",
+                doc_section_id="leave-approvals",
+            ),
+        ),
+    ),
     Release(
         version="2.27.0",
         title="Brochures & Documents: audience and external links",
