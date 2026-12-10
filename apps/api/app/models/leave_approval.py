@@ -37,6 +37,15 @@ STATE_UNKNOWN = "unknown"
 STATE_SUPERSEDED = "superseded"
 ACTIVE_STATES = (STATE_SUBMITTING, STATE_UNKNOWN)
 
+# Who caused the outcome - recorded SEPARATELY from whether the outcome
+# (BambooHR's final status) is confirmed. "portal" only when BambooHR gave a
+# definitive 2xx to this row's own POST, or the live request carries this
+# row's unique portal reference in its manager note; "unconfirmed" when the
+# final status matches but neither proof exists. Never inferred from
+# BambooHR's lastChangedByUserId.
+ATTRIBUTION_PORTAL = "portal"
+ATTRIBUTION_UNCONFIRMED = "unconfirmed"
+
 NOTIFY_PENDING = "pending"
 NOTIFY_SENT = "sent"
 NOTIFY_FAILED = "failed"
@@ -68,6 +77,15 @@ class LeaveApprovalDecision(UUIDPKMixin, TimestampMixin, Base):
     correlation_id: Mapped[str] = mapped_column(String(64), index=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "" (not established) | "portal" | "unconfirmed" - see ATTRIBUTION_*.
+    actor_attribution: Mapped[str] = mapped_column(String(16), default="")
+    # Ambiguous-outcome reconciliation evidence (see
+    # app/services/leave_approval.py "Reconciliation policy"): spaced reads
+    # that still showed the request as requested at the same version.
+    pending_version: Mapped[str] = mapped_column(String(64), default="")
+    pending_reads: Mapped[int] = mapped_column(Integer, default=0)
+    pending_sync_reads: Mapped[int] = mapped_column(Integer, default=0)
+    last_pending_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LeaveApprovalNotification(UUIDPKMixin, TimestampMixin, Base):

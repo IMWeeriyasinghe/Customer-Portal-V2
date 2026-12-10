@@ -117,6 +117,10 @@ class ParsedTimeOffRequest:
     approve_action: bool | None
     bypass_action: bool | None
     deny_action: bool | None = None
+    # Manager note text (``notes.manager``). Only used as POSITIVE evidence
+    # that a portal decision was applied (it carries the ledger's unique
+    # portal reference); never part of ``version``.
+    manager_note: str = ""
 
     @property
     def version(self) -> str:
@@ -156,4 +160,17 @@ def parse_time_off_row(row: dict) -> ParsedTimeOffRequest:
         approve_action=_as_bool(actions.get("approve")) if actions else None,
         bypass_action=_as_bool(actions.get("bypass")) if actions else None,
         deny_action=_as_bool(actions.get("deny")) if actions else None,
+        manager_note=_manager_note_text(row),
     )
+
+
+def _manager_note_text(row: dict) -> str:
+    notes = row.get("notes") if isinstance(row, dict) else None
+    if isinstance(notes, dict):
+        return clean_text(notes.get("manager"))
+    if isinstance(notes, list):
+        return " ".join(
+            clean_text(n.get("note") or n.get("text")) for n in notes
+            if isinstance(n, dict) and clean_text(n.get("from") or n.get("type")).lower() == "manager"
+        )
+    return ""

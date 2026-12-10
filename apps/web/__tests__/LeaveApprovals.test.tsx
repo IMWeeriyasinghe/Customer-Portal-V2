@@ -277,6 +277,62 @@ describe("LeaveApprovalsPanel", () => {
     expect(api.getLeaveApproval).toHaveBeenCalledWith(expect.anything(), "r9");
   });
 
+  it("Super Administrator view shows every authorised client and '-' when none", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(
+      list(
+        [
+          row({
+            clients: [
+              { id: "c1", name: "Acme Corp" },
+              { id: "c2", name: "Beta Logistics" },
+            ],
+          }),
+          row({ id: "r2", employee_name: "Tharindu Perera", client: null, clients: [] }),
+        ],
+        { is_global: true },
+      ),
+    );
+    render(<LeaveApprovalsPanel />);
+    expect(await screen.findByText("Acme Corp +1")).toBeInTheDocument();
+    expect(screen.getByText("Acme Corp +1")).toHaveAttribute("title", "Acme Corp, Beta Logistics");
+    const tharinduRow = screen.getByText("Tharindu Perera").closest("tr") as HTMLElement;
+    expect(within(tharinduRow).getByText("-")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review leave request for Nadia Silva" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Clients")).toBeInTheDocument();
+    expect(within(dialog).getByText("Acme Corp, Beta Logistics")).toBeInTheDocument();
+  });
+
+  it("never names the portal user when the actor is unconfirmed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(
+      list([
+        row({
+          status: "approved",
+          display_status: "approved",
+          can_act: false,
+          decision: {
+            decision: "approve",
+            state: "confirmed",
+            actor_name: null,
+            decided_at: "2026-12-02T10:00:00Z",
+            source: "bamboohr",
+            error_code: null,
+            outcome_confirmed: true,
+            actor_confirmed: false,
+            portal_attempted: true,
+          },
+        }),
+      ]),
+    );
+    render(<LeaveApprovalsPanel />);
+    await user.click(await screen.findByRole("button", { name: "View leave request for Nadia Silva" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/In BambooHR · actor unconfirmed/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/In the portal/)).not.toBeInTheDocument();
+  });
+
   it("shows an empty state when nothing is pending", async () => {
     vi.mocked(api.listLeaveApprovals).mockResolvedValue(list([]));
     render(<LeaveApprovalsPanel />);
