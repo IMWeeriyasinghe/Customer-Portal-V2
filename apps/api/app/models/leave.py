@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -52,3 +52,17 @@ class LeaveRequest(UUIDPKMixin, TimestampMixin, Base):
     end_date: Mapped[date] = mapped_column(Date)
     amount: Mapped[float] = mapped_column(Numeric(10, 2))
     units: Mapped[str] = mapped_column(String(32), default="hours")
+    # v2.28.0 Team Member Leave Approval metadata (all nullable - NULL means
+    # "not supplied by this sync", never a fabricated value).
+    # BambooHR "created"/"updated" (UTC). bamboo_updated_at doubles as the
+    # stale-write guard: a sync never overwrites a row with an OLDER updated.
+    bamboo_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    bamboo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # BambooHR status.lastChangedByUserId (a BambooHR USER id, not an employee id).
+    bamboo_last_changed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # BambooHR actions.approve / actions.bypass for the integration user.
+    approve_action: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    bypass_action: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Opaque version token (sha256 of updated + dates + amount + units + type +
+    # status) - the reviewed version a decision must match.
+    request_version: Mapped[str | None] = mapped_column(String(64), nullable=True)

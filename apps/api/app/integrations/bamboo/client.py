@@ -12,6 +12,8 @@ determine current state" — never as "no employees/no clients" (FLOW.md
 §10: a Client Details fetch failure must not close assignments).
 """
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -19,6 +21,31 @@ import httpx
 
 class BambooHRError(Exception):
     pass
+
+
+class BambooHRWriteError(BambooHRError):
+    """A time-off approval/denial POST got a definite, non-success answer.
+
+    ``status_code`` is the HTTP status BambooHR returned (e.g. 403 = the
+    integration user may not act, 409 = not REQUESTED / would bypass
+    approvers without authority). The write did NOT take effect.
+    """
+
+    def __init__(self, message: str, *, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class BambooHRWriteOutcomeUnknown(BambooHRError):
+    """A time-off approval/denial POST may or may not have been applied
+    (transport error/timeout, or a 5xx after the request was sent).
+    Callers must NEVER retry blindly - reconcile by reading the request."""
+
+
+# Request kinds that are safe to retry: reads, plus POST /reports/custom,
+# which is a read-only query despite its verb. Approval/denial POSTs are
+# never routed through _request_with_retry (see _request_once).
+MAX_RETRY_AFTER_SECONDS = 60.0
 
 
 def sanitize_bamboo_error(text: str, *, api_key: str) -> str:
@@ -74,7 +101,7 @@ class BambooHRClient:
             if response.status_code == 429 or response.status_code >= 500:
                 last_error = BambooHRError(f"{method} {url} returned {response.status_code}")
                 if attempt < self._max_retries:
-                    time.sleep(self._backoff_base * (2 ** (attempt - 1)))
+                    time.sleep(self._retry_delay(response, attempt))
                 continue
 
             if response.status_code >= 400:
@@ -86,6 +113,49 @@ class BambooHRClient:
             return response
 
         raise BambooHRError(f"{method} {url} failed after {self._max_retries} attempts: {last_error}")
+
+    def _retry_delay(self, response: httpx.Response, attempt: int) -> float:
+        """Honour BambooHR's Retry-After (seconds or HTTP-date) on 429/503,
+        capped at MAX_RETRY_AFTER_SECONDS; otherwise exponential backoff."""
+        backoff = self._backoff_base * (2 ** (attempt - 1))
+        raw = response.headers.get("Retry-After")
+        if not raw:
+            return backoff
+        raw = raw.strip()
+        delay: float | None = None
+        try:
+            delay = float(raw)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(raw)
+                if when is not None:
+                    if when.tzinfo is None:
+                        when = when.replace(tzinfo=UTC)
+                    delay = (when - datetime.now(UTC)).total_seconds()
+            except (TypeError, ValueError):
+                delay = None
+        if delay is None or delay < 0:
+            return backoff
+        return min(delay, MAX_RETRY_AFTER_SECONDS)
+
+    def _request_once(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Exactly one attempt, no retry - for non-idempotent writes.
+
+        Raises BambooHRWriteOutcomeUnknown when the outcome cannot be known
+        (transport error, timeout, 5xx) and BambooHRWriteError for a
+        definite 4xx refusal."""
+        try:
+            response = self._client.request(method, url, **kwargs)
+        except httpx.TransportError as exc:
+            raise BambooHRWriteOutcomeUnknown(f"{method} {url} transport failure: {type(exc).__name__}") from exc
+        if response.status_code >= 500:
+            raise BambooHRWriteOutcomeUnknown(f"{method} {url} returned {response.status_code}")
+        if response.status_code >= 400:
+            raise BambooHRWriteError(
+                f"{method} {url} refused with status {response.status_code}: {response.text[:500]}",
+                status_code=response.status_code,
+            )
+        return response
 
     def list_employees(self, *, page_limit: int = 100) -> list[dict]:
         """Trusted active-employee/status source: GET /employees, cursor-paginated."""
@@ -177,14 +247,61 @@ class BambooHRClient:
             response.json(), keys=("timeOffTypes", "timeOffType", "types", "data", "items", "value")
         )
 
-    def get_time_off_requests(self, *, start: str, end: str) -> list[dict]:
-        """GET /time_off/requests?start=&end= — no pagination; a single call covers the whole range."""
-        response = self._request_with_retry(
-            "GET", f"{self._base_url}/time_off/requests", params={"start": start, "end": end}
-        )
+    def get_time_off_requests(self, *, start: str, end: str, status: str | None = None) -> list[dict]:
+        """GET /time_off/requests?start=&end=[&status=] — no pagination; a single call covers the whole range.
+
+        ``status`` is BambooHR's comma-separated filter (e.g. "requested")."""
+        params: dict[str, str] = {"start": start, "end": end}
+        if status:
+            params["status"] = status
+        response = self._request_with_retry("GET", f"{self._base_url}/time_off/requests", params=params)
         return self._extract_list(
             response.json(), keys=("timeOffRequests", "timeOffRequest", "requests", "data", "value", "items")
         )
+
+    def get_time_off_request(self, request_id: str) -> dict | None:
+        """GET /time_off/requests?id=<id> — the authoritative current state of one
+        request (status, actions, updated, lastChangedByUserId). None when not
+        visible/found. A safe read: retried like every other GET."""
+        response = self._request_with_retry(
+            "GET", f"{self._base_url}/time_off/requests", params={"id": str(request_id)}
+        )
+        rows = self._extract_list(
+            response.json(), keys=("timeOffRequests", "timeOffRequest", "requests", "data", "value", "items")
+        )
+        for row in rows:
+            if str(row.get("id", "")) == str(request_id):
+                return row
+        return None
+
+    def approve_time_off_request(self, request_id: str, *, note: str, bypass: bool) -> dict:
+        """POST /time-off/requests/{id}/approvals {managerNote, bypass}. NEVER retried.
+
+        Documented: https://documentation.bamboohr.com/reference/create-time-off-request-approval.md
+        (200 = updated request; 403 caller cannot approve; 409 not REQUESTED or
+        would bypass approvers without authority)."""
+        return self._time_off_decision(request_id, "approvals", note=note, bypass=bypass)
+
+    def deny_time_off_request(self, request_id: str, *, note: str, bypass: bool) -> dict:
+        """POST /time-off/requests/{id}/denials {managerNote, bypass}. NEVER retried.
+
+        Documented: https://documentation.bamboohr.com/reference/create-time-off-request-denial.md"""
+        return self._time_off_decision(request_id, "denials", note=note, bypass=bypass)
+
+    def _time_off_decision(self, request_id: str, resource: str, *, note: str, bypass: bool) -> dict:
+        rid = str(request_id).strip()
+        if not rid.isdigit():
+            raise BambooHRWriteError(f"invalid time-off request id {rid!r}", status_code=400)
+        response = self._request_once(
+            "POST",
+            f"{self._base_url}/time-off/requests/{rid}/{resource}",
+            json={"managerNote": (note or "")[:1024], "bypass": bool(bypass)},
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
 
     @staticmethod
     def _extract_list(data: Any, *, keys: tuple[str, ...]) -> list[dict]:
