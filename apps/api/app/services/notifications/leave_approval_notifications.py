@@ -5,6 +5,22 @@ Independent of approval authority and of BambooHR write-back: everything here
 is gated by LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, which stops BOTH queueing and
 the delivery of rows already queued.
 
+Effective flag combinations (see ``emails_effective``):
+
+======== ============= ========== =============================================
+UI flag  Notifications Write-back Behaviour
+======== ============= ========== =============================================
+off      any           any        No page, no emails (an email would link to a
+                                  page that returns 404). Queued rows are held,
+                                  never sent, and revalidated if later enabled.
+on       off           any        Approvers use the page; no emails.
+on       on            off        Emails sent; deciding is refused
+                                  ("write-back disabled") - page still visible.
+on       on            on         Full feature.
+======== ============= ========== =============================================
+
+Turning notifications off never affects the page or write-back.
+
 * Recipients: portal users whose own customer relationship authorises them
   to decide the request (app/services/leave_approval.py) - never every user
   of the client, never the Portal Super Administrator (who sees everything
@@ -220,13 +236,18 @@ def obsolete_stale_notifications(db: Session) -> int:
     return count
 
 
+def emails_effective(settings: Settings) -> bool:
+    """Approval emails are actionable only while the approval page exists."""
+    return bool(settings.leave_approval_notifications_enabled and settings.leave_approval_ui_enabled)
+
+
 def queue_leave_approval_notifications(
     db: Session, settings: Settings, *, actor_user_id: uuid.UUID | None = None
 ) -> QueueResult:
     """Never commits - runs inside the sync transaction."""
     result = QueueResult()
     result.obsoleted = obsolete_stale_notifications(db)
-    if not settings.leave_approval_notifications_enabled:
+    if not emails_effective(settings):
         return result
     cache = _AuthorityCache(db, settings)
     baseline_done = bool((get_runtime_config(db, CONFIG_BASELINE, settings.environment) or {}).get("established"))
@@ -407,7 +428,7 @@ def _claim(db: Session, notif_id: uuid.UUID) -> bool:
 
 def process_leave_approval_notifications(db: Session, settings: Settings) -> DeliveryResult:
     result = DeliveryResult()
-    if not settings.leave_approval_notifications_enabled:
+    if not emails_effective(settings):
         return result  # queued rows stay queued - never delivered while disabled
     rows = (
         db.query(LeaveApprovalNotification)
@@ -462,6 +483,7 @@ def process_leave_approval_notifications(db: Session, settings: Settings) -> Del
 __all__ = [
     "SUBJECT",
     "candidate_recipients",
+    "emails_effective",
     "portal_link",
     "process_leave_approval_notifications",
     "queue_leave_approval_notifications",

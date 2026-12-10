@@ -648,6 +648,41 @@ def test_notifications_flag_off_gates_queue_and_delivery(env):
     assert notif.process_leave_approval_notifications(env.db, env.settings).processed == 0
 
 
+def test_ui_flag_off_holds_customer_emails_without_touching_queue_rows(env):
+    """No approval page -> no actionable email linking to it. Queued rows are
+    held (still pending), then revalidated and sent once the page is back."""
+    _queue(env)  # baseline
+    r = _new_request(env)
+    assert _queue(env).queued > 0
+    env.settings.leave_approval_ui_enabled = False
+    assert notif.emails_effective(env.settings) is False
+    assert notif.process_leave_approval_notifications(env.db, env.settings).processed == 0
+    assert env.sent == []
+    _new_request(env, key="foh1", rid="7003")
+    assert _queue(env).queued == 0
+    pending = env.db.query(LeaveApprovalNotification).filter_by(leave_request_id=r.id, status=NOTIFY_PENDING)
+    assert pending.count() > 0
+    env.settings.leave_approval_ui_enabled = True
+    assert notif.process_leave_approval_notifications(env.db, env.settings).sent > 0
+
+
+def test_effective_flag_combinations(env):
+    for ui, notify, expected in [
+        (False, False, False),
+        (False, True, False),
+        (True, False, False),
+        (True, True, True),
+    ]:
+        env.settings.leave_approval_ui_enabled = ui
+        env.settings.leave_approval_notifications_enabled = notify
+        assert notif.emails_effective(env.settings) is expected
+    # Notifications off never disables the page or an authorised write-back decision.
+    env.settings.leave_approval_ui_enabled = True
+    env.settings.leave_approval_notifications_enabled = False
+    assert env.as_user("cu_a").get("/api/v1/leave/approvals/count").json()["enabled"] is True
+    assert _decide(env, "cu_a", "foh1").status_code == 200
+
+
 def test_baseline_rows_are_never_sent(env):
     _queue(env)
     notif.process_leave_approval_notifications(env.db, env.settings)
@@ -767,7 +802,7 @@ def test_other_decisions_note_reference_is_not_evidence(env):
     _decide(env, "cu_a", "foh1")
     row = env.fake.rows[_rid(env, "foh1")]
     row["status"] = {"status": "approved", "lastChangedByUserId": "1"}
-    row["notes"] = {"manager": "Approved [Portal ref 00000000-0000-0000-0000-000000000000]"}
+    row["notes"] = {"manager": "Approved in the Customer Portal by Someone. Ref CP-000000000000"}
     r = env.requests["foh1"]
     env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status")
     assert env.db.query(LeaveApprovalDecision).one().actor_attribution == "unconfirmed"
@@ -981,7 +1016,18 @@ def test_ended_client_assignment_is_not_shown(env):
 
 
 def test_manager_note_reference_survives_truncation(env):
-    row = SimpleNamespace(correlation_id="abc-123")
+    row = SimpleNamespace(correlation_id="0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
     note = svc._manager_note(env.users["cu_a"], "approve", "client_user", "Acme", "x" * 2000,
                              svc.portal_reference(row))
-    assert len(note) <= 1024 and note.endswith("[Portal ref abc-123]")
+    assert len(note) <= 1024 and note.endswith(" Ref CP-0F1E2D3C4B5A")
+
+
+def test_manager_note_is_professional_and_exposes_no_internal_identifiers(env):
+    row = SimpleNamespace(correlation_id="0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+    user = env.users["cu_a"]
+    note = svc._manager_note(user, "reject", "portal_super_administrator", "Acme Corp", "Clashes with go-live.",
+                             svc.portal_reference(row))
+    assert note.startswith("Rejected in the Customer Portal by ")
+    assert "(Acme Corp). Clashes with go-live. Ref CP-0F1E2D3C4B5A" in note
+    for internal in ("super", "administrator", "client_user", str(user.id), row.correlation_id, "Portal ref"):
+        assert internal not in note

@@ -33,8 +33,9 @@ A matching final status is NOT proof the portal caused it - someone may have
 made the same decision natively in BambooHR. ``actor_attribution`` is
 ``portal`` only when (a) BambooHR answered this row's own POST with a
 definitive 2xx, or (b) after an ambiguous write, the live request's manager
-note carries this row's unique portal reference (``Portal ref <correlation
-id>``, written by our POST and by nothing else). Otherwise a matching final
+note carries this row's unique portal reference (``Ref CP-<12 hex>``, derived
+from the row's random correlation id, written by our POST and by nothing
+else). Otherwise a matching final
 status is recorded as confirmed with attribution ``unconfirmed`` and shown
 as "Decided in BambooHR - actor unconfirmed".
 
@@ -517,18 +518,28 @@ def _expire_stale_submitting(db: Session, leave_request_id: uuid.UUID, now: date
 
 
 def portal_reference(row: LeaveApprovalDecision) -> str:
-    """The unique marker our POST writes into BambooHR's manager note."""
-    return f"Portal ref {row.correlation_id}"
+    """The unique marker our POST writes into BambooHR's manager note.
+
+    The employee can read the note, so it carries no internal identifier:
+    12 hex characters of the row's random correlation UUID (48 random bits -
+    ample to tell one decision's note from any other), no user, request,
+    employee or client id, and nothing secret."""
+    return "Ref CP-" + str(row.correlation_id).replace("-", "")[:12].upper()
 
 
 def _manager_note(
     actor: User, decision: str, authority_kind: str, client_name: str, note: str, reference: str
 ) -> str:
+    """Professional, employee-visible note: who decided (and for which client)
+    in the Customer Portal, the approver's optional comment, and the short
+    reference. ``authority_kind`` (internal role wording) is deliberately not
+    shown."""
+    del authority_kind
     who = actor.display_name or actor.email
     verb = "Approved" if decision == "approve" else "Rejected"
-    context = f", {client_name}" if client_name else ""
-    base = f"{verb} via Dijital Team Customer Portal by {who} ({authority_kind.replace('_', ' ')}{context})."
-    suffix = f" [{reference}]"
+    context = f" ({client_name})" if client_name else ""
+    base = f"{verb} in the Customer Portal by {who}{context}."
+    suffix = f" {reference}"
     body = f"{base} {note}".strip() if note else base
     # The reference must survive truncation: it is the attribution evidence.
     return body[: 1024 - len(suffix)] + suffix
