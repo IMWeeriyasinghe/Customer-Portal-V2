@@ -10,6 +10,7 @@
  * with a "Check status" action that only READS BambooHR.
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import {
@@ -557,7 +558,9 @@ function ReviewDrawer({
     }
   };
 
-  return (
+  // Portalled to <body>: inside the page's stacking context the sticky
+  // app header would otherwise paint over the overlay.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end" style={{ background: "rgba(15, 11, 10, .35)" }}>
       <div
         role="dialog"
@@ -679,7 +682,8 @@ function ReviewDrawer({
           onConfirm={() => submit(confirming.decision)}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -710,7 +714,9 @@ function ConfirmDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel, submitting]);
   const verb = decision === "approve" ? "Approve" : "Reject";
-  return (
+  // Portalled to <body>: inside the page's stacking context the sticky
+  // app header would otherwise paint over the overlay.
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: "rgba(15, 11, 10, .45)" }}>
       <div
         role="alertdialog"
@@ -750,6 +756,7 @@ function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
