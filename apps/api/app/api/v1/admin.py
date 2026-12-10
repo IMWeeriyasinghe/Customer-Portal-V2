@@ -5999,9 +5999,10 @@ def trigger_sync_run(
     # session to create or leak here - only db.rollback() to clear the
     # failed statement's aborted-transaction state before the retried
     # attempt, never a full close/dispose of the shared request session.
-    if not call_with_db_resume_retry(
+    lock_token = call_with_db_resume_retry(
         lambda: try_acquire_sync_lock(db, holder=f"manual:{admin.id}"), cleanup=db.rollback
-    ):
+    )
+    if not lock_token:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A BambooHR sync is already running. Try again shortly.",
@@ -6024,10 +6025,10 @@ def trigger_sync_run(
         ).sync_reconcile_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
-        result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)
+        result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL, lock_token=lock_token)
     finally:
         client.close()
-        release_sync_lock(db)
+        release_sync_lock(db, token=lock_token)
 
     sanitized_error = sanitize_bamboo_error(result.sanitized_error or "", api_key=settings.bamboo_api_key)
 

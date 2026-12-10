@@ -119,3 +119,90 @@ def test_get_time_off_requests_sends_start_and_end_params():
 
     assert rows == [{"id": "req-1"}]
     assert captured == {"start": "2026-01-01", "end": "2026-12-31"}
+
+
+# --- v2.28.0 (CP-01/CP-03): Retry-After for safe reads; writes never retried ---
+from app.integrations.bamboo import client as client_module  # noqa: E402
+from app.integrations.bamboo.client import (  # noqa: E402
+    MAX_RETRY_AFTER_SECONDS,
+    BambooHRWriteError,
+    BambooHRWriteOutcomeUnknown,
+)
+
+
+def test_429_retry_after_seconds_is_honoured(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: sleeps.append(s))
+    attempts = {"n": 0}
+
+    def handler(request):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "7"})
+        return httpx.Response(200, json=[])
+
+    with _client(handler) as client:
+        client.get_time_off_types()
+    assert sleeps == [7.0]
+
+
+def test_retry_after_is_capped(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: sleeps.append(s))
+    responses = iter([httpx.Response(503, headers={"Retry-After": "9999"}), httpx.Response(200, json=[])])
+    with _client(lambda r: next(responses)) as client:
+        client.get_time_off_types()
+    assert sleeps == [MAX_RETRY_AFTER_SECONDS]
+
+
+def test_invalid_retry_after_falls_back_to_backoff(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: sleeps.append(s))
+    responses = iter([httpx.Response(429, headers={"Retry-After": "soon"}), httpx.Response(200, json=[])])
+    with _client(lambda r: next(responses)) as client:
+        client.get_time_off_types()
+    assert sleeps == [0]  # backoff_base_seconds=0 in _client
+
+
+def test_read_only_custom_report_post_is_retried(monkeypatch):
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: None)
+    attempts = {"n": 0}
+
+    def handler(request):
+        assert request.method == "POST" and request.url.path.endswith("/reports/custom")
+        attempts["n"] += 1
+        return httpx.Response(429) if attempts["n"] < 3 else httpx.Response(200, json={"employees": []})
+
+    with _client(handler) as client:
+        client.get_custom_report(title="t", fields=["4"])
+    assert attempts["n"] == 3
+
+
+@pytest.mark.parametrize("method_name", ["approve_time_off_request", "deny_time_off_request"])
+@pytest.mark.parametrize("status_code", [429, 500, 503])
+def test_decision_posts_are_never_retried(monkeypatch, method_name, status_code):
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(status_code)
+
+    with _client(handler) as client:
+        with pytest.raises((BambooHRWriteError, BambooHRWriteOutcomeUnknown)):
+            getattr(client, method_name)("123", note="n", bypass=True)
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize("method_name", ["approve_time_off_request", "deny_time_off_request"])
+def test_decision_transport_error_is_outcome_unknown_and_not_retried(method_name):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    with _client(handler) as client:
+        with pytest.raises(BambooHRWriteOutcomeUnknown):
+            getattr(client, method_name)("123", note="n", bypass=True)
+    assert calls["n"] == 1

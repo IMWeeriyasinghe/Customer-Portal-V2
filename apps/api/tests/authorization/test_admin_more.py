@@ -416,7 +416,7 @@ def test_trigger_sync_refused_while_a_sync_is_already_running(client_factory, mo
 
     monkeypatch.setattr(admin_module, "build_sync_input", _unexpectedly_called_build_sync_input)
 
-    assert try_acquire_sync_lock(seeded["db"], holder="another-run") is True
+    assert try_acquire_sync_lock(seeded["db"], holder="another-run")
 
     admin = client_factory("admin")
     response = admin.post("/api/v1/admin/sync-runs", json={"dry_run": True})

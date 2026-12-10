@@ -42,7 +42,7 @@ def test_authorized_refresh_populates_directory_and_returns_counts(client_factor
 def test_refresh_conflict_when_a_sync_is_already_running(client_factory, seeded):
     db = seeded["db"]
     acquired = try_acquire_sync_lock(db, holder="test-already-running", lock_id=ENTRA_DIRECTORY_LOCK_ID)
-    assert acquired is True
+    assert acquired
 
     r = client_factory("admin").post("/api/v1/admin/entra-directory/refresh")
     assert r.status_code == 409
@@ -94,7 +94,7 @@ def test_status_reflects_a_successful_refresh_without_triggering_one(client_fact
 def test_status_does_not_acquire_the_sync_lock(client_factory, seeded):
     """A GET must never block/compete with an in-flight refresh."""
     db = seeded["db"]
-    assert try_acquire_sync_lock(db, holder="test-already-running", lock_id=ENTRA_DIRECTORY_LOCK_ID) is True
+    assert try_acquire_sync_lock(db, holder="test-already-running", lock_id=ENTRA_DIRECTORY_LOCK_ID)
 
     r = client_factory("admin").get("/api/v1/admin/entra-directory/status")
     assert r.status_code == 200
