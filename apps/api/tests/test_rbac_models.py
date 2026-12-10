@@ -22,8 +22,10 @@ from app.models.rbac import (
     ROLE_PORTAL_ADMINISTRATOR,
     ROLE_PORTAL_CONTENT_EDITOR,
     ROLE_PORTAL_OPERATIONS_MANAGER,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
     ROLES_IMPLYING_ALL_CLIENTS,
     ROLES_IMPLYING_UNRESTRICTED,
+    SUPER_ADMIN_ONLY_PERMISSIONS,
     Permission,
     Role,
     RolePermission,
@@ -54,13 +56,18 @@ def test_four_assignable_roles_exactly():
         ROLE_PORTAL_CONTENT_EDITOR,
         ROLE_PORTAL_OPERATIONS_MANAGER,
         ROLE_PORTAL_ADMINISTRATOR,
+        ROLE_PORTAL_SUPER_ADMINISTRATOR,  # v2.28.0
     }
     assert set(ROLE_CATALOGUE.keys()) == set(FIXED_GRANTABLE_ROLES)
     assert set(ROLE_PERMISSIONS.keys()) == set(FIXED_GRANTABLE_ROLES)
 
 
 def test_portal_administrator_holds_every_permission():
-    assert set(ROLE_PERMISSIONS[ROLE_PORTAL_ADMINISTRATOR]) == set(ALL_PERMISSIONS)
+    # v2.28.0: every permission EXCEPT the Super-Administrator-only keys.
+    assert set(ROLE_PERMISSIONS[ROLE_PORTAL_ADMINISTRATOR]) == set(ALL_PERMISSIONS) - set(
+        SUPER_ADMIN_ONLY_PERMISSIONS
+    )
+    assert set(ROLE_PERMISSIONS[ROLE_PORTAL_SUPER_ADMINISTRATOR]) == set(ALL_PERMISSIONS)
 
 
 def test_org_wide_viewer_has_no_stored_permissions_only_baseline_plus_scope():
@@ -86,8 +93,12 @@ def test_baseline_permissions_are_a_subset_of_the_catalogue_and_not_role_scoped(
 
 
 def test_only_org_wide_viewer_and_administrator_imply_all_clients():
-    assert set(ROLES_IMPLYING_ALL_CLIENTS) == {ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR}
-    assert set(ROLES_IMPLYING_UNRESTRICTED) == {ROLE_PORTAL_ADMINISTRATOR}
+    assert set(ROLES_IMPLYING_ALL_CLIENTS) == {
+        ROLE_ORG_WIDE_VIEWER,
+        ROLE_PORTAL_ADMINISTRATOR,
+        ROLE_PORTAL_SUPER_ADMINISTRATOR,
+    }
+    assert set(ROLES_IMPLYING_UNRESTRICTED) == {ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR}
     assert set(ROLES_IMPLYING_UNRESTRICTED) <= set(ROLES_IMPLYING_ALL_CLIENTS)
 
 
@@ -106,9 +117,10 @@ def test_sixteen_permissions_exactly():
     # .manage_assignments/.manage_exclusions) - 26 -> 30. Name kept as-is
     # (historical - the count has grown past "sixteen" through several
     # prior releases too) rather than renamed, to keep the diff minimal.
-    # v2.16.0: + client_documents.*; v2.17.0: + merchandise_requests.*; v2.20.0: + merchandise_catalogue.*; v2.25.0: + merchandise_requests.manage
-    assert len(ALL_PERMISSIONS) == 37
-    assert len(set(ALL_PERMISSIONS)) == 37  # no duplicates
+    # v2.16.0: + client_documents.*; v2.17.0: + merchandise_requests.*; v2.20.0: + merchandise_catalogue.*;
+    # v2.25.0: + merchandise_requests.manage; v2.28.0: + employees.back_of_house.view, leave.approve(.all)
+    assert len(ALL_PERMISSIONS) == 40
+    assert len(set(ALL_PERMISSIONS)) == 40  # no duplicates
 
 
 # --------------------------------------------------------------------------- #
@@ -263,8 +275,8 @@ def test_a_revoked_row_can_be_reactivated_without_creating_another_row(db_sessio
 def test_seed_rbac_catalogue_populates_expected_counts(db_session):
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 37  # 2.10.0: 30; 2.16.0: 32; 2.17.0: 34; 2.20.0: 36; 2.25.0: 37
-    assert db_session.query(Role).count() == 4
+    assert db_session.query(Permission).count() == 40  # 2.25.0: 37; 2.28.0: 40
+    assert db_session.query(Role).count() == 5
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
 
@@ -273,8 +285,8 @@ def test_seed_rbac_catalogue_is_idempotent(db_session):
     seed_rbac_catalogue(db_session)
     seed_rbac_catalogue(db_session)
 
-    assert db_session.query(Permission).count() == 37  # 2.10.0: 30; 2.16.0: 32; 2.17.0: 34; 2.20.0: 36; 2.25.0: 37
-    assert db_session.query(Role).count() == 4
+    assert db_session.query(Permission).count() == 40  # 2.25.0: 37; 2.28.0: 40
+    assert db_session.query(Role).count() == 5
     total_edges = sum(len(v) for v in ROLE_PERMISSIONS.values())
     assert db_session.query(RolePermission).count() == total_edges
 
@@ -284,7 +296,9 @@ def test_administrator_role_has_edges_to_all_permissions(db_session):
     admin_role = get_role_by_key(db_session, ROLE_PORTAL_ADMINISTRATOR)
     assert admin_role is not None
     granted = permission_keys_for_role_keys(db_session, {ROLE_PORTAL_ADMINISTRATOR})
-    assert granted == set(ALL_PERMISSIONS)
+    assert granted == set(ALL_PERMISSIONS) - set(SUPER_ADMIN_ONLY_PERMISSIONS)
+    super_granted = permission_keys_for_role_keys(db_session, {ROLE_PORTAL_SUPER_ADMINISTRATOR})
+    assert super_granted == set(ALL_PERMISSIONS)
 
 
 def test_org_wide_viewer_role_exists_with_zero_edges(db_session):

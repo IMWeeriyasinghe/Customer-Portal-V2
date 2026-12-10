@@ -122,7 +122,15 @@ def sync_employees_stage(db: Session, employee_rows: list[dict[str, Any]]) -> di
         fields = {k: v for k, v in row.items() if k != "bamboo_employee_id"}
         if row.get("employment_lifecycle_state") == FUTURE_STARTER:
             future_starters += 1
+        department = fields.pop("department", None)
         employee, was_created = upsert_employee(db, bamboo_employee_id=row["bamboo_employee_id"], **fields)
+        # v2.28.0 (CP-02): Department is written explicitly - including a
+        # blank value - so moving an employee OUT of a Back of House
+        # department takes effect on the next sync (the generic upsert
+        # never overwrites with a blank). None = source row unavailable:
+        # leave the stored value untouched.
+        if department is not None and employee.department != department:
+            employee.department = department
         created += int(was_created)
         updated += int(not was_created)
         if not employee.employee_number:

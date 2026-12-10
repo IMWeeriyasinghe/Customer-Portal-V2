@@ -37,7 +37,7 @@ from app.models.derived_access import (
     DerivedAccessGrant,
 )
 from app.models.employee import Employee, EmployeeClientAssignment
-from app.models.rbac import ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR
+from app.models.rbac import ROLE_ORG_WIDE_VIEWER, ROLES_IMPLYING_UNRESTRICTED
 from app.models.team_member_override import EXCLUSION_STATUS_ACTIVE, TeamMemberExclusion
 from app.models.user import User
 from app.repositories.rbac import active_role_keys_for_user
@@ -101,17 +101,29 @@ class Scope:
     # derived persona (Client User/Manager/Diji CS/Business Partner) and
     # for portal_administrator.
     hr_detail_visible: bool = True
+    # v2.28.0 (CP-02): employees this caller must never see - Back of House
+    # (BambooHR Department "Dijital Team") and never-synced (NULL department,
+    # fail-closed) employees - computed from the EFFECTIVE user's permissions
+    # by app/services/employee_eligibility.hidden_employee_ids_for. Empty
+    # when BACK_OF_HOUSE_EXCLUSION_ENABLED is off or the caller holds
+    # employees.back_of_house.view (Portal Super Administrator). Already
+    # subtracted from visible_employee_ids; every UNRESTRICTED / admin
+    # "all employees" query path must also filter by it.
+    excluded_employee_ids: set[uuid.UUID] = field(default_factory=set)
 
     def can_see_client(self, client_id: uuid.UUID) -> bool:
         return self.is_portal_admin or self.unrestricted or client_id in self.visible_client_ids
 
     def can_see_employee(self, employee_id: uuid.UUID) -> bool:
+        if employee_id in self.excluded_employee_ids:
+            return False
         return self.is_portal_admin or self.unrestricted or employee_id in self.visible_employee_ids
 
 
 def compute_scope(db: Session, user: User, *, settings: Settings | None = None) -> Scope:
     settings = settings or get_settings()
     scope = Scope(user_id=user.id, is_portal_admin=user.is_portal_admin)
+    scope.excluded_employee_ids = _back_of_house_hidden_ids(db, user, settings)
 
     if user.is_portal_admin:
         # Global access; still explicitly computed (not "everything by
@@ -123,7 +135,8 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
 
     active_role_keys = active_role_keys_for_user(db, user.id)
 
-    if ROLE_PORTAL_ADMINISTRATOR in active_role_keys:
+    # v2.28.0: Portal Super Administrator is a superset of Administrator.
+    if active_role_keys & set(ROLES_IMPLYING_UNRESTRICTED):
         # A user holding the role without (yet) the legacy boolean - e.g.
         # granted purely through the new role-management flow. Same
         # unbounded access as the is_portal_admin branch above;
@@ -275,7 +288,23 @@ def compute_scope(db: Session, user: User, *, settings: Settings | None = None) 
         employee_ids -= _hidden_team_member_employee_ids(db, assignment_id)
         scope.visible_employee_ids |= employee_ids
 
+    # v2.28.0 (CP-02): Back of House exclusion - applied LAST, after every
+    # relationship/derived source has contributed, so no source can
+    # re-introduce a hidden employee.
+    scope.visible_employee_ids -= scope.excluded_employee_ids
+    scope.bp_derived_employee_ids -= scope.excluded_employee_ids
     return scope
+
+
+def _back_of_house_hidden_ids(db: Session, user: User, settings: Settings) -> set[uuid.UUID]:
+    # Deferred import: permissions imports models only, but keep scope's
+    # import graph unchanged for callers that import it early.
+    from app.services.employee_eligibility import exclusion_active, hidden_employee_ids_for
+    from app.services.permissions import compute_permissions
+
+    if not exclusion_active(settings):
+        return set()
+    return hidden_employee_ids_for(db, compute_permissions(db, user, settings=settings).permissions, settings)
 
 
 def _apply_derived_grants(

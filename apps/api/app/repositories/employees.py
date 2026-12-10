@@ -217,8 +217,11 @@ def list_visible_employees(
         if client_id_filter is not None:
             visible_ids = _current_employee_ids_for_client_admin(db, client_id_filter)
             query = query.filter(Employee.id.in_(visible_ids)) if visible_ids else query.filter(False)
+        if scope.excluded_employee_ids:
+            # v2.28.0 (CP-02): Back of House exclusion for an ordinary administrator.
+            query = query.filter(Employee.id.notin_(scope.excluded_employee_ids))
     else:
-        visible_ids = set(scope.visible_employee_ids)
+        visible_ids = set(scope.visible_employee_ids) - scope.excluded_employee_ids
         if client_id_filter is not None:
             if client_id_filter not in scope.visible_client_ids:
                 return [], 0

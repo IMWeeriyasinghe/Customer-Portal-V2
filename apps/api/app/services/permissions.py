@@ -22,10 +22,15 @@ from sqlalchemy.orm import object_session as _object_session
 from app.core.config import Settings, get_settings
 from app.core.request_cache import cached
 from app.core.request_cache import invalidate as _invalidate_request_cache
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, STATUS_ACTIVE, UserClientAssignment
+from app.models.client import Client
+from app.models.derived_access import GRANT_ACTIVE, KIND_CLIENT_MANAGER, DerivedAccessGrant
 from app.models.rbac import (
-    ALL_PERMISSIONS,
+    ADMINISTRATOR_PERMISSIONS,
     BASELINE_PERMISSIONS,
+    PERM_LEAVE_APPROVE,
     ROLE_PORTAL_ADMINISTRATOR,
+    SUPER_ADMIN_ONLY_PERMISSIONS,
     UserPermissionGrant,
     UserRole,
 )
@@ -114,8 +119,19 @@ def _compute_permissions_uncached(db: Session, user: User, settings: Settings) -
         permissions |= direct_permissions
 
     if user.is_portal_admin:
-        permissions = set(ALL_PERMISSIONS)
+        # v2.28.0: the legacy shim grants every ORDINARY administrator
+        # permission - never the Portal Super Administrator-only keys
+        # (Back of House visibility, global leave approval). A super
+        # administrator still holds those through their stored role.
+        permissions = set(ADMINISTRATOR_PERMISSIONS) | (permissions & set(SUPER_ADMIN_ONLY_PERMISSIONS))
         roles.add(ROLE_PORTAL_ADMINISTRATOR)
+
+    # v2.28.0 Team Member Leave Approval: leave.approve is a functional
+    # capability DERIVED from an approving relationship (never the
+    # baseline, never an ordinary administrator). Per-request scope is
+    # enforced separately by app/services/leave_approval.py.
+    if PERM_LEAVE_APPROVE not in permissions and _holds_approving_relationship(db, user, settings):
+        permissions.add(PERM_LEAVE_APPROVE)
 
     return PermissionSet(
         permissions=frozenset(permissions),
@@ -123,6 +139,48 @@ def _compute_permissions_uncached(db: Session, user: User, settings: Settings) -
         role_permissions=frozenset(role_permissions),
         direct_permissions=frozenset(direct_permissions),
     )
+
+
+_NON_EXTERNAL_CLASSIFICATIONS = ("internal_bench", "needs_review")
+
+
+def _holds_approving_relationship(db: Session, user: User, settings: Settings) -> bool:
+    """
+    True when the user holds an ACTIVE Client User / Client Manager
+    relationship to a genuine external client (never Internal Bench /
+    needs-review), or - when derived-access reads are enabled and the
+    identity is not quarantined - an ACTIVE derived Client Manager grant.
+    Diji CS, Business Partner and Organisation-wide Viewer never qualify.
+    """
+    portal = (
+        db.query(UserClientAssignment.id)
+        .join(Client, Client.id == UserClientAssignment.client_id)
+        .filter(
+            UserClientAssignment.user_id == user.id,
+            UserClientAssignment.status == STATUS_ACTIVE,
+            UserClientAssignment.assignment_type.in_((CLIENT_USER, CLIENT_MANAGER)),
+            Client.classification.notin_(_NON_EXTERNAL_CLASSIFICATIONS),
+        )
+        .first()
+    )
+    if portal is not None:
+        return True
+    from app.services.derived_access_config import resolve_effective_config
+
+    if user.derived_access_quarantined_at is not None or not resolve_effective_config(db, settings).read_enabled:
+        return False
+    derived = (
+        db.query(DerivedAccessGrant.id)
+        .join(Client, Client.id == DerivedAccessGrant.client_id)
+        .filter(
+            DerivedAccessGrant.user_id == user.id,
+            DerivedAccessGrant.status == GRANT_ACTIVE,
+            DerivedAccessGrant.kind == KIND_CLIENT_MANAGER,
+            Client.classification.notin_(_NON_EXTERNAL_CLASSIFICATIONS),
+        )
+        .first()
+    )
+    return derived is not None
 
 
 def _bust_perms_request_cache(_mapper, _connection, target) -> None:
@@ -139,6 +197,6 @@ def _bust_perms_request_cache(_mapper, _connection, target) -> None:
         _invalidate_request_cache(session, "perms")
 
 
-for _perm_source_model in (UserRole, UserPermissionGrant, User):
+for _perm_source_model in (UserRole, UserPermissionGrant, User, UserClientAssignment, DerivedAccessGrant):
     for _perm_source_event in ("after_insert", "after_update", "after_delete"):
         _sa_event.listen(_perm_source_model, _perm_source_event, _bust_perms_request_cache)

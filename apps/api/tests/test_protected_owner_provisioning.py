@@ -13,7 +13,7 @@ from app.core.protected_admin import (
     is_protected_identity,
 )
 from app.models.audit import AuditEvent
-from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, UserRole
+from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR, UserRole
 from app.models.user import User
 from app.repositories.rbac import active_role_keys_for_user, get_role_by_key, seed_rbac_catalogue
 from app.services.provisioning import get_or_provision_user
@@ -90,7 +90,10 @@ def test_owner_gets_the_portal_administrator_role_on_first_login(db_session):
         display_name="Madushanka Weeriyasinghe",
     )
 
-    assert active_role_keys_for_user(db_session, user.id) == {ROLE_PORTAL_ADMINISTRATOR}
+    assert active_role_keys_for_user(db_session, user.id) == {
+        ROLE_PORTAL_ADMINISTRATOR,
+        ROLE_PORTAL_SUPER_ADMINISTRATOR,  # v2.28.0
+    }
     # Still exactly one owner_protection_enforced audit event - the role
     # grant rides along in the same event's details, not a second event.
     events = (
@@ -159,7 +162,8 @@ def test_owner_role_reactivated_not_duplicated_if_ever_revoked(db_session):
     db_session.commit()
 
     assert changed is True
-    assert active_role_keys_for_user(db_session, row.id) == {ROLE_PORTAL_ADMINISTRATOR}
+    owner_roles = {ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR}
+    assert active_role_keys_for_user(db_session, row.id) == owner_roles
     rows = db_session.query(UserRole).filter(UserRole.user_id == row.id, UserRole.role_id == role.id).all()
     assert len(rows) == 1
     assert rows[0].id == grant_id  # same row reactivated, never a second insert

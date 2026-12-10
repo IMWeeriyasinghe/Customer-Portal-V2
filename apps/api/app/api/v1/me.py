@@ -90,9 +90,12 @@ def read_me(
         # for a real dashboard total, an admin's counts must reflect every
         # active client/employee, not the literal (empty) scope set.
         visible_client_count = db.query(Client).filter(Client.is_active == true()).count()
-        visible_employee_count = (
-            db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).count()
-        )
+        employee_count_query = db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+        if scope.excluded_employee_ids:
+            # v2.28.0 (CP-02): Back of House employees are not counted for
+            # an administrator without employees.back_of_house.view.
+            employee_count_query = employee_count_query.filter(Employee.id.notin_(scope.excluded_employee_ids))
+        visible_employee_count = employee_count_query.count()
         represented_client_count = visible_client_count
     else:
         visible_client_count = len(scope.visible_client_ids)
