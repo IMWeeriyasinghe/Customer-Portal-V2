@@ -419,7 +419,8 @@ def test_start_scheduler_registers_bamboo_plus_merch_jobs(_started_scheduler_gua
     assert scheduler_module.JOB_ID in job_ids
     assert scheduler_module.MERCH_HUBSPOT_SYNC_JOB_ID in job_ids
     assert scheduler_module.MERCH_NOTIFICATION_JOB_ID in job_ids
-    assert len(jobs) == 3
+    assert scheduler_module.LEAVE_APPROVAL_NOTIFICATION_JOB_ID in job_ids
+    assert len(jobs) == 4
     job = next(j for j in jobs if j.id == scheduler_module.JOB_ID)
     assert isinstance(job.trigger, CronTrigger)
     fields = {f.name: str(f) for f in job.trigger.fields}

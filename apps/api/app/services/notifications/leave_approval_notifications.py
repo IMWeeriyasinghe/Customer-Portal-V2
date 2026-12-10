@@ -31,7 +31,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import update
+from sqlalchemy import true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -144,7 +144,7 @@ def candidate_recipients(db: Session, client_ids: set[uuid.UUID]) -> list[User]:
     }
     if not user_ids:
         return []
-    return db.query(User).filter(User.id.in_(user_ids), User.is_active.is_(True)).all()
+    return db.query(User).filter(User.id.in_(user_ids), User.is_active == true()).all()
 
 
 def recipients_for(db: Session, request: LeaveRequest, cache: _AuthorityCache) -> list[User]:
