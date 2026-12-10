@@ -110,6 +110,7 @@ hidden once. **Do not write new sets until one passes.** For a new set:
 | 3 | 217 of 240 (90.4%) | Not recorded | 0 of 30 | Used for tuning |
 | 4 | **215 of 240 (89.6%)** | 1 | 0 of 30 | Locked. Never used for tuning |
 | 5 | **172 of 180 (95.6%)** | 0 | 0 of 30 | Locked. Committed before its only scoring run |
+| 6 | **147 of 183 (80.3%)** | 0 | 0 of 30 | Locked. Committed before its only scoring run. Prepared by independent subagent; awaiting human review/approval |
 
 Set 4 was scored again after the matcher was final and is now **224 of 240 (93.3%)**. Current results:
 
@@ -122,6 +123,13 @@ Set 4 was scored again after the matcher was final and is now **224 of 240 (93.3
 | Confident wrong answers | 0 | 0 |
 | No suggestion (fallback) | 4 | 0 |
 | Unsupported: fallback / choices / confident answer | 27 / 3 / 0 | 26 / 4 / 0 |
+
+**Set 6 (v2.28.0)** was written by a separate agent that saw only guide ids, titles, summaries and features, never the
+guide text, keywords or examples. Its only scoring run: 147 of 183 correct top answers (80.3%), 159 (86.9%) with the
+correct guide among the choices, 32 answered directly and correctly, 115 correct as first choice, 0 confident wrong
+answers, 16 fallbacks; unsupported 28 / 2 / 0. It is well below the target and is a strict expected failure in the
+tests. Its minimum is its first score. Sets 4 and 5 cover the guides that existed when they were locked; the newest set
+must cover every current guide.
 
 **The 95% target has not been fully met.** Set 5 passes, but only by one question, and 180 questions leave a margin of
 several points. Set 4 is below the target. Together they score 94.3% (396 of 420). In the tests, Set 4's 95% check is a
