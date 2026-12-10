@@ -30,6 +30,8 @@ from app.help_centre.features import OVERVIEW
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.rbac import (
     PERM_ACCESS_LOOKUP_VIEW,
+    PERM_ACCESS_MANAGE,
+    PERM_ACCESS_USERS_MANAGE,
     PERM_CLIENT_DOCUMENTS_MANAGE,
     PERM_IMPERSONATION_USE,
     PERM_LEAVE_VIEW,
@@ -52,6 +54,29 @@ _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.28.0",
+        title="Portal Super Administrator and Back of House visibility",
+        summary="A new Portal Super Administrator role controls who can see Back of House employees.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.28.0-back-of-house",
+                title="Back of House employees are visible only to Super Administrators",
+                description=(
+                    "Employees in the Back of House department no longer appear in team lists, leave or "
+                    "Management employee lists unless you hold the Portal Super Administrator role."
+                ),
+                category="management",
+                icon="eye",
+                applies=Applicability(
+                    any_permissions=(PERM_ACCESS_MANAGE, PERM_ACCESS_USERS_MANAGE),
+                    requires_settings=("back_of_house_exclusion_enabled",),
+                ),
+                doc_section_id="users",
+            ),
+        ),
+    ),
     Release(
         version="2.27.0",
         title="Brochures & Documents: audience and external links",

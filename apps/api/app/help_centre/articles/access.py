@@ -194,6 +194,33 @@ ARTICLES: tuple[Article, ...] = (
                         "Derived Access.",
                     ),
                     Entry("Portal Administrator", "Has every Management permission."),
+                    Entry(
+                        "Portal Super Administrator",
+                        "Has everything a Portal Administrator has. Only a Portal Super Administrator can "
+                        "grant or remove this role.",
+                    ),
+                ),
+            ),
+            Block(
+                "back-of-house", "statuses", "Back of House employees",
+                applies=Applicability(requires_settings=("back_of_house_exclusion_enabled",)),
+                entries=(
+                    Entry(
+                        "Who is hidden",
+                        "Employees in the Back of House department, and employees whose department has not "
+                        "been received from BambooHR yet, do not appear in team lists, searches, leave or "
+                        "Management employee lists.",
+                    ),
+                    Entry(
+                        "Who can see them",
+                        "Only a Portal Super Administrator. A Portal Administrator does not see them, and "
+                        "View-As never shows more than you can already see.",
+                    ),
+                    Entry(
+                        "When it changes",
+                        "A department change in BambooHR applies after the next synchronization. Nobody's "
+                        "record is deleted.",
+                    ),
                 ),
             ),
             Block(
