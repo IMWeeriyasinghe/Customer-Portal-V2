@@ -340,8 +340,12 @@ export function LeaveView() {
           <h1 className="leave-hero-title font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Leave Management <span>Dashboard</span>
           </h1>
-          <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-            Leave balances and request history for the team assigned to you. Read-only.
+          <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }} data-testid="leave-hero-subtitle">
+            {/* v2.28.0: approvers (never during View-As - canShowLeaveApprovals is
+                false there) can act on pending requests; everyone else is read-only. */}
+            {showApprovals
+              ? "Leave balances and request history for the team assigned to you. You can approve or reject pending leave requests in Leave Approvals."
+              : "Leave balances and request history for the team assigned to you. Read-only."}
           </p>
         </div>
         <div className="leave-actions flex flex-wrap gap-2">

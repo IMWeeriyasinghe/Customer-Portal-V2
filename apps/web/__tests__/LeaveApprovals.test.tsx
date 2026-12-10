@@ -132,6 +132,21 @@ describe("Leave Approvals tab visibility", () => {
     expect(api.listLeaveApprovals).not.toHaveBeenCalled();
   });
 
+  it("describes the page by capability: approvers can act, others and View-As are read-only", async () => {
+    const { unmount } = render(<LeaveView />);
+    expect(await screen.findByTestId("leave-hero-subtitle")).toHaveTextContent(/approve or reject pending leave requests/);
+    expect(screen.getByTestId("leave-hero-subtitle")).not.toHaveTextContent(/Read-only/);
+    unmount();
+
+    for (const me of [{ ...baseMe, can_approve_leave: false }, { ...baseMe, viewing_as: { session_id: "s" } }]) {
+      mockMe = me;
+      const view = render(<LeaveView />);
+      expect(await screen.findByTestId("leave-hero-subtitle")).toHaveTextContent(/Read-only\./);
+      expect(screen.getByTestId("leave-hero-subtitle")).not.toHaveTextContent(/approve or reject/);
+      view.unmount();
+    }
+  });
+
   it("opens the approvals tab from ?tab=approvals", async () => {
     searchParams = new URLSearchParams("tab=approvals");
     render(<LeaveView />);
