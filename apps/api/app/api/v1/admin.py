@@ -2488,6 +2488,24 @@ def _derived_grants_out(
     return out
 
 
+def _source_key_employee_id(source_key: str | None) -> uuid.UUID | None:
+    """The employee a derived-access key names, if any: Business Partner keys
+    are ``derived:bp:<user_id>:<employee_id>`` (app/models/derived_access.py)."""
+    parts = (source_key or "").split(":")
+    if len(parts) == 4 and parts[:2] == ["derived", "bp"]:
+        try:
+            return uuid.UUID(parts[3])
+        except ValueError:
+            return None
+    return None
+
+
+def _suppression_employee_ids(row: DerivedAccessSuppression) -> set[uuid.UUID]:
+    ids = {row.employee_id} if row.employee_id else set()
+    key_emp = _source_key_employee_id(row.suppression_key)
+    return ids | ({key_emp} if key_emp else set())
+
+
 def _suppressions_out(db: Session, rows: list[DerivedAccessSuppression]) -> list[DerivedAccessSuppressionOut]:
     if not rows:
         return []
@@ -2583,7 +2601,9 @@ def get_user_detail(
             for a, client_name in relationship_rows
         ],
         derived_grants=_derived_grants_out(db, grants, hidden=hidden),
-        suppressions=_suppressions_out(db, [r for r in suppression_rows if r.employee_id not in hidden]),
+        suppressions=_suppressions_out(
+            db, [r for r in suppression_rows if not (_suppression_employee_ids(r) & hidden)]
+        ),
     )
 
 
@@ -4001,6 +4021,12 @@ def patch_manager_employee_assignment(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only status={STATUS_REVOKED!r} is supported"
         )
 
+    # v2.28.0 (CP-02): an assignment for a Back of House employee the caller
+    # may not see is "not found" - checked BEFORE the revoke, so a guessed id
+    # can neither mutate nor confirm the record.
+    target = db.get(ManagerEmployeeAssignment, assignment_id)
+    if target is not None and target.employee_id in _management_hidden_employee_ids(db, admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team member assignment not found")
     row = revoke_team_member(db, assignment_id=assignment_id)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team member assignment not found")
@@ -5483,6 +5509,17 @@ def create_derived_access_suppression(
         .filter(DerivedAccessSuppression.suppression_key == payload.source_key)
         .first()
     )
+    # v2.28.0 (CP-02): the backend - not the hidden UI - decides. A key that
+    # names a Back of House employee the caller may not see (through its
+    # grant, an existing suppression, or the key itself) is "not found", even
+    # when the caller typed the key by hand and no grant exists yet.
+    named = {_source_key_employee_id(payload.source_key)}
+    if grant is not None:
+        named.add(grant.employee_id)
+    if existing is not None:
+        named |= _suppression_employee_ids(existing)
+    if (named - {None}) & _management_hidden_employee_ids(db, admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Derived access grant not found")
     if existing is not None:
         existing.is_active = True
         existing.reason = reason
@@ -5544,7 +5581,7 @@ def patch_derived_access_suppression(
         .filter(DerivedAccessSuppression.id == suppression_id)
         .first()
     )
-    if not row:
+    if not row or _suppression_employee_ids(row) & _management_hidden_employee_ids(db, admin):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Suppression not found")
 
     now = datetime.now(UTC)
@@ -5573,16 +5610,21 @@ def patch_derived_access_suppression(
     return _suppressions_out(db, [row])[0]
 
 
-def _reconcile_result_out(result) -> ReconcileUserResultOut:
+def _reconcile_result_out(result, hidden: set[uuid.UUID] | frozenset = frozenset()) -> ReconcileUserResultOut:
+    # v2.28.0 (CP-02): Business Partner keys name an employee - keys for a
+    # Back of House employee the caller may not see are left out.
+    def keep(keys: list[str]) -> list[str]:
+        return [k for k in keys if _source_key_employee_id(k) not in hidden] if hidden else list(keys)
+
     return ReconcileUserResultOut(
         user_id=result.user_id,
         email_normalized=result.email_normalized,
         status=result.status,
-        created=result.created,
-        reactivated=result.reactivated,
-        verified=result.verified,
-        revoked=result.revoked,
-        suppressed_skipped=result.suppressed_skipped,
+        created=keep(result.created),
+        reactivated=keep(result.reactivated),
+        verified=keep(result.verified),
+        revoked=keep(result.revoked),
+        suppressed_skipped=keep(result.suppressed_skipped),
     )
 
 
@@ -5635,7 +5677,7 @@ def reconcile_user_derived_access(
         db.commit()
     else:
         db.rollback()
-    return _reconcile_result_out(result)
+    return _reconcile_result_out(result, _management_hidden_employee_ids(db, admin))
 
 
 @router.get("/derived-access/dry-run")
@@ -5657,7 +5699,10 @@ def derived_access_dry_run(
             if not target:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
             result = reconcile_user(db, target, actor_user_id=admin.id, dry_run=True)
-            return {"scope": "user", **_reconcile_result_out(result).model_dump()}
+            return {
+                "scope": "user",
+                **_reconcile_result_out(result, _management_hidden_employee_ids(db, admin)).model_dump(),
+            }
         full = reconcile_all(db, actor_user_id=admin.id, dry_run=True)
         return {"scope": "full", **full.as_step_result(dry_run=True)}
     finally:

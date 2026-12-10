@@ -306,3 +306,85 @@ def test_view_as_stays_read_only(surfaces, client_factory):
     ).status_code == 403
     # While viewing as a client user, the operator's reads are the target's: no Back of House.
     _assert_no_boh(sup.get("/api/v1/staff", headers=headers))
+
+
+# --------------------------------------------------------------------------- #
+# v2.28.0 closure: identifiers typed by hand are enforced by the backend       #
+# --------------------------------------------------------------------------- #
+def _bp_key(seeded, emp_key: str) -> str:
+    return f"derived:bp:{seeded['users']['diji_bp'].id}:{seeded['employees'][emp_key].id}"
+
+
+def test_suppression_by_hand_typed_source_key_for_back_of_house_is_not_found(surfaces, client_factory):
+    db = surfaces["db"]
+    from app.models.derived_access import DerivedAccessSuppression
+
+    admin = client_factory("admin")
+    # Existing grant for hidden a1.
+    resp = admin.post(
+        "/api/v1/admin/derived-access-suppressions", json={"source_key": _bp_key(surfaces, "a1"), "reason": "x"}
+    )
+    assert resp.status_code == 404, resp.text
+    # No grant yet, but the key itself names hidden b1: still refused.
+    resp = admin.post(
+        "/api/v1/admin/derived-access-suppressions", json={"source_key": _bp_key(surfaces, "b1"), "reason": "x"}
+    )
+    assert resp.status_code == 404, resp.text
+    assert db.query(DerivedAccessSuppression).count() == 0
+    grant = db.query(DerivedAccessGrant).filter_by(source_key=_bp_key(surfaces, "a1")).one()
+    assert grant.status == "ACTIVE"  # not revoked by the refused call
+
+    # Front of House grant still works for the ordinary admin.
+    resp = admin.post(
+        "/api/v1/admin/derived-access-suppressions", json={"source_key": _bp_key(surfaces, "a2"), "reason": "x"}
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_super_admin_can_suppress_and_ordinary_admin_cannot_lift_it(surfaces, client_factory):
+    resp = client_factory("super").post(
+        "/api/v1/admin/derived-access-suppressions", json={"source_key": _bp_key(surfaces, "a1"), "reason": "x"}
+    )
+    assert resp.status_code == 201, resp.text
+    sid = resp.json()["id"]
+    lift = client_factory("admin").patch(
+        f"/api/v1/admin/derived-access-suppressions/{sid}", json={"is_active": False}
+    )
+    assert lift.status_code == 404, lift.text
+    detail = client_factory("admin").get(f"/api/v1/admin/users/{surfaces['users']['diji_bp'].id}")
+    _assert_no_boh(detail)
+    lift = client_factory("super").patch(
+        f"/api/v1/admin/derived-access-suppressions/{sid}", json={"is_active": False}
+    )
+    assert lift.status_code == 200, lift.text
+
+
+def test_revoking_a_back_of_house_team_assignment_by_id_is_not_found(surfaces, client_factory):
+    from app.models.assignment import ManagerEmployeeAssignment
+
+    db = surfaces["db"]
+    row = db.query(ManagerEmployeeAssignment).filter_by(employee_id=surfaces["employees"]["b1"].id).first()
+    assert row is not None
+    before = row.status
+    resp = client_factory("admin").patch(
+        f"/api/v1/admin/manager-employee-assignments/{row.id}", json={"status": "REVOKED"}
+    )
+    assert resp.status_code == 404, resp.text
+    db.refresh(row)
+    assert row.status == before
+
+
+def test_reconcile_output_omits_back_of_house_keys(surfaces, client_factory):
+    uid = surfaces["users"]["diji_bp"].id
+    resp = client_factory("admin").post(f"/api/v1/admin/users/{uid}/reconcile-derived-access?dry_run=true")
+    _assert_no_boh(resp)
+
+
+def test_user_account_administration_still_works_for_internal_staff(surfaces, client_factory):
+    """Portal user accounts (including Back of House staff who use the portal)
+    remain administrable; only employee records are restricted."""
+    admin = client_factory("admin")
+    users = admin.get("/api/v1/admin/users")
+    assert users.status_code == 200
+    assert any(u["email"] == "bp@example.com" for u in users.json())
+    assert admin.get(f"/api/v1/admin/users/{surfaces['users']['diji_bp'].id}").status_code == 200
