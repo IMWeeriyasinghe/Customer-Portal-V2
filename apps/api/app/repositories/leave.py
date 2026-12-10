@@ -3,6 +3,7 @@ from datetime import date, datetime
 
 from sqlalchemy.orm import Session
 
+from app.integrations.bamboo.time_off import as_utc
 from app.integrations.bamboo.upsert_rules import remove_empty_values
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
 
@@ -100,16 +101,41 @@ def upsert_leave_request(
     end_date: date,
     amount: float,
     units: str,
+    bamboo_created_at: datetime | None = None,
+    bamboo_updated_at: datetime | None = None,
+    bamboo_last_changed_by: str | None = None,
+    approve_action: bool | None = None,
+    bypass_action: bool | None = None,
+    request_version: str | None = None,
 ) -> tuple[LeaveRequest, bool]:
-    """Idempotent by bamboo_request_id (FLOW.md §6: 'Unique Bamboo request')."""
+    """Idempotent by bamboo_request_id (FLOW.md §6: 'Unique Bamboo request').
+
+    v2.28.0 stale-write guard: when both the stored and the incoming row carry
+    a BambooHR `updated` timestamp, an incoming row OLDER than the stored one
+    never overwrites it (e.g. a sync fetch that started before a portal
+    decision was confirmed). The Team Member Leave Approval metadata
+    columns are only written when supplied."""
     existing = db.query(LeaveRequest).filter(LeaveRequest.bamboo_request_id == bamboo_request_id).first()
     if existing:
+        stored = as_utc(existing.bamboo_updated_at)
+        incoming = as_utc(bamboo_updated_at)
+        if stored is not None and incoming is not None and incoming < stored:
+            return existing, False
         existing.client_id = client_id
         existing.status = status
         existing.start_date = start_date
         existing.end_date = end_date
         existing.amount = amount
         existing.units = units
+        _apply_approval_metadata(
+            existing,
+            bamboo_created_at=bamboo_created_at,
+            bamboo_updated_at=bamboo_updated_at,
+            bamboo_last_changed_by=bamboo_last_changed_by,
+            approve_action=approve_action,
+            bypass_action=bypass_action,
+            request_version=request_version,
+        )
         db.flush()
         return existing, False
 
@@ -124,6 +150,21 @@ def upsert_leave_request(
         amount=amount,
         units=units,
     )
+    _apply_approval_metadata(
+        request,
+        bamboo_created_at=bamboo_created_at,
+        bamboo_updated_at=bamboo_updated_at,
+        bamboo_last_changed_by=bamboo_last_changed_by,
+        approve_action=approve_action,
+        bypass_action=bypass_action,
+        request_version=request_version,
+    )
     db.add(request)
     db.flush()
     return request, True
+
+
+def _apply_approval_metadata(request: LeaveRequest, **values) -> None:
+    for key, value in values.items():
+        if value is not None:
+            setattr(request, key, value)

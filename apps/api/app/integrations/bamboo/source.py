@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.bamboo.client import BambooHRClient, BambooHRError
 from app.integrations.bamboo.normalize import bamboo_get_value, clean_text, to_number_or_none, to_number_or_zero
+from app.integrations.bamboo.time_off import parse_time_off_row
 from app.integrations.bamboo.upsert_rules import BENCH_DEFAULT_CLIENT_NAME, normalize_key, resolve_client_name
 from app.repositories.clients import load_known_client_names_normalized
 from app.services.display_name import resolve_display_name
@@ -834,19 +835,25 @@ def build_sync_input(
     report.leave_balances_found = len(leave_balance_rows)
 
     # --- Leave (time off) requests, current calendar year ---
+    # Plus (v2.28.0, CP-03 Team Member Leave Approval) every still-REQUESTED
+    # request from today to 31 Dec next year, so a request submitted in
+    # December for January leave is never missed. Deduplicated by request
+    # id; the current-year rows (and their existing behaviour) win.
     start, end = _year_start_and_end(as_of)
-    leave_request_rows: list[dict[str, Any]] = []
-    for row in client.get_time_off_requests(start=start, end=end):
-        emp_id = clean_text(bamboo_get_value(row, "employeeId") or _nested(row, "employee", "id"))
-        request_id = clean_text(bamboo_get_value(row, "id", "requestId", "bambooRequestId"))
-        type_id = clean_text(_nested(row, "type", "id") or bamboo_get_value(row, "leaveTypeId", "timeOffTypeId"))
-        start_date = _parse_date(bamboo_get_value(row, "start", "startDate"))
-        end_date = _parse_date(bamboo_get_value(row, "end", "endDate"))
-        amount = _nested(row, "amount", "amount") or bamboo_get_value(row, "amount")
-        units = _nested(row, "amount", "unit") or bamboo_get_value(row, "amountUnit", "unit") or "hours"
-        status = _nested(row, "status", "status") or bamboo_get_value(row, "status", "requestStatus")
+    raw_rows = list(client.get_time_off_requests(start=start, end=end))
+    seen_ids = {clean_text(bamboo_get_value(r, "id", "requestId", "bambooRequestId")) for r in raw_rows}
+    pending_end = f"{as_of.year + 1}-12-31"
+    for row in client.get_time_off_requests(start=as_of.isoformat(), end=pending_end, status="requested"):
+        rid = clean_text(bamboo_get_value(row, "id", "requestId", "bambooRequestId"))
+        if rid and rid not in seen_ids:
+            seen_ids.add(rid)
+            raw_rows.append(row)
 
-        if not (emp_id and request_id and type_id and start_date and end_date):
+    leave_request_rows: list[dict[str, Any]] = []
+    for row in raw_rows:
+        parsed = parse_time_off_row(row)
+        emp_id = parsed.employee_bamboo_id
+        if not (parsed.request_id and emp_id and parsed.type_id and parsed.start_date and parsed.end_date):
             report.skipped_leave_request_rows += 1
             continue
         if emp_id not in active_employee_ids:
@@ -855,15 +862,21 @@ def build_sync_input(
 
         leave_request_rows.append(
             {
-                "bamboo_request_id": request_id,
+                "bamboo_request_id": parsed.request_id,
                 "employee_bamboo_id": emp_id,
                 "client_source_key": primary_client_key_by_employee.get(emp_id),
-                "bamboo_type_id": type_id,
-                "status": clean_text(status).lower() or "unknown",
-                "start_date": start_date,
-                "end_date": end_date,
-                "amount": to_number_or_zero(amount),
-                "units": clean_text(units) or "hours",
+                "bamboo_type_id": parsed.type_id,
+                "status": parsed.status,
+                "start_date": parsed.start_date,
+                "end_date": parsed.end_date,
+                "amount": parsed.amount,
+                "units": parsed.units,
+                "bamboo_created_at": parsed.created_at,
+                "bamboo_updated_at": parsed.updated_at,
+                "bamboo_last_changed_by": parsed.last_changed_by or None,
+                "approve_action": parsed.approve_action,
+                "bypass_action": parsed.bypass_action,
+                "request_version": parsed.version,
             }
         )
     report.leave_requests_found = len(leave_request_rows)
