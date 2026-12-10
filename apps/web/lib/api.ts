@@ -917,6 +917,10 @@ export const PERMISSIONS = {
   merchandiseRequestsView: "merchandise_requests.view",
   merchandiseCatalogueView: "merchandise_catalogue.view",
   merchandiseCatalogueManage: "merchandise_catalogue.manage",
+  // v2.28.0 - Portal Super Administrator only (never the ordinary Administrator).
+  employeesBackOfHouseView: "employees.back_of_house.view",
+  leaveApprove: "leave.approve",
+  leaveApproveAll: "leave.approve.all",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -955,6 +959,10 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.merchandiseRequestsView,
   PERMISSIONS.merchandiseCatalogueView,
   PERMISSIONS.merchandiseCatalogueManage,
+  // v2.28.0: leave.approve / leave.approve.all are deliberately NOT here -
+  // leave.approve is derived for every Client User / Client Manager and
+  // must never surface the Management entry point. Neither is
+  // employees.back_of_house.view (a data-visibility key, not a screen).
 ];
 
 /** Client ids for a Client Service, or [] when the service isn't available to this identity. */
@@ -1032,6 +1040,8 @@ export const ASSIGNABLE_ROLES: readonly { key: string; label: string }[] = [
   { key: "portal_content_editor", label: "Portal Content Editor" },
   { key: "portal_operations_manager", label: "Portal Operations Manager" },
   { key: "portal_administrator", label: "Portal Administrator" },
+  // v2.28.0: Administrator + Back of House visibility + global leave approval.
+  { key: "portal_super_administrator", label: "Portal Super Administrator" },
 ];
 
 const ROLE_LABELS: Record<string, string> = Object.fromEntries(

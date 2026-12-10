@@ -1581,7 +1581,7 @@ describe("AdminView", () => {
       expect(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ })).toBeChecked();
       expect(screen.getByRole("checkbox", { name: /Portal Content Editor/ })).not.toBeChecked();
       expect(screen.getByRole("checkbox", { name: /Portal Operations Manager/ })).not.toBeChecked();
-      expect(screen.getByRole("checkbox", { name: /Portal Administrator/ })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /^Portal Administrator/ })).not.toBeChecked();
     });
 
     it("one Save sets the roles to exactly the drafted set in a single call", async () => {
@@ -1709,7 +1709,7 @@ describe("AdminView", () => {
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin2@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("admin2@example.com")).getByRole("button", { name: "Manage roles" }));
-      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("checkbox", { name: /^Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
       // the bulk call drops portal_administrator from the set...
@@ -1735,7 +1735,7 @@ describe("AdminView", () => {
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "viewer@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("viewer@example.com")).getByRole("button", { name: "Manage roles" }));
-      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("checkbox", { name: /^Portal Administrator/ }));
       await user.click(screen.getByRole("button", { name: "Save roles" }));
 
       await waitFor(() =>
@@ -1752,7 +1752,7 @@ describe("AdminView", () => {
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("admin@example.com")).getByRole("button", { name: "Manage roles" }));
-      const box = screen.getByRole("checkbox", { name: /Portal Administrator/ });
+      const box = screen.getByRole("checkbox", { name: /^Portal Administrator/ });
       expect(box).toBeChecked();
       expect(box).toBeDisabled();
       expect(screen.getByText(/cannot remove your own Portal Administrator/i)).toBeInTheDocument();
@@ -1774,7 +1774,7 @@ describe("AdminView", () => {
       const user = await openAccessTab();
       await waitFor(() => expect(screen.getByRole("button", { name: "admin@example.com" })).toBeInTheDocument());
       await user.click(within(rowFor("admin@example.com")).getByRole("button", { name: "Manage roles" }));
-      const box = screen.getByRole("checkbox", { name: /Portal Administrator/ });
+      const box = screen.getByRole("checkbox", { name: /^Portal Administrator/ });
       expect(box).toBeChecked();
       expect(box).toBeDisabled();
       expect(screen.getByText(/At least one active Portal Administrator must remain/i)).toBeInTheDocument();
@@ -1940,10 +1940,10 @@ describe("AdminView", () => {
 
       expect(screen.getByText(/Grants:.*read of every external client/)).toBeInTheDocument();
 
-      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("checkbox", { name: /^Portal Administrator/ }));
       expect(screen.getByText(/Grants: full portal administration/)).toBeInTheDocument();
 
-      await user.click(screen.getByRole("checkbox", { name: /Portal Administrator/ }));
+      await user.click(screen.getByRole("checkbox", { name: /^Portal Administrator/ }));
       await user.click(screen.getByRole("checkbox", { name: /Organisation-wide Viewer/ }));
       expect(screen.getByText("Baseline Portal User access only (Dashboard, Assigned Team, Leave, Calendar).")).toBeInTheDocument();
     });
