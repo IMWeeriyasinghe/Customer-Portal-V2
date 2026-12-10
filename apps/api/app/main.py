@@ -17,6 +17,7 @@ from app.api.v1 import dev as dev_router
 from app.api.v1 import help as help_router
 from app.api.v1 import invitations as invitations_router
 from app.api.v1 import leave as leave_router
+from app.api.v1 import leave_approvals as leave_approvals_router
 from app.api.v1 import me as me_router
 from app.api.v1 import merchandise as merchandise_router
 from app.api.v1 import merchandise_catalogue as merchandise_catalogue_router
@@ -266,6 +267,7 @@ app.include_router(merchandise_catalogue_router.admin_router, prefix="/api/v1")
 app.include_router(merchandise_catalogue_router.image_router, prefix="/api/v1")
 app.include_router(calendar_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
+app.include_router(leave_approvals_router.router, prefix="/api/v1")
 app.include_router(public_config_router.router, prefix="/api/v1")
 app.include_router(version_router.router, prefix="/api/v1")
 app.include_router(dev_router.router, prefix="/api/v1")
