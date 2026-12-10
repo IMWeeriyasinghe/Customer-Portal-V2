@@ -465,6 +465,15 @@ def build_sync_input(
                     allow_unnamed_fallback=False,
                 ),
                 "work_email": work_email,
+                # BambooHR employee Department (v2.28.0, CP-02) - the source
+                # of the Back of House rule (app/services/employee_eligibility.py).
+                # Trimmed verbatim; "" when BambooHR reports none. None (never
+                # written) when this employee's custom-report row is missing
+                # entirely, so an unreadable source can never be mistaken
+                # for a confirmed (blank) Front of House department.
+                "department": (
+                    clean_text(bamboo_get_value(rep_row, DEPARTMENT_FIELD, "department")) if rep_row else None
+                ),
                 "mobile_phone": clean_text(bamboo_get_value(rep_row, MOBILE_PHONE_FIELD, "mobilePhone")),
                 "job_title": clean_text(bamboo_get_value(rep_row, JOB_TITLE_FIELD, "jobTitle")),
                 # Canonicalized once here so this row's status always

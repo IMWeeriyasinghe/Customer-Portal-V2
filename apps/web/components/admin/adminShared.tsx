@@ -747,6 +747,8 @@ export const ROLE_EDITOR_HINTS: Record<string, string> = {
   portal_operations_manager:
     "Monitor and trigger BambooHR sync; view the operational audit log.",
   portal_administrator: "Full portal administration. Every permission, unrestricted data.",
+  portal_super_administrator:
+    "Portal Administrator plus Back of House visibility and Team Member Leave Approval for every client.",
 };
 
 // Short phrases describing what each role grants, for the editor's live
@@ -760,6 +762,8 @@ export const ROLE_ACCESS_SUMMARY: Record<string, string> = {
   portal_content_editor: "Dashboard content management",
   portal_operations_manager: "BambooHR sync + operational audit log",
   portal_administrator: "full portal administration - every permission, unrestricted data",
+  portal_super_administrator:
+    "full portal administration plus Back of House visibility and leave approval for every client",
 };
 
 /** Live "what would checking these roles actually grant" summary - computed
@@ -767,8 +771,9 @@ export const ROLE_ACCESS_SUMMARY: Record<string, string> = {
  *  a change before committing it. Never a stored fact - purely derived. */
 export function effectiveAccessSummary(selected: Set<string>): string {
   if (selected.size === 0) return "Baseline Portal User access only (Dashboard, Assigned Team, Leave, Calendar).";
+  if (selected.has("portal_super_administrator")) return `Grants: ${ROLE_ACCESS_SUMMARY.portal_super_administrator}.`;
   if (selected.has("portal_administrator")) return `Grants: ${ROLE_ACCESS_SUMMARY.portal_administrator}.`;
-  const parts = ASSIGNABLE_ROLE_KEYS.filter((k) => selected.has(k) && k !== "portal_administrator").map(
+  const parts = ASSIGNABLE_ROLE_KEYS.filter((k) => selected.has(k) && k !== "portal_administrator" && k !== "portal_super_administrator").map(
     (k) => ROLE_ACCESS_SUMMARY[k],
   );
   return `Grants: ${parts.join(" · ")} (plus baseline Portal User access).`;
@@ -781,7 +786,8 @@ export function assignedRoleKeys(u: AdminUser): string[] {
 }
 
 export function isEffectiveAdmin(u: AdminUser): boolean {
-  return u.is_portal_admin || (u.roles ?? []).includes("portal_administrator");
+  const roles = u.roles ?? [];
+  return u.is_portal_admin || roles.includes("portal_administrator") || roles.includes("portal_super_administrator");
 }
 
 /** Count of users who would still be an active Portal Administrator - by

@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, UserRole
+from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR, UserRole
 from app.models.user import User
 from app.repositories.rbac import get_role_by_key
 
@@ -100,19 +100,22 @@ def ensure_protected_owner_role(db: Session, user: User) -> bool:
     """
     if not is_protected_identity(user):
         return False
-    role = get_role_by_key(db, ROLE_PORTAL_ADMINISTRATOR)
-    if role is None:
-        return False
-
-    existing = (
-        db.query(UserRole).filter(UserRole.user_id == user.id, UserRole.role_id == role.id).first()
-    )
-    if existing is None:
-        db.add(UserRole(user_id=user.id, role_id=role.id, granted_at=datetime.now(UTC)))
-        return True
-    if existing.revoked_at is not None:
-        existing.revoked_at = None
-        existing.revoked_by_user_id = None
-        existing.granted_at = datetime.now(UTC)
-        return True
-    return False
+    changed = False
+    # v2.28.0: the owner also always holds Portal Super Administrator
+    # (Back of House visibility + global Team Member Leave Approval).
+    for role_key in (ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR):
+        role = get_role_by_key(db, role_key)
+        if role is None:
+            continue
+        existing = (
+            db.query(UserRole).filter(UserRole.user_id == user.id, UserRole.role_id == role.id).first()
+        )
+        if existing is None:
+            db.add(UserRole(user_id=user.id, role_id=role.id, granted_at=datetime.now(UTC)))
+            changed = True
+        elif existing.revoked_at is not None:
+            existing.revoked_at = None
+            existing.revoked_by_user_id = None
+            existing.granted_at = datetime.now(UTC)
+            changed = True
+    return changed

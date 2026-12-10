@@ -238,13 +238,16 @@ def test_migration_seed_matches_the_live_app_catalogue(scratch_db):
         assert PERMISSION_CATALOGUE.get(key) == description, key
     assert set(seeded_permissions) <= set(PERMISSION_CATALOGUE)
     assert set(ALL_PERMISSIONS) == set(PERMISSION_CATALOGUE.keys())
-    assert seeded_roles == set(ROLE_CATALOGUE.keys())
+    # v2.28.0: ad3e4f5a6b72 adds portal_super_administrator later - subset, like permissions.
+    assert seeded_roles <= set(ROLE_CATALOGUE.keys())
 
     seeded_role_permissions: dict[str, set[str]] = {key: set() for key in seeded_roles}
     for role_id, permission_id in edges:
         seeded_role_permissions[role_id_to_key[role_id]].add(perm_id_to_key[permission_id])
 
     for role_key, expected in ROLE_PERMISSIONS.items():
+        if role_key not in seeded_role_permissions:
+            continue  # role added by a later migration
         # subset, not equality: a later data migration may add an edge
         # (portal_administrator gains portal_invitations.manage in h3…).
         assert seeded_role_permissions[role_key] <= set(expected), role_key

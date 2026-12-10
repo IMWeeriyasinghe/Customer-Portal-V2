@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.models.rbac import (
-    ALL_PERMISSIONS,
+    ADMINISTRATOR_PERMISSIONS,
     BASELINE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
     ROLE_PORTAL_CONTENT_EDITOR,
@@ -34,7 +34,7 @@ def test_me_for_the_boolean_admin_reports_the_administrator_role_and_every_permi
     assert resp.status_code == 200
     body = resp.json()
     assert body["roles"] == [ROLE_PORTAL_ADMINISTRATOR]
-    assert set(body["permissions"]) == set(ALL_PERMISSIONS)
+    assert set(body["permissions"]) == set(ADMINISTRATOR_PERMISSIONS)  # v2.28.0: not the Super-only keys
 
 
 def test_me_reflects_an_explicit_role_grant(rbac_seeded, client_factory):

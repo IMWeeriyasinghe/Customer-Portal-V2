@@ -5,7 +5,7 @@ scope.py's compute_scope(). Runs against the create_all in-memory schema
 """
 from app.api.deps import get_permissions
 from app.models.rbac import (
-    ALL_PERMISSIONS,
+    ADMINISTRATOR_PERMISSIONS,
     BASELINE_PERMISSIONS,
     PERM_DASHBOARD_CONTENT_MANAGE,
     PERM_DASHBOARD_CONTENT_VIEW,
@@ -107,7 +107,8 @@ def test_is_portal_admin_shim_grants_every_permission_regardless_of_stored_roles
 
     result = compute_permissions(db_session, user)
 
-    assert result.permissions == set(ALL_PERMISSIONS)
+    # v2.28.0: the shim grants ADMINISTRATOR_PERMISSIONS, never the Super-only keys.
+    assert result.permissions == set(ADMINISTRATOR_PERMISSIONS)
     assert ROLE_PORTAL_ADMINISTRATOR in result.roles
 
 
@@ -118,7 +119,8 @@ def test_is_portal_admin_shim_wins_even_with_an_unrelated_stored_role(db_session
 
     result = compute_permissions(db_session, user)
 
-    assert result.permissions == set(ALL_PERMISSIONS)
+    # v2.28.0: the shim grants ADMINISTRATOR_PERMISSIONS, never the Super-only keys.
+    assert result.permissions == set(ADMINISTRATOR_PERMISSIONS)
     assert result.roles == {ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_CONTENT_EDITOR}
 
 

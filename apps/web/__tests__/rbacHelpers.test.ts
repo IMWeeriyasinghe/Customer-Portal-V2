@@ -97,3 +97,17 @@ describe("auditRoleKey", () => {
     expect(auditRoleKey({ details: { role: 123 as unknown as string } })).toBeNull();
   });
 });
+
+describe("v2.28.0 Portal Super Administrator", () => {
+  it("is an assignable role with its own label", () => {
+    expect(ASSIGNABLE_ROLES.find((r) => r.key === "portal_super_administrator")?.label).toBe(
+      "Portal Super Administrator",
+    );
+  });
+
+  it("never treats leave approval or Back of House visibility as Management access", () => {
+    expect(MANAGEMENT_PERMISSIONS).not.toContain(PERMISSIONS.leaveApprove);
+    expect(MANAGEMENT_PERMISSIONS).not.toContain(PERMISSIONS.leaveApproveAll);
+    expect(MANAGEMENT_PERMISSIONS).not.toContain(PERMISSIONS.employeesBackOfHouseView);
+  });
+});

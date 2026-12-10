@@ -84,6 +84,7 @@ from app.models.rbac import (
     ROLE_ORG_WIDE_VIEWER,
     ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
     Role,
     UserPermissionGrant,
     UserRole,
@@ -2578,8 +2579,8 @@ def patch_user_active(
             detail="This Portal Administrator is protected and cannot be deactivated.",
         )
 
-    target_is_full_admin = user.is_portal_admin or ROLE_PORTAL_ADMINISTRATOR in active_role_keys_for_user(
-        db, user.id
+    target_is_full_admin = user.is_portal_admin or bool(
+        active_role_keys_for_user(db, user.id) & {ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR}
     )
     if not payload.is_active and target_is_full_admin:
         # v2.10.0 (approved plan Part 4/§12) - newly-discovered gap: this
@@ -2739,10 +2740,40 @@ class UserRolesOut(BaseModel):
 
 
 def _require_actor_is_portal_administrator(db: Session, admin: User) -> None:
-    if ROLE_PORTAL_ADMINISTRATOR not in compute_permissions(db, admin).roles:
+    # v2.28.0: a Portal Super Administrator is also a Portal Administrator.
+    if not compute_permissions(db, admin).roles & {ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only a Portal Administrator can grant or revoke a function role.",
+        )
+
+
+def _management_hidden_employee_ids(db: Session, admin: User) -> set[uuid.UUID]:
+    """v2.28.0 (CP-02): Back of House employees an administrator without
+    employees.back_of_house.view must not see in Management pickers/rosters.
+    Empty when BACK_OF_HOUSE_EXCLUSION_ENABLED is off."""
+    from app.services.employee_eligibility import hidden_employee_ids_for
+
+    return hidden_employee_ids_for(db, compute_permissions(db, admin).permissions)
+
+
+def _guard_super_administrator_role_change(db: Session, admin: User, target: User, *, removing: bool) -> None:
+    """
+    v2.28.0: Portal Super Administrator (Back of House visibility + global
+    Team Member Leave Approval) can only be granted or revoked by an actor
+    who already holds it - an ordinary Portal Administrator can never
+    escalate anyone (themselves included) to it - and is never removable
+    from the protected system owner.
+    """
+    if ROLE_PORTAL_SUPER_ADMINISTRATOR not in compute_permissions(db, admin).roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a Portal Super Administrator can grant or revoke the Portal Super Administrator role.",
+        )
+    if removing and is_protected_identity(target):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The protected system owner always holds Portal Super Administrator.",
         )
 
 
@@ -2776,6 +2807,8 @@ def grant_user_role(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Only an active user can be granted a role."
         )
+    if payload.role_key == ROLE_PORTAL_SUPER_ADMINISTRATOR:
+        _guard_super_administrator_role_change(db, admin, target, removing=False)
 
     before_roles = sorted(active_role_keys_for_user(db, target.id))
     _row, changed = grant_role(db, user_id=target.id, role_key=payload.role_key, granted_by_user_id=admin.id)
@@ -2827,6 +2860,8 @@ def revoke_user_role(
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    if role_key == ROLE_PORTAL_SUPER_ADMINISTRATOR:
+        _guard_super_administrator_role_change(db, admin, target, removing=True)
     if role_key == ROLE_PORTAL_ADMINISTRATOR:
         if is_protected_identity(target):
             raise HTTPException(
@@ -2909,6 +2944,10 @@ def set_user_roles(
     current = set(before_roles)
     to_add = sorted(desired - current)
     to_remove = sorted(current - desired)
+    if ROLE_PORTAL_SUPER_ADMINISTRATOR in to_add or ROLE_PORTAL_SUPER_ADMINISTRATOR in to_remove:
+        _guard_super_administrator_role_change(
+            db, admin, target, removing=ROLE_PORTAL_SUPER_ADMINISTRATOR in to_remove
+        )
 
     if to_add and not target.is_active:
         raise HTTPException(
@@ -3533,6 +3572,9 @@ def list_employees(
         (Employee.status == ACTIVE_STATUS_CANONICAL)
         | (Employee.employment_lifecycle_state == FUTURE_STARTER)
     )
+    hidden = _management_hidden_employee_ids(db, admin)
+    if hidden:
+        query = query.filter(Employee.id.notin_(hidden))
     if q:
         like = f"%{q.strip().lower()}%"
         query = query.filter(
@@ -3942,6 +3984,8 @@ def get_effective_team(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    hidden = _management_hidden_employee_ids(db, admin)
+    members = [m for m in members if m.employee_id not in hidden]
 
     if not members:
         return []
@@ -4902,6 +4946,9 @@ def list_preassignment_eligible_employees(
             EmployeeClientAssignment.status == "CURRENT",
         )
     )
+    hidden = _management_hidden_employee_ids(db, admin)
+    if hidden:
+        query = query.filter(Employee.id.notin_(hidden))
     if q:
         like = f"%{q.strip().lower()}%"
         query = query.filter(
@@ -5041,6 +5088,8 @@ def get_preassignment_effective_team(
     except (PreassignmentExclusionNotEditableError, PreassignmentClientUnresolvedError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    hidden = _management_hidden_employee_ids(db, admin)
+    members = [m for m in members if m.employee_id not in hidden]
     if not members:
         return []
     employee_rows = {
@@ -5999,9 +6048,10 @@ def trigger_sync_run(
     # session to create or leak here - only db.rollback() to clear the
     # failed statement's aborted-transaction state before the retried
     # attempt, never a full close/dispose of the shared request session.
-    if not call_with_db_resume_retry(
+    lock_token = call_with_db_resume_retry(
         lambda: try_acquire_sync_lock(db, holder=f"manual:{admin.id}"), cleanup=db.rollback
-    ):
+    )
+    if not lock_token:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A BambooHR sync is already running. Try again shortly.",
@@ -6024,10 +6074,10 @@ def trigger_sync_run(
         ).sync_reconcile_enabled
 
         mode = MODE_DRY_RUN if payload.dry_run else MODE_LIVE
-        result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL)
+        result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_MANUAL, lock_token=lock_token)
     finally:
         client.close()
-        release_sync_lock(db)
+        release_sync_lock(db, token=lock_token)
 
     sanitized_error = sanitize_bamboo_error(result.sanitized_error or "", api_key=settings.bamboo_api_key)
 

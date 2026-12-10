@@ -335,6 +335,26 @@ def get_data_explorer_rows(
         )
 
     query = db.query(spec.model)
+    # v2.28.0 (CP-02): Back of House rows are hidden from a viewer without
+    # employees.back_of_house.view - the Employees table by id, and every
+    # employee-linked table by its employee_id column. Empty (no-op) while
+    # BACK_OF_HOUSE_EXCLUSION_ENABLED is off.
+    from app.services.employee_eligibility import hidden_employee_ids_for
+    from app.services.permissions import compute_permissions
+
+    hidden = hidden_employee_ids_for(db, compute_permissions(db, admin).permissions)
+    if hidden:
+        if spec.model is Employee:
+            query = query.filter(Employee.id.notin_(hidden))
+        elif hasattr(spec.model, "employee_id"):
+            query = query.filter(spec.model.employee_id.notin_(hidden))
+        elif spec.model is EmployeeClientAssignmentManager:
+            hidden_assignments = db.query(EmployeeClientAssignment.id).filter(
+                EmployeeClientAssignment.employee_id.in_(hidden)
+            )
+            query = query.filter(
+                EmployeeClientAssignmentManager.employee_client_assignment_id.notin_(hidden_assignments)
+            )
 
     normalized_q = " ".join(q.strip().lower().split()) if q else ""
     if normalized_q and spec.search_columns:

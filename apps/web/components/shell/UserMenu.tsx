@@ -29,6 +29,7 @@ import { ChevronDownIcon, SignOutIcon } from "./icons";
  * label rather than silently showing nothing.
  */
 const FUNCTION_ROLE_LABELS: Record<string, string> = {
+  portal_super_administrator: "Portal Super Administrator",
   portal_administrator: "Portal Administrator",
   org_wide_viewer: "Organisation-wide Viewer",
   portal_content_editor: "Portal Content Editor",
@@ -36,6 +37,7 @@ const FUNCTION_ROLE_LABELS: Record<string, string> = {
 };
 // Deterministic display order, most-privileged first.
 const FUNCTION_ROLE_ORDER = [
+  "portal_super_administrator",
   "portal_administrator",
   "portal_operations_manager",
   "portal_content_editor",

@@ -1053,7 +1053,8 @@ def refresh_entra_directory(
     second row in the same sync_locks table) so a scheduled tick and a
     manual click can never run concurrently.
     """
-    if not try_acquire_sync_lock(db, holder=f"manual:{admin.id}", lock_id=ENTRA_DIRECTORY_LOCK_ID):
+    entra_token = try_acquire_sync_lock(db, holder=f"manual:{admin.id}", lock_id=ENTRA_DIRECTORY_LOCK_ID)
+    if not entra_token:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An Entra directory sync is already running.",
@@ -1061,7 +1062,7 @@ def refresh_entra_directory(
     try:
         result = sync_entra_directory(db)
     finally:
-        release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID)
+        release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID, token=entra_token)
 
     record_audit_event(
         db, actor_user_id=admin.id, action="invitation.directory_refreshed",
