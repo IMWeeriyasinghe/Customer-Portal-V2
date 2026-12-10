@@ -53,10 +53,18 @@ CODE_DAILY_LIMIT = "DELIVERY_TEST_DAILY_LIMIT"
 
 _MESSAGES = {
     CODE_DISABLED_FEATURE: "The email delivery test is not enabled in this environment.",
-    CODE_NOT_CONFIGURED: "The email delivery test is not configured for this environment. Contact an administrator.",
-    CODE_INVALID: "The email delivery test is not configured correctly for this environment. Contact an administrator.",
+    CODE_NOT_CONFIGURED: (
+        "The email delivery test is not configured for this environment. Contact an administrator."
+    ),
+    CODE_INVALID: (
+        "The email delivery test is not configured correctly for this environment. "
+        "Contact an administrator."
+    ),
     CODE_ADDRESS_INVALID: "The recipient email address is not valid.",
-    CODE_NOT_APPROVED: "This environment can only send test email to an approved address. Add it to the Mail Allowlist and try again.",
+    CODE_NOT_APPROVED: (
+        "This environment can only send test email to an approved address. "
+        "Add it to the Mail Allowlist and try again."
+    ),
     CODE_COOLDOWN: "Please wait a short while before sending another delivery test.",
     CODE_HOURLY_LIMIT: "The hourly delivery-test limit has been reached. Try again later.",
     CODE_DAILY_LIMIT: "The daily delivery-test limit has been reached. Try again tomorrow.",

@@ -36,7 +36,11 @@ def test_preassignment_create_and_approve_lifecycle(client_factory, seeded):
 
     created = admin.post(
         "/api/v1/admin/preassignments",
-        json={"email": "new.hire@acme.example", "intended_role": "CLIENT_USER", "client_id_hint": str(client_a.id)},
+        json={
+            "email": "new.hire@acme.example",
+            "intended_role": "CLIENT_USER",
+            "client_id_hint": str(client_a.id),
+        },
     )
     assert created.status_code == 201
     assert created.json()["status"] == "PENDING"
@@ -49,7 +53,9 @@ def test_preassignment_create_and_approve_lifecycle(client_factory, seeded):
     assert approved.status_code == 200
     assert approved.json()["status"] == STATUS_APPROVED
 
-    rejected_invalid = admin.patch(f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": "NOT_A_STATUS"})
+    rejected_invalid = admin.patch(
+        f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": "NOT_A_STATUS"}
+    )
     assert rejected_invalid.status_code == 400
 
 
@@ -123,7 +129,8 @@ def test_announcement_endpoints_require_admin(client_factory):
     non_admin = client_factory("client_user_a")
     assert non_admin.get("/api/v1/admin/announcements").status_code == 403
     assert (
-        non_admin.post("/api/v1/admin/announcements", json={"title": "x", "display_area": "News"}).status_code == 403
+        non_admin.post("/api/v1/admin/announcements", json={"title": "x", "display_area": "News"}).status_code
+        == 403
     )
 
 
@@ -160,7 +167,11 @@ def test_rejected_status_constant_is_a_valid_patch_value(client_factory, seeded)
     client_a = seeded["clients"]["a"]
     created = admin.post(
         "/api/v1/admin/preassignments",
-        json={"email": "reject.me@example.com", "intended_role": "CLIENT_USER", "client_id_hint": str(client_a.id)},
+        json={
+            "email": "reject.me@example.com",
+            "intended_role": "CLIENT_USER",
+            "client_id_hint": str(client_a.id),
+        },
     )
     preassignment_id = created.json()["id"]
     rejected = admin.patch(f"/api/v1/admin/preassignments/{preassignment_id}", json={"status": STATUS_REJECTED})

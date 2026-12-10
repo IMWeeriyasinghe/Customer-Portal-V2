@@ -81,7 +81,9 @@ class MerchandiseRequest(UUIDPKMixin, TimestampMixin, Base):
     fulfilment_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
     fulfilment_stage_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
     # Last time the stage actually changed (not just re-verified).
-    fulfilment_last_stage_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fulfilment_last_stage_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Last time the ticket was successfully read from HubSpot (even if stage unchanged).
     fulfilment_last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Set at submission time; prevents retrospective internal notifications

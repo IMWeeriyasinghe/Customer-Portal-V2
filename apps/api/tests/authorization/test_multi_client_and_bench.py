@@ -63,8 +63,20 @@ def bench_seeded():
     db.add_all([client_a, client_b, bench])
     db.flush()
 
-    anna = Employee(bamboo_employee_id="anna-1", first_name="Anna", last_name="Silva", display_name="Anna Silva", job_title="Consultant")
-    ben = Employee(bamboo_employee_id="ben-1", first_name="Ben", last_name="Perera", display_name="Ben Perera", job_title="Engineer")
+    anna = Employee(
+        bamboo_employee_id="anna-1",
+        first_name="Anna",
+        last_name="Silva",
+        display_name="Anna Silva",
+        job_title="Consultant",
+    )
+    ben = Employee(
+        bamboo_employee_id="ben-1",
+        first_name="Ben",
+        last_name="Perera",
+        display_name="Ben Perera",
+        job_title="Engineer",
+    )
     db.add_all([anna, ben])
     db.flush()
 
@@ -129,11 +141,18 @@ def bench_seeded():
         )
     )
 
-    portal_admin = User(entra_object_id="admin-oid", email="admin@example.com", email_normalized="admin@example.com", is_portal_admin=True)
+    portal_admin = User(
+        entra_object_id="admin-oid",
+        email="admin@example.com",
+        email_normalized="admin@example.com",
+        is_portal_admin=True,
+    )
     client_user_a = User(entra_object_id="cu-a-oid", email="cu.a@example.com", email_normalized="cu.a@example.com")
     client_user_b = User(entra_object_id="cu-b-oid", email="cu.b@example.com", email_normalized="cu.b@example.com")
     diji_cs_ab = User(entra_object_id="cs-ab-oid", email="cs.ab@example.com", email_normalized="cs.ab@example.com")
-    diji_cs_bench = User(entra_object_id="cs-bench-oid", email="cs.bench@example.com", email_normalized="cs.bench@example.com")
+    diji_cs_bench = User(
+        entra_object_id="cs-bench-oid", email="cs.bench@example.com", email_normalized="cs.bench@example.com"
+    )
     db.add_all([portal_admin, client_user_a, client_user_b, diji_cs_ab, diji_cs_bench])
     db.flush()
 
@@ -183,7 +202,9 @@ def bench_client_factory(bench_seeded):
 # --- 1/2/3/4: multi-client Anna --------------------------------------------
 
 
-def test_scenario_1_and_2_anna_appears_once_per_authorized_client_view_never_duplicated(bench_client_factory, bench_seeded):
+def test_scenario_1_and_2_anna_appears_once_per_authorized_client_view_never_duplicated(
+    bench_client_factory, bench_seeded
+):
     client_a_id = str(bench_seeded["clients"]["a"].id)
     client_b_id = str(bench_seeded["clients"]["b"].id)
 
@@ -229,14 +250,18 @@ def test_admin_unfiltered_list_shows_anna_twice_once_per_client(bench_client_fac
     assert len({r["assignment_id"] for r in anna_rows}) == 2
 
 
-def test_scenario_3_duplicate_current_rows_for_anna_and_client_a_render_as_one_relationship(bench_client_factory, bench_seeded):
+def test_scenario_3_duplicate_current_rows_for_anna_and_client_a_render_as_one_relationship(
+    bench_client_factory, bench_seeded
+):
     anna_id = str(bench_seeded["employees"]["anna"].id)
 
     resp = bench_client_factory("client_user_a").get(f"/api/v1/staff/{anna_id}")
 
     assert resp.status_code == 200
     body = resp.json()
-    client_a_relationships = [r for r in body["client_relationships"] if r["client_id"] == str(bench_seeded["clients"]["a"].id)]
+    client_a_relationships = [
+        r for r in body["client_relationships"] if r["client_id"] == str(bench_seeded["clients"]["a"].id)
+    ]
     assert len(client_a_relationships) == 1
 
 
@@ -272,7 +297,9 @@ def test_admin_and_cs_with_both_clients_see_both_of_annas_relationships(bench_cl
 # --- 5/6: Internal Bench ----------------------------------------------------
 
 
-def test_scenario_5_internal_bench_employee_visible_and_labeled_for_authorized_internal_user(bench_client_factory, bench_seeded):
+def test_scenario_5_internal_bench_employee_visible_and_labeled_for_authorized_internal_user(
+    bench_client_factory, bench_seeded
+):
     ben_id = str(bench_seeded["employees"]["ben"].id)
 
     resp = bench_client_factory("diji_cs_bench").get(f"/api/v1/staff/{ben_id}")
@@ -290,7 +317,9 @@ def test_scenario_5_internal_bench_employee_visible_and_labeled_for_authorized_i
     assert ben_row["is_internal_bench"] is True
 
 
-def test_scenario_6_internal_bench_employee_never_appears_to_external_client_user(bench_client_factory, bench_seeded):
+def test_scenario_6_internal_bench_employee_never_appears_to_external_client_user(
+    bench_client_factory, bench_seeded
+):
     ben_id = str(bench_seeded["employees"]["ben"].id)
 
     for user_key in ("client_user_a", "client_user_b"):
@@ -311,7 +340,11 @@ def test_scope_never_grants_bench_visibility_even_with_a_stray_client_user_relat
     stray_user = User(entra_object_id="stray-oid", email="stray@example.com", email_normalized="stray@example.com")
     db.add(stray_user)
     db.flush()
-    db.add(UserClientAssignment(user_id=stray_user.id, client_id=bench_seeded["clients"]["bench"].id, assignment_type=CLIENT_USER))
+    db.add(
+        UserClientAssignment(
+            user_id=stray_user.id, client_id=bench_seeded["clients"]["bench"].id, assignment_type=CLIENT_USER
+        )
+    )
     db.commit()
 
     scope = compute_scope(db, stray_user)
@@ -344,7 +377,12 @@ def test_scenario_8_resync_does_not_duplicate_employees_or_assignments(db_sessio
         client_rows=[{"name": "Client A", "source_key": "client-a"}],
         employee_rows=[{"bamboo_employee_id": "anna-1", "display_name": "Anna Silva", "status": "Active"}],
         assignment_rows=[
-            {"employee_bamboo_id": "anna-1", "client_source_key": "client-a", "source_key": "anna-a-1", "start_date": date(2024, 1, 1)}
+            {
+                "employee_bamboo_id": "anna-1",
+                "client_source_key": "client-a",
+                "source_key": "anna-a-1",
+                "start_date": date(2024, 1, 1),
+            }
         ],
         as_of=date(2026, 8, 19),
     )
@@ -363,7 +401,9 @@ def test_scenario_8_resync_does_not_duplicate_employees_or_assignments(db_sessio
 # --- 9: leave data attached to canonical employee across clients -----------
 
 
-def test_scenario_9_leave_data_attached_to_canonical_employee_across_client_relationships(bench_client_factory, bench_seeded):
+def test_scenario_9_leave_data_attached_to_canonical_employee_across_client_relationships(
+    bench_client_factory, bench_seeded
+):
     anna_id = str(bench_seeded["employees"]["anna"].id)
 
     balances_via_a = bench_client_factory("client_user_a").get(f"/api/v1/staff/{anna_id}/leave-balances")
@@ -394,8 +434,12 @@ def test_scenario_10_totals_and_search_respect_dedupe_and_visibility(bench_clien
     assert resp.headers["X-Total-Count"] == "1"  # Anna once, despite the duplicate current row
     assert len(resp.json()) == 1
 
-    search_resp = bench_client_factory("client_user_a").get(f"/api/v1/staff?client_id={client_a_id}&q=anna&limit=500")
+    search_resp = bench_client_factory("client_user_a").get(
+        f"/api/v1/staff?client_id={client_a_id}&q=anna&limit=500"
+    )
     assert len(search_resp.json()) == 1
 
-    bench_search = bench_client_factory("client_user_a").get(f"/api/v1/staff?client_id={client_a_id}&q=ben&limit=500")
+    bench_search = bench_client_factory("client_user_a").get(
+        f"/api/v1/staff?client_id={client_a_id}&q=ben&limit=500"
+    )
     assert bench_search.json() == []  # Bench employee never surfaces even via search for an external client user

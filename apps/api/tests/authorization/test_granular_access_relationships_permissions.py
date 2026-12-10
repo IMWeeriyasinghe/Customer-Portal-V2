@@ -262,7 +262,9 @@ def test_access_manage_still_works_on_every_regated_endpoint(client_factory, see
     admin = client_factory("admin")
     assert admin.get("/api/v1/admin/users").status_code == 200
     assert admin.get("/api/v1/admin/relationships").status_code == 200
-    assert admin.get(f"/api/v1/admin/users/{seeded['users']['client_user_a'].id}/effective-access").status_code == 200
+    assert (
+        admin.get(f"/api/v1/admin/users/{seeded['users']['client_user_a'].id}/effective-access").status_code == 200
+    )
     assert admin.get("/api/v1/admin/preassignments").status_code == 200
     assert admin.get("/api/v1/admin/clients/lookup").status_code == 200
     assert admin.get("/api/v1/admin/users/lookup").status_code == 200

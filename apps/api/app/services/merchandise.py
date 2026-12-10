@@ -50,9 +50,9 @@ from app.models.merchandise_request import (
     STATUS_UNCERTAIN,
     MerchandiseRequest,
 )
+from app.models.notification_event import MerchandiseNotificationEvent
 from app.models.user import User
 from app.services.audit import record_audit_event
-from app.models.notification_event import MerchandiseNotificationEvent
 from app.services.display_name import resolve_display_name
 from app.services.merchandise_catalogue import DETAIL_LABELS, MerchandiseItem
 from app.services.runtime_config import get_hubspot_owner_id
@@ -202,14 +202,14 @@ def _ticket_draft(
     ]
 
     if branding_lines:
-        sections += ["", "BRANDING"] + branding_lines
+        sections += ["", "BRANDING", *branding_lines]
 
     if admin_link:
         sections.append(admin_link)
 
-    # Human-readable subject: "Merchandise Request – {reference} – {item} ({client})"
+    # Human-readable subject: "Merchandise Request - {reference} - {item} ({client})", en dashes
     item_display = snap.get("product_name") or req.custom_item_name or item.label
-    subject_body = f"Merchandise Request – {req.reference} – {item_display} ({client_name})"
+    subject_body = f"Merchandise Request – {req.reference} – {item_display} ({client_name})"  # noqa: RUF001
     return TicketDraft(
         reference=req.reference,
         subject=f"{TEST_TICKET_PREFIX} {subject_body}" if test else subject_body,
