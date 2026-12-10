@@ -29,6 +29,15 @@ _PRIOR_REVISION = "c9d0e1f2a3b4"
 
 
 @pytest.fixture(autouse=True)
+def _synthetic_bamboo_settings(monkeypatch):
+    """The CLI refuses to start without BambooHR settings. Every test here
+    replaces the BambooHR client with a fake, so synthetic values are given
+    explicitly - never taken from a developer's apps/api/.env (absent in CI)."""
+    monkeypatch.setenv("BAMBOO_COMPANY_DOMAIN", "synthetic-test-tenant")
+    monkeypatch.setenv("BAMBOO_API_KEY", "synthetic-not-a-key")
+
+
+@pytest.fixture(autouse=True)
 def _restore_database_url_env():
     """
     main() mutates os.environ["DATABASE_URL"] and clears the process-wide
