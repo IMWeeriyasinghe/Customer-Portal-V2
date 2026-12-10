@@ -9,7 +9,7 @@ LeaveRequest history and are correctly in scope). Before this fix,
 list_current_team_balances() INNER JOINed from LeaveBalanceSnapshot, so an
 otherwise-visible employee with no snapshot simply never appeared.
 """
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from app.models import (
     Employee,
@@ -19,6 +19,9 @@ from app.models import (
     ManagerEmployeeAssignment,
     UserClientAssignment,
 )
+
+# A leave request start date that stays inside the default 90-day recent-requests window.
+_recent = datetime.now(UTC).date() - timedelta(days=10)
 
 
 def _leave_type(db):
@@ -63,7 +66,7 @@ def test_employee_with_leave_requests_but_no_snapshot_appears_in_both_endpoints(
         LeaveRequest(
             employee_id=emp.id, client_id=seeded["clients"]["a"].id, leave_type_id=_leave_type(db).id,
             bamboo_request_id="req-only-1", status="approved",
-            start_date=date(2026, 9, 1), end_date=date(2026, 9, 2), amount=8.0, units="hours",
+            start_date=_recent, end_date=_recent + timedelta(days=1), amount=8.0, units="hours",
         )
     )
     db.commit()

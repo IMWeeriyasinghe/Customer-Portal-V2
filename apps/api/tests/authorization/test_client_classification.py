@@ -11,7 +11,7 @@ employees) for one Portal Admin caller, so a label disagreement between
 any two surfaces would be caught here rather than needing N independent
 fixtures that could quietly drift apart.
 """
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,6 +30,9 @@ from app.models.user import User
 from app.repositories.clients import upsert_client
 from app.services.client_classification import classify_client
 from app.services.scope import compute_scope
+
+# A leave request start date that stays inside the default 90-day recent-requests window.
+_recent = datetime.now(UTC).date() - timedelta(days=10)
 
 
 @pytest.fixture()
@@ -123,8 +126,9 @@ def classification_seeded():
     db.add(
         LeaveRequest(
             employee_id=emp_bench.id, client_id=internal_bench.id, leave_type_id=leave_type.id,
-            bamboo_request_id="synthetic-req-1", status="approved", start_date=date(2026, 9, 1),
-            end_date=date(2026, 9, 2), amount=16.0, units="hours",
+            bamboo_request_id="synthetic-req-1", status="approved",
+            # Relative to today: /leave/recent-requests only returns the last 90 days by default.
+            start_date=_recent, end_date=_recent + timedelta(days=1), amount=16.0, units="hours",
         )
     )
 

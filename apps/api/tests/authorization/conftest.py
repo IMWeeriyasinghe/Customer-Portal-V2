@@ -14,7 +14,7 @@ validation layer itself has its own separate unit tests
 (tests/test_security.py) and is intentionally not re-exercised here so
 these tests stay focused on scope/authorization behavior.
 """
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -46,6 +46,9 @@ from app.models.assignment import (
     TEAM_SCOPED,
 )
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
+
+# A leave request start date that stays inside the default 90-day recent-requests window.
+_RECENT_LEAVE_START = datetime.now(UTC).date() - timedelta(days=10)
 
 
 @pytest.fixture()
@@ -251,8 +254,9 @@ def seeded():
             leave_type_id=leave_type.id,
             bamboo_request_id="req-a1-1",
             status="approved",
-            start_date=date(2026, 9, 1),
-            end_date=date(2026, 9, 2),
+            # Relative to today: /leave/recent-requests only returns the last 90 days by default.
+            start_date=_RECENT_LEAVE_START,
+            end_date=_RECENT_LEAVE_START + timedelta(days=1),
             amount=16.0,
             units="hours",
         )
