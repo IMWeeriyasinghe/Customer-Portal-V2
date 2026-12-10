@@ -13,6 +13,8 @@ counted, fixed-value token, so these tests only prove:
   3. no password/uid ever appears anywhere in the connection parameters
      the token listener produces.
 """
+import sys
+import types
 from unittest.mock import MagicMock
 
 from sqlalchemy import create_engine
@@ -129,5 +131,13 @@ def test_make_engine_attaches_listener_only_for_mssql_url(monkeypatch):
 
     monkeypatch.setattr(db_module, "get_settings", lambda: _FakeMssqlSettings())
     monkeypatch.setattr("azure.identity.DefaultAzureCredential", MagicMock())
+    # Building an mssql+pyodbc engine imports pyodbc, which requirements.txt
+    # deliberately skips on macOS (no ODBC driver there). A stand-in module
+    # keeps this test platform-independent; no connection is ever opened.
+    fake_pyodbc = types.ModuleType("pyodbc")
+    fake_pyodbc.version = "5.1.0"
+    fake_pyodbc.paramstyle = "qmark"
+    fake_pyodbc.Cursor = type("Cursor", (), {"nextset": None})
+    monkeypatch.setitem(sys.modules, "pyodbc", sys.modules.get("pyodbc", fake_pyodbc))
     db_module._make_engine()
     assert len(attach_calls) == 1

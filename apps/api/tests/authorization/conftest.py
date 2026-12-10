@@ -14,7 +14,8 @@ validation layer itself has its own separate unit tests
 (tests/test_security.py) and is intentionally not re-exercised here so
 these tests stay focused on scope/authorization behavior.
 """
-from datetime import UTC, date, datetime
+
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -47,6 +48,9 @@ from app.models.assignment import (
 )
 from app.models.client_manager import ClientManager, EmployeeClientAssignmentManager
 
+# A leave request start date that stays inside the default 90-day recent-requests window.
+_RECENT_LEAVE_START = datetime.now(UTC).date() - timedelta(days=10)
+
 
 @pytest.fixture()
 def seeded():
@@ -61,15 +65,32 @@ def seeded():
     db.add_all([client_a, client_b, client_c])
     db.flush()
 
-    portal_admin = User(entra_object_id="admin-oid", email="admin@example.com", email_normalized="admin@example.com", is_portal_admin=True)
+    portal_admin = User(
+        entra_object_id="admin-oid",
+        email="admin@example.com",
+        email_normalized="admin@example.com",
+        is_portal_admin=True,
+    )
     client_user_a = User(entra_object_id="cu-a-oid", email="cu.a@example.com", email_normalized="cu.a@example.com")
-    manager_wide_a = User(entra_object_id="mgr-wide-a-oid", email="mgr.wide.a@example.com", email_normalized="mgr.wide.a@example.com")
-    manager_team_b = User(entra_object_id="mgr-team-b-oid", email="mgr.team.b@example.com", email_normalized="mgr.team.b@example.com")
-    manager_team_empty_b = User(entra_object_id="mgr-empty-b-oid", email="mgr.empty.b@example.com", email_normalized="mgr.empty.b@example.com")
+    manager_wide_a = User(
+        entra_object_id="mgr-wide-a-oid", email="mgr.wide.a@example.com", email_normalized="mgr.wide.a@example.com"
+    )
+    manager_team_b = User(
+        entra_object_id="mgr-team-b-oid", email="mgr.team.b@example.com", email_normalized="mgr.team.b@example.com"
+    )
+    manager_team_empty_b = User(
+        entra_object_id="mgr-empty-b-oid",
+        email="mgr.empty.b@example.com",
+        email_normalized="mgr.empty.b@example.com",
+    )
     diji_cs_ab = User(entra_object_id="cs-ab-oid", email="cs.ab@example.com", email_normalized="cs.ab@example.com")
     diji_bp = User(entra_object_id="bp-oid", email="bp@example.com", email_normalized="bp@example.com")
-    no_relationship = User(entra_object_id="orphan-oid", email="orphan@example.com", email_normalized="orphan@example.com")
-    revoked_client_user_a = User(entra_object_id="revoked-oid", email="revoked@example.com", email_normalized="revoked@example.com")
+    no_relationship = User(
+        entra_object_id="orphan-oid", email="orphan@example.com", email_normalized="orphan@example.com"
+    )
+    revoked_client_user_a = User(
+        entra_object_id="revoked-oid", email="revoked@example.com", email_normalized="revoked@example.com"
+    )
 
     db.add_all(
         [
@@ -90,7 +111,10 @@ def seeded():
         [
             UserClientAssignment(user_id=client_user_a.id, client_id=client_a.id, assignment_type=CLIENT_USER),
             UserClientAssignment(
-                user_id=manager_wide_a.id, client_id=client_a.id, assignment_type=CLIENT_MANAGER, manager_scope=CLIENT_WIDE
+                user_id=manager_wide_a.id,
+                client_id=client_a.id,
+                assignment_type=CLIENT_MANAGER,
+                manager_scope=CLIENT_WIDE,
             ),
             UserClientAssignment(user_id=diji_cs_ab.id, client_id=client_a.id, assignment_type=DIJI_CS),
             UserClientAssignment(user_id=diji_cs_ab.id, client_id=client_b.id, assignment_type=DIJI_CS),
@@ -100,7 +124,10 @@ def seeded():
         user_id=manager_team_b.id, client_id=client_b.id, assignment_type=CLIENT_MANAGER, manager_scope=TEAM_SCOPED
     )
     empty_team_manager_assignment = UserClientAssignment(
-        user_id=manager_team_empty_b.id, client_id=client_b.id, assignment_type=CLIENT_MANAGER, manager_scope=TEAM_SCOPED
+        user_id=manager_team_empty_b.id,
+        client_id=client_b.id,
+        assignment_type=CLIENT_MANAGER,
+        manager_scope=TEAM_SCOPED,
     )
     revoked_assignment = UserClientAssignment(
         user_id=revoked_client_user_a.id,
@@ -112,23 +139,83 @@ def seeded():
     db.add_all([team_manager_assignment, empty_team_manager_assignment, revoked_assignment])
     db.flush()
 
-    emp_a1 = Employee(bamboo_employee_id="1", first_name="Nadia", last_name="Silva", display_name="Nadia Silva", job_title="Engineer")
-    emp_a2 = Employee(bamboo_employee_id="2", first_name="Tharindu", last_name="Perera", display_name="Tharindu Perera", job_title="Analyst")
-    emp_b1 = Employee(bamboo_employee_id="3", first_name="Chamari", last_name="Fernando", display_name="Chamari Fernando", job_title="Consultant")
-    emp_b2 = Employee(bamboo_employee_id="4", first_name="Ruwan", last_name="Jayasuriya", display_name="Ruwan Jayasuriya", job_title="Consultant")
-    emp_c1 = Employee(bamboo_employee_id="5", first_name="Amaya", last_name="Wickrama", display_name="Amaya Wickrama", job_title="Specialist")
+    emp_a1 = Employee(
+        bamboo_employee_id="1",
+        first_name="Nadia",
+        last_name="Silva",
+        display_name="Nadia Silva",
+        job_title="Engineer",
+    )
+    emp_a2 = Employee(
+        bamboo_employee_id="2",
+        first_name="Tharindu",
+        last_name="Perera",
+        display_name="Tharindu Perera",
+        job_title="Analyst",
+    )
+    emp_b1 = Employee(
+        bamboo_employee_id="3",
+        first_name="Chamari",
+        last_name="Fernando",
+        display_name="Chamari Fernando",
+        job_title="Consultant",
+    )
+    emp_b2 = Employee(
+        bamboo_employee_id="4",
+        first_name="Ruwan",
+        last_name="Jayasuriya",
+        display_name="Ruwan Jayasuriya",
+        job_title="Consultant",
+    )
+    emp_c1 = Employee(
+        bamboo_employee_id="5",
+        first_name="Amaya",
+        last_name="Wickrama",
+        display_name="Amaya Wickrama",
+        job_title="Specialist",
+    )
     db.add_all([emp_a1, emp_a2, emp_b1, emp_b2, emp_c1])
     db.flush()
 
-    eca_a1 = EmployeeClientAssignment(employee_id=emp_a1.id, client_id=client_a.id, source_key="k1", status="CURRENT", start_date=date(2024, 1, 1))
-    eca_a2 = EmployeeClientAssignment(employee_id=emp_a2.id, client_id=client_a.id, source_key="k2", status="CURRENT", start_date=date(2024, 1, 1))
+    eca_a1 = EmployeeClientAssignment(
+        employee_id=emp_a1.id,
+        client_id=client_a.id,
+        source_key="k1",
+        status="CURRENT",
+        start_date=date(2024, 1, 1),
+    )
+    eca_a2 = EmployeeClientAssignment(
+        employee_id=emp_a2.id,
+        client_id=client_a.id,
+        source_key="k2",
+        status="CURRENT",
+        start_date=date(2024, 1, 1),
+    )
     db.add_all(
         [
             eca_a1,
             eca_a2,
-            EmployeeClientAssignment(employee_id=emp_b1.id, client_id=client_b.id, source_key="k3", status="CURRENT", start_date=date(2024, 1, 1)),
-            EmployeeClientAssignment(employee_id=emp_b2.id, client_id=client_b.id, source_key="k4", status="CURRENT", start_date=date(2024, 1, 1)),
-            EmployeeClientAssignment(employee_id=emp_c1.id, client_id=client_c.id, source_key="k5", status="CURRENT", start_date=date(2024, 1, 1)),
+            EmployeeClientAssignment(
+                employee_id=emp_b1.id,
+                client_id=client_b.id,
+                source_key="k3",
+                status="CURRENT",
+                start_date=date(2024, 1, 1),
+            ),
+            EmployeeClientAssignment(
+                employee_id=emp_b2.id,
+                client_id=client_b.id,
+                source_key="k4",
+                status="CURRENT",
+                start_date=date(2024, 1, 1),
+            ),
+            EmployeeClientAssignment(
+                employee_id=emp_c1.id,
+                client_id=client_c.id,
+                source_key="k5",
+                status="CURRENT",
+                start_date=date(2024, 1, 1),
+            ),
         ]
     )
     db.flush()
@@ -251,17 +338,22 @@ def seeded():
             leave_type_id=leave_type.id,
             bamboo_request_id="req-a1-1",
             status="approved",
-            start_date=date(2026, 9, 1),
-            end_date=date(2026, 9, 2),
+            # Relative to today: /leave/recent-requests only returns the last 90 days by default.
+            start_date=_RECENT_LEAVE_START,
+            end_date=_RECENT_LEAVE_START + timedelta(days=1),
             amount=16.0,
             units="hours",
         )
     )
     db.add(
-        PortalAnnouncement(title="Welcome", subtitle="Portal is live", display_area="Hero", is_active=True, sort_order=0)
+        PortalAnnouncement(
+            title="Welcome", subtitle="Portal is live", display_area="Hero", is_active=True, sort_order=0
+        )
     )
     db.add(
-        PortalAnnouncement(title="News item", subtitle="Something happened", display_area="News", is_active=True, sort_order=0)
+        PortalAnnouncement(
+            title="News item", subtitle="Something happened", display_area="News", is_active=True, sort_order=0
+        )
     )
     db.commit()
 
@@ -296,7 +388,10 @@ def seeded():
 
 @pytest.fixture()
 def client_factory(seeded):
-    """Returns a function client_factory(user_key_or_none) -> TestClient authenticated as that seeded user (or unauthenticated if None)."""
+    """
+    Returns a function client_factory(user_key_or_none) -> TestClient authenticated
+    as that seeded user (or unauthenticated if None).
+    """
 
     def _override_get_db():
         yield seeded["db"]

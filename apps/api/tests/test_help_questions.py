@@ -6,6 +6,8 @@ was first scored, and neither has been used for tuning:
 
 - Set 4: 215 of 240 (89.6%) when first scored, now 224 (93.3%). BELOW TARGET.
 - Set 5: 172 of 180 (95.6%), scored once, after the matcher was final.
+- Set 6: 147 of 183 (80.3%), scored once (v2.28.0). BELOW TARGET. Written by an
+  independent subagent; awaiting human review/approval.
 
 The target is shown for each set. Set 4 is a strict expected failure, so its
 gap stays visible, and the suite fails if it reaches 95% without this being
@@ -24,15 +26,24 @@ from app.help_centre.service import HelpView
 
 _DIR = Path(__file__).parent / "help_questions"
 TARGET = 0.95
-SETS = ("verification", "verification_5")
-FLOORS = {"verification": 224, "verification_5": 172}
-_UNSUPPORTED = ("verification_unsupported", "verification_5_unsupported", "tuning_unsupported")
+SETS = ("verification", "verification_5", "verification_6")
+FLOORS = {"verification": 224, "verification_5": 172, "verification_6": 147}
+_UNSUPPORTED = (
+    "verification_unsupported", "verification_5_unsupported", "verification_6_unsupported", "tuning_unsupported",
+)
+# Guides written after a set was locked. Never list a guide the set already covers.
+_ADDED_AFTER_LOCK = {
+    "verification": {"leave-approvals"},
+    "verification_5": {"leave-approvals"},
+}
 # The locked files. Changing one makes its recorded result meaningless.
 _SHA1 = {
     "verification": "228fe67bc414bb2cb3f9fbede710dfa5e8ee732b",
     "verification_unsupported": "bb107c8426ecf368a6a17f024bb2def3e035e91f",
     "verification_5": "8653ab72ae5f96c2b0a7d96e7a2f9bfda30c858b",
     "verification_5_unsupported": "5277057aa3fc2edfb026b9b83f356447b984160c",
+    "verification_6": "b0e7087b2e441f03bff2ee6b2b18acc8d0321494",
+    "verification_6_unsupported": "443b6710ae58d6f4ed84082d8adf6696558cc482",
 }
 
 
@@ -76,8 +87,11 @@ def test_locked_sets_have_not_changed(name):
 
 @pytest.mark.parametrize("name", SETS)
 def test_each_set_covers_every_guide_at_least_three_times(name):
+    # A locked set cannot gain questions, so it covers the guides that existed
+    # when it was locked. The newest set must cover every current guide.
     ids = [accepted[0] for accepted, _q in _supported(name)]
-    assert {a.id for a in ARTICLES} == set(ids)
+    expected = {a.id for a in ARTICLES} - (set() if name == SETS[-1] else _ADDED_AFTER_LOCK.get(name, set()))
+    assert expected == set(ids)
     assert all(ids.count(i) >= 3 for i in set(ids))
 
 
@@ -106,6 +120,9 @@ def _accuracy(ask, name: str) -> tuple[int, int]:
         strict=True, reason="Set 4 scores 93.3%, below the approved 95% target",
     )),
     "verification_5",
+    pytest.param("verification_6", marks=pytest.mark.xfail(
+        strict=True, reason="Set 6 scores 80.3%, below the approved 95% target",
+    )),
 ])
 def test_approved_95_percent_target(ask, name):
     correct, total = _accuracy(ask, name)
