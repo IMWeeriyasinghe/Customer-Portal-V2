@@ -245,6 +245,7 @@ from app.services.derived_access_config import (
 )
 from app.services.display_name import resolve_display_name
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
+from app.services.employee_eligibility import hidden_employee_ids_for
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
 from app.services.html_sanitize import rich_text_to_plain
@@ -1069,7 +1070,13 @@ class AccessLookupDetailOut(BaseModel):
     effective_access: AccessLookupEffectiveAccessOut
 
 
-def _access_lookup_employee_names(db: Session, employee_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+def _access_lookup_employee_names(
+    db: Session, employee_ids: set[uuid.UUID], hidden: set[uuid.UUID] | None = None
+) -> dict[uuid.UUID, str]:
+    # v2.28.0 (CP-02): Back of House employees the caller may not see are
+    # dropped here - every Access Lookup roster name goes through this.
+    if hidden:
+        employee_ids = set(employee_ids) - hidden
     if not employee_ids:
         return {}
     rows = db.query(Employee.id, Employee.display_name).filter(Employee.id.in_(employee_ids)).all()
@@ -1084,7 +1091,11 @@ def _access_lookup_client_names(db: Session, client_ids: set[uuid.UUID]) -> dict
 
 
 def _access_lookup_bamboo_relationships(
-    db: Session, *, email_normalized: str, bench_client_ids: set[uuid.UUID]
+    db: Session,
+    *,
+    email_normalized: str,
+    bench_client_ids: set[uuid.UUID],
+    hidden: set[uuid.UUID] | None = None,
 ) -> list[AccessLookupBambooRelationshipOut]:
     """
     BambooHR-sourced evidence - independent of any portal preassignment or
@@ -1108,8 +1119,8 @@ def _access_lookup_bamboo_relationships(
         .all()
     )
     bp_by_client: dict[uuid.UUID, list[str]] = {}
-    for _emp_id, display_name, client_id in bp_rows:
-        if client_id in bench_client_ids:
+    for emp_id, display_name, client_id in bp_rows:
+        if client_id in bench_client_ids or (hidden and emp_id in hidden):
             continue
         bp_by_client.setdefault(client_id, []).append(display_name or "")
     if bp_by_client:
@@ -1154,7 +1165,7 @@ def _access_lookup_bamboo_relationships(
                     .all()
                 )
             }
-            names = sorted(_access_lookup_employee_names(db, emp_ids).values())
+            names = sorted(_access_lookup_employee_names(db, emp_ids, hidden).values())
             out.append(
                 AccessLookupBambooRelationshipOut(
                     client_id=client_id,
@@ -1170,7 +1181,7 @@ def _access_lookup_bamboo_relationships(
 
 
 def _access_lookup_preassignment_detail(
-    db: Session, preassignment: PortalPreassignment
+    db: Session, preassignment: PortalPreassignment, hidden: set[uuid.UUID] | None = None
 ) -> AccessLookupPreassignmentOut:
     client = resolve_preassignment_client_hint(db, preassignment)
     client_name = client.name if client else None
@@ -1192,7 +1203,7 @@ def _access_lookup_preassignment_detail(
             )
             selected_ids = {row.employee_id for row in rows}
             valid_ids = team_member_employee_ids_valid_for_client(db, selected_ids, client.id)
-            selected_names = sorted(_access_lookup_employee_names(db, valid_ids).values())
+            selected_names = sorted(_access_lookup_employee_names(db, valid_ids, hidden).values())
             if not rows or selected_ids != valid_ids:
                 conversion_state = "would_be_blocked"
 
@@ -1245,7 +1256,10 @@ def _access_lookup_provisioned_access(db: Session, user: User) -> AccessLookupPr
 
 
 def _access_lookup_overrides(
-    db: Session, user: User | None, preassignment: PortalPreassignment | None = None
+    db: Session,
+    user: User | None,
+    preassignment: PortalPreassignment | None = None,
+    hidden: set[uuid.UUID] | None = None,
 ) -> AccessLookupOverridesOut:
     if user is None:
         # Pre-login (v2.10.0): a never-signed-in identity has no
@@ -1279,8 +1293,8 @@ def _access_lookup_overrides(
             )
         }
         return AccessLookupOverridesOut(
-            portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids).values()),
-            hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids).values()),
+            portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids, hidden).values()),
+            hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids, hidden).values()),
         )
     assignment_ids = [
         row[0]
@@ -1316,8 +1330,8 @@ def _access_lookup_overrides(
         )
     }
     return AccessLookupOverridesOut(
-        portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids).values()),
-        hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids).values()),
+        portal_added_employee_names=sorted(_access_lookup_employee_names(db, added_ids, hidden).values()),
+        hidden_employee_names=sorted(_access_lookup_employee_names(db, hidden_ids, hidden).values()),
     )
 
 
@@ -1339,9 +1353,15 @@ def _access_lookup_invitation(db: Session, email_normalized: str) -> AccessLooku
 
 
 def _access_lookup_effective_access(
-    db: Session, *, scope: Scope | None, bamboo: list[AccessLookupBambooRelationshipOut]
+    db: Session,
+    *,
+    scope: Scope | None,
+    bamboo: list[AccessLookupBambooRelationshipOut],
+    hidden: set[uuid.UUID] | None = None,
 ) -> AccessLookupEffectiveAccessOut:
     employee_ids: set[uuid.UUID] = set(scope.visible_employee_ids) if scope is not None else set()
+    if hidden:
+        employee_ids -= hidden
     names = sorted(_access_lookup_employee_names(db, employee_ids).values())
     breakdown: dict[str, int] = {}
     if scope is not None and scope.bp_derived_employee_ids:
@@ -1417,6 +1437,7 @@ def search_access_lookup(
 
     operator_scope = compute_scope(db, admin)
     bench_ids = internal_bench_client_ids(db)
+    hidden = _management_hidden_employee_ids(db, admin)
 
     results: list[AccessLookupSummaryOut] = []
     for email in sorted(roles_by_email):
@@ -1479,7 +1500,9 @@ def search_access_lookup(
                 access_types=sorted(roles_by_email[email]),
                 invitation_state=inv[0] if inv else None,
                 preassignment_state=pa[0] if pa else None,
-                effective_employee_count=len(target_scope.visible_employee_ids) if target_scope else 0,
+                effective_employee_count=(
+                    len(set(target_scope.visible_employee_ids) - hidden) if target_scope else 0
+                ),
                 last_relevant_update_at=existing_user.updated_at if existing_user is not None else None,
             )
         )
@@ -1510,6 +1533,7 @@ def access_lookup_initial_options(
     """
     operator_scope = compute_scope(db, admin)
     bench_ids = internal_bench_client_ids(db)
+    hidden = _management_hidden_employee_ids(db, admin)
 
     candidates = (
         db.query(User)
@@ -1545,7 +1569,7 @@ def access_lookup_initial_options(
                 access_types=["PROVISIONED"],
                 invitation_state=None,
                 preassignment_state=None,
-                effective_employee_count=len(target_scope.visible_employee_ids),
+                effective_employee_count=len(set(target_scope.visible_employee_ids) - hidden),
                 last_relevant_update_at=u.updated_at,
             )
         )
@@ -1599,7 +1623,10 @@ def get_access_lookup_detail(
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
-    bamboo = _access_lookup_bamboo_relationships(db, email_normalized=normalized, bench_client_ids=bench_ids)
+    hidden = _management_hidden_employee_ids(db, admin)
+    bamboo = _access_lookup_bamboo_relationships(
+        db, email_normalized=normalized, bench_client_ids=bench_ids, hidden=hidden
+    )
 
     preassignment_row = (
         db.query(PortalPreassignment)
@@ -1608,12 +1635,14 @@ def get_access_lookup_detail(
         .first()
     )
     preassignment_detail = (
-        _access_lookup_preassignment_detail(db, preassignment_row) if preassignment_row is not None else None
+        _access_lookup_preassignment_detail(db, preassignment_row, hidden)
+        if preassignment_row is not None
+        else None
     )
 
-    overrides = _access_lookup_overrides(db, existing_user, preassignment_row)
+    overrides = _access_lookup_overrides(db, existing_user, preassignment_row, hidden)
     invitation = _access_lookup_invitation(db, normalized)
-    effective_access = _access_lookup_effective_access(db, scope=target_scope, bamboo=bamboo)
+    effective_access = _access_lookup_effective_access(db, scope=target_scope, bamboo=bamboo, hidden=hidden)
 
     nothing_found = (
         existing_user is None
@@ -1752,11 +1781,11 @@ def _overview_derived_access(db: Session) -> OverviewDerivedAccessOut:
     )
 
 
-def _overview_audit_recent(db: Session) -> list[OverviewAuditEntryOut]:
+def _overview_audit_recent(db: Session, hidden: set[uuid.UUID] | None = None) -> list[OverviewAuditEntryOut]:
     rows = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(8).all()
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
     target_pairs = {(r.target_type, r.target_id) for r in rows if r.target_type and r.target_id}
-    target_labels = _resolve_target_labels(db, target_pairs)
+    target_labels = _resolve_target_labels(db, target_pairs, hidden)
     out: list[OverviewAuditEntryOut] = []
     for r in rows:
         subject = None
@@ -2028,7 +2057,7 @@ def get_overview_summary(
         _overview_derived_access(db) if permission_set.has("derived_access.view") else None
     )
     audit_recent = (
-        _overview_audit_recent(db)
+        _overview_audit_recent(db, hidden_employee_ids_for(db, permission_set.permissions, settings))
         if permission_set.has_any(("operational_audit.view", "security_audit.view"))
         else None
     )
@@ -2374,8 +2403,16 @@ def serialize_admin_user(db: Session, user: User) -> AdminUserOut:
 
 
 def _derived_grants_out(
-    db: Session, grants: list[DerivedAccessGrant], *, settings: Settings | None = None
+    db: Session,
+    grants: list[DerivedAccessGrant],
+    *,
+    settings: Settings | None = None,
+    hidden: set[uuid.UUID] | None = None,
 ) -> list[DerivedAccessGrantOut]:
+    # v2.28.0 (CP-02): a grant targeting a Back of House employee the caller
+    # may not see is omitted entirely (its employee id alone identifies them).
+    if hidden:
+        grants = [g for g in grants if g.employee_id not in hidden]
     if not grants:
         return []
     settings = settings or get_settings()
@@ -2531,6 +2568,7 @@ def get_user_detail(
         .order_by(DerivedAccessSuppression.suppressed_at.desc())
         .all()
     )
+    hidden = _management_hidden_employee_ids(db, admin)
     # Shared base (roles / access_basis / direct_permission_keys / flags) +
     # the detail-only fields on top - no divergence from the list shape.
     base = serialize_admin_user(db, user)
@@ -2544,8 +2582,8 @@ def get_user_detail(
             )
             for a, client_name in relationship_rows
         ],
-        derived_grants=_derived_grants_out(db, grants),
-        suppressions=_suppressions_out(db, suppression_rows),
+        derived_grants=_derived_grants_out(db, grants, hidden=hidden),
+        suppressions=_suppressions_out(db, [r for r in suppression_rows if r.employee_id not in hidden]),
     )
 
 
@@ -2577,6 +2615,18 @@ def patch_user_active(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This Portal Administrator is protected and cannot be deactivated.",
+        )
+
+    if (
+        not payload.is_active
+        and ROLE_PORTAL_SUPER_ADMINISTRATOR in active_role_keys_for_user(db, user.id)
+        and ROLE_PORTAL_SUPER_ADMINISTRATOR not in compute_permissions(db, admin).roles
+    ):
+        # v2.28.0: an ordinary administrator cannot switch off a Portal
+        # Super Administrator (the escalation guard's mirror image).
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a Portal Super Administrator can deactivate a Portal Super Administrator.",
         )
 
     target_is_full_admin = user.is_portal_admin or bool(
@@ -2752,8 +2802,6 @@ def _management_hidden_employee_ids(db: Session, admin: User) -> set[uuid.UUID]:
     """v2.28.0 (CP-02): Back of House employees an administrator without
     employees.back_of_house.view must not see in Management pickers/rosters.
     Empty when BACK_OF_HOUSE_EXCLUSION_ENABLED is off."""
-    from app.services.employee_eligibility import hidden_employee_ids_for
-
     return hidden_employee_ids_for(db, compute_permissions(db, admin).permissions)
 
 
@@ -2775,6 +2823,18 @@ def _guard_super_administrator_role_change(db: Session, admin: User, target: Use
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The protected system owner always holds Portal Super Administrator.",
         )
+    if removing:
+        # Removing the role must never leave the portal without a full
+        # administrator: a Super Administrator who holds no ordinary
+        # administrator signal stops counting once it is gone.
+        remains_full_admin = target.is_portal_admin or ROLE_PORTAL_ADMINISTRATOR in active_role_keys_for_user(
+            db, target.id
+        )
+        if not remains_full_admin and count_other_active_full_admins(db, exclude_user_id=target.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="At least one active Portal Administrator must remain.",
+            )
 
 
 @router.post("/users/{user_id}/roles", response_model=UserRolesOut, status_code=status.HTTP_201_CREATED)
@@ -3833,6 +3893,10 @@ def list_manager_employee_assignments(
         .join(Client, Client.id == UserClientAssignment.client_id)
         .join(Employee, Employee.id == ManagerEmployeeAssignment.employee_id)
     )
+    hidden = _management_hidden_employee_ids(db, admin)
+    if hidden:
+        # v2.28.0 (CP-02): Back of House team members never listed.
+        query = query.filter(ManagerEmployeeAssignment.employee_id.notin_(hidden))
     if q:
         like = f"%{q.strip().lower()}%"
         query = query.filter(
@@ -3889,6 +3953,9 @@ def create_manager_employee_assignment(
     db: Session = Depends(get_db),
     _view_as_guard: None = Depends(require_no_active_view_as),
 ) -> ManagerEmployeeAssignmentOut:
+    if payload.employee_id in _management_hidden_employee_ids(db, admin):
+        # Same response as an unknown employee - never confirms existence.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     try:
         row, created = add_team_member(
             db, user_client_assignment_id=payload.user_client_assignment_id, employee_id=payload.employee_id
@@ -4044,6 +4111,9 @@ def hide_effective_team_member(
     (PATCH /manager-employee-assignments/{id} status=REVOKED). Enforced
     here server-side regardless of what the frontend offers.
     """
+    if payload.employee_id in _management_hidden_employee_ids(db, admin):
+        # v2.28.0 (CP-02): indistinguishable from an unknown employee.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     try:
         row, created = hide_team_member(
             db,
@@ -4111,6 +4181,9 @@ def restore_effective_team_member(
     Never creates a new BambooHR relationship - restoring only ever
     reverses a portal-only exclusion.
     """
+    if payload.employee_id in _management_hidden_employee_ids(db, admin):
+        # v2.28.0 (CP-02): indistinguishable from an unknown employee.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     existing = (
         db.query(TeamMemberExclusion)
         .filter(
@@ -4176,7 +4249,57 @@ _TARGET_TYPE_LABELS: dict[str, str] = {
 }
 
 
-def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+_RESTRICTED_EMPLOYEE_LABEL = "Restricted employee"
+_RESTRICTED_VALUE = "restricted"
+
+
+def _redact_audit_details(details, hidden_strs: set[str], *, target_restricted: bool = False):
+    """
+    v2.28.0 (CP-02): presentation-only redaction of one audit row's details
+    for a caller who may not see Back of House staff. The stored row is never
+    altered - this returns a redacted COPY. Any value equal to a hidden
+    employee id becomes "restricted"; in any dict that referenced one (or at
+    the top level when the row's target itself is restricted), name/email
+    fields are replaced too so the person cannot be identified.
+    """
+    if not hidden_strs:
+        return details
+
+    def walk(value):
+        if isinstance(value, str):
+            return (_RESTRICTED_VALUE, True) if value in hidden_strs else (value, False)
+        if isinstance(value, list):
+            items = [walk(v) for v in value]
+            return [v for v, _ in items], any(hit for _, hit in items)
+        if isinstance(value, dict):
+            out, hit_any = {}, False
+            for k, v in value.items():
+                out[k], hit = walk(v)
+                hit_any = hit_any or hit
+            return out, hit_any
+        return value, False
+
+    def scrub_identity(d: dict) -> dict:
+        return {
+            k: (_RESTRICTED_EMPLOYEE_LABEL if isinstance(v, str) and ("name" in k or "email" in k) else v)
+            for k, v in d.items()
+        }
+
+    def redact(value, force: bool = False):
+        if isinstance(value, dict):
+            out, hit = walk(value)
+            out = {k: redact(v) if isinstance(v, dict | list) else v for k, v in out.items()}
+            return scrub_identity(out) if (hit or force) else out
+        if isinstance(value, list):
+            return [redact(v) if isinstance(v, dict | list) else walk(v)[0] for v in value]
+        return walk(value)[0]
+
+    return redact(details, force=target_restricted)
+
+
+def _resolve_target_labels(
+    db: Session, pairs: set[tuple[str, str]], hidden: set[uuid.UUID] | None = None
+) -> dict[tuple[str, str], str]:
     """
     One batched set of lookups (never N+1, one query per entity kind
     present in `pairs` rather than per row) resolving each audit/timeline
@@ -4221,8 +4344,12 @@ def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tup
             .filter(Employee.id.in_(employee_ids))
             .all()
         ):
-            labels[("employee", str(row.id))] = resolve_display_name(
-                row.preferred_name, row.display_name, row.first_name, row.last_name, row.work_email
+            labels[("employee", str(row.id))] = (
+                _RESTRICTED_EMPLOYEE_LABEL
+                if hidden and row.id in hidden
+                else resolve_display_name(
+                    row.preferred_name, row.display_name, row.first_name, row.last_name, row.work_email
+                )
             )
 
     uca_ids = _uuids_for("user_client_assignment")
@@ -4242,6 +4369,7 @@ def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tup
         rows = (
             db.query(
                 ManagerEmployeeAssignment.id,
+                Employee.id,
                 Employee.preferred_name,
                 Employee.display_name,
                 Employee.first_name,
@@ -4252,9 +4380,11 @@ def _resolve_target_labels(db: Session, pairs: set[tuple[str, str]]) -> dict[tup
             .filter(ManagerEmployeeAssignment.id.in_(mea_ids))
             .all()
         )
-        for mea_id, pref, disp, first, last, wemail in rows:
-            labels[("manager_employee_assignment", str(mea_id))] = resolve_display_name(
-                pref, disp, first, last, wemail
+        for mea_id, emp_id, pref, disp, first, last, wemail in rows:
+            labels[("manager_employee_assignment", str(mea_id))] = (
+                _RESTRICTED_EMPLOYEE_LABEL
+                if hidden and emp_id in hidden
+                else resolve_display_name(pref, disp, first, last, wemail)
             )
 
     preassignment_ids = _uuids_for("portal_preassignment")
@@ -4338,27 +4468,32 @@ def list_audit_events(
     if has_more and rows:
         set_next_cursor_header(response, encode_cursor(rows[-1].created_at, rows[-1].id))
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in rows})
-    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows})
-    return [
-        AuditEventOut(
-            id=r.id,
-            actor_user_id=r.actor_user_id,
-            actor_label=actor_labels.get(r.actor_user_id, "Unknown user"),
-            action=r.action,
-            action_label=_humanize_action_label(r.action),
-            correlation_id=r.correlation_id,
-            target_type=r.target_type,
-            target_id=r.target_id,
-            target_label=_target_label(r.target_type, r.target_id, target_labels),
-            details=r.details,
-            created_at=r.created_at,
+    hidden = _management_hidden_employee_ids(db, admin)
+    hidden_strs = {str(h) for h in hidden}
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in rows}, hidden)
+    out: list[AuditEventOut] = []
+    for r in rows:
+        restricted = target_labels.get((r.target_type, r.target_id)) == _RESTRICTED_EMPLOYEE_LABEL
+        out.append(
+            AuditEventOut(
+                id=r.id,
+                actor_user_id=r.actor_user_id,
+                actor_label=actor_labels.get(r.actor_user_id, "Unknown user"),
+                action=r.action,
+                action_label=_humanize_action_label(r.action),
+                correlation_id=_RESTRICTED_VALUE if r.correlation_id in hidden_strs else r.correlation_id,
+                target_type=r.target_type,
+                target_id=_RESTRICTED_VALUE if restricted or r.target_id in hidden_strs else r.target_id,
+                target_label=_target_label(r.target_type, r.target_id, target_labels),
+                details=_redact_audit_details(r.details, hidden_strs, target_restricted=restricted),
+                created_at=r.created_at,
+            )
         )
-        for r in rows
-    ]
+    return out
 
 
 def _audit_event_to_timeline_entry(
-    r: AuditEvent, actor_label: str, target_label: str | None
+    r: AuditEvent, actor_label: str, target_label: str | None, hidden_strs: set[str] | None = None
 ) -> AuditTimelineEntryOut:
     """
     A real AuditEvent row, as-is - never duplicated with a synthesized
@@ -4366,6 +4501,7 @@ def _audit_event_to_timeline_entry(
     from the scheduled-only SyncRun query below by construction).
     """
     is_sync_trigger = r.action == "sync_run.trigger"
+    restricted = target_label == _RESTRICTED_EMPLOYEE_LABEL
     run_id = None
     if is_sync_trigger:
         try:
@@ -4384,12 +4520,18 @@ def _audit_event_to_timeline_entry(
         mode=r.details.get("mode") if is_sync_trigger else None,
         status=r.details.get("status") if is_sync_trigger else None,
         run_id=run_id,
-        correlation_id=r.correlation_id,
+        correlation_id=(
+            _RESTRICTED_VALUE if hidden_strs and r.correlation_id in hidden_strs else r.correlation_id
+        ),
         target_type=r.target_type,
-        target_id=r.target_id,
+        target_id=(
+            _RESTRICTED_VALUE
+            if restricted or (hidden_strs and r.target_id in hidden_strs)
+            else r.target_id
+        ),
         target_label=target_label,
         duration_seconds=None,
-        details=r.details,
+        details=_redact_audit_details(r.details, hidden_strs or set(), target_restricted=restricted),
     )
 
 
@@ -4585,13 +4727,16 @@ def list_audit_timeline(
         )
 
     actor_labels = _actor_labels_by_id(db, {r.actor_user_id for r in audit_rows})
-    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows})
+    hidden = _management_hidden_employee_ids(db, admin)
+    hidden_strs = {str(h) for h in hidden}
+    target_labels = _resolve_target_labels(db, {(r.target_type, r.target_id) for r in audit_rows}, hidden)
 
     entries = [
         _audit_event_to_timeline_entry(
             r,
             actor_labels.get(r.actor_user_id, "Unknown user"),
             _target_label(r.target_type, r.target_id, target_labels),
+            hidden_strs,
         )
         for r in audit_rows
     ]
@@ -4704,7 +4849,7 @@ def _audit_exclusion_invalidation(db: Session, *, admin_id: uuid.UUID, row) -> N
         )
 
 
-def _preassignment_out(db: Session, row) -> PreassignmentOut:
+def _preassignment_out(db: Session, row, hidden: set[uuid.UUID] | None = None) -> PreassignmentOut:
     client_name = None
     if row.client_id_hint:
         try:
@@ -4715,6 +4860,9 @@ def _preassignment_out(db: Session, row) -> PreassignmentOut:
     team_members = []
     if row.intended_role == CLIENT_MANAGER:
         team_rows = list_team_members(db, row.id)
+        if hidden:
+            # v2.28.0 (CP-02): hidden Back of House team members are omitted.
+            team_rows = [t for t in team_rows if t.employee_id not in hidden]
         if team_rows:
             employees_by_id = {
                 e.id: e
@@ -4767,7 +4915,8 @@ def list_preassignments_endpoint(
     offset_page = resolve_offset_page(page, page_size)
     if offset_page is None and not q and not status_filter and not intended_role and not sort:
         # Unchanged historical behaviour (repo ordering preserved).
-        return [_preassignment_out(db, r) for r in list_preassignments(db)]
+        hidden = _management_hidden_employee_ids(db, admin)
+        return [_preassignment_out(db, r, hidden) for r in list_preassignments(db)]
     query = db.query(PortalPreassignment)
     if q:
         query = query.filter(func.lower(PortalPreassignment.email).like(f"%{q.strip().lower()}%"))
@@ -4787,7 +4936,8 @@ def list_preassignments_endpoint(
         rows = query.offset(offset_page.offset).limit(offset_page.page_size).all()
     else:
         rows = query.all()
-    return [_preassignment_out(db, r) for r in rows]
+    hidden = _management_hidden_employee_ids(db, admin)
+    return [_preassignment_out(db, r, hidden) for r in rows]
 
 
 # DIJI_BP is deliberately excluded: a Business Partner relationship targets
@@ -4872,7 +5022,7 @@ def create_preassignment_endpoint(
         },
     )
     _audit_exclusion_invalidation(db, admin_id=admin.id, row=row)
-    return _preassignment_out(db, row)
+    return _preassignment_out(db, row, _management_hidden_employee_ids(db, admin))
 
 
 @router.patch("/preassignments/{preassignment_id}", response_model=PreassignmentOut)
@@ -4909,7 +5059,7 @@ def patch_preassignment_endpoint(
         target_type="portal_preassignment",
         target_id=str(row.id),
     )
-    return _preassignment_out(db, row)
+    return _preassignment_out(db, row, _management_hidden_employee_ids(db, admin))
 
 
 @router.get("/preassignments/eligible-employees", response_model=list[AdminEmployeeOut])
@@ -5013,13 +5163,31 @@ def patch_preassignment_team_endpoint(
         )
 
     before_scope = row.manager_scope
-    before_team_ids = sorted(str(t.employee_id) for t in list_team_members(db, row.id))
+    current_members = list_team_members(db, row.id)
+    before_team_ids = sorted(str(t.employee_id) for t in current_members)
+    # v2.28.0 (CP-02): an administrator who cannot see Back of House staff
+    # can neither add one (indistinguishable from an unknown employee) nor
+    # silently drop one they were never shown - hidden existing members are
+    # carried over unchanged.
+    hidden = _management_hidden_employee_ids(db, admin)
+    employee_ids = list(payload.employee_ids)
+    if hidden:
+        if set(employee_ids) & hidden:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "employee_not_found", "message": "One or more employees were not found."},
+            )
+        employee_ids += [
+            t.employee_id
+            for t in current_members
+            if t.employee_id in hidden and t.status == TEAM_MEMBER_STATUS_ACTIVE
+        ]
     try:
         row = update_pending_team(
             db,
             preassignment=row,
             manager_scope=payload.manager_scope,
-            employee_ids=payload.employee_ids,
+            employee_ids=employee_ids,
             actor_user_id=admin.id,
         )
     except PreassignmentNotEditableError as exc:
@@ -5029,7 +5197,7 @@ def patch_preassignment_team_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"code": exc.code, "message": exc.message}
         ) from exc
 
-    after_team_ids = sorted(str(eid) for eid in payload.employee_ids)
+    after_team_ids = sorted(str(eid) for eid in employee_ids)
     added_employee_ids = sorted(set(after_team_ids) - set(before_team_ids))
     removed_employee_ids = sorted(set(before_team_ids) - set(after_team_ids))
     record_audit_event(
@@ -5049,7 +5217,7 @@ def patch_preassignment_team_endpoint(
         },
     )
     _audit_exclusion_invalidation(db, admin_id=admin.id, row=row)
-    return _preassignment_out(db, row)
+    return _preassignment_out(db, row, _management_hidden_employee_ids(db, admin))
 
 
 # ---------------------------------------------------------------------------
@@ -5141,6 +5309,9 @@ def hide_preassignment_effective_team_member(
     isn't TEAM_SCOPED CLIENT_MANAGER; rejected (400) for an employee who
     is not currently BambooHR-derived for this manager+client.
     """
+    if payload.employee_id in _management_hidden_employee_ids(db, admin):
+        # v2.28.0 (CP-02): indistinguishable from an unknown employee.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     try:
         row, created = hide_preassignment_team_member(
             db,
@@ -5205,6 +5376,9 @@ def restore_preassignment_effective_team_member(
     restoring an already-restored (or never-hidden) pair is a 404 only
     when no row exists at all, otherwise a no-op success.
     """
+    if payload.employee_id in _management_hidden_employee_ids(db, admin):
+        # v2.28.0 (CP-02): indistinguishable from an unknown employee.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     existing = (
         db.query(PortalPreassignmentTeamExclusion)
         .filter(
@@ -5278,7 +5452,7 @@ def list_derived_access_grants(
         grants = query.offset(offset_page.offset).limit(offset_page.page_size).all()
     else:
         grants = query.all()
-    return _derived_grants_out(db, grants)
+    return _derived_grants_out(db, grants, hidden=_management_hidden_employee_ids(db, admin))
 
 
 @router.post(
