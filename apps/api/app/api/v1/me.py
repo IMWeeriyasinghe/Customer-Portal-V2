@@ -53,7 +53,7 @@ def _client_scope_kind(scope: Scope) -> str:
     was removed entirely - Diji BP is now a display-only concept sourced
     from Employee.manager_name/manager_email).
     """
-    if scope.is_portal_admin:
+    if scope.full_admin:
         return "all"
     # org_wide_viewer: reads every EXTERNAL client (internal bench and
     # needs-review deliberately excluded), so its "clients" / "team members"
@@ -84,7 +84,7 @@ def read_me(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MeOut:
-    if scope.is_portal_admin:
+    if scope.full_admin:
         # compute_scope() deliberately leaves visible_client_ids/
         # visible_employee_ids empty for Portal Admin (unbounded access is
         # represented by is_portal_admin=True, not by a populated set) -

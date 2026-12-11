@@ -15,9 +15,10 @@ from app.core.security import (
 )
 from app.models.audit import AuditEvent
 from app.models.preassignment import STATUS_APPROVED, STATUS_PENDING, PortalPreassignment
-from app.models.rbac import BASELINE_PERMISSIONS
+from app.models.rbac import BASELINE_PERMISSIONS, ROLES_IMPLYING_UNRESTRICTED
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
+from app.repositories.rbac import active_role_keys_for_user
 from app.services.audit import record_audit_event
 from app.services.derived_access import (
     DERIVED_ACCESS_STALE_AFTER,
@@ -463,8 +464,13 @@ def get_client_service_permissions(
     return permissions
 
 
-def require_portal_admin(current_user: User = Depends(get_current_user)) -> User:
-    if not current_user.is_portal_admin:
+def require_portal_admin(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+    # v2.29.0: the legacy column OR an active Portal Administrator / Portal
+    # Super Administrator role - a role-only (Super) Administrator is never
+    # treated as less than an administrator.
+    if not current_user.is_portal_admin and not (
+        active_role_keys_for_user(db, current_user.id) & set(ROLES_IMPLYING_UNRESTRICTED)
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Portal Admin role required")
     return current_user
 

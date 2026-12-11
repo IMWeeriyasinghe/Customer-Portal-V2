@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from app.core.config import Settings
+from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
@@ -59,6 +60,14 @@ def env_key(settings: Settings) -> EnvKey:
     return "dev"  # dev, azure-dev, test
 
 
+def _held_roles(permissions: PermissionSet) -> frozenset[str]:
+    """(v2.29.0) Portal Super Administrator is a superset of Portal
+    Administrator, so administrator-applicable content applies to it too."""
+    if ROLE_PORTAL_SUPER_ADMINISTRATOR in permissions.roles:
+        return permissions.roles | {ROLE_PORTAL_ADMINISTRATOR}
+    return permissions.roles
+
+
 def applies(
     rule: Applicability,
     *,
@@ -69,7 +78,7 @@ def applies(
 ) -> bool:
     if rule.environments and env_key(settings) not in rule.environments:
         return False
-    if rule.is_portal_admin is not None and scope.is_portal_admin != rule.is_portal_admin:
+    if rule.is_portal_admin is not None and scope.full_admin != rule.is_portal_admin:
         return False
     if rule.is_business_partner is not None and scope.derived_business_partner != rule.is_business_partner:
         return False
@@ -81,13 +90,13 @@ def applies(
         return False
     if rule.any_permissions and not any(permissions.has(k) for k in rule.any_permissions):
         return False
-    if rule.roles and not permissions.roles.intersection(rule.roles):
+    if rule.roles and not _held_roles(permissions).intersection(rule.roles):
         return False
     if rule.client_services and not any(client_services.get(k) for k in rule.client_services):
         return False
     if rule.requires_settings and not all(bool(getattr(settings, name, False)) for name in rule.requires_settings):
         return False
-    if rule.client_ids and not (scope.is_portal_admin or scope.unrestricted):
+    if rule.client_ids and not scope.full_admin:
         visible = {str(c) for c in scope.visible_client_ids}
         if not visible.intersection(rule.client_ids):
             return False

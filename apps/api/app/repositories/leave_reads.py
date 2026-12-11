@@ -58,7 +58,7 @@ def list_leave_requests_for_employee(db: Session, employee_id: uuid.UUID) -> lis
 
 def _scoped_employee_ids(scope: Scope, db: Session) -> set[uuid.UUID] | None:
     """None means 'no employee-id restriction' (Portal Admin) - every other caller gets an explicit id set."""
-    if scope.is_portal_admin:
+    if scope.full_admin:
         if not scope.excluded_employee_ids:
             return None
         # v2.28.0 (CP-02): an ordinary administrator still never sees Back

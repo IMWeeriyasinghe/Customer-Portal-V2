@@ -424,6 +424,9 @@ export interface MerchandiseCatalogue {
   ticket_mode: "null" | "hubspot";
   /** True during View-As: the form may be inspected but never submitted. */
   read_only?: boolean;
+  /** v2.29.0: Portal Super Administrator - the client must be chosen
+   *  explicitly for every request; never pre-selected. */
+  client_selection_required?: boolean;
   /** v2.20.0: published Branded Merchandise products. */
   products?: CatalogueProduct[];
   artwork_max_bytes?: number;
