@@ -20,7 +20,7 @@ These two tables only record what the Customer Portal itself did:
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -73,6 +73,27 @@ NOTIFY_SENT = "sent"
 NOTIFY_FAILED = "failed"
 NOTIFY_SKIPPED = "skipped"
 NOTIFY_BASELINE = "baseline"
+# Presentation of the stored email statuses (v2.31.0): "pending" is queued
+# (attempts > 0 means a retry is queued), "sending" is claimed by the
+# processor, "sent" means ACCEPTED by the mail transport (not proof of
+# delivery), "skipped" is suppressed (reason in last_error).
+NOTIFY_SENDING = "sending"
+NOTIFY_SUPPRESSED = NOTIFY_SKIPPED
+EMAIL_STATUS_LABELS = {
+    NOTIFY_PENDING: "queued",
+    NOTIFY_SENDING: "sending",
+    NOTIFY_SENT: "accepted_by_transport",
+    NOTIFY_FAILED: "failed",
+    NOTIFY_SKIPPED: "suppressed",
+    NOTIFY_BASELINE: "baseline",
+}
+
+# v2.31.0 in-app inbox resolutions (``LeaveApprovalInboxItem.resolution``).
+RESOLVED_APPROVED = "approved"
+RESOLVED_REJECTED = "rejected"
+RESOLVED_CANCELLED = "cancelled"
+RESOLVED_SUPERSEDED_VERSION = "request_changed"
+RESOLVED_NO_LONGER_ELIGIBLE = "no_longer_eligible"
 
 
 class LeaveApprovalDecision(UUIDPKMixin, TimestampMixin, Base):
@@ -162,3 +183,31 @@ class LeaveApprovalNotification(UUIDPKMixin, TimestampMixin, Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(String(512), default="")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LeaveApprovalInboxItem(UUIDPKMixin, TimestampMixin, Base):
+    """v2.31.0 in-app leave approval notification - one per (request,
+    approver, request_version), independent of the email ledger above.
+
+    Durable per-user read state (works across devices). Reading never
+    changes the leave request. ``resolved_at`` / ``resolution`` are set once
+    the request stops being actionable (decided by anyone - in the portal or
+    natively in BambooHR - cancelled, or amended into a new version, which
+    gets its own fresh item). ``baseline`` items existed when the inbox was
+    first activated: recorded as already read so activation never floods
+    approvers with "new" indicators."""
+
+    __tablename__ = "leave_approval_inbox"
+    __table_args__ = (
+        UniqueConstraint(
+            "leave_request_id", "recipient_user_id", "request_version", name="uq_leave_inbox_req_rcpt_ver"
+        ),
+    )
+
+    leave_request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leave_requests.id"), index=True)
+    recipient_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    request_version: Mapped[str] = mapped_column(String(64))
+    baseline: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    resolution: Mapped[str] = mapped_column(String(32), default="")

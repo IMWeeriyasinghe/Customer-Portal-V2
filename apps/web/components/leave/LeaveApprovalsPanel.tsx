@@ -27,6 +27,7 @@ import {
 import { useMe } from "@/lib/MeContext";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { notifyLeaveApprovalsChanged } from "@/lib/useLeaveApprovalCount";
+import { useLeaveNotifications } from "@/lib/useLeaveNotifications";
 import { ApprovalSourceCell, SyntheticBadge, UNVERIFIED_SYNC_LABEL } from "./ApprovalProvenance";
 
 export const WRITEBACK_DISABLED_TEXT =
@@ -215,6 +216,14 @@ export function LeaveApprovalsPanel() {
       cancelled = true;
     };
   }, [headers, deepLinkId]);
+
+  // v2.31.0: opening a request marks its in-app notification read (never
+  // during View-As - the hook and the API both refuse).
+  const { markRead } = useLeaveNotifications();
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (selectedId) void markRead({ request_id: selectedId });
+  }, [selectedId, markRead]);
 
   const refresh = useCallback(() => {
     setReloadKey((k) => k + 1);

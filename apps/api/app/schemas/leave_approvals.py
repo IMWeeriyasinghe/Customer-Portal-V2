@@ -182,3 +182,47 @@ class LeaveDecisionOut(BaseModel):
     code: str = ""
     message: str
     request: LeaveApprovalRow
+
+
+# --------------------------------------------------------------------------- #
+# v2.31.0 in-app leave approval notifications                                 #
+# --------------------------------------------------------------------------- #
+class LeaveNotificationOut(BaseModel):
+    id: uuid.UUID
+    request_id: uuid.UUID
+    team_member: str
+    client_name: str | None = None
+    leave_type: str | None = None
+    start_date: date
+    end_date: date
+    amount: float
+    units: str
+    created_at: datetime
+    # pending_approval | approved | rejected | cancelled | request_changed
+    status: str
+    state: Literal["awaiting", "resolved"]
+    resolution: str = ""
+    is_read: bool
+    is_new: bool
+    link: str
+
+
+class LeaveNotificationListOut(BaseModel):
+    enabled: bool
+    # True during View-As: the TARGET's notifications, labelled preview, and
+    # every mutation is refused (403).
+    read_only: bool = False
+    preview: bool = False
+    unread: int = 0
+    items: list[LeaveNotificationOut] = Field(default_factory=list)
+
+
+class LeaveNotificationReadIn(BaseModel):
+    ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    request_id: uuid.UUID | None = None
+    all: bool = False
+
+
+class LeaveNotificationReadOut(BaseModel):
+    changed: int
+    unread: int

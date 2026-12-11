@@ -81,6 +81,11 @@ describe("DashboardView", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    // A failed timer assertion skips the test's own mockRestore; never let a
+    // setInterval/clearInterval spy (and its recorded calls) leak forward.
+    for (const fn of [window.setInterval, window.clearInterval]) {
+      if (vi.isMockFunction(fn)) fn.mockRestore();
+    }
   });
 
   it("renders the hero announcement and news items when present", async () => {
@@ -400,8 +405,9 @@ describe("DashboardView", () => {
     await renderNews(3);
 
     // Running by default: the 7s rotation interval is registered, control
-    // offers "Pause".
-    expect(setSpy).toHaveBeenCalledWith(expect.any(Function), 7000);
+    // offers "Pause". The autoplay effect runs after the featured story
+    // commits, so wait for React to flush it rather than asserting mid-commit.
+    await waitFor(() => expect(setSpy).toHaveBeenCalledWith(expect.any(Function), 7000));
     expect(screen.getByRole("button", { name: "Pause story rotation" })).toHaveAttribute(
       "aria-pressed",
       "false"

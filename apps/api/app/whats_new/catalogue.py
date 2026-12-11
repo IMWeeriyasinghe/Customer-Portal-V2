@@ -57,6 +57,28 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.31.0",
+        title="Leave approval notifications",
+        summary="See how many leave requests need your decision, and get notified about new ones.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.31.0-leave-approval-notifications",
+                title="Know when leave needs your decision",
+                description=(
+                    "Leave now shows how many requests are waiting for your decision, and the bell in the "
+                    "header lists new ones. Open a request straight from a notification; reading it never "
+                    "changes the request. Approvers can also receive an email when a new request arrives."
+                ),
+                category="leave",
+                icon="bell",
+                applies=Applicability(any_permissions=(PERM_LEAVE_VIEW,)),
+                route="/leave",
+                doc_section_id="leave-approvals",
+            ),
+        ),
+    ),
+    Release(
         version="2.30.0",
         title="Clearer leave approvals, a compact sync overview and personal invitations",
         summary="A redesigned leave request panel, a tidier sync overview and friendlier invitations.",

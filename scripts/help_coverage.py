@@ -47,6 +47,7 @@ FILES: dict[str, tuple[str, str]] = {
     "LeaveView": ("leave", "leave"),
     "LeaveApprovalsPanel": ("leave-approvals", "leave-approvals"),
     "LeaveApprovalIndicators": ("leave-approvals", "leave-approvals"),
+    "LeaveNotificationsBell": ("leave-approvals", "leave-approvals"),
     "LeaveRequestDrawer": ("leave-approvals", "leave-approvals"),
     "SignInButton": ("", "sign-in"),
     "AuthErrorState": ("", "sign-in-problems"),
@@ -140,6 +141,8 @@ OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
 # Screen-reader or placeholder wording -> the words people see on the page.
 VISIBLE = {
     "99+ , pending": "Leave Approvals",
+    "99+ pending , pending 99+ new , new": "Leave Approvals",
+    "99+": "Leave approval notifications",
     "Team Member Leave Approval leave request is / requests are waiting for your approval. Revi":
         "Team Member Leave Approval",
     "Submitting… / Yes, …": "Yes, approve",

@@ -591,7 +591,11 @@ def test_first_run_records_baseline_and_sends_nothing(env):
     assert env.sent == []
 
 
-def _new_request(env, key="foh2", rid="7001"):
+def _new_request(env, key="foh2", rid="7001", *, allowlisted=True):
+    # v2.31.0: in DEV an email is only actionable (and therefore sent) for a
+    # request on the write-back allowlist - model an allowlisted test request.
+    if allowlisted:
+        env.settings.bamboo_leave_writeback_test_request_ids += f",{rid}"
     lt = env.db.query(LeaveType).one()
     r = LeaveRequest(employee_id=env.emps[key].id, leave_type_id=lt.id, bamboo_request_id=rid, status="requested",
                      start_date=date(2027, 3, 1), end_date=date(2027, 3, 2), amount=2, units="days",
@@ -623,7 +627,7 @@ def test_delivery_sends_once_with_subject_and_link(env):
     assert result.sent == len(env.sent) > 0
     msg = env.sent[0]
     assert msg.subject.endswith(notif.SUBJECT)
-    assert notif.SUBJECT == "Customer Portal — Team Member Leave Approval Required"
+    assert notif.SUBJECT == "Customer Portal | New Leave Request Awaiting Approval"
     assert f"/leave?tab=approvals&request={r.id}" in (msg.html_body + msg.text_body)
     assert notif.process_leave_approval_notifications(env.db, env.settings).sent == 0
 
@@ -951,12 +955,17 @@ def test_notification_and_writeback_flags_are_independent(env):
     assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "disabled"
     env.settings.leave_approval_notifications_enabled = True
     env.settings.bamboo_leave_writeback_enabled = False
-    assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "baseline_established"
+    # v2.31.0: with write-back off no approval can be made, so no (non-actionable)
+    # email is queued - and no baseline is consumed until it can be.
+    assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "disabled"
     assert _decide(env, "cu_a", "foh2").json()["detail"]["error_code"] == "writeback_disabled"
+    env.settings.bamboo_leave_writeback_enabled = True
+    assert notif.queue_leave_approval_notifications(env.db, env.settings).status == "baseline_established"
 
 
 def test_recipient_is_revalidated_before_send(env):
     notif.queue_leave_approval_notifications(env.db, env.settings)  # baseline
+    env.settings.bamboo_leave_writeback_test_request_ids += ",900"
     env.db.add(LeaveRequest(
         employee_id=env.emps["foh2"].id, leave_type_id=env.requests["foh2"].leave_type_id,
         bamboo_request_id="900", status="requested", start_date=date(2027, 2, 1), end_date=date(2027, 2, 1),

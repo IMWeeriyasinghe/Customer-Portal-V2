@@ -84,6 +84,7 @@ from app.services.leave_approval_synthetic import (
     seed_synthetic_data,
     synthetic_refusal,
 )
+from app.services.notifications.leave_approval_inbox import resolve_inbox_items
 
 router = APIRouter(prefix="/leave/approvals", tags=["leave-approvals"])
 
@@ -515,6 +516,17 @@ def _require_actionable_caller(
     return authority
 
 
+def _settle_inbox(db: Session, request: LeaveRequest) -> None:
+    """v2.31.0: once a request is no longer actionable, every approver's
+    in-app notification for it becomes resolved. Best effort - a failure here
+    never affects the decision (the next sync / read resolves it anyway)."""
+    try:
+        if resolve_inbox_items(db, request_ids={request.id}):
+            db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+
+
 @router.post("/{request_id}/decision", response_model=LeaveDecisionOut)
 def decide_leave_request(
     request_id: uuid.UUID,
@@ -558,8 +570,10 @@ def decide_leave_request(
         )
     except DecisionError as exc:
         db.commit()
+        _settle_inbox(db, request)
         raise _error(exc.code, exc.http_status, exc.message, current_row()) from None
     db.commit()
+    _settle_inbox(db, request)
     row = current_row()
     if outcome.state == STATE_CONFIRMED and synthetic:
         verb = "approved" if body.decision == "approve" else "rejected"
@@ -594,6 +608,7 @@ def check_leave_decision_status(
         db.rollback()
         raise _error("bamboo_unavailable", 503, "BambooHR could not be reached. Try again shortly.") from exc
     db.commit()
+    _settle_inbox(db, request)
     db.refresh(request)
     return _row(db, authority, request, _latest_decisions(db, [request.id]).get(request.id), read_only=False,
                     settings=settings, with_history=True)
