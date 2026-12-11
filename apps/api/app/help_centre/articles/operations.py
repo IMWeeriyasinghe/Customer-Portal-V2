@@ -452,15 +452,16 @@ ARTICLES: tuple[Article, ...] = (
         title="Review BambooHR synchronization",
         summary="See the automatic sync schedule, the next refresh and recent runs, and understand their results.",
         category="management-operations",
-        answer="Open Management, Data Synchronization. The overview at the top shows the automatic schedule, "
-               "the next refresh with a countdown, the last successful data refresh and any running, failed or "
-               "delayed sync. The run history below lists every run.",
+        answer="Open Management, Data Synchronization. The compact overview at the top shows the refresh "
+               "frequency, the last successful refresh and a countdown to the next refresh, with the current "
+               "status shown once. Select Diagnostics for the last attempted, dry and failed runs. The run "
+               "history below lists every run.",
         feature_ids=("data-sync",),
         applies=_any(*f.SYNC),
         keywords=(
             "bamboohr sync", "synchronization failed", "run sync now", "dry run", "sync history", "run sync",
             "run a sync", "sync schedule", "next sync", "next refresh", "last successful refresh",
-            "sync delayed", "sync countdown",
+            "sync delayed", "sync countdown", "refresh frequency", "sync diagnostics", "sync error summary",
         ),
         synonyms=(
             "import bamboohr data", "update employee data now", "sync without saving", "see the last sync",
@@ -478,31 +479,46 @@ ARTICLES: tuple[Article, ...] = (
                 "overview", "statuses", "Synchronisation overview",
                 entries=(
                     Entry(
-                        "Automatic schedule",
-                        "How often the automatic sync runs, in fixed UTC times, for example every 6 hours at "
-                        "00:00, 06:00, 12:00 and 18:00 UTC, or every 30 minutes. It says Automatic "
-                        "synchronisation paused when the schedule is off. It also says whether automatic runs "
-                        "are live or dry runs. A manual run never moves the schedule.",
+                        "Refresh frequency",
+                        "How often the automatic sync runs, for example every 30 minutes or every 6 hours, at "
+                        "fixed UTC times. It shows Paused and Automatic synchronisation paused when the schedule "
+                        "is off. A manual run never moves the schedule.",
+                    ),
+                    Entry(
+                        "Last successful refresh",
+                        "The time of the latest live run that succeeded, in your local time with UTC "
+                        "alongside. A dry run never counts, because it does not change data.",
                     ),
                     Entry(
                         "Next refresh",
-                        "When the next automatic run is due, in your local time with UTC in brackets, and a "
-                        "countdown. It shows Not scheduled when the schedule is off.",
+                        "A live countdown to the next automatic run, with its local and UTC time and a thin bar "
+                        "showing how far through the current cycle it is. It shows Next refresh: Not scheduled "
+                        "when the schedule is off.",
                     ),
                     Entry(
-                        "Last successful data refresh",
-                        "The latest live run that succeeded. A dry run never counts, because it does not "
-                        "change data.",
+                        "Status",
+                        "The current state, shown once: On schedule, Running now, Last run failed, Delayed, "
+                        "Paused or Not configured. An earlier failure followed by successful runs does not make "
+                        "the status unhealthy.",
                     ),
-                    Entry("Currently running", "Whether a sync is running now, and who started it."),
                     Entry(
-                        "Last attempted sync",
-                        "The latest run of any kind, with the last outcome and how long the last finished run "
-                        "took.",
+                        "Last run, Last run duration, Current activity and Health",
+                        "The outcome, mode and source of the latest finished run, how long it took, whether a "
+                        "sync is running now (Running or Idle), and the overall health.",
                     ),
-                    Entry("Last dry run and Last failed sync",
-                          "The latest dry run, and the latest failed run with "
-                          "its error."),
+                    Entry(
+                        "Diagnostics",
+                        "Select Diagnostics to show the last attempted run, the last dry run, the last failed "
+                        "run and the configured schedule. It opens by itself only while a run is failing or "
+                        "delayed. An earlier failure that later runs resolved is marked as historical.",
+                    ),
+                    Entry(
+                        "Error messages",
+                        "Errors are shown as a short summary, for example Database constraint conflict while "
+                        "saving employee data. Technical details such as database names and SQL are never "
+                        "shown. People who can run a sync can open Technical detail (redacted) on a failed run in "
+                        "the run history.",
+                    ),
                     Entry(
                         "Delayed",
                         "An automatic run was due more than 15 minutes ago and has not started. Check the run "

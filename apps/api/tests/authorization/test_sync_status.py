@@ -178,7 +178,8 @@ def test_failed_last_run(seeded):
     status = compute_sync_status(db, _settings(), now=NOW)
     assert status["state"] == "failed"
     assert status["last_outcome"] == "FAILED"
-    assert status["last_failure"]["error_preview"] == "BambooHR timeout"
+    # v2.30.0: a fixed display-safe summary, not the stored text.
+    assert status["last_failure"]["error_preview"] == "BambooHR request timed out"
     assert status["last_successful_refresh"]["started_at"] == "2026-12-11T06:07:41Z"
 
 

@@ -86,7 +86,8 @@ def test_scheduled_sync_run_states_render_correctly(client_factory, seeded):
     failed_entry = by_correlation["corr-failed"]
     assert failed_entry["status"] == "FAILED"
     assert failed_entry["action_label"] == "BambooHR scheduled synchronization failed"
-    assert failed_entry["details"]["sanitized_error"] == "connection reset"
+    # v2.30.0: the fixed display-safe summary, not the stored text.
+    assert failed_entry["details"]["sanitized_error"] == "Network connection failed during synchronisation"
 
     running_entry = by_correlation["corr-running"]
     assert running_entry["status"] == "RUNNING"
@@ -168,7 +169,8 @@ def test_audit_timeline_surfaces_only_the_already_sanitized_error_text(client_fa
     entries = admin.get("/api/v1/admin/audit-timeline").json()["entries"]
     failed_entry = next(e for e in entries if e["status"] == "FAILED")
 
-    assert failed_entry["details"] == {"sanitized_error": already_sanitized}
+    # v2.30.0: mapped to the fixed display-safe summary.
+    assert failed_entry["details"] == {"sanitized_error": "BambooHR request failed"}
     assert set(failed_entry["details"].keys()) == {"sanitized_error"}
 
 

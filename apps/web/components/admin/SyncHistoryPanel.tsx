@@ -161,7 +161,20 @@ export function SyncHistoryPanel({
                   <td className="p-2">{duration(run.started_at, run.completed_at)}</td>
                   <td className="p-2">{label(SOURCE_LABEL, run.source)}</td>
                   <td className="p-2">{label(MODE_LABEL, run.mode)}</td>
-                  <td className="p-2"><SyncStatusBadge status={run.status} /></td>
+                  <td className="p-2">
+                    <SyncStatusBadge status={run.status} />
+                    {run.status === "FAILED" && (run.error_summary || run.sanitized_error) ? (
+                      <span className="mt-0.5 block max-w-[18rem] text-xs text-red-800" data-testid="sync-run-error">
+                        {run.error_summary || run.sanitized_error}
+                      </span>
+                    ) : null}
+                    {run.status === "FAILED" && run.error_detail ? (
+                      <details className="mt-0.5 max-w-[18rem] text-xs text-[var(--dt-text-muted)]">
+                        <summary className="cursor-pointer">Technical detail (redacted)</summary>
+                        <span className="block break-words font-mono">{run.error_detail}</span>
+                      </details>
+                    ) : null}
+                  </td>
                   <td className="p-2 font-mono text-xs" title={run.id}>{run.id.slice(0, 8)}</td>
                 </tr>
               ))
