@@ -1,6 +1,6 @@
 {
-  "version": "2.31.0",
-  "classification": "minor",
-  "notes": "v2.31.0: Team Member Leave Approval notifications - role-scoped pending badge, durable in-app notifications with read state (migration b06c7d8e9fa5 leave_approval_inbox), leave approval email subject/greeting, deep link preserved through sign-in, leave.approve_all restricted to the Super Administrator role. MINOR: new backward-compatible functionality.",
+  "version": "2.31.1",
+  "classification": "patch",
+  "notes": "v2.31.1: the What's New leave approval notifications entry now applies only where the Leave Approval UI is enabled and to approvers (LEAVE_APPROVERS), so environments with the feature disabled do not announce it. PATCH: bug fix; no migration.",
   "approved_major": false
 }
