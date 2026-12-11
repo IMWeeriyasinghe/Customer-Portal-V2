@@ -1797,6 +1797,50 @@ export interface SyncRun {
   sanitized_error: string;
 }
 
+/** One run as summarised by GET /admin/sync-status (all times UTC ISO "...Z"). */
+export interface SyncRunSummary {
+  id: string;
+  status: string;
+  mode: string;
+  source: string;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  error_preview?: string | null;
+}
+
+/** GET /admin/sync-status (v2.29.0) - Data Synchronisation overview. */
+export interface SyncStatus {
+  now: string;
+  timezone: string;
+  scheduler_enabled: boolean;
+  scheduler_status: "active" | "paused" | "not_configured" | string;
+  bamboo_configured: boolean;
+  scheduled_mode: "LIVE" | "DRY_RUN" | string;
+  cron_hour: string;
+  cron_minute: string;
+  config_fallback: boolean;
+  schedule_description: string;
+  effective_schedule_description: string;
+  next_run_at: string | null;
+  previous_scheduled_at: string | null;
+  delayed: boolean;
+  delayed_grace_minutes: number;
+  running: boolean;
+  lock_held: boolean;
+  lock_acquired_at: string | null;
+  lock_holder: string | null;
+  current_run: SyncRunSummary | null;
+  last_successful_refresh: SyncRunSummary | null;
+  last_attempt: SyncRunSummary | null;
+  last_dry_run: SyncRunSummary | null;
+  last_failure: SyncRunSummary | null;
+  last_completed: SyncRunSummary | null;
+  last_duration_seconds: number | null;
+  last_outcome: string | null;
+  state: "running" | "failed" | "delayed" | "paused" | "not_configured" | "ok" | string;
+}
+
 export interface ViewAsSession {
   id: string;
   actor_user_id: string;
@@ -2812,6 +2856,7 @@ export const api = {
       auth
     );
   },
+  getSyncStatus: (auth: AuthHeaders) => apiFetch<SyncStatus>("/api/v1/admin/sync-status", auth),
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
   triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
     apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),
