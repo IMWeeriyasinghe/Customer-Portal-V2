@@ -29,6 +29,10 @@ Evidence gathered with the repository owner's existing `gh` login (scopes `repo`
   So private-repository Actions worked for the account while this repository produced none.
 - Attempted fix: the workflow was disabled and re-enabled through the API, and PR #141 was closed and reopened.
   Still 0 runs. A new commit was pushed to the PR branch afterwards (this one).
+- **Fixed (repository layer):** re-applying the repository Actions policy (`PUT /repos/.../actions/permissions` with the same
+  values, `enabled=true`, `allowed_actions=all`) made GitHub create the repository's first ever run, 48720249812.
+- **Remaining (account layer, owner only):** both jobs were not started: "recent account payments have failed or your
+  spending limit needs to be increased". Fix in the account's Billing & plans settings, then re-run.
 - Render: a `render` GitHub App check suite is queued on each head commit. The repository has no `render.yaml`, no
   webhooks, no environments and no deployments; the portal is hosted on Azure. It does not gate merging (branch
   protection is unavailable on this plan). Its owner and purpose are still unknown; it was not changed.
