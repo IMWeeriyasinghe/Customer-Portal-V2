@@ -1,6 +1,6 @@
 {
-  "version": "2.29.1",
-  "classification": "patch",
-  "notes": "v2.29.1: admin-only Load / Remove synthetic test data controls in Leave Approvals (shown only when LEAVE_APPROVAL_SYNTHETIC_DATA_ENABLED, which the API refuses in UAT and Production), so DEV acceptance testing does not need direct API calls. PATCH: small backward-compatible addition completing v2.29.0's DEV test mechanism; no migration.",
+  "version": "2.30.0",
+  "classification": "minor",
+  "notes": "v2.30.0: leave request panel redesign and mobile cards, stricter approval attribution (migration af5b6c7d8e94 adds actor_snapshot_source), synthetic data isolation and live-sync guard, compact Data Synchronisation overview with sanitised errors, Super Administrator Brochures & Documents, CP-04 invitation first-name greeting. MINOR: new backward-compatible functionality.",
   "approved_major": false
 }

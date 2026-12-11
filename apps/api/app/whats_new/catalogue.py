@@ -57,6 +57,69 @@ _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
     Release(
+        version="2.30.0",
+        title="Clearer leave approvals, a compact sync overview and personal invitations",
+        summary="A redesigned leave request panel, a tidier sync overview and friendlier invitations.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.30.0-leave-request-panel",
+                title="A clearer leave request panel",
+                description=(
+                    "Opening a leave request now shows the team member, the request, the decision and an "
+                    "activity timeline in one panel. Where the approver cannot be confirmed, the panel says so "
+                    "instead of guessing. On a phone, Recent Requests and Leave Approvals show as cards."
+                ),
+                category="leave",
+                icon="check",
+                applies=Applicability(any_permissions=(PERM_LEAVE_VIEW,)),
+                route="/leave",
+                doc_section_id="leave-approvals",
+            ),
+            Feature(
+                id="wn-2.30.0-sync-overview-compact",
+                title="A compact Data Synchronisation overview",
+                description=(
+                    "The overview now leads with three figures: how often data refreshes, the last successful "
+                    "refresh and the time to the next one. Older details sit under Diagnostics, and errors are "
+                    "shown as short plain-language summaries."
+                ),
+                category="management",
+                icon="calendar",
+                applies=Applicability(any_permissions=(PERM_SYNC_VIEW,)),
+                route="/admin",
+                doc_section_id="data-synchronization",
+            ),
+            Feature(
+                id="wn-2.30.0-super-admin-documents",
+                title="Super Administrators can browse every client's documents",
+                description=(
+                    "Portal Super Administrators can now open Brochures & Documents and filter by client and "
+                    "audience, without needing a client relationship."
+                ),
+                category="client-services",
+                icon="document",
+                applies=Applicability(
+                    roles=("portal_super_administrator",),
+                    requires_settings=_DOCS_ON,
+                ),
+                route="/services/brochures",
+            ),
+            Feature(
+                id="wn-2.30.0-invitation-greeting",
+                title="Invitation emails greet people by first name",
+                description=(
+                    "Portal invitations now open with \"Dear\" and the recipient's first name. Shared mailboxes "
+                    "such as info@ get a neutral \"Hello,\" greeting."
+                ),
+                category="team-access",
+                icon="users",
+                applies=Applicability(any_permissions=(PERM_PORTAL_INVITATIONS_MANAGE,)),
+                route="/admin",
+            ),
+        ),
+    ),
+    Release(
         version="2.29.0",
         title="Approval source, sync overview and Super Administrator requests",
         summary="See who approved leave and where, and when your data was last refreshed.",
