@@ -388,6 +388,11 @@ export interface ClientDocumentGroup {
   documents: ClientDocument[];
 }
 
+export interface ClientDocumentFilters {
+  global_view: boolean;
+  clients: { id: string; name: string }[];
+}
+
 export interface AdminClientDocument {
   id: string;
   client_id: string | null;
@@ -1307,6 +1312,8 @@ export interface RecentRequestRow {
   request_id?: string | null;
   /** v2.29.0: approval origin + approver, only for approved / rejected requests. */
   approval?: ApprovalProvenance | null;
+  /** v2.30.0: synthetic DEV test request - listed (labelled) but never counted. */
+  synthetic?: boolean;
 }
 
 /** v2.29.0 approval origin. Never inferred: "unverified" when there is no positive evidence. */
@@ -1326,6 +1333,17 @@ export interface ApprovalProvenance {
   confirmation: string;
   synthetic: boolean;
   synthetic_label: string;
+  /** v2.30.0: "portal_decision" (ledger row) | "sync_observation" (seen by the BambooHR sync only). */
+  evidence?: string;
+  /** False: the approver name is not a verified decision-time snapshot (backfilled). */
+  approver_verified?: boolean;
+  approver_snapshot_note?: string;
+  /** Internal viewers only. */
+  approver_user_id?: string | null;
+  correlation_id?: string | null;
+  /** BambooHR's last status modifier (internal viewers only) - NEVER the approver. */
+  last_modified_by_name?: string | null;
+  last_modified_by_email?: string | null;
 }
 
 export interface ApprovalHistoryEvent {
@@ -1341,6 +1359,14 @@ export interface ApprovalHistoryEvent {
   note?: string | null;
   state?: string | null;
   synthetic?: boolean;
+  /** v2.30.0: "customer_portal" | "bamboohr_sync" | "bamboohr". */
+  source?: string | null;
+  /** "human" decision vs "system" observation. */
+  actor_type?: "human" | "system" | null;
+  actor_verified?: boolean;
+  actor_snapshot_note?: string | null;
+  last_modified_by_name?: string | null;
+  last_modified_by_email?: string | null;
 }
 
 export interface AdminUser {
@@ -1835,7 +1861,11 @@ export interface SyncRun {
   started_at: string;
   completed_at: string | null;
   step_results: Record<string, unknown>;
+  /** v2.30.0: a display-safe summary (never the raw stored exception). */
   sanitized_error: string;
+  error_summary?: string | null;
+  /** Redacted raw detail - only returned to sync.run holders. */
+  error_detail?: string | null;
 }
 
 /** One run as summarised by GET /admin/sync-status (all times UTC ISO "...Z"). */
@@ -1863,6 +1893,8 @@ export interface SyncStatus {
   config_fallback: boolean;
   schedule_description: string;
   effective_schedule_description: string;
+  /** v2.30.0: cadence only, e.g. "Every 30 minutes" (effective config, even when paused). */
+  refresh_frequency?: string;
   next_run_at: string | null;
   previous_scheduled_at: string | null;
   delayed: boolean;
@@ -2099,7 +2131,8 @@ export interface LeaveApprovalDecisionInfo {
   state: string | null;
   actor_name: string | null;
   decided_at: string | null;
-  source: "portal" | "bamboohr" | null;
+  /** "bamboohr_sync": observed via the BambooHR sync - approval source unverified (v2.30.0). */
+  source: "portal" | "bamboohr_sync" | null;
   error_code: string | null;
   /** BambooHR shows the decision's final status. */
   outcome_confirmed?: boolean;
@@ -2107,6 +2140,8 @@ export interface LeaveApprovalDecisionInfo {
   actor_confirmed?: boolean;
   /** A portal submission was made but its effect could not be attributed. */
   portal_attempted?: boolean;
+  /** False: the actor name is not a verified decision-time snapshot. */
+  actor_verified?: boolean;
 }
 
 export interface LeaveApprovalRow {
@@ -2114,6 +2149,8 @@ export interface LeaveApprovalRow {
   bamboo_request_id: string;
   employee_id: string;
   employee_name: string;
+  /** v2.30.0: true -> the authorised /staff/{id}/photo endpoint; never a raw URL. */
+  has_photo?: boolean;
   client: LeaveApprovalClient | null;
   /** Every CURRENT client the caller may see this request under (sorted by name). */
   clients?: LeaveApprovalClient[];
@@ -2140,7 +2177,16 @@ export interface LeaveApprovalList {
   total: number;
   page: number;
   page_size: number;
-  summary: { pending: number; approved: number; rejected: number; history_window_days: number };
+  /** Genuine counts; synthetic_* are reported separately and never included (v2.30.0). */
+  summary: {
+    pending: number;
+    approved: number;
+    rejected: number;
+    history_window_days: number;
+    synthetic_pending?: number;
+    synthetic_approved?: number;
+    synthetic_rejected?: number;
+  };
   read_only: boolean;
   is_global: boolean;
   clients: LeaveApprovalClient[];
@@ -2423,7 +2469,7 @@ export const api = {
   getLeaveApproval: (auth: AuthHeaders, id: string) =>
     apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}`, auth),
   getLeaveApprovalCount: (auth: AuthHeaders) =>
-    apiFetch<{ enabled: boolean; pending: number }>("/api/v1/leave/approvals/count", auth),
+    apiFetch<{ enabled: boolean; pending: number; synthetic_pending?: number }>("/api/v1/leave/approvals/count", auth),
   decideLeaveRequest: (
     auth: AuthHeaders,
     id: string,
@@ -2809,7 +2855,20 @@ export const api = {
       body: { hubspot_ticket_id: hubspotTicketId, note },
     }),
   // ---- Client Services: brochures & documents (v2.16.0) ----
-  listClientDocuments: (auth: AuthHeaders) => apiFetch<ClientDocumentGroup[]>("/api/v1/client-documents", auth),
+  listClientDocuments: (
+    auth: AuthHeaders,
+    opts: { clientId?: string; audience?: "client_specific" | "all_clients" } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.clientId) p.set("client_id", opts.clientId);
+    if (opts.audience) p.set("audience", opts.audience);
+    const qs = p.toString();
+    return apiFetch<ClientDocumentGroup[]>(`/api/v1/client-documents${qs ? `?${qs}` : ""}`, auth);
+  },
+  // v2.30.0: client options for the customer-side filter; global_view is true
+  // only for a Portal Super Administrator (effective, View-As-aware identity).
+  listClientDocumentFilters: (auth: AuthHeaders) =>
+    apiFetch<ClientDocumentFilters>("/api/v1/client-documents/filters", auth),
   getClientDocumentBlob: (auth: AuthHeaders, id: string, disposition: "inline" | "attachment") =>
     apiFetchBlob(`/api/v1/client-documents/${id}/content?disposition=${disposition}`, auth),
   listAdminClientDocuments: (

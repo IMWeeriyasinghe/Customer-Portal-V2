@@ -13,9 +13,14 @@ hold an ACTIVE relationship of an allowed type to the client:
   client, chosen EXPLICITLY per request (the catalogue reports
   client_selection_required so the form never pre-selects one). Ordinary
   Portal Administrators are deliberately unchanged (no submission).
+- (v2.30.0) Brochures, Portal Super Administrator: read access to every
+  active external client's documents (the global view), narrowed with
+  explicit client and audience filters - no client relationship is created
+  or implied. The role is read from the EFFECTIVE (View-As-aware)
+  permissions, so a View-As session always shows the target's own scope.
 
-Deliberately NOT eligible through breadth alone (apart from the v2.29.0
-Super Administrator merchandise rule above): Portal Administrator
+Deliberately NOT eligible through breadth alone (apart from the Super
+Administrator rules above): Portal Administrator
 (`unrestricted`), Organisation-wide Viewer (`all_clients_read`), Business
 Partner employee-level grants, or any Management permission. Dijital staff
 manage and inspect documents through Management instead. A client must also
@@ -74,6 +79,8 @@ def document_eligible_client_ids(
     """Clients whose documents this (effective, View-As-aware) user may list and read."""
     if not settings.client_documents_enabled or not permissions.has(PERM_CLIENT_DOCUMENTS_VIEW):
         return set()
+    if documents_global_view(permissions):
+        return _all_eligible_external_client_ids(db)
     related = {
         r.client_id for r in scope.client_relationships if r.assignment_type in DOCUMENT_RELATIONSHIP_TYPES
     }
@@ -91,6 +98,14 @@ def _all_eligible_external_client_ids(db: Session) -> set[uuid.UUID]:
         .all()
     )
     return {r[0] for r in rows}
+
+
+def documents_global_view(permissions: PermissionSet) -> bool:
+    """(v2.30.0) True for a Portal Super Administrator (effective identity):
+    Brochures & Documents shows every active external client's documents,
+    with client and audience filters, without any client relationship.
+    Ordinary Portal Administrators are deliberately unchanged."""
+    return ROLE_PORTAL_SUPER_ADMINISTRATOR in permissions.roles
 
 
 def merchandise_requires_client_selection(actor_permissions: PermissionSet) -> bool:

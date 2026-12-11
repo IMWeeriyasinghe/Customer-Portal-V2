@@ -152,13 +152,13 @@ def test_health_never_leaks_secrets(tmp_path):
 
 def test_render_invitation_email_is_self_contained():
     subject, html_body, text_body = render_invitation_email(
-        recipient_name="Ada Lovelace",
+        recipient_email="ada.lovelace@example.com",
         portal_url="https://portal.example.com",
     )
     # no environment -> production wording (no [DEV TEST] / [UAT TEST] prefix)
     assert subject == "You're invited to the Dijital Team Customer Portal"
     assert "https://portal.example.com" in html_body and "https://portal.example.com" in text_body
-    assert "Ada Lovelace" in text_body
+    assert "Dear Ada," in text_body
     # the delivered email references the logo as an inline cid: attachment -
     # no externally hosted image / tracking pixel
     assert 'src="cid:dijital-team-logo"' in html_body
@@ -166,7 +166,7 @@ def test_render_invitation_email_is_self_contained():
     assert "http://" not in html_body
     # the preview path can swap in a data: URI instead
     _s, preview_html, _t = render_invitation_email(
-        recipient_name="Ada Lovelace",
+        recipient_email="ada.lovelace@example.com",
         portal_url="https://portal.example.com",
         logo_src="data:image/png;base64,AAAA",
     )
@@ -176,7 +176,7 @@ def test_render_invitation_email_is_self_contained():
 
 def test_render_invitation_email_brand_wording_and_cta():
     subject, html_body, text_body = render_invitation_email(
-        recipient_name="Ada",
+        recipient_email="ada@example.com",
         portal_url="https://customerportal-dev.dijitalteam.com",
     )
     # new brand name everywhere; the old "Dijital Team Portal" wording is gone
@@ -197,20 +197,22 @@ def test_render_invitation_email_brand_wording_and_cta():
 
 def test_render_invitation_email_environment_markers():
     dev_subject, dev_html, dev_text = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     assert dev_subject == "[DEV TEST] You're invited to the Dijital Team Customer Portal"
     assert "non-production test invitation" in dev_html
     assert "Do not forward this email outside Dijital Team" in dev_text
 
     uat_subject, uat_html, _ = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-uat.dijitalteam.com", environment="uat"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-uat.dijitalteam.com", environment="uat"
     )
     assert uat_subject == "[UAT TEST] You're invited to the Dijital Team Customer Portal"
     assert "non-production test invitation" in uat_html
 
     prod_subject, prod_html, _ = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal.dijitalteam.com", environment="prod"
+        recipient_email="ada@example.com", portal_url="https://customerportal.dijitalteam.com", environment="prod"
     )
     assert prod_subject == "You're invited to the Dijital Team Customer Portal"
     assert "non-production test invitation" not in prod_html
@@ -218,7 +220,7 @@ def test_render_invitation_email_environment_markers():
 
 def test_render_invitation_email_cta_and_fallback_share_one_url():
     url = "https://customerportal-dev.dijitalteam.com"
-    _subject, html_body, _text = render_invitation_email(recipient_name="Ada", portal_url=url)
+    _subject, html_body, _text = render_invitation_email(recipient_email="ada@example.com", portal_url=url)
     # exactly one environment URL, used for BOTH the button and the fallback,
     # and the fallback is a real clickable <a>, not plain text
     assert html_body.count(f'href="{url}"') == 2
@@ -228,7 +230,7 @@ def test_render_invitation_email_cta_and_fallback_share_one_url():
 
 def test_render_invitation_email_escapes_the_url():
     _s, html_body, _t = render_invitation_email(
-        recipient_name="Ada", portal_url="https://x.example.com/?a=1&b=2"
+        recipient_email="ada@example.com", portal_url="https://x.example.com/?a=1&b=2"
     )
     # the & in the query string is HTML-escaped in the href
     assert "https://x.example.com/?a=1&amp;b=2" in html_body
@@ -270,7 +272,7 @@ def test_only_the_invitations_api_reaches_the_mail_transport():
 # --------------------------------------------------------------------------- #
 def test_render_invitation_email_welcome_heading_appears_exactly_once():
     _subject, html_body, text_body = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com"
+        recipient_email="ada@example.com", portal_url="https://customerportal-dev.dijitalteam.com"
     )
     # the old uppercase-styled eyebrow duplicating the heading is gone - the
     # phrase now renders exactly once (the heading itself), not twice
@@ -285,7 +287,7 @@ def test_render_invitation_email_welcome_heading_appears_exactly_once():
 
 def test_render_invitation_email_body_copy_is_the_canonical_non_duplicated_wording():
     _subject, html_body, text_body = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com"
+        recipient_email="ada@example.com", portal_url="https://customerportal-dev.dijitalteam.com"
     )
     assert "You've been invited to access the" in html_body
     assert "your secure" in html_body
@@ -301,10 +303,11 @@ def test_render_invitation_email_preview_and_delivered_share_one_template():
     render_invitation_email() with the same arguments (bar logo_src) - there
     is no second copy of the wording anywhere else to drift."""
     _s1, delivered_html, delivered_text = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     _s2, preview_html, preview_text = render_invitation_email(
-        recipient_name="Ada",
+        recipient_email="ada@example.com",
         portal_url="https://customerportal-dev.dijitalteam.com",
         environment="azure-dev",
         logo_src="data:image/png;base64,AAAA",
@@ -318,7 +321,8 @@ def test_render_invitation_email_preview_and_delivered_share_one_template():
 
 def test_render_invitation_email_preserves_required_elements():
     subject, html_body, text_body = render_invitation_email(
-        recipient_name="Ada", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     assert "non-production test invitation" in html_body  # warning banner
     assert "no separate portal password to create" in html_body  # sign-in info

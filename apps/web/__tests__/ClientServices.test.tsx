@@ -6,6 +6,7 @@ let mockServices: Record<string, string[]> | undefined = {};
 let mockViewing: unknown = null;
 let mockPermissions: string[] = [];
 let mockPath = "/services";
+let mockRoles: string[] = [];
 
 vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
   useWhatsNew: () => ({ data: undefined, unreadCount: 0, readOnly: false, acknowledge: vi.fn() }),
@@ -35,7 +36,7 @@ vi.mock("@/lib/MeContext", () => ({
       client_scope_kind: "client",
       is_business_partner: false,
       viewing_as: mockViewing,
-      roles: [],
+      roles: mockRoles,
       permissions: mockPermissions,
       client_services: mockServices,
     },
@@ -51,6 +52,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       listClientDocuments: vi.fn(),
+      listClientDocumentFilters: vi.fn(),
       listAdminClientDocuments: vi.fn(),
       listDocumentClients: vi.fn(),
       uploadClientDocument: vi.fn(),
@@ -100,7 +102,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   // useResource is a module-level cache keyed by identity; isolate each test.
   clearResource("client-documents:u1:");
+  clearResource("client-document-filters:u1:");
+  for (const k of [":", "c-b:", "c-b:client_specific", ":all_clients"]) clearResource(`client-documents:u1::${k}`);
   mockServices = {};
+  mockRoles = [];
   mockViewing = null;
   mockPermissions = [];
 });
@@ -161,6 +166,53 @@ describe("ServicesHub", () => {
 });
 
 // ---- brochures ------------------------------------------------------------
+describe("BrochuresView - Portal Super Administrator (v2.30.0)", () => {
+  it("shows server-side client and audience filters and passes them to the API", async () => {
+    mockRoles = ["portal_super_administrator"];
+    vi.mocked(api.listClientDocumentFilters).mockResolvedValue({
+      global_view: true,
+      clients: [{ id: "c-a", name: "Acme Corp" }, { id: "c-b", name: "Beta Logistics" }],
+    });
+    vi.mocked(api.listClientDocuments).mockResolvedValue([ALL_CLIENTS_GROUP, ...GROUPS]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByTestId("brochure-global-filters")).toBeInTheDocument());
+    const client = screen.getByLabelText("Client");
+    // no client is pre-selected
+    expect(client).toHaveValue("");
+    expect(within(client).getByRole("option", { name: "Beta Logistics" })).toBeInTheDocument();
+    fireEvent.change(client, { target: { value: "c-b" } });
+    await waitFor(() =>
+      expect(api.listClientDocuments).toHaveBeenLastCalledWith(expect.anything(), { clientId: "c-b", audience: undefined }),
+    );
+    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "client_specific" } });
+    await waitFor(() =>
+      expect(api.listClientDocuments).toHaveBeenLastCalledWith(expect.anything(), {
+        clientId: "c-b",
+        audience: "client_specific",
+      }),
+    );
+  });
+
+  it("falls back to the ordinary view when the server does not confirm the global view", async () => {
+    mockRoles = ["portal_super_administrator"];
+    vi.mocked(api.listClientDocumentFilters).mockResolvedValue({ global_view: false, clients: [] });
+    vi.mocked(api.listClientDocuments).mockResolvedValue([GROUPS[0]]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
+    expect(screen.queryByTestId("brochure-global-filters")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Audience")).not.toBeInTheDocument();
+  });
+
+  it("ordinary users and administrators never request the global filters", async () => {
+    mockRoles = ["portal_administrator"];
+    vi.mocked(api.listClientDocuments).mockResolvedValue([GROUPS[0]]);
+    render(<BrochuresView />);
+    await waitFor(() => expect(screen.getByText("Acme brochure")).toBeInTheDocument());
+    expect(api.listClientDocumentFilters).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Audience")).not.toBeInTheDocument();
+  });
+});
+
 describe("BrochuresView", () => {
   it("fetches documents for all authenticated users (all_clients docs visible to anyone)", async () => {
     // With audience support, all authenticated users may see all_clients docs

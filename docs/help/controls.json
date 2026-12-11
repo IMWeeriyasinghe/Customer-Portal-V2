@@ -252,6 +252,11 @@
  {
   "file": "components/LeaveView.tsx",
   "kind": "button",
+  "label": "View details and history for …"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
   "label": "↻ Refresh"
  },
  {
@@ -1685,6 +1690,11 @@
   "label": "Status"
  },
  {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "summary",
+  "label": "Technical detail (redacted)"
+ },
+ {
   "file": "components/admin/SyncSection.tsx",
   "kind": "button",
   "label": "Run sync now"
@@ -1693,6 +1703,11 @@
   "file": "components/admin/SyncSection.tsx",
   "kind": "input:checkbox",
   "label": "Dry run (no writes) Preview changes safely before choosing a live synchronization."
+ },
+ {
+  "file": "components/admin/SyncStatusOverview.tsx",
+  "kind": "button",
+  "label": "Diagnostics"
  },
  {
   "file": "components/admin/SyncStatusOverview.tsx",
@@ -2172,11 +2187,6 @@
  {
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "button",
-  "label": "Close"
- },
- {
-  "file": "components/leave/LeaveApprovalsPanel.tsx",
-  "kind": "button",
   "label": "Dismiss message"
  },
  {
@@ -2193,6 +2203,16 @@
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "button",
   "label": "Remove synthetic test data"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Submitting… / Approve"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Submitting… / Reject"
  },
  {
   "file": "components/leave/LeaveApprovalsPanel.tsx",
@@ -2247,10 +2267,10 @@
  {
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "textarea",
-  "label": "Note to BambooHR (optional) /"
+  "label": "(icon or changing text)"
  },
  {
-  "file": "components/leave/RequestApprovalDrawer.tsx",
+  "file": "components/leave/LeaveRequestDrawer.tsx",
   "kind": "button",
   "label": "Close"
  },
@@ -2268,6 +2288,11 @@
   "file": "components/services/BrochuresView.tsx",
   "kind": "button",
   "label": "View …"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "select",
+  "label": "Audience"
  },
  {
   "file": "components/services/BrochuresView.tsx",

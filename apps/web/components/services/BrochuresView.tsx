@@ -3,7 +3,13 @@
 import { useMemo, useState } from "react";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
-import { api, ApiError, type ClientDocument, type ClientDocumentGroup } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type ClientDocument,
+  type ClientDocumentFilters,
+  type ClientDocumentGroup,
+} from "@/lib/api";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { useResource } from "@/lib/useResource";
@@ -75,21 +81,40 @@ export function BrochuresView() {
   const { headers, viewAsKey } = useAuthContext();
   const { me, loading: meLoading } = useMe();
 
+  // v2.30.0: a Portal Super Administrator (effective identity - View-As
+  // shows the target's roles) gets the global view with server-side client
+  // and audience filters. The backend decides eligibility; this only picks
+  // which controls to show, and `global_view` must also be confirmed by it.
+  const maybeGlobal = Boolean(me?.roles?.includes("portal_super_administrator"));
+  const filters = useResource<ClientDocumentFilters>(
+    `client-document-filters:${me?.user_id ?? "anon"}:${viewAsKey ?? ""}`,
+    () => api.listClientDocumentFilters(headers),
+    { enabled: Boolean(headers) && Boolean(me) && maybeGlobal },
+  );
+  const globalView = maybeGlobal && Boolean(filters.data?.global_view);
+  const [clientFilter, setClientFilter] = useState(ALL);
+  const [audienceFilter, setAudienceFilter] = useState<"" | "client_specific" | "all_clients">("");
+  const serverClient = globalView ? clientFilter : ALL;
+  const serverAudience = globalView ? audienceFilter : "";
+
   const resource = useResource<ClientDocumentGroup[]>(
-    `client-documents:${me?.user_id ?? "anon"}:${viewAsKey ?? ""}`,
-    () => api.listClientDocuments(headers),
+    `client-documents:${me?.user_id ?? "anon"}:${viewAsKey ?? ""}${globalView ? `:${serverClient}:${serverAudience}` : ""}`,
+    () =>
+      api.listClientDocuments(headers, {
+        clientId: serverClient || undefined,
+        audience: serverAudience || undefined,
+      }),
     { enabled: Boolean(headers) && Boolean(me) },
   );
-  const [clientFilter, setClientFilter] = useState(ALL);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const groups = useMemo(() => resource.data ?? [], [resource.data]);
-  const shown = clientFilter
+  const shown = clientFilter && !globalView
     ? groups.filter((g) => g.client_id === clientFilter || g.client_id === null)
     : groups;
   const namedGroups = groups.filter((g) => g.client_id !== null);
-  const multiClient = namedGroups.length > 1;
+  const multiClient = globalView || namedGroups.length > 1;
 
   async function act(doc: ClientDocument, mode: "view" | "download") {
     setActionError(null);
@@ -133,7 +158,49 @@ export function BrochuresView() {
         </div>
       ) : (
         <>
-          {multiClient && (
+          {globalView && (
+            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="brochure-global-filters">
+              <div className="flex items-center gap-2">
+                <label htmlFor="brochure-client-filter" className="text-sm" style={{ color: "var(--dt-text-secondary)" }}>
+                  Client
+                </label>
+                <select
+                  id="brochure-client-filter"
+                  value={clientFilter}
+                  onChange={(e) => setClientFilter(e.target.value)}
+                  className="rounded-md border bg-white px-3 py-1.5 text-sm"
+                  style={{ borderColor: "var(--dt-border-base)" }}
+                >
+                  <option value={ALL}>All clients</option>
+                  {(filters.data?.clients ?? []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <label htmlFor="brochure-audience-filter" className="text-sm" style={{ color: "var(--dt-text-secondary)" }}>
+                  Audience
+                </label>
+                <select
+                  id="brochure-audience-filter"
+                  value={audienceFilter}
+                  onChange={(e) => setAudienceFilter(e.target.value as "" | "client_specific" | "all_clients")}
+                  className="rounded-md border bg-white px-3 py-1.5 text-sm"
+                  style={{ borderColor: "var(--dt-border-base)" }}
+                >
+                  <option value="">All audiences</option>
+                  <option value="client_specific">Client-specific</option>
+                  <option value="all_clients">All users</option>
+                </select>
+              </div>
+              <p className="w-full text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                Super Administrator view: documents for every active client. Use the filters to narrow the list.
+              </p>
+            </div>
+          )}
+          {multiClient && !globalView && (
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <label htmlFor="brochure-client-filter" className="text-sm" style={{ color: "var(--dt-text-secondary)" }}>
                 Client

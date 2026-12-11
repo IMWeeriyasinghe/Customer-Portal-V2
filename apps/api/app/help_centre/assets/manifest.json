@@ -887,28 +887,52 @@
       ]
     },
     "data-sync": {
-      "alt": "Data Synchronization with the dry run option, Run sync now and run history filters.",
-      "caption": "Data Synchronization.",
+      "alt": "Data Synchronization with the compact overview (refresh frequency, last successful refresh, next refresh), Diagnostics, Run sync now and the run history.",
+      "caption": "Data Synchronization. Automatic synchronisation is paused in this example.",
       "width": 1440,
-      "height": 710,
-      "sha256": "ef69635b59bc0aac30bf5a1fca2ac5df814a702089e79471b8361c58f2886466",
+      "height": 900,
+      "sha256": "160abe203b3a43546c90370fe5c68b5ecb3b8d5ac6defc6de59b7fc7711b6a8f",
       "role": "Portal Administrator",
       "callouts": [
         {
           "number": 1,
-          "label": "Dry run (no writes)",
+          "label": "Refresh frequency",
           "x": 19.79,
-          "y": 59.74,
-          "width": 67.45,
-          "height": 8.73
+          "y": 50.91,
+          "width": 24.86,
+          "height": 8.22
         },
         {
           "number": 2,
+          "label": "Next refresh",
+          "x": 71.74,
+          "y": 50.91,
+          "width": 24.86,
+          "height": 8.22
+        },
+        {
+          "number": 3,
+          "label": "Diagnostics",
+          "x": 18.68,
+          "y": 67.85,
+          "width": 6.76,
+          "height": 4.44
+        },
+        {
+          "number": 4,
+          "label": "Dry run (no writes)",
+          "x": 19.79,
+          "y": 79.47,
+          "width": 67.45,
+          "height": 6.89
+        },
+        {
+          "number": 5,
           "label": "Run sync now",
           "x": 88.07,
-          "y": 61.15,
+          "y": 80.58,
           "width": 8.53,
-          "height": 5.92
+          "height": 4.67
         }
       ]
     },

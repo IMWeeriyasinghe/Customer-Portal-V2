@@ -1,31 +1,31 @@
 "use client";
 
 /**
- * Leave -> Recent Requests: approval details drawer (v2.29.0). Shows the
- * request's approval source and approver (as the API filtered them for this
- * viewer) and its chronological history, fetched on open. Read-only.
+ * Leave -> Recent Requests: leave request details drawer (v2.29.0, redesigned
+ * v2.30.0). Identity, request information, the decision (approval source and
+ * approver as the API filtered them for this viewer) and the activity
+ * timeline, fetched on open. Read-only - decisions are made in Leave Approvals.
  */
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { api, ApiError, type ApprovalHistoryEvent, type RecentRequestRow } from "@/lib/api";
-import { ApprovalHistoryList, ProvenanceDetails } from "./ApprovalProvenance";
+import { formatLeaveAmount } from "@/lib/leaveDashboardMath";
+import { DrawerDecision, DrawerIdentity, DrawerRequestInfo, DrawerShell, DrawerTimeline } from "./LeaveRequestDrawer";
 
-export function RequestApprovalDrawer({ row, onClose }: { row: RecentRequestRow; onClose: () => void }) {
+export function RequestApprovalDrawer({
+  row,
+  onClose,
+  status,
+}: {
+  row: RecentRequestRow;
+  onClose: () => void;
+  /** The page's own status badge for this request. */
+  status?: ReactNode;
+}) {
   const { headers } = useAuthContext();
   const titleId = useId();
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [events, setEvents] = useState<ApprovalHistoryEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   useEffect(() => {
     if (!row.request_id) return;
@@ -37,51 +37,45 @@ export function RequestApprovalDrawer({ row, onClose }: { row: RecentRequestRow;
         if (!cancelled) setEvents(ev ?? []);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : "History could not be loaded.");
+        if (!cancelled) setError(err instanceof ApiError ? err.message : "Activity could not be loaded.");
       });
     return () => {
       cancelled = true;
     };
   }, [headers, row.request_id]);
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end" style={{ background: "rgba(15, 11, 10, .35)" }}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex h-full w-full max-w-md flex-col overflow-y-auto shadow-2xl"
-        style={{ background: "var(--dt-surface-white)", color: "var(--dt-text-primary)" }}
-      >
-        <div className="flex items-start justify-between gap-3 border-b px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-          <h3 id={titleId} className="text-base font-semibold">
-            Leave request: {row.employee_name}
-          </h3>
-          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="text-xl leading-none">
-            ×
-          </button>
-        </div>
-        <div className="space-y-5 px-5 py-4">
-          {row.approval ? (
-            <ProvenanceDetails approval={row.approval} />
-          ) : (
-            <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
-              No approval decision: this request is {row.status.toLowerCase()}.
-            </p>
-          )}
-          <div>
-            <h4 className="mb-2 text-sm font-semibold">History</h4>
-            {error ? (
-              <p role="alert" className="text-sm" style={{ color: "var(--dt-status-danger-text)" }}>{error}</p>
-            ) : events === null ? (
-              <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>Loading…</p>
-            ) : (
-              <ApprovalHistoryList events={events} />
-            )}
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  const clients = row.clients?.length ? row.clients.map((c) => c.name) : row.client_name ? [row.client_name] : [];
+  const submitted = events?.find((e) => e.kind === "submitted" && e.available)?.at ?? null;
+  const decisionLabel = row.approval ? (row.approval.decision === "reject" ? "Rejected" : "Approved") : "";
+
+  return (
+    <DrawerShell titleId={titleId} onClose={onClose} testId="leave-request-drawer">
+      <DrawerIdentity
+        titleId={titleId}
+        employeeId={row.employee_id}
+        hasPhoto={row.has_photo}
+        name={row.employee_name}
+        clients={clients}
+        status={status ?? <span className="text-xs font-medium capitalize">{row.status.toLowerCase()}</span>}
+        synthetic={!!row.approval?.synthetic || row.bamboo_request_id.startsWith("SYN-")}
+        onClose={onClose}
+      />
+      <DrawerRequestInfo
+        leaveType={row.leave_type_name}
+        duration={formatLeaveAmount(row.amount, row.units)}
+        startDate={row.start_date}
+        endDate={row.end_date}
+        submittedAt={submitted}
+        clients={clients}
+      />
+      {row.approval ? (
+        <DrawerDecision approval={row.approval} statusLabel={decisionLabel} />
+      ) : (
+        <p className="border-t px-5 py-4 text-sm" style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-muted)" }}>
+          No approval decision: this request is {row.status.toLowerCase()}.
+        </p>
+      )}
+      <DrawerTimeline events={events} error={error} />
+    </DrawerShell>
   );
 }

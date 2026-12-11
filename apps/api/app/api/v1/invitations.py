@@ -53,7 +53,12 @@ from app.services.invitation_policy import (
     normalize_recipient,
     parsed_domain,
 )
-from app.services.invitations import context_snapshot, list_candidates, resend_is_in_cooldown
+from app.services.invitations import (
+    context_snapshot,
+    list_candidates,
+    local_first_name_for,
+    resend_is_in_cooldown,
+)
 from app.services.mail import (
     MailMessage,
     NotAllowlistedError,
@@ -294,7 +299,8 @@ def _do_send(
         )
 
     subject, html_body, text_body = render_invitation_email(
-        recipient_name=inv.email.split("@")[0],
+        recipient_email=inv.email,
+        first_name=local_first_name_for(db, inv.email),
         portal_url=portal_url,
         environment=settings.environment,
     )
@@ -710,7 +716,8 @@ def preview_invitation(
             ),
         )
     subject, html_body, text_body = render_invitation_email(
-        recipient_name=inv.email.split("@")[0],
+        recipient_email=inv.email,
+        first_name=local_first_name_for(db, inv.email),
         portal_url=portal_url,
         environment=settings.environment,
         logo_src=logo_data_uri(),  # inline data: URI so the logo shows in the browser preview

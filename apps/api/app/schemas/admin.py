@@ -345,7 +345,13 @@ class SyncRunOut(BaseModel):
     started_at: datetime
     completed_at: datetime | None
     step_results: dict
+    # v2.30.0: a concise, display-safe summary (app/services/sync/
+    # error_summary.py) - never the raw stored exception text. Kept under
+    # this name for compatibility; ``error_summary`` carries the same value.
     sanitized_error: str
+    error_summary: str | None = None
+    # Redacted raw detail - populated ONLY for ``sync.run`` holders.
+    error_detail: str | None = None
 
 
 class SyncRunSummaryOut(BaseModel):
@@ -378,6 +384,8 @@ class SyncStatusOut(BaseModel):
     config_fallback: bool
     schedule_description: str
     effective_schedule_description: str
+    # v2.30.0: cadence only ("Every 30 minutes") - effective config even when paused.
+    refresh_frequency: str
     next_run_at: str | None
     previous_scheduled_at: str | None
     delayed: bool

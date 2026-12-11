@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SyncStatusOverview } from "@/components/admin/SyncStatusOverview";
@@ -57,13 +57,13 @@ describe("SyncStatusOverview", () => {
     render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
     await flush();
     // Server says 13:10:00, next at 13:12:00 -> 2 minutes (a raw browser clock would say 12 min).
-    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("in 2m 00s");
+    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("2m 00s");
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
-    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("in 1m 57s");
+    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("1m 57s");
     expect(api.getSyncStatus).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Every 6 hours at 00:00, 06:00, 12:00 and 18:00 UTC")).toBeInTheDocument();
+    expect(screen.getByTestId("sync-diagnostics")).toHaveTextContent("Every 6 hours at 00:00, 06:00, 12:00 and 18:00 UTC");
   });
 
   it("refetches every 60 s", async () => {
@@ -104,20 +104,57 @@ describe("SyncStatusOverview", () => {
     expect(screen.getByTestId("sync-countdown")).toHaveTextContent("Due now");
   });
 
-  it("shows paused with no next refresh", async () => {
+  it("shows paused with no next refresh and no countdown", async () => {
     vi.mocked(api.getSyncStatus).mockResolvedValue(
       status({
         scheduler_enabled: false, scheduler_status: "paused", state: "paused", next_run_at: null,
-        schedule_description: "Automatic synchronisation paused",
+        previous_scheduled_at: null, schedule_description: "Automatic synchronisation paused",
+        refresh_frequency: "Every 6 hours",
       }),
     );
     render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
     await flush();
-    expect(screen.getAllByText("Automatic synchronisation paused").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("Next refresh: Not scheduled");
+    expect(screen.getByRole("heading", { name: "Automatic synchronisation paused" })).toBeInTheDocument();
+    expect(screen.getByTestId("sync-next")).toHaveTextContent("Next refresh: Not scheduled");
+    expect(screen.getByTestId("sync-countdown")).toHaveTextContent("Not scheduled");
+    expect(screen.queryByTestId("sync-cycle-progress")).toBeNull();
+    expect(screen.queryByTestId("sync-countdown-sr")).toBeNull();
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("Paused");
   });
 
-  it("shows running, failed and delayed states", async () => {
+  it.each([
+    ["Every 30 minutes", "*", "0,30", "2026-12-11T13:30:00Z", "2026-12-11T13:00:00Z", "20m 00s", 33],
+    ["Every 6 hours", "0,6,12,18", "0", "2026-12-11T18:00:00Z", "2026-12-11T12:00:00Z", "4h 50m 00s", 19],
+  ])("shows %s from the server config with countdown and cycle progress", async (freq, hour, minute, next, prev, cd, pct) => {
+    vi.mocked(api.getSyncStatus).mockResolvedValue(
+      status({ refresh_frequency: freq, cron_hour: hour, cron_minute: minute, next_run_at: next, previous_scheduled_at: prev }),
+    );
+    render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
+    await flush();
+    expect(screen.getByTestId("sync-schedule")).toHaveTextContent(freq);
+    expect(screen.getByTestId("sync-countdown")).toHaveTextContent(cd);
+    expect(screen.getByTestId("sync-countdown")).toHaveAttribute("aria-live", "off");
+    expect(screen.getByTestId("sync-countdown-sr")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String(pct));
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("On schedule");
+    expect(screen.getByTestId("sync-health")).toHaveTextContent("Healthy");
+    // Status shown once: no duplicate state banners.
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("screen-reader countdown text changes at most once a minute", async () => {
+    vi.mocked(api.getSyncStatus).mockResolvedValue(status({ next_run_at: "2026-12-11T13:15:00Z" }));
+    render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
+    await flush();
+    const before = screen.getByTestId("sync-countdown-sr").textContent;
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId("sync-countdown-sr").textContent).toBe(before);
+    expect(before).toBe("Next refresh in 5 minutes.");
+  });
+
+  it("shows a running state", async () => {
     vi.mocked(api.getSyncStatus).mockResolvedValueOnce(
       status({
         state: "running", running: true,
@@ -127,31 +164,78 @@ describe("SyncStatusOverview", () => {
         },
       }),
     );
-    const { unmount } = render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
+    render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
     await flush();
-    expect(screen.getByText("Synchronisation running now")).toBeInTheDocument();
-    expect(screen.getByTestId("sync-running")).toHaveTextContent(/Yes - Live, Manual/);
-    unmount();
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("Running now");
+    expect(screen.getByTestId("sync-running")).toHaveTextContent("Running");
+    expect(screen.getByTestId("sync-state-detail")).toHaveTextContent(/Live · Manual run in progress/);
+    expect(screen.getByTestId("sync-diagnostics")).not.toBeVisible();
+  });
 
+  it("auto-expands diagnostics for an active failure and shows only the safe summary", async () => {
     vi.mocked(api.getSyncStatus).mockResolvedValueOnce(
       status({
         state: "failed", last_outcome: "FAILED",
+        last_completed: {
+          id: "f", status: "FAILED", mode: "LIVE", source: "scheduled", started_at: "2026-12-11T12:00:01Z",
+          completed_at: "2026-12-11T12:01:00Z", duration_seconds: 59,
+        },
         last_failure: {
           id: "f", status: "FAILED", mode: "LIVE", source: "scheduled", started_at: "2026-12-11T12:00:01Z",
-          completed_at: "2026-12-11T12:01:00Z", duration_seconds: 59, error_preview: "BambooHR timeout",
+          completed_at: "2026-12-11T12:01:00Z", duration_seconds: 59,
+          error_preview: "Database constraint conflict while saving employee data",
         },
       }),
     );
-    const failed = render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
+    render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
     await flush();
-    expect(screen.getByText("The last synchronisation failed")).toBeInTheDocument();
-    expect(screen.getAllByText("BambooHR timeout").length).toBeGreaterThan(0);
-    failed.unmount();
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("Last run failed");
+    expect(screen.getByTestId("sync-health")).toHaveTextContent("Failing");
+    expect(screen.getByTestId("sync-diagnostics-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("sync-diagnostics")).toBeVisible();
+    expect(screen.getAllByText(/Database constraint conflict while saving employee data/).length).toBeGreaterThan(0);
+    const text = screen.getByTestId("sync-status-overview").textContent ?? "";
+    for (const leak of ["IntegrityError", "UQ_", "dbo.", "INSERT INTO", "Traceback", "@"]) expect(text).not.toContain(leak);
+  });
 
+  it("auto-expands diagnostics for a delayed slot", async () => {
     vi.mocked(api.getSyncStatus).mockResolvedValueOnce(status({ state: "delayed", delayed: true }));
     render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
     await flush();
-    expect(screen.getByText("Scheduled synchronisation is delayed")).toBeInTheDocument();
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("Delayed");
+    expect(screen.getByTestId("sync-state-detail")).toHaveTextContent(/has not started/);
+    expect(screen.getByTestId("sync-diagnostics-toggle")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("an old failure followed by successes looks healthy; diagnostics collapsed and toggleable", async () => {
+    const ok = {
+      id: "s", status: "SUCCESS", mode: "LIVE", source: "scheduled", started_at: "2026-12-11T12:00:01Z",
+      completed_at: "2026-12-11T12:02:01Z", duration_seconds: 120,
+    };
+    vi.mocked(api.getSyncStatus).mockResolvedValue(
+      status({
+        last_completed: ok, last_attempt: ok,
+        last_failure: {
+          id: "old", status: "FAILED", mode: "LIVE", source: "scheduled", started_at: "2026-12-09T06:00:01Z",
+          completed_at: "2026-12-09T06:01:00Z", duration_seconds: 59, error_preview: "BambooHR request timed out",
+        },
+      }),
+    );
+    render(<SyncStatusOverview headers={HEADERS} active reloadKey={0} />);
+    await flush();
+    expect(screen.getByTestId("sync-state")).toHaveTextContent("On schedule");
+    expect(screen.getByTestId("sync-health")).toHaveTextContent("Healthy");
+    expect(screen.queryByTestId("sync-state-detail")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Diagnostics" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("sync-diagnostics")).not.toBeVisible();
+    expect(screen.getByTestId("sync-historical-note")).toHaveTextContent("Earlier failure since resolved");
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("sync-diagnostics")).toBeVisible();
+    expect(screen.getByTestId("sync-last-failure")).toHaveTextContent("Historical - later runs completed successfully.");
   });
 
   it("is honest when the schedule cannot be loaded", async () => {

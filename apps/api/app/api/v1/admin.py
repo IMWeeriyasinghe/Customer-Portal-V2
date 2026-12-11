@@ -79,6 +79,7 @@ from app.models.rbac import (
     LEGACY_NON_GRANTABLE_REPLACEMENTS,
     MANAGEMENT_PERMISSIONS,
     NON_GRANTABLE_PERMISSIONS,
+    PERM_SYNC_RUN,
     PERMISSION_CATALOGUE,
     ROLE_CATALOGUE,
     ROLE_ORG_WIDE_VIEWER,
@@ -264,6 +265,7 @@ from app.services.scope import (
     team_member_employee_ids_valid_for_client,
 )
 from app.services.sync.db_retry import call_with_db_resume_retry
+from app.services.sync.error_summary import redact_sync_error, summarize_sync_error
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
 from app.services.sync.schedule_status import compute_sync_status
@@ -4616,10 +4618,9 @@ def _scheduled_sync_run_to_timeline_entry(run: SyncRun) -> AuditTimelineEntryOut
             details={},
         )
 
-    # FAILED - sanitized_error is already scrubbed of secrets by
-    # sanitize_bamboo_error (see run_full_sync/run_scheduled_sync), safe
-    # to surface here, truncated defensively.
-    sanitized_error = (run.sanitized_error or "")[:300]
+    # FAILED - v2.30.0: only the fixed display-safe summary is surfaced; the
+    # stored text can hold raw SQL/constraint/database names.
+    sanitized_error = (summarize_sync_error(run.sanitized_error) or "")[:300]
     return AuditTimelineEntryOut(
         id=f"sync:{run.id}",
         timestamp=run.completed_at,
@@ -6258,6 +6259,14 @@ def trigger_sync_run(
             detail="Live BambooHR synchronization is disabled on this server (ENABLE_BAMBOO_SYNC_WRITES=false).",
         )
 
+    # v2.30.0: a live run is refused while synthetic leave approval test
+    # data exists (also enforced in run_full_sync). Dry runs proceed.
+    if not payload.dry_run:
+        from app.services.leave_approval_synthetic import SYNC_BLOCKED_MESSAGE, synthetic_data_present
+
+        if synthetic_data_present(db):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=SYNC_BLOCKED_MESSAGE)
+
     # Mutual exclusion with the scheduled 6-hourly sync (app/services/
     # scheduler.py) and with any other concurrent manual trigger - never
     # blocks/waits, so a 409 here means "try again shortly", not "hung".
@@ -6321,7 +6330,11 @@ def trigger_sync_run(
         started_at=result.started_at,
         completed_at=result.completed_at,
         step_results=result.step_results or {},
-        sanitized_error=sanitized_error,
+        # v2.30.0: display-safe summary; the redacted detail is fine here -
+        # this route already requires sync.run.
+        sanitized_error=summarize_sync_error(sanitized_error) or "",
+        error_summary=summarize_sync_error(sanitized_error),
+        error_detail=redact_sync_error(sanitized_error),
     )
 
 
@@ -6375,6 +6388,9 @@ def list_sync_runs(
     rows = rows[:page_limit]
     if has_more and rows:
         set_next_cursor_header(response, encode_cursor(rows[-1].started_at, rows[-1].id))
+    # v2.30.0: viewers get a display-safe summary only; a redacted detail is
+    # added for operators who may run syncs (sync.run). Stored rows untouched.
+    show_detail = compute_permissions(db, admin).has(PERM_SYNC_RUN)
     return [
         SyncRunOut(
             id=r.id,
@@ -6385,7 +6401,9 @@ def list_sync_runs(
             started_at=r.started_at,
             completed_at=r.completed_at,
             step_results=r.step_results,
-            sanitized_error=r.sanitized_error,
+            sanitized_error=summarize_sync_error(r.sanitized_error) or "",
+            error_summary=summarize_sync_error(r.sanitized_error),
+            error_detail=redact_sync_error(r.sanitized_error) if show_detail else None,
         )
         for r in rows
     ]

@@ -146,15 +146,35 @@ def test_unattributed_portal_attempt_is_unverified(env):
 # --------------------------------------------------------------------------- #
 # BambooHR-direct decisions                                                   #
 # --------------------------------------------------------------------------- #
-def test_bamboohr_origin_only_with_positive_evidence(env):
+def test_different_modifier_is_last_modified_by_never_origin_or_approver(env):
+    """v2.30.0: lastChangedByUserId - even resolved to a real, non-integration
+    BambooHR user - is "last modified by", never "Approved by", and never
+    makes the origin BambooHR."""
     _native(env, "foh1", changed_by="42")
     _observe(env, directory=DIRECTORY)
     p = _provenance(env, "foh1")
-    assert p.origin == ORIGIN_BAMBOOHR
-    assert (p.approver_name, p.approver_email) == ("Bamboo Manager", "bamboo.manager@example.com")
+    assert p.origin == ORIGIN_UNVERIFIED and p.origin != ORIGIN_BAMBOOHR
+    assert p.origin_label == "Observed via BambooHR sync \u2014 approval source unverified"
+    assert p.approver_name is None and p.approver_email is None and p.approver_role is None
+    assert (p.last_modified_by_name, p.last_modified_by_email) == ("Bamboo Manager", "bamboo.manager@example.com")
     # A customer never sees a BambooHR user's identity.
     c = _provenance(env, "foh1", internal=False, clients=[env.acme.id])
-    assert c.origin == ORIGIN_BAMBOOHR and c.approver_name is None and c.approver_email is None
+    assert c.origin == ORIGIN_UNVERIFIED and c.last_modified_by_name is None and c.last_modified_by_email is None
+    # The evidence itself is kept (append-only), only the classification changed.
+    ext = env.db.query(LeaveExternalDecision).one()
+    assert ext.integration_actor == "42" and ext.approver_name == "Bamboo Manager"
+
+
+def test_stored_v229_bamboohr_row_is_displayed_unverified_and_not_rewritten(env):
+    _native(env, "foh1", changed_by="42")
+    _observe(env, directory=DIRECTORY)
+    ext = env.db.query(LeaveExternalDecision).one()
+    ext.origin = ORIGIN_BAMBOOHR  # as recorded by v2.29.x
+    env.db.commit()
+    p = _provenance(env, "foh1")
+    assert p.origin == ORIGIN_UNVERIFIED and p.approver_name is None
+    env.db.refresh(ext)
+    assert ext.origin == ORIGIN_BAMBOOHR
 
 
 @pytest.mark.parametrize(
@@ -206,7 +226,7 @@ def test_repeated_syncs_do_not_duplicate_and_redecision_adds_event(env):
     first = _ext_events(env)
     assert len(first) == 1
     first_details = dict(first[0].details)
-    assert first_details["origin"] == "bamboohr" and first_details["employee_id"] == str(env.emps["foh1"].id)
+    assert first_details["origin"] == "unverified" and first_details["employee_id"] == str(env.emps["foh1"].id)
 
     # Re-decided later in BambooHR (new status + new updated): a NEW event.
     _native(env, "foh1", status="denied", changed_by="42", updated=datetime(2026, 12, 5, tzinfo=UTC))
@@ -238,7 +258,8 @@ def test_redecision_after_portal_decision_is_recorded(env):
     _native(env, "foh1", status="denied", changed_by="42", updated=later)
     _observe(env, directory=DIRECTORY)
     p = _provenance(env, "foh1")
-    assert p.origin == ORIGIN_BAMBOOHR and p.decision == "reject"
+    # A later re-decision seen by the sync is unverified - never portal, never BambooHR.
+    assert p.origin == ORIGIN_UNVERIFIED and p.decision == "reject"
 
 
 def test_stage_hook_records_observations(env, monkeypatch):
