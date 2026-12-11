@@ -340,7 +340,7 @@ ARTICLES: tuple[Article, ...] = (
                 "super-administrator", "note", "Viewing as a Portal Super Administrator",
                 paragraphs=(
                     "A Portal Super Administrator has no client of their own, so Brochures & Documents shows the "
-                    "documents for every active customer client, plus those shared with All Clients.",
+                    "documents for every active client, plus those shared with All Clients.",
                     "Use the Client list to show one client's documents, and the Audience list to show only "
                     "Client-specific documents or only those for All users. Nothing is chosen for you, and the "
                     "filters do not give you or anyone else a client relationship.",
