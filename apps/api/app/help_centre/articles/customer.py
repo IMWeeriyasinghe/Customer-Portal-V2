@@ -196,7 +196,8 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("BambooHR", "Decided directly in BambooHR. BambooHR only records who last changed the "
                       "status, so the person is shown to administrators only, as the last change in BambooHR."),
                 Entry("Approval source unverified", "The portal has no proof of where or by whom it was decided, "
-                      "for example older requests. It shows Approver information unavailable instead of guessing."),
+                      "for example older requests. It shows Approver information unavailable instead of "
+                      "guessing."),
                 Entry("History", "The request's drawer lists what happened in order: submitted, decided, "
                       "confirmed by BambooHR and seen by the synchronization. Anything not recorded is marked "
                       "as unavailable."),
