@@ -72,7 +72,7 @@ RELEASES: tuple[Release, ...] = (
                 ),
                 category="leave",
                 icon="bell",
-                applies=Applicability(any_permissions=(PERM_LEAVE_VIEW,)),
+                applies=LEAVE_APPROVERS,
                 route="/leave",
                 doc_section_id="leave-approvals",
             ),
