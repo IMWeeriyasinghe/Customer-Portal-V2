@@ -10,17 +10,16 @@ portal learnt the status (every status arrives through the BambooHR sync):
   authority, client context) captured before the BambooHR call. A later sync
   never overwrites it: the sync does not record an external observation for
   a status that a verified portal row explains.
-* ``bamboohr`` - ONLY with positive evidence: the BambooHR user directory
-  (``GET /meta/users``, read-only, cached; ``BAMBOO_USER_DIRECTORY_ENABLED``)
-  resolves ``status.lastChangedByUserId`` to a real user, that id is NOT the
-  portal's own integration user (``BAMBOO_INTEGRATION_USER_ID``, which must
-  be configured), and no portal row explains the status. BambooHR documents
-  that id only as the user who LAST changed the status, so the person is
-  presented as "last status change in BambooHR by", never as a proven
-  approver, and only to internal/admin viewers.
-* ``unverified`` - everything else (historical requests, directory off,
-  unknown id, portal attempt whose effect could not be attributed). The
-  approver is "Approver information unavailable". Nothing is inferred.
+* ``bamboohr`` - reserved for future positive origin evidence. Since
+  v2.30.0 it is never derived from ``status.lastChangedByUserId``: BambooHR
+  documents that id only as the user who LAST changed the status, so even a
+  directory-resolved, non-integration user is recorded as "last modified by"
+  (internal viewers only) and the origin stays ``unverified``.
+* ``unverified`` - everything else (no portal ledger row, a different
+  modifier, historical requests, directory off, unknown id, portal attempt
+  whose effect could not be attributed), labelled "Observed via BambooHR
+  sync - approval source unverified". The approver is "Approver
+  information unavailable". Nothing is inferred.
 
 Pending and cancelled requests carry no origin and no approver.
 See docs/integrations/bamboohr/TIME_OFF_APPROVAL_PROVENANCE.md.
@@ -45,6 +44,8 @@ from app.models.leave_approval import (
     ORIGIN_BAMBOOHR,
     ORIGIN_CUSTOMER_PORTAL,
     ORIGIN_UNVERIFIED,
+    SNAPSHOT_BACKFILLED,
+    SNAPSHOT_CAPTURED,
     STATE_CONFIRMED,
     SYNTHETIC_PREFIX,
     LeaveApprovalDecision,
@@ -69,6 +70,20 @@ ORIGIN_LABELS = {
     ORIGIN_UNVERIFIED: "Approval source unverified",
 }
 APPROVER_UNAVAILABLE = "Approver information unavailable"
+# v2.30.0: a status the portal learnt from the sync without positive origin
+# evidence. Never "Decided in BambooHR" - that would claim an origin.
+UNVERIFIED_SYNC_LABEL = "Observed via BambooHR sync \u2014 approval source unverified"
+BACKFILLED_SNAPSHOT_NOTE = (
+    "Name taken from the current user record when provenance was introduced - "
+    "not a verified snapshot of the approver at decision time"
+)
+
+# Event sources / actor types for the activity timeline.
+SOURCE_PORTAL = "customer_portal"
+SOURCE_SYNC = "bamboohr_sync"
+SOURCE_BAMBOOHR = "bamboohr"
+ACTOR_HUMAN = "human"
+ACTOR_SYSTEM = "system"
 SYNTHETIC_LABEL = "Synthetic test - BambooHR not changed"
 
 
@@ -107,6 +122,19 @@ class Provenance:
     confirmation: str = ""  # "confirmed" | "pending" | "unavailable" | ""
     synthetic: bool = False
     synthetic_label: str = ""
+    # v2.30.0: how the portal learnt the decision ("portal_decision" - a
+    # ledger row; "sync_observation" - only seen by the BambooHR sync).
+    evidence: str = ""
+    # False when the approver name is NOT a verified decision-time snapshot
+    # (backfilled from the current users record) - see approver_note_text.
+    approver_verified: bool = True
+    approver_snapshot_note: str = ""
+    # Internal viewers only.
+    approver_user_id: uuid.UUID | None = None
+    correlation_id: str | None = None
+    # BambooHR's last status modifier (internal viewers only) - NEVER the approver.
+    last_modified_by_name: str | None = None
+    last_modified_by_email: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -121,6 +149,13 @@ class Provenance:
             "confirmation": self.confirmation,
             "synthetic": self.synthetic,
             "synthetic_label": self.synthetic_label,
+            "evidence": self.evidence,
+            "approver_verified": self.approver_verified,
+            "approver_snapshot_note": self.approver_snapshot_note,
+            "approver_user_id": self.approver_user_id,
+            "correlation_id": self.correlation_id,
+            "last_modified_by_name": self.last_modified_by_name,
+            "last_modified_by_email": self.last_modified_by_email,
         }
 
 
@@ -138,7 +173,13 @@ def _portal_explains(row: LeaveApprovalDecision, request: LeaveRequest) -> bool:
 def _portal_provenance(row: LeaveApprovalDecision, viewer: Viewer) -> Provenance:
     may_name = viewer.internal or row.client_id is None or row.client_id in viewer.client_ids
     synthetic = is_synthetic(row.bamboo_request_id)
+    backfilled = (row.actor_snapshot_source or SNAPSHOT_CAPTURED) == SNAPSHOT_BACKFILLED
     return Provenance(
+        evidence="portal_decision",
+        approver_verified=not backfilled,
+        approver_snapshot_note=BACKFILLED_SNAPSHOT_NOTE if backfilled and may_name and row.actor_name else "",
+        approver_user_id=row.actor_user_id if viewer.internal else None,
+        correlation_id=row.correlation_id if viewer.internal else None,
         origin=ORIGIN_CUSTOMER_PORTAL,
         origin_label=ORIGIN_LABELS[ORIGIN_CUSTOMER_PORTAL],
         decision=row.decision,
@@ -154,16 +195,21 @@ def _portal_provenance(row: LeaveApprovalDecision, viewer: Viewer) -> Provenance
 
 
 def _external_provenance(ext: LeaveExternalDecision, viewer: Viewer) -> Provenance:
-    bamboo = ext.origin == ORIGIN_BAMBOOHR
-    show = bamboo and viewer.internal
+    """v2.30.0: a sync observation is never an approval-origin proof. The
+    BambooHR user who LAST changed the status (lastChangedByUserId, resolved
+    through the user directory) is not necessarily the approver, so it is
+    exposed separately as "last modified by" (internal viewers only) and the
+    origin is always unverified. Stored rows are read, never rewritten - a
+    v2.29.x row recorded as "bamboohr" is shown as unverified too."""
+    show = viewer.internal and bool(ext.approver_name)
     synthetic = is_synthetic(ext.bamboo_request_id)
     return Provenance(
-        origin=ext.origin,
-        origin_label=ORIGIN_LABELS.get(ext.origin, ORIGIN_LABELS[ORIGIN_UNVERIFIED]),
+        evidence="sync_observation",
+        origin=ORIGIN_UNVERIFIED,
+        origin_label=UNVERIFIED_SYNC_LABEL,
         decision=_DECISION_FOR_STATUS.get(ext.status),
-        approver_name=(ext.approver_name or None) if show else None,
-        approver_email=(ext.approver_email or None) if show else None,
-        approver_role="bamboohr_user" if show else None,
+        last_modified_by_name=ext.approver_name if show else None,
+        last_modified_by_email=(ext.approver_email or None) if show else None,
         decided_at=ext.bamboo_updated_at or ext.observed_at,
         confirmation="confirmed",
         synthetic=synthetic,
@@ -174,8 +220,9 @@ def _external_provenance(ext: LeaveExternalDecision, viewer: Viewer) -> Provenan
 def _unverified(request: LeaveRequest) -> Provenance:
     synthetic = is_synthetic(request.bamboo_request_id)
     return Provenance(
+        evidence="sync_observation",
         origin=ORIGIN_UNVERIFIED,
-        origin_label=ORIGIN_LABELS[ORIGIN_UNVERIFIED],
+        origin_label=UNVERIFIED_SYNC_LABEL,
         decision=_DECISION_FOR_STATUS.get((request.status or "").lower()),
         decided_at=request.bamboo_updated_at,
         confirmation="unavailable",
@@ -227,12 +274,30 @@ def provenance_for_requests(
 
 
 def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> list[dict]:
-    """Chronological history. Each event says whether its information is
-    actual (recorded) or unavailable; nothing is reconstructed."""
+    """Chronological activity timeline. Only evidence-backed events, each with
+    its timestamp, actor (when recorded and visible to this viewer), source
+    (``customer_portal`` / ``bamboohr_sync`` / ``bamboohr``) and actor type
+    (``human`` decision vs ``system`` observation). Information that was
+    never recorded is marked unavailable; nothing is reconstructed. Synthetic
+    events carry ``synthetic: true``."""
+    synthetic_request = is_synthetic(request.bamboo_request_id)
     events: list[dict] = []
+
+    def add(**e) -> None:
+        e.setdefault("available", True)
+        e.setdefault("synthetic", synthetic_request)
+        events.append(e)
+
     if request.bamboo_created_at:
-        events.append({"at": request.bamboo_created_at, "kind": "submitted",
-                       "label": "Submitted in BambooHR", "available": True})
+        add(at=request.bamboo_created_at, kind="submitted", label="Submitted in BambooHR",
+            source=SOURCE_BAMBOOHR, actor_type=ACTOR_HUMAN)
+    else:
+        add(at=None, kind="submitted", label="Submission time not recorded", available=False,
+            source=SOURCE_BAMBOOHR, actor_type=ACTOR_HUMAN)
+    if request.created_at:
+        add(at=request.created_at, kind="synced_into_portal",
+            label="Synthetic test request created" if synthetic_request else "Synced into the Customer Portal",
+            source=SOURCE_SYNC, actor_type=ACTOR_SYSTEM)
     rows = (
         db.query(LeaveApprovalDecision)
         .filter(LeaveApprovalDecision.leave_request_id == request.id)
@@ -242,20 +307,18 @@ def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> l
     for row in rows:
         p = _portal_provenance(row, viewer)
         verb = "Approval" if row.decision == "approve" else "Rejection"
-        events.append({
-            "at": row.decided_at, "kind": "portal_decision", "label": f"{verb} submitted in the Customer Portal",
-            "available": True, "actor_name": p.approver_name, "actor_email": p.approver_email,
-            "actor_role": p.approver_role, "note": p.approver_note, "state": row.state,
-            "synthetic": p.synthetic,
-        })
+        add(at=row.decided_at, kind="portal_decision", label=f"{verb} submitted in the Customer Portal",
+            actor_name=p.approver_name, actor_email=p.approver_email, actor_role=p.approver_role,
+            actor_verified=p.approver_verified, actor_snapshot_note=p.approver_snapshot_note or None,
+            actor_unavailable_reason=None if p.approver_name else APPROVER_UNAVAILABLE,
+            note=p.approver_note, state=row.state, synthetic=p.synthetic,
+            source=SOURCE_PORTAL, actor_type=ACTOR_HUMAN)
         if row.state == STATE_CONFIRMED:
-            events.append({
-                "at": row.completed_at or row.decided_at, "kind": "bamboohr_confirmed",
-                "label": SYNTHETIC_LABEL if p.synthetic else (
+            add(at=row.completed_at or row.decided_at, kind="bamboohr_confirmed",
+                label=SYNTHETIC_LABEL if p.synthetic else (
                     "BambooHR confirmed the decision" if row.actor_attribution == ATTRIBUTION_PORTAL
                     else "BambooHR shows this status - portal attribution unconfirmed"),
-                "available": True, "synthetic": p.synthetic,
-            })
+                synthetic=p.synthetic, source=SOURCE_BAMBOOHR, actor_type=ACTOR_SYSTEM)
     for ext in (
         db.query(LeaveExternalDecision)
         .filter(LeaveExternalDecision.leave_request_id == request.id)
@@ -263,20 +326,21 @@ def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> l
     ):
         p = _external_provenance(ext, viewer)
         verb = "Approved" if ext.status in APPROVED else "Rejected"
-        events.append({
-            "at": ext.bamboo_updated_at or ext.observed_at, "kind": "synced_decision",
-            "label": f"{verb} - seen by BambooHR sync ({p.origin_label})", "available": True,
-            "actor_name": p.approver_name, "actor_email": p.approver_email, "actor_role": p.approver_role,
-            "actor_unavailable_reason": None if p.approver_name else APPROVER_UNAVAILABLE,
-        })
+        add(at=ext.bamboo_updated_at or ext.observed_at, kind="synced_decision",
+            label=f"{verb} - {UNVERIFIED_SYNC_LABEL}",
+            actor_unavailable_reason=APPROVER_UNAVAILABLE,
+            last_modified_by_name=p.last_modified_by_name, last_modified_by_email=p.last_modified_by_email,
+            source=SOURCE_SYNC, actor_type=ACTOR_SYSTEM)
     status = (request.status or "").lower()
     if status in FINAL_DECIDED and not any(e["kind"] in ("synced_decision", "bamboohr_confirmed") for e in events):
-        events.append({"at": request.bamboo_updated_at, "kind": "synced_decision",
-                       "label": "Decision seen by BambooHR sync - approver information unavailable",
-                       "available": False, "actor_unavailable_reason": APPROVER_UNAVAILABLE})
-    if request.bamboo_updated_at:
-        events.append({"at": request.bamboo_updated_at, "kind": "synced",
-                       "label": "Last updated in BambooHR", "available": True})
+        add(at=request.bamboo_updated_at, kind="synced_decision",
+            label=f"Decision - {UNVERIFIED_SYNC_LABEL}", available=bool(request.bamboo_updated_at),
+            actor_unavailable_reason=APPROVER_UNAVAILABLE, source=SOURCE_SYNC, actor_type=ACTOR_SYSTEM)
+    created = as_utc(request.bamboo_created_at)
+    updated = as_utc(request.bamboo_updated_at)
+    if updated and (created is None or updated > created) and status not in FINAL_DECIDED:
+        add(at=request.bamboo_updated_at, kind="modified", label="Last modified in BambooHR",
+            source=SOURCE_BAMBOOHR, actor_type=ACTOR_SYSTEM)
     epoch = datetime.min.replace(tzinfo=UTC)
     events.sort(key=lambda e: as_utc(e["at"]) or epoch)
     return events
@@ -334,7 +398,10 @@ def classify_external(
                                 str(user.get("lastName") or "").strip()) if p)
     if not name:
         return ORIGIN_UNVERIFIED, "", ""
-    return ORIGIN_BAMBOOHR, name[:255], str(user.get("email") or "")[:320]
+    # v2.30.0: a resolved, non-integration modifier proves only who LAST
+    # changed the status - not where the decision was made. Origin stays
+    # unverified; the name is kept as "last modified by" evidence.
+    return ORIGIN_UNVERIFIED, name[:255], str(user.get("email") or "")[:320]
 
 
 # --------------------------------------------------------------------------- #

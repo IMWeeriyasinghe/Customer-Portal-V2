@@ -37,7 +37,7 @@ note carries this row's unique portal reference (``Ref CP-<12 hex>``, derived
 from the row's random correlation id, written by our POST and by nothing
 else). Otherwise a matching final
 status is recorded as confirmed with attribution ``unconfirmed`` and shown
-as "Decided in BambooHR - actor unconfirmed".
+as "Observed via BambooHR sync - approval source unverified" (v2.30.0).
 
 Reconciliation policy (ambiguous outcomes)
 ------------------------------------------
