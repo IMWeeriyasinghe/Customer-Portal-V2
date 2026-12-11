@@ -1685,6 +1685,11 @@
   "label": "Status"
  },
  {
+  "file": "components/admin/SyncHistoryPanel.tsx",
+  "kind": "summary",
+  "label": "Technical detail (redacted)"
+ },
+ {
   "file": "components/admin/SyncSection.tsx",
   "kind": "button",
   "label": "Run sync now"
@@ -1693,6 +1698,11 @@
   "file": "components/admin/SyncSection.tsx",
   "kind": "input:checkbox",
   "label": "Dry run (no writes) Preview changes safely before choosing a live synchronization."
+ },
+ {
+  "file": "components/admin/SyncStatusOverview.tsx",
+  "kind": "button",
+  "label": "Diagnostics"
  },
  {
   "file": "components/admin/SyncStatusOverview.tsx",
