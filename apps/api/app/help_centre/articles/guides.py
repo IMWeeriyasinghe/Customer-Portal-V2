@@ -242,7 +242,8 @@ ARTICLES: tuple[Article, ...] = (
         blocks=(
             Block("steps", "steps", "Find a request", steps=(
                 "Open Leave and go to Recent Requests.",
-                "Search by name, or filter by leave type or status. If you can see more than one client, you "
+                "Search by team member or approver name, or filter by leave type, status or approval source. "
+                "If you can see more than one client, you "
                 "can also filter by client.",
                 "For older requests, select Load full history. This can take longer.",
             )),

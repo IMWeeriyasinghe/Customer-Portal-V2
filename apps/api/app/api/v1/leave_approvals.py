@@ -158,11 +158,15 @@ def _decision_out(
         # The final status is confirmed; the ACTOR only when the ledger holds
         # positive evidence (see app/services/leave_approval.py).
         if latest.actor_attribution == ATTRIBUTION_PORTAL:
-            actor = db.get(User, latest.actor_user_id)
+            # v2.29.0: the immutable snapshot, never the user's current name.
+            actor_name = latest.actor_name
+            if not actor_name:
+                actor = db.get(User, latest.actor_user_id)
+                actor_name = (actor.display_name or actor.email) if actor else None
             return ApprovalDecisionOut(
                 decision=latest.decision,
                 state=latest.state,
-                actor_name=(actor.display_name or actor.email) if actor else None,
+                actor_name=actor_name or None,
                 decided_at=latest.completed_at or latest.decided_at,
                 source="portal",
                 outcome_confirmed=True,

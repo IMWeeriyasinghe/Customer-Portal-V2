@@ -137,6 +137,11 @@
  {
   "file": "components/LeaveView.tsx",
   "kind": "Combobox",
+  "label": "Filter by approval source"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "Combobox",
   "label": "Filter by leave type"
  },
  {
@@ -158,6 +163,11 @@
   "file": "components/LeaveView.tsx",
   "kind": "ReqSortTh",
   "label": "Amount"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "ReqSortTh",
+  "label": "Approval Source / By"
  },
  {
   "file": "components/LeaveView.tsx",
@@ -233,6 +243,11 @@
   "file": "components/LeaveView.tsx",
   "kind": "button",
   "label": "Loading… / Showing last 90 days · Load full history"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
+  "label": "View approval history for …"
  },
  {
   "file": "components/LeaveView.tsx",
@@ -2218,6 +2233,11 @@
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "textarea",
   "label": "Note to BambooHR (optional) /"
+ },
+ {
+  "file": "components/leave/RequestApprovalDrawer.tsx",
+  "kind": "button",
+  "label": "Close"
  },
  {
   "file": "components/services/BrochuresView.tsx",

@@ -589,7 +589,7 @@ function TeamBalancesSection({
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Name or approver…"
+                placeholder="Name…"
                 className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
                 style={{ borderColor: "var(--dt-border-medium)" }}
               />
@@ -1052,7 +1052,7 @@ function RecentRequestsSection({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Name…"
+              placeholder="Name or approver…"
               className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
               style={{ borderColor: "var(--dt-border-medium)" }}
             />
