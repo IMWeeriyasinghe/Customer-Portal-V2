@@ -276,6 +276,21 @@ class Settings(BaseSettings):
     # in this list (an empty list therefore refuses all non-prod writes).
     # In prod a non-empty list also restricts writes to those ids.
     bamboo_leave_writeback_test_request_ids: str = ""
+    # v2.29.0 approval provenance. Off by default: when on, the post-sync
+    # leave approval step reads BambooHR's GET /meta/users (read-only, cached
+    # for BAMBOO_USER_DIRECTORY_TTL_MINUTES) so an externally observed
+    # decision can be classified "bamboohr" with a resolvable approver. Off,
+    # every decision the portal did not verifiably make stays "unverified".
+    bamboo_user_directory_enabled: bool = False
+    bamboo_user_directory_ttl_minutes: int = 360
+    # The BambooHR USER id the portal's API key acts as. A change last made by
+    # this id is the integration itself, never classified as a BambooHR human.
+    bamboo_integration_user_id: str = ""
+    # v2.29.0 DEV acceptance testing: synthetic "[Synthetic]" client,
+    # employees and SYN- requests handled ONLY by a simulated BambooHR client.
+    # Hard-refused in uat/prod regardless of this value
+    # (see app/services/leave_approval_synthetic.py).
+    leave_approval_synthetic_data_enabled: bool = False
 
     # Derived-access (automatic Business Partner / Client Manager) kill
     # switches - all three default OFF in every environment. They are

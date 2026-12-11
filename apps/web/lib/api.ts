@@ -1300,6 +1300,44 @@ export interface RecentRequestRow {
   amount: number;
   units: string;
   duration_days: number;
+  /** v2.29.0: local leave request id (approval history drawer). */
+  request_id?: string | null;
+  /** v2.29.0: approval origin + approver, only for approved / rejected requests. */
+  approval?: ApprovalProvenance | null;
+}
+
+/** v2.29.0 approval origin. Never inferred: "unverified" when there is no positive evidence. */
+export type ApprovalOrigin = "customer_portal" | "bamboohr" | "unverified";
+
+export interface ApprovalProvenance {
+  origin: ApprovalOrigin;
+  origin_label: string;
+  decision: "approve" | "reject" | null;
+  /** Null when not recorded or not visible to this viewer. */
+  approver_name: string | null;
+  /** Internal (administrator) viewers only. */
+  approver_email: string | null;
+  approver_role: string | null;
+  approver_note: string;
+  decided_at: string | null;
+  confirmation: string;
+  synthetic: boolean;
+  synthetic_label: string;
+}
+
+export interface ApprovalHistoryEvent {
+  at: string | null;
+  kind: string;
+  label: string;
+  /** False when the information was never recorded (shown as unavailable). */
+  available: boolean;
+  actor_name?: string | null;
+  actor_email?: string | null;
+  actor_role?: string | null;
+  actor_unavailable_reason?: string | null;
+  note?: string | null;
+  state?: string | null;
+  synthetic?: boolean;
 }
 
 export interface AdminUser {
@@ -2043,6 +2081,11 @@ export interface LeaveApprovalRow {
   request_version: string;
   can_act: boolean;
   decision: LeaveApprovalDecisionInfo | null;
+  provenance?: ApprovalProvenance | null;
+  /** Only on the single-request endpoints. */
+  history?: ApprovalHistoryEvent[] | null;
+  /** DEV synthetic test request - decided by a simulator, BambooHR not changed. */
+  synthetic?: boolean;
 }
 
 export interface LeaveApprovalList {
@@ -2055,6 +2098,9 @@ export interface LeaveApprovalList {
   is_global: boolean;
   clients: LeaveApprovalClient[];
   leave_types: string[];
+  /** False: write-back is disabled here - show the banner, disable Approve/Reject. */
+  writeback_enabled?: boolean;
+  synthetic_enabled?: boolean;
 }
 
 export interface LeaveApprovalListQuery {
@@ -2346,6 +2392,11 @@ export const api = {
     }),
   // days omitted uses the backend's default recent window; pass 0 for
   // full, unbounded history (see LeaveView's "Load full history" action).
+  getRequestApprovalHistory: (auth: AuthHeaders, requestId: string) =>
+    apiFetch<ApprovalHistoryEvent[]>(
+      `/api/v1/leave/requests/${encodeURIComponent(requestId)}/approval-history`,
+      auth,
+    ),
   getRecentRequests: (auth: AuthHeaders, days?: number) =>
     apiFetch<RecentRequestRow[]>(
       `/api/v1/leave/recent-requests${days !== undefined ? `?days=${days}` : ""}`,

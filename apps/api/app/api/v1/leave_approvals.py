@@ -51,7 +51,10 @@ from app.schemas.leave_approvals import (
     LeaveApprovalSummary,
     LeaveDecisionIn,
     LeaveDecisionOut,
+    SyntheticCleanupOut,
+    SyntheticSeedOut,
 )
+from app.services.audit import record_audit_event
 from app.services.leave_approval import (
     ApprovalAuthority,
     DecisionError,
@@ -63,6 +66,20 @@ from app.services.leave_approval import (
     resolve_request_authority,
     resolve_unknown,
     submit_decision,
+)
+from app.services.leave_approval_provenance import (
+    Viewer,
+    history_for_request,
+    is_synthetic,
+    provenance_for_requests,
+)
+from app.services.leave_approval_synthetic import (
+    SYNTHETIC_CLIENT_NAME,
+    SimulatedBambooClient,
+    SyntheticRefused,
+    cleanup_synthetic_data,
+    seed_synthetic_data,
+    synthetic_refusal,
 )
 
 router = APIRouter(prefix="/leave/approvals", tags=["leave-approvals"])
@@ -186,6 +203,12 @@ def _clients_out(
     return primary, out
 
 
+def _viewer(authority: ApprovalAuthority) -> Viewer:
+    """Internal (emails, roles, BambooHR identities) only for the Super
+    Administrator; a customer sees portal approver NAMES under its own clients."""
+    return Viewer(internal=authority.is_super, client_ids=frozenset(authority.per_client))
+
+
 def _row(
     db: Session,
     authority: ApprovalAuthority,
@@ -193,16 +216,29 @@ def _row(
     latest: LeaveApprovalDecision | None,
     *,
     read_only: bool,
+    settings: Settings | None = None,
+    with_history: bool = False,
 ) -> LeaveApprovalRow:
     employee = db.get(Employee, request.employee_id)
     leave_type = db.get(LeaveType, request.leave_type_id)
     current = current_client_ids(db, request.employee_id)
     display = _display_status(request, latest)
+    synthetic = is_synthetic(request.bamboo_request_id)
+    if settings is None:
+        decidable_here = True
+    elif synthetic:
+        decidable_here = synthetic_refusal(settings) is None
+    else:
+        # Write-back off: real requests are shown but never actionable.
+        decidable_here = bool(settings.bamboo_leave_writeback_enabled)
     can_act = (
         not read_only
         and (request.status or "").lower() == STATUS_REQUESTED
         and display in ("pending_approval", "submission_failed")
+        and decidable_here
     )
+    viewer = _viewer(authority)
+    prov = provenance_for_requests(db, [request], viewer).get(request.id)
     primary, clients = _clients_out(db, authority, request, current)
     return LeaveApprovalRow(
         id=request.id,
@@ -222,6 +258,9 @@ def _row(
         request_version=request.request_version or "",
         can_act=can_act,
         decision=_decision_out(db, request, latest),
+        provenance=prov.as_dict() if prov else None,
+        history=history_for_request(db, request, viewer) if with_history else None,
+        synthetic=synthetic,
     )
 
 
@@ -358,7 +397,7 @@ def list_leave_approvals(
     )
 
     return LeaveApprovalListOut(
-        rows=[_row(db, authority, r, latest.get(r.id), read_only=read_only) for r in page_rows],
+        rows=[_row(db, authority, r, latest.get(r.id), read_only=read_only, settings=settings) for r in page_rows],
         total=total,
         page=page,
         page_size=PAGE_SIZE,
@@ -367,6 +406,8 @@ def list_leave_approvals(
         is_global=authority.is_super,
         clients=[ApprovalClientOut(id=c.id, name=c.name) for c in clients],
         leave_types=type_names,
+        writeback_enabled=bool(settings.bamboo_leave_writeback_enabled),
+        synthetic_enabled=synthetic_refusal(settings) is None,
     )
 
 
@@ -435,7 +476,7 @@ def get_leave_approval(
         raise _error("not_authorised", 403, "You are not authorised to review team member leave requests.")
     request, _client_id, _kind = _load_authorised(db, authority, request_id)
     latest = _latest_decisions(db, [request.id]).get(request.id)
-    return _row(db, authority, request, latest, read_only=read_only)
+    return _row(db, authority, request, latest, read_only=read_only, settings=settings, with_history=True)
 
 
 def _require_actionable_caller(
@@ -465,11 +506,16 @@ def decide_leave_request(
 
     def current_row() -> LeaveApprovalRow:
         db.refresh(request)
-        return _row(db, authority, request, _latest_decisions(db, [request.id]).get(request.id), read_only=False)
+        return _row(db, authority, request, _latest_decisions(db, [request.id]).get(request.id), read_only=False,
+                    settings=settings, with_history=True)
 
     if (request.status or "").lower() != STATUS_REQUESTED:
         raise _error("already_handled", 409, "This request has already been handled.", current_row())
-    if bamboo is None:
+    synthetic = is_synthetic(request.bamboo_request_id)
+    if synthetic:
+        # Never the real client: a SYN- request only ever meets the simulator.
+        bamboo = SimulatedBambooClient(db)
+    elif bamboo is None:
         raise _error("bamboo_not_configured", 503, "BambooHR is not configured in this environment.")
     client = db.get(Client, client_id) if client_id else None
     try:
@@ -491,7 +537,10 @@ def decide_leave_request(
         raise _error(exc.code, exc.http_status, exc.message, current_row()) from None
     db.commit()
     row = current_row()
-    if outcome.state == STATE_CONFIRMED:
+    if outcome.state == STATE_CONFIRMED and synthetic:
+        verb = "approved" if body.decision == "approve" else "rejected"
+        message = f"Synthetic test request {verb}. Synthetic test - BambooHR not changed."
+    elif outcome.state == STATE_CONFIRMED:
         verb = "approved" if body.decision == "approve" else "rejected"
         message = f"Leave request {verb}. BambooHR has been updated."
     else:
@@ -511,6 +560,8 @@ def check_leave_decision_status(
 ) -> LeaveApprovalRow:
     authority = _require_actionable_caller(db, settings, real_user, session)
     request, _client_id, _kind = _load_authorised(db, authority, request_id)
+    if is_synthetic(request.bamboo_request_id):
+        bamboo = SimulatedBambooClient(db)
     if bamboo is None:
         raise _error("bamboo_not_configured", 503, "BambooHR is not configured in this environment.")
     try:
@@ -520,4 +571,68 @@ def check_leave_decision_status(
         raise _error("bamboo_unavailable", 503, "BambooHR could not be reached. Try again shortly.") from exc
     db.commit()
     db.refresh(request)
-    return _row(db, authority, request, _latest_decisions(db, [request.id]).get(request.id), read_only=False)
+    return _row(db, authority, request, _latest_decisions(db, [request.id]).get(request.id), read_only=False,
+                    settings=settings, with_history=True)
+
+
+# --------------------------------------------------------------------------- #
+# Synthetic DEV acceptance-test data (v2.29.0) - Portal Administrator only    #
+# --------------------------------------------------------------------------- #
+def _require_synthetic_admin(real_user: User, session: ViewAsSession | None, db: Session) -> None:
+    from app.models.rbac import ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR
+    from app.services.permissions import compute_permissions
+
+    if session is not None:
+        raise _error("view_as_read_only", 403, "Not available while viewing as another user.")
+    roles = compute_permissions(db, real_user).roles
+    if not (ROLE_PORTAL_ADMINISTRATOR in roles or ROLE_PORTAL_SUPER_ADMINISTRATOR in roles):
+        raise _error("not_authorised", 403, "Only a Portal Administrator can manage synthetic test data.")
+
+
+@router.post("/synthetic/seed", response_model=SyntheticSeedOut)
+def seed_synthetic(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    real_user: User = Depends(get_current_user),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
+) -> SyntheticSeedOut:
+    """Creates the "[Synthetic] Leave Approval Demo" data set (idempotent).
+    404 unless synthetic data is allowed here (never in uat/prod)."""
+    if synthetic_refusal(settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    _require_synthetic_admin(real_user, session, db)
+    try:
+        result = seed_synthetic_data(db, settings, actor=real_user)
+    except SyntheticRefused:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found") from None
+    record_audit_event(
+        db, actor_user_id=real_user.id, action="leave_approval.synthetic_seeded",
+        correlation_id=str(uuid.uuid4()), target_type="client", target_id=str(result.client_id),
+        details={"synthetic": True, "employees": result.employees, "requests": result.requests,
+                 "created": result.created},
+        commit=False,
+    )
+    db.commit()
+    return SyntheticSeedOut(client_id=result.client_id, client_name=SYNTHETIC_CLIENT_NAME,
+                            employees=result.employees, requests=result.requests, created=result.created)
+
+
+@router.delete("/synthetic", response_model=SyntheticCleanupOut)
+def cleanup_synthetic(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    real_user: User = Depends(get_current_user),
+    session: ViewAsSession | None = Depends(get_active_view_as_session),
+) -> SyntheticCleanupOut:
+    """Removes every synthetic row. Allowed outside uat/prod even when the
+    flag is off, so leftovers can always be cleaned up."""
+    if synthetic_refusal(settings) == "synthetic_refused_in_environment":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    _require_synthetic_admin(real_user, session, db)
+    removed = cleanup_synthetic_data(db, settings)
+    record_audit_event(
+        db, actor_user_id=real_user.id, action="leave_approval.synthetic_cleaned_up",
+        correlation_id=str(uuid.uuid4()), details={"synthetic": True, "removed": removed}, commit=False,
+    )
+    db.commit()
+    return SyntheticCleanupOut(removed=removed)
