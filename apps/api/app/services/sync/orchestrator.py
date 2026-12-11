@@ -81,6 +81,11 @@ class SyncInput:
 LOCK_LOST_ERROR_PREFIX = "lock_lost"
 
 
+class SyntheticDataPresent(RuntimeError):
+    """v2.30.0: a LIVE sync refused because synthetic leave approval test
+    data exists. Raised before anything is written (no SyncRun row)."""
+
+
 class SyncLockLost(RuntimeError):
     """Raised when the run's lock ownership token no longer holds the lock."""
 
@@ -104,6 +109,13 @@ def run_full_sync(
     """
     if mode not in (MODE_DRY_RUN, MODE_LIVE):
         raise ValueError(f"Unknown sync mode: {mode!r}")
+    if mode == MODE_LIVE:
+        # Server-enforced for EVERY live caller (scheduler, manual trigger,
+        # CLI): never mix real BambooHR data with synthetic test rows.
+        from app.services.leave_approval_synthetic import SYNC_BLOCKED_MESSAGE, synthetic_data_present
+
+        if synthetic_data_present(db):
+            raise SyntheticDataPresent(SYNC_BLOCKED_MESSAGE)
 
     correlation_id = str(uuid.uuid4())
     started_at = datetime.now(UTC)

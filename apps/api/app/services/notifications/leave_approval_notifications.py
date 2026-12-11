@@ -63,6 +63,7 @@ from app.models.leave_approval import (
     NOTIFY_PENDING,
     NOTIFY_SENT,
     NOTIFY_SKIPPED,
+    SYNTHETIC_PREFIX,
     LeaveApprovalNotification,
 )
 from app.models.user import User
@@ -74,6 +75,7 @@ from app.services.leave_approval import (
     employee_display_name,
     employee_is_eligible,
 )
+from app.services.leave_approval_provenance import is_synthetic
 from app.services.mail.transport import (
     LOGO_CID,
     InlineImage,
@@ -164,6 +166,13 @@ def candidate_recipients(db: Session, client_ids: set[uuid.UUID]) -> list[User]:
 
 
 def recipients_for(db: Session, request: LeaveRequest, cache: _AuthorityCache) -> list[User]:
+    """Effective-permission + scoped-relationship recipients (v2.30.0): only
+    users whose own Client User / Client Manager / derived Client Manager
+    relationship authorises them for this employee. The Super Administrator
+    and an ordinary Portal Administrator are never emailed per request (their
+    global access is not a relationship). Synthetic requests have none."""
+    if is_synthetic(request.bamboo_request_id):
+        return []
     employee = db.get(Employee, request.employee_id)
     if not employee_is_eligible(employee):
         return []
@@ -182,7 +191,13 @@ def recipients_for(db: Session, request: LeaveRequest, cache: _AuthorityCache) -
 
 
 def _pending_requests(db: Session) -> list[LeaveRequest]:
-    return db.query(LeaveRequest).filter(LeaveRequest.status == STATUS_REQUESTED).all()
+    # Synthetic test requests can never produce an email (v2.30.0, defence in depth).
+    return (
+        db.query(LeaveRequest)
+        .filter(LeaveRequest.status == STATUS_REQUESTED)
+        .filter(~LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX))
+        .all()
+    )
 
 
 # --------------------------------------------------------------------------- #

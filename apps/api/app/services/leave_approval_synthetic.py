@@ -45,6 +45,7 @@ from app.models.leave import LeaveRequest, LeaveType
 from app.models.leave_approval import (
     ATTRIBUTION_PORTAL,
     ORIGIN_CUSTOMER_PORTAL,
+    SNAPSHOT_SYNTHETIC,
     STATE_CONFIRMED,
     SYNTHETIC_PREFIX,
     LeaveApprovalDecision,
@@ -158,6 +159,36 @@ class SeedResult:
     created: bool
 
 
+SYNC_BLOCKED_MESSAGE = (
+    "Live BambooHR synchronization is blocked while synthetic leave approval test data exists in this "
+    "environment. Remove the synthetic test data first (Leave > Leave Approvals > Remove synthetic test "
+    "data), then run the sync again. Dry runs are still allowed."
+)
+
+
+def synthetic_data_present(db: Session) -> bool:
+    """True while ANY synthetic leave approval row exists (request, employee,
+    leave type or the synthetic client). A live BambooHR sync must not run
+    alongside it (v2.30.0) - see app/services/sync/orchestrator.py."""
+    if db.query(LeaveRequest.id).filter(LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX)).first():
+        return True
+    if db.query(Employee.id).filter(Employee.bamboo_employee_id.startswith(SYNTHETIC_PREFIX)).first():
+        return True
+    if db.query(LeaveType.id).filter(LeaveType.bamboo_type_id == SYNTHETIC_TYPE_ID).first():
+        return True
+    return synthetic_client(db) is not None
+
+
+def synthetic_counts(db: Session) -> dict[str, int]:
+    """Separate, clearly labelled synthetic counts (never mixed into genuine ones)."""
+    base = db.query(LeaveRequest).filter(LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX))
+    return {
+        "pending": base.filter(LeaveRequest.status == "requested").count(),
+        "approved": base.filter(LeaveRequest.status == "approved").count(),
+        "rejected": base.filter(LeaveRequest.status.in_(("denied", "declined"))).count(),
+    }
+
+
 def synthetic_client(db: Session) -> Client | None:
     return db.query(Client).filter(Client.source_key == SYNTHETIC_CLIENT_KEY).one_or_none()
 
@@ -230,6 +261,7 @@ def seed_synthetic_data(db: Session, settings: Settings, *, actor: User) -> Seed
                 decided_at=decided, completed_at=decided, actor_attribution=ATTRIBUTION_PORTAL,
                 origin=ORIGIN_CUSTOMER_PORTAL, actor_name=SYNTHETIC_APPROVER_NAME,
                 actor_email=SYNTHETIC_APPROVER_EMAIL, integration_actor=SYNTHETIC_INTEGRATION_USER,
+                actor_snapshot_source=SNAPSHOT_SYNTHETIC,
             ))
     db.flush()
     return SeedResult(client.id, len(employees), count, True)
@@ -287,11 +319,14 @@ def cleanup_synthetic_data(db: Session, settings: Settings) -> dict[str, int]:
 
 
 __all__ = [
+    "SYNC_BLOCKED_MESSAGE",
     "SYNTHETIC_CLIENT_NAME",
     "SimulatedBambooClient",
     "SyntheticRefused",
     "cleanup_synthetic_data",
     "seed_synthetic_data",
     "synthetic_client",
+    "synthetic_counts",
+    "synthetic_data_present",
     "synthetic_refusal",
 ]

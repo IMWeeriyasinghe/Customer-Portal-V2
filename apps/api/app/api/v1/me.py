@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Request, status
-from sqlalchemy import true
+from sqlalchemy import or_, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -18,6 +18,7 @@ from app.core.db import get_db
 from app.models.assignment import DIJI_CS
 from app.models.client import Client
 from app.models.employee import Employee
+from app.models.leave_approval import SYNTHETIC_PREFIX
 from app.models.user import User
 from app.models.view_as import TARGET_KIND_PROSPECTIVE, ViewAsSession
 from app.repositories.announcement_reads import mark_announcements_read, read_announcement_ids
@@ -34,6 +35,7 @@ from app.schemas.whats_new import (
 from app.services.client_services import client_services_for_me
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.leave_approval import can_approve_leave
+from app.services.leave_approval_synthetic import SYNTHETIC_CLIENT_KEY
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 from app.services.user_sessions import end_session
@@ -90,8 +92,19 @@ def read_me(
         # represented by is_portal_admin=True, not by a populated set) -
         # for a real dashboard total, an admin's counts must reflect every
         # active client/employee, not the literal (empty) scope set.
-        visible_client_count = db.query(Client).filter(Client.is_active == true()).count()
-        employee_count_query = db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+        # v2.30.0: synthetic leave approval test rows are never counted.
+        visible_client_count = (
+            db.query(Client)
+            .filter(
+                Client.is_active == true(),
+                or_(Client.source_key.is_(None), Client.source_key != SYNTHETIC_CLIENT_KEY),
+            )
+            .count()
+        )
+        employee_count_query = db.query(Employee).filter(
+            Employee.status == ACTIVE_STATUS_CANONICAL,
+            ~Employee.bamboo_employee_id.startswith(SYNTHETIC_PREFIX),
+        )
         if scope.excluded_employee_ids:
             # v2.28.0 (CP-02): Back of House employees are not counted for
             # an administrator without employees.back_of_house.view.
@@ -111,7 +124,11 @@ def read_me(
             0
             if not scope.visible_employee_ids
             else db.query(Employee.id)
-            .filter(Employee.id.in_(scope.visible_employee_ids), Employee.status == ACTIVE_STATUS_CANONICAL)
+            .filter(
+                Employee.id.in_(scope.visible_employee_ids),
+                Employee.status == ACTIVE_STATUS_CANONICAL,
+                ~Employee.bamboo_employee_id.startswith(SYNTHETIC_PREFIX),
+            )
             .count()
         )
         # Contextual metric (never an authorization grant - see

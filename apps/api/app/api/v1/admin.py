@@ -6258,6 +6258,14 @@ def trigger_sync_run(
             detail="Live BambooHR synchronization is disabled on this server (ENABLE_BAMBOO_SYNC_WRITES=false).",
         )
 
+    # v2.30.0: a live run is refused while synthetic leave approval test
+    # data exists (also enforced in run_full_sync). Dry runs proceed.
+    if not payload.dry_run:
+        from app.services.leave_approval_synthetic import SYNC_BLOCKED_MESSAGE, synthetic_data_present
+
+        if synthetic_data_present(db):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=SYNC_BLOCKED_MESSAGE)
+
     # Mutual exclusion with the scheduled 6-hourly sync (app/services/
     # scheduler.py) and with any other concurrent manual trigger - never
     # blocks/waits, so a 409 here means "try again shortly", not "hung".

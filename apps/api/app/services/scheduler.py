@@ -277,6 +277,16 @@ def run_scheduled_sync() -> None:
 
         client = BambooHRClient(company_domain=settings.bamboo_company_domain, api_key=settings.bamboo_api_key)
         try:
+            if settings.enable_bamboo_sync_writes:
+                from app.services.leave_approval_synthetic import synthetic_data_present
+
+                if synthetic_data_present(db):
+                    # v2.30.0: never a live sync alongside synthetic test data.
+                    logger.warning(
+                        "Scheduled BambooHR sync skipped (pid=%s): synthetic leave approval test data exists "
+                        "- remove it before live synchronization can run.", pid,
+                    )
+                    return
             try:
                 sync_input, _report = build_sync_input(client, db)
             except BambooHRError as exc:
