@@ -1835,7 +1835,11 @@ export interface SyncRun {
   started_at: string;
   completed_at: string | null;
   step_results: Record<string, unknown>;
+  /** v2.30.0: a display-safe summary (never the raw stored exception). */
   sanitized_error: string;
+  error_summary?: string | null;
+  /** Redacted raw detail - only returned to sync.run holders. */
+  error_detail?: string | null;
 }
 
 /** One run as summarised by GET /admin/sync-status (all times UTC ISO "...Z"). */
@@ -1863,6 +1867,8 @@ export interface SyncStatus {
   config_fallback: boolean;
   schedule_description: string;
   effective_schedule_description: string;
+  /** v2.30.0: cadence only, e.g. "Every 30 minutes" (effective config, even when paused). */
+  refresh_frequency?: string;
   next_run_at: string | null;
   previous_scheduled_at: string | null;
   delayed: boolean;
