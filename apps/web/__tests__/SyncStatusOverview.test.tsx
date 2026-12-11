@@ -226,10 +226,10 @@ describe("SyncStatusOverview", () => {
     expect(screen.getByTestId("sync-state")).toHaveTextContent("On schedule");
     expect(screen.getByTestId("sync-health")).toHaveTextContent("Healthy");
     expect(screen.queryByTestId("sync-state-detail")).toBeNull();
-    const toggle = screen.getByRole("button", { name: /Diagnostics/ });
+    const toggle = screen.getByRole("button", { name: "Diagnostics" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("sync-diagnostics")).not.toBeVisible();
-    expect(toggle).toHaveTextContent("Earlier failure since resolved");
+    expect(screen.getByTestId("sync-historical-note")).toHaveTextContent("Earlier failure since resolved");
     await act(async () => {
       fireEvent.click(toggle);
     });

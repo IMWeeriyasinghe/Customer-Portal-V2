@@ -354,7 +354,7 @@ export function SyncStatusOverview({
             )
           }
         >
-          <span className="font-mono tabular-nums" aria-live="off" data-testid="sync-countdown">
+          <span className={nextRunMs !== null ? "font-mono tabular-nums" : ""} aria-live="off" data-testid="sync-countdown">
             {countdown}
           </span>
           {srRemaining ? (
@@ -409,24 +409,28 @@ export function SyncStatusOverview({
       </dl>
 
       <div className="mt-3 border-t pt-2" style={{ borderColor: "var(--dt-border-base)" }}>
-        <button
-          type="button"
-          className="flex w-full items-center justify-between rounded-md py-1 text-left text-sm font-medium text-[var(--dt-text-primary)] focus-visible:outline focus-visible:outline-2"
-          aria-expanded={diagnosticsOpen}
-          aria-controls={diagId}
-          onClick={() => setDiagOpen(!diagnosticsOpen)}
-          data-testid="sync-diagnostics-toggle"
-        >
-          <span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-md py-1 text-left text-sm font-medium text-[var(--dt-text-primary)] focus-visible:outline focus-visible:outline-2"
+            aria-expanded={diagnosticsOpen}
+            aria-controls={diagId}
+            onClick={() => setDiagOpen(!diagnosticsOpen)}
+            data-testid="sync-diagnostics-toggle"
+          >
             Diagnostics
-            {failureIsHistorical ? (
-              <span className="ml-2 text-xs font-normal text-[var(--dt-text-muted)]">Earlier failure since resolved</span>
-            ) : null}
+          </button>
+          <span aria-hidden="true" className="text-xs text-[var(--dt-text-muted)]">
+            {diagnosticsOpen ? "▴" : "▾"}
           </span>
-          <span aria-hidden="true">{diagnosticsOpen ? "▴" : "▾"}</span>
-        </button>
+          {failureIsHistorical ? (
+            <span className="text-xs text-[var(--dt-text-muted)]" data-testid="sync-historical-note">
+              Earlier failure since resolved
+            </span>
+          ) : null}
+        </div>
         <div id={diagId} hidden={!diagnosticsOpen} data-testid="sync-diagnostics">
-          <dl className="divide-y" style={{ borderColor: "var(--dt-border-base)" }}>
+          <dl className="divide-y divide-slate-100">
             <DiagRow label="Last attempted" run={status.last_attempt} empty="No sync runs recorded yet." testId="sync-last-attempt" />
             <DiagRow label="Last dry run" run={status.last_dry_run} empty="No dry runs recorded." testId="sync-last-dry" />
             <DiagRow
