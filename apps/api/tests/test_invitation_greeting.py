@@ -36,10 +36,22 @@ def test_greeting_derived_from_email(email, expected):
 @pytest.mark.parametrize(
     "email",
     [
-        "info@example.com", "accounts@example.com", "support@example.com", "admin@example.com",
-        "sales@example.com", "hello@example.com", "noreply@example.com", "no-reply@example.com",
-        "team@example.com", "office@example.com", "contact@example.com", "billing@example.com",
-        "hr@example.com", "INFO@example.com", "support+portal@example.com", "info.desk@example.com",
+        "info@example.com",
+        "accounts@example.com",
+        "support@example.com",
+        "admin@example.com",
+        "sales@example.com",
+        "hello@example.com",
+        "noreply@example.com",
+        "no-reply@example.com",
+        "team@example.com",
+        "office@example.com",
+        "contact@example.com",
+        "billing@example.com",
+        "hr@example.com",
+        "INFO@example.com",
+        "support+portal@example.com",
+        "info.desk@example.com",
     ],
 )
 def test_generic_mailboxes_get_hello(email):
@@ -48,9 +60,21 @@ def test_generic_mailboxes_get_hello(email):
 
 @pytest.mark.parametrize(
     "email",
-    [None, "", "   ", "no-at-sign", "@example.com", "a@b@c.com", "user@", "j.smith@example.com",
-     "123.456@example.com", "x_y@example.com", "+tag@example.com", ".lead@example.com",
-     "<script>@example.com"],
+    [
+        None,
+        "",
+        "   ",
+        "no-at-sign",
+        "@example.com",
+        "a@b@c.com",
+        "user@",
+        "j.smith@example.com",
+        "123.456@example.com",
+        "x_y@example.com",
+        "+tag@example.com",
+        ".lead@example.com",
+        "<script>@example.com",
+    ],
 )
 def test_missing_or_malformed_gets_hello(email):
     assert resolve_invitation_greeting(email=email) == "Hello,"
@@ -58,9 +82,7 @@ def test_missing_or_malformed_gets_hello(email):
 
 def test_existing_first_name_wins_over_email():
     assert resolve_invitation_greeting(email="ywd@example.com", first_name="Yasiru") == "Dear Yasiru,"
-    assert resolve_invitation_greeting(email="info@example.com", first_name="Julie-Anne") == (
-        "Dear Julie-Anne,"
-    )
+    assert resolve_invitation_greeting(email="info@example.com", first_name="Julie-Anne") == ("Dear Julie-Anne,")
     # normalised case for an all-lower/all-upper stored value; mixed case kept as recorded
     assert resolve_first_name(email="", first_name="peter") == "Peter"
     assert resolve_first_name(email="", first_name="McKenzie") == "McKenzie"
@@ -97,7 +119,8 @@ def test_rendered_generic_mailbox_says_hello():
 def test_greeting_is_html_escaped():
     # The resolver rejects markup in a first name, so it can never be rendered...
     _s, html_body, _t = render_invitation_email(
-        recipient_email="x@example.com", first_name="<script>alert(1)</script>",
+        recipient_email="x@example.com",
+        first_name="<script>alert(1)</script>",
         portal_url="https://portal.example.com",
     )
     assert "<script>" not in html_body

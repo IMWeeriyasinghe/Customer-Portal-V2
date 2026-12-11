@@ -25,20 +25,76 @@ FALLBACK_GREETING = "Hello,"
 # Shared / role mailboxes that must never be addressed as a person.
 GENERIC_MAILBOXES: frozenset[str] = frozenset(
     {
-        "accounts", "account", "accounting", "admin", "administrator", "billing", "bookings",
-        "careers", "contact", "contactus", "customerservice", "customerservices", "enquiries",
-        "enquiry", "finance", "hello", "help", "helpdesk", "hr", "info", "information", "it",
-        "jobs", "mail", "marketing", "media", "no-reply", "noreply", "do-not-reply",
-        "donotreply", "office", "operations", "ops", "orders", "payroll", "postmaster",
-        "reception", "recruitment", "sales", "service", "services", "support", "team", "test",
-        "webmaster", "general", "events", "feedback", "privacy", "security", "legal",
-        "purchasing", "procurement", "invoices", "ap", "ar", "it-support", "itsupport",
-        "frontdesk", "studio", "hq", "staff", "all", "everyone", "noc",
+        "accounts",
+        "account",
+        "accounting",
+        "admin",
+        "administrator",
+        "billing",
+        "bookings",
+        "careers",
+        "contact",
+        "contactus",
+        "customerservice",
+        "customerservices",
+        "enquiries",
+        "enquiry",
+        "finance",
+        "hello",
+        "help",
+        "helpdesk",
+        "hr",
+        "info",
+        "information",
+        "it",
+        "jobs",
+        "mail",
+        "marketing",
+        "media",
+        "no-reply",
+        "noreply",
+        "do-not-reply",
+        "donotreply",
+        "office",
+        "operations",
+        "ops",
+        "orders",
+        "payroll",
+        "postmaster",
+        "reception",
+        "recruitment",
+        "sales",
+        "service",
+        "services",
+        "support",
+        "team",
+        "test",
+        "webmaster",
+        "general",
+        "events",
+        "feedback",
+        "privacy",
+        "security",
+        "legal",
+        "purchasing",
+        "procurement",
+        "invoices",
+        "ap",
+        "ar",
+        "it-support",
+        "itsupport",
+        "frontdesk",
+        "studio",
+        "hq",
+        "staff",
+        "all",
+        "everyone",
+        "noc",
     }
 )
 
 # Letters (any script) optionally joined by single hyphens / apostrophes.
-_NAME_RE = re.compile(r"^[^\W\d_]+(?:['’-][^\W\d_]+)*$")
+_NAME_RE = re.compile(r"^[^\W\d_]+(?:['\u2019-][^\W\d_]+)*$")
 
 
 def _capitalise(name: str) -> str:
@@ -47,7 +103,7 @@ def _capitalise(name: str) -> str:
     upper_next = True
     for ch in name:
         out.append(ch.upper() if upper_next else ch.lower())
-        upper_next = ch in "-'’"
+        upper_next = ch in "-'\u2019"
     return "".join(out)
 
 
