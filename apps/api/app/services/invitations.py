@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import true
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -226,3 +226,28 @@ __all__ = [
     "record_first_login",
     "resend_is_in_cooldown",
 ]
+
+
+def local_first_name_for(db: Session, email: str) -> str | None:
+    """A reliable first name for an invitation greeting, read only from data
+    already held locally (no Graph / Entra / BambooHR call): the synced
+    employee whose work email is exactly this address - when exactly one
+    matches - contributes a single-part preferred name, else the legal first
+    name. Anything else returns None and the greeting falls back to the
+    email-derived name (the shared greeting resolver in the mail package)."""
+    normalized = normalize_email(email or "")
+    if not normalized:
+        return None
+    rows = db.execute(
+        select(Employee.preferred_name, Employee.first_name)
+        .where(func.lower(func.trim(Employee.work_email)) == normalized)
+        .limit(2)
+    ).all()
+    if len(rows) != 1:
+        return None
+    preferred, first = rows[0]
+    preferred = " ".join((preferred or "").split())
+    if preferred and " " not in preferred:
+        return preferred
+    first = " ".join((first or "").split())
+    return first or None

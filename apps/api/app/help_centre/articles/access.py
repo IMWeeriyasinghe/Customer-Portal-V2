@@ -580,7 +580,7 @@ ARTICLES: tuple[Article, ...] = (
             "email an invitation", "send someone an invite", "cancel an invitation",
             "reopen a revoked invitation", "see the invitation email before sending",
             "send the invite again", "withdraw an invitation", "invite someone to the portal",
-            "add an invitation",
+            "add an invitation", "invitation greeting", "dear first name",
         ),
         questions=("How do I send a portal invitation?", "How do I preview an invitation?",
                    "Does adding an invitation send an email?", "What does Entra B2B invite do?"),
@@ -620,6 +620,13 @@ ARTICLES: tuple[Article, ...] = (
             Block(
                 "invitation-preview-figure", "figure", "See it on screen", figure_id="invitation-preview",
             ),
+            Block("greeting", "note", "How the email greets the person", paragraphs=(
+                "The email opens with Dear and the person's first name, for example Dear Yasiru. The portal "
+                "uses a first name it already holds for that email address. Otherwise it takes the first "
+                "name from the part of the email address before the @ and the first dot.",
+                "Shared mailboxes such as info, accounts, support or admin, and addresses without a clear "
+                "first name, get Hello instead. Preview shows exactly the greeting that will be sent.",
+            )),
             Block("separate", "note", "Four separate checks", paragraphs=(
                 "Entra match, invitation status, delivery status and portal access are separate. A sent "
                 "status records the portal's sending result. It does not prove that the email reached the "

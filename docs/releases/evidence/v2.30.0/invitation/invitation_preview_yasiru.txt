@@ -1,0 +1,15 @@
+Subject: [DEV TEST] You're invited to the Dijital Team Customer Portal
+
+This is a non-production test invitation. Do not forward this email outside Dijital Team.
+
+Welcome to the Dijital Team Customer Portal
+
+Dear Yasiru,
+
+You've been invited to access the Dijital Team Customer Portal, your secure space for information and services shared with you by Dijital Team.
+
+Sign in with your Microsoft account - or your Google account as a guest - to access the portal. There is no separate portal password to create.
+
+Access the Customer Portal: https://customerportal-dev.dijitalteam.com
+
+This invitation was sent by an authorised portal administrator. If you were not expecting it, you can safely ignore this email.

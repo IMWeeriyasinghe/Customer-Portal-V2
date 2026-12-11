@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.core.config import Settings, get_settings
+from app.services.mail.greeting import resolve_invitation_greeting
 
 logger = logging.getLogger(__name__)
 
@@ -420,7 +421,8 @@ def logo_data_uri() -> str:
 
 def render_invitation_email(
     *,
-    recipient_name: str,
+    recipient_email: str,
+    first_name: str | None = None,
     portal_url: str,
     environment: str = "",
     logo_src: str | None = None,
@@ -435,8 +437,13 @@ def render_invitation_email(
     inline ``cid:`` attachment used in the delivered email; the preview
     endpoint passes a ``data:`` URI so the logo renders in the browser. All
     recipient-derived values are HTML-escaped.
+
+    The salutation comes from the one shared resolver
+    (``app.services.mail.greeting``): ``"Dear <First>,"`` from a known local
+    ``first_name`` or the email local part, else ``"Hello,"``.
     """
-    safe_name = html.escape(recipient_name or "there")
+    greeting = resolve_invitation_greeting(email=recipient_email, first_name=first_name)
+    safe_greeting = html.escape(greeting)
     safe_url = html.escape(portal_url, quote=True)
     safe_logo_src = html.escape(logo_src or f"cid:{LOGO_CID}", quote=True)
     prefix, banner = _env_marker(environment)
@@ -482,7 +489,7 @@ def render_invitation_email(
     text-transform:uppercase;letter-spacing:1px;">Your portal access is ready</div>
   <h1 style="margin:8px 0 12px;font-size:24px;line-height:30px;color:#0f0b0a;font-weight:600;">
     Welcome to the {BRAND_NAME}</h1>
-  <p style="margin:0 0 8px;font-size:15px;line-height:23px;color:#344054;">Hi {safe_name},</p>
+  <p style="margin:0 0 8px;font-size:15px;line-height:23px;color:#344054;">{safe_greeting}</p>
   <p style="margin:0;font-size:15px;line-height:23px;color:#4d586b;">
     You've been invited to access the <strong style="color:#0f0b0a;">{BRAND_NAME}</strong>, your secure
     space for information and services shared with you by Dijital Team.</p>
@@ -521,7 +528,7 @@ def render_invitation_email(
     text_body = (
         f"{banner_text}"
         f"Welcome to the {BRAND_NAME}\n\n"
-        f"Hi {recipient_name or 'there'},\n\n"
+        f"{greeting}\n\n"
         f"You've been invited to access the {BRAND_NAME}, your secure space for information "
         "and services shared with you by Dijital Team.\n\n"
         "Sign in with your Microsoft account - or your Google account as a guest - to access the "

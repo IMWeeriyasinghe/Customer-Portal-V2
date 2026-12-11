@@ -7,6 +7,7 @@ from app.services.content_applicability import Applicability
 
 _BROCHURES = Applicability(client_services=(SERVICE_BROCHURES,))
 _MERCH = Applicability(client_services=(SERVICE_MERCHANDISE,))
+_BROCHURES_SUPER = Applicability(client_services=(SERVICE_BROCHURES,), roles=(ROLE_PORTAL_SUPER_ADMINISTRATOR,))
 _MERCH_SUPER = Applicability(client_services=(SERVICE_MERCHANDISE,), roles=(ROLE_PORTAL_SUPER_ADMINISTRATOR,))
 
 ARTICLES: tuple[Article, ...] = (
@@ -310,11 +311,13 @@ ARTICLES: tuple[Article, ...] = (
         keywords=(
             "brochure", "download a document", "client documents", "company documents",
             "external link", "open link", "all clients", "shared resource",
+            "audience filter", "super administrator documents",
         ),
         synonyms=(
             "open a company document", "read a brochure", "find a document", "shared documents",
             "save a pdf", "documents from dijital team", "view a shared file", "company brochures",
             "information documents", "open an external link", "resource for all users",
+            "documents for every client", "filter documents by client",
         ),
         questions=(
             "How do I download a document?",
@@ -333,6 +336,19 @@ ARTICLES: tuple[Article, ...] = (
                 "For an external link, select Open Link — it opens in a new tab.",
             )),
             Block("brochures-figure", "figure", "See it on screen", figure_id="brochures"),
+            Block(
+                "super-administrator", "note", "Viewing as a Portal Super Administrator",
+                paragraphs=(
+                    "A Portal Super Administrator has no client of their own, so Brochures & Documents shows the "
+                    "documents for every active client, plus those shared with All Clients.",
+                    "Use the Client list to show one client's documents, and the Audience list to show only "
+                    "Client-specific documents or only those for All users. Nothing is chosen for you, and the "
+                    "filters do not give you or anyone else a client relationship.",
+                    "During View-As you see exactly what the person you are viewing as sees, and you cannot "
+                    "change anything.",
+                ),
+                applies=_BROCHURES_SUPER,
+            ),
             Block("access", "note", "What you can see", paragraphs=(
                 "Documents shared with All Clients are visible to all portal users. "
                 "Client-specific documents are shown only for the client organisations you are eligible to view.",
