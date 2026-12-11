@@ -64,8 +64,14 @@ def test_prod_every_thirty_minutes(seeded):
 def test_other_descriptions():
     assert _describe(bamboo_sync_cron_hour="3", bamboo_sync_cron_minute="15") == "Daily at 03:15 UTC"
     assert _describe(bamboo_sync_cron_hour="*", bamboo_sync_cron_minute="0") == "Every hour (UTC)"
-    assert _describe(bamboo_sync_cron_hour="1,9", bamboo_sync_cron_minute="0") == "2 times a day at 01:00 and 09:00 UTC"
-    assert _describe(bamboo_sync_cron_hour="*", bamboo_sync_cron_minute="15,45") == "Every 30 minutes (from :15 past the hour)"
+    assert (
+        _describe(bamboo_sync_cron_hour="1,9", bamboo_sync_cron_minute="0")
+        == "2 times a day at 01:00 and 09:00 UTC"
+    )
+    assert (
+        _describe(bamboo_sync_cron_hour="*", bamboo_sync_cron_minute="15,45")
+        == "Every 30 minutes (from :15 past the hour)"
+    )
 
 
 def test_next_run_crosses_midnight_utc(seeded):
@@ -74,9 +80,9 @@ def test_next_run_crosses_midnight_utc(seeded):
     assert status["next_run_at"] == "2027-01-01T00:00:00Z"
     early = datetime(2027, 1, 1, 0, 20, tzinfo=UTC)
     prod = _settings(bamboo_sync_cron_hour="*", bamboo_sync_cron_minute="0,30")
-    assert compute_sync_status(seeded["db"], prod, now=datetime(2026, 12, 31, 23, 45, tzinfo=UTC))["next_run_at"] == (
-        "2027-01-01T00:00:00Z"
-    )
+    assert compute_sync_status(seeded["db"], prod, now=datetime(2026, 12, 31, 23, 45, tzinfo=UTC))[
+        "next_run_at"
+    ] == ("2027-01-01T00:00:00Z")
     # previous slot looks back across midnight too
     assert compute_sync_status(seeded["db"], _settings(bamboo_sync_cron_hour="18"), now=early)[
         "previous_scheduled_at"

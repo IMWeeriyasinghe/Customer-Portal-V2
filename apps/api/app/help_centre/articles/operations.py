@@ -500,7 +500,8 @@ ARTICLES: tuple[Article, ...] = (
                         "The latest run of any kind, with the last outcome and how long the last finished run "
                         "took.",
                     ),
-                    Entry("Last dry run and Last failed sync", "The latest dry run, and the latest failed run with "
+                    Entry("Last dry run and Last failed sync",
+                          "The latest dry run, and the latest failed run with "
                           "its error."),
                     Entry(
                         "Delayed",

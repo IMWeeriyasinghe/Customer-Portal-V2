@@ -38,8 +38,10 @@ from app.models.rbac import (
     PERM_MERCHANDISE_CATALOGUE_MANAGE,
     PERM_MERCHANDISE_CATALOGUE_VIEW,
     PERM_MERCHANDISE_REQUESTS_MANAGE,
+    PERM_MERCHANDISE_REQUESTS_SUBMIT,
     PERM_MERCHANDISE_REQUESTS_VIEW,
     PERM_PORTAL_INVITATIONS_MANAGE,
+    PERM_SYNC_VIEW,
     PERM_TEAM_ASSIGNMENTS_MANAGE,
     PERM_TEAM_ASSIGNMENTS_VIEW,
 )
@@ -54,6 +56,61 @@ _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.29.0",
+        title="Approval source, sync overview and Super Administrator requests",
+        summary="See who approved leave and where, and when your data was last refreshed.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.29.0-approval-source",
+                title="See who approved leave",
+                description=(
+                    "Leave requests now show where a decision was made (in the portal, in the HR system, or "
+                    "source unverified) and who made it, when that is known. Open History on a request in "
+                    "Recent Requests to see what happened, in order. When portal decisions are turned off, "
+                    "Leave Approvals says so and Approve and Reject are disabled."
+                ),
+                category="leave",
+                icon="check",
+                applies=Applicability(any_permissions=(PERM_LEAVE_VIEW,)),
+                route="/leave",
+                doc_section_id="leave-approvals",
+            ),
+            Feature(
+                id="wn-2.29.0-sync-overview",
+                title="Data Synchronisation overview",
+                description=(
+                    "Data Synchronisation now opens with an overview: how often team data refreshes (or that it "
+                    "is paused), when the next refresh is due with a live countdown, the last successful "
+                    "data refresh, and any running, failed or delayed sync. Times show in your local time "
+                    "with UTC alongside."
+                ),
+                category="management",
+                icon="calendar",
+                applies=Applicability(any_permissions=(PERM_SYNC_VIEW,)),
+                doc_section_id="data-synchronization",
+            ),
+            Feature(
+                id="wn-2.29.0-super-admin-merchandise",
+                title="Super Administrators can request merchandise for a client",
+                description=(
+                    "Portal Super Administrators can now submit Merchandise Requests. Choose the client on "
+                    "the New Request form; nothing is pre-selected, and the request is recorded against that "
+                    "client under your own name."
+                ),
+                category="merchandise",
+                icon="gift",
+                applies=Applicability(
+                    roles=("portal_super_administrator",),
+                    any_permissions=(PERM_MERCHANDISE_REQUESTS_SUBMIT,),
+                    requires_settings=_MERCH_ON,
+                ),
+                route="/services/merchandise",
+                doc_section_id="merchandise-request",
+            ),
+        ),
+    ),
     Release(
         version="2.28.0",
         title="Team Member Leave Approval and Portal Super Administrator",
