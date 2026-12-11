@@ -205,8 +205,9 @@ def get_recent_requests(
 def _viewer(scope: Scope) -> Viewer:
     """Portal Administrators are internal (approver email/role, BambooHR user
     identity); everyone else sees portal approver names under their own
-    visible clients only."""
-    return Viewer(internal=bool(scope.is_portal_admin), client_ids=frozenset(scope.visible_client_ids))
+    visible clients only. (v2.30.0) `full_admin`, not the raw column, so a
+    role-only Portal (Super) Administrator is treated as an administrator."""
+    return Viewer(internal=scope.full_admin, client_ids=frozenset(scope.visible_client_ids))
 
 
 @router.get("/requests/{request_id}/approval-history", response_model=list[ApprovalHistoryEvent])

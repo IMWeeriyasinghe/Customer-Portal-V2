@@ -388,6 +388,11 @@ export interface ClientDocumentGroup {
   documents: ClientDocument[];
 }
 
+export interface ClientDocumentFilters {
+  global_view: boolean;
+  clients: { id: string; name: string }[];
+}
+
 export interface AdminClientDocument {
   id: string;
   client_id: string | null;
@@ -2809,7 +2814,20 @@ export const api = {
       body: { hubspot_ticket_id: hubspotTicketId, note },
     }),
   // ---- Client Services: brochures & documents (v2.16.0) ----
-  listClientDocuments: (auth: AuthHeaders) => apiFetch<ClientDocumentGroup[]>("/api/v1/client-documents", auth),
+  listClientDocuments: (
+    auth: AuthHeaders,
+    opts: { clientId?: string; audience?: "client_specific" | "all_clients" } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (opts.clientId) p.set("client_id", opts.clientId);
+    if (opts.audience) p.set("audience", opts.audience);
+    const qs = p.toString();
+    return apiFetch<ClientDocumentGroup[]>(`/api/v1/client-documents${qs ? `?${qs}` : ""}`, auth);
+  },
+  // v2.30.0: client options for the customer-side filter; global_view is true
+  // only for a Portal Super Administrator (effective, View-As-aware identity).
+  listClientDocumentFilters: (auth: AuthHeaders) =>
+    apiFetch<ClientDocumentFilters>("/api/v1/client-documents/filters", auth),
   getClientDocumentBlob: (auth: AuthHeaders, id: string, disposition: "inline" | "attachment") =>
     apiFetchBlob(`/api/v1/client-documents/${id}/content?disposition=${disposition}`, auth),
   listAdminClientDocuments: (

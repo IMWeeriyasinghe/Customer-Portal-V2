@@ -69,3 +69,12 @@ class ClientDocumentMetadataUpdate(BaseModel):
 class DocumentClientOption(BaseModel):
     id: uuid.UUID
     name: str
+
+
+class ClientDocumentFiltersOut(BaseModel):
+    """(v2.30.0) Client options for the customer-side Brochures & Documents
+    filter. ``global_view`` is True only for a Portal Super Administrator
+    (effective identity), whose list spans every active external client."""
+
+    global_view: bool = False
+    clients: list[DocumentClientOption] = []

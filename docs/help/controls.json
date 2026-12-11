@@ -2272,6 +2272,11 @@
  {
   "file": "components/services/BrochuresView.tsx",
   "kind": "select",
+  "label": "Audience"
+ },
+ {
+  "file": "components/services/BrochuresView.tsx",
+  "kind": "select",
   "label": "Client"
  },
  {

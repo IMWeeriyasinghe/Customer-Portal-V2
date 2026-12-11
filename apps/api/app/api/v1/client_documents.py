@@ -58,7 +58,7 @@ from datetime import UTC, datetime
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import false, func, or_, true
+from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -82,13 +82,14 @@ from app.models.user import User
 from app.schemas.client_documents import (
     AdminClientDocumentOut,
     AdminClientDocumentPage,
+    ClientDocumentFiltersOut,
     ClientDocumentGroupOut,
     ClientDocumentMetadataUpdate,
     ClientDocumentOut,
     DocumentClientOption,
 )
 from app.services.audit import record_audit_event
-from app.services.client_services import document_eligible_client_ids
+from app.services.client_services import document_eligible_client_ids, documents_global_view
 from app.services.content_storage import get_document_storage
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.permissions import PermissionSet
@@ -334,9 +335,35 @@ def _doc_to_client_out(d: ClientDocument) -> ClientDocumentOut:
 # --------------------------------------------------------------------------- #
 # Client-facing (read-only)                                                   #
 # --------------------------------------------------------------------------- #
+@router.get("/filters", response_model=ClientDocumentFiltersOut)
+def list_my_client_document_filters(
+    scope: Scope = Depends(get_scope),
+    permissions: PermissionSet = Depends(get_client_service_permissions),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ClientDocumentFiltersOut:
+    """(v2.30.0) The clients this (effective, View-As-aware) user may filter
+    Brochures & Documents by - the same eligibility rule the list and
+    content endpoints enforce."""
+    _require_enabled(settings)
+    eligible = document_eligible_client_ids(db, scope, permissions, settings)
+    rows = (
+        db.query(Client.id, Client.name).filter(Client.id.in_(eligible)).order_by(Client.name).all()
+        if eligible
+        else []
+    )
+    return ClientDocumentFiltersOut(
+        global_view=bool(eligible) and documents_global_view(permissions),
+        clients=[DocumentClientOption(id=r.id, name=r.name) for r in rows],
+    )
+
+
 @router.get("", response_model=list[ClientDocumentGroupOut])
 def list_my_client_documents(
     client_id: uuid.UUID | None = Query(default=None, description="Limit to one eligible client"),
+    audience: str | None = Query(
+        default=None, pattern="^(client_specific|all_clients)$", description="Limit to one audience"
+    ),
     scope: Scope = Depends(get_scope),
     permissions: PermissionSet = Depends(get_client_service_permissions),
     db: Session = Depends(get_db),
@@ -365,6 +392,10 @@ def list_my_client_documents(
         if not permissions.has(PERM_CLIENT_DOCUMENTS_VIEW):
             return []
         docs_filter = ClientDocument.audience == AUDIENCE_ALL_CLIENTS
+
+    if audience is not None:
+        # (v2.30.0) Narrows - never widens - the eligibility filter above.
+        docs_filter = and_(docs_filter, ClientDocument.audience == audience)
 
     docs = (
         db.query(ClientDocument)
