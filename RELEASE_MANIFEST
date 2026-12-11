@@ -1,6 +1,6 @@
 {
-  "version": "2.29.0",
-  "classification": "minor",
-  "notes": "v2.29.0: Team Member Leave Approval provenance (approval source, human approver snapshot, idempotent audit of externally observed decisions, write-back-disabled UI state, non-production synthetic test data), Data Synchronisation status overview with server-timed countdown, and Portal Super Administrator client selection for Client Services. MINOR: new backward-compatible functionality on top of v2.28.0, whose tags stay unchanged.",
+  "version": "2.29.1",
+  "classification": "patch",
+  "notes": "v2.29.1: admin-only Load / Remove synthetic test data controls in Leave Approvals (shown only when LEAVE_APPROVAL_SYNTHETIC_DATA_ENABLED, which the API refuses in UAT and Production), so DEV acceptance testing does not need direct API calls. PATCH: small backward-compatible addition completing v2.29.0's DEV test mechanism; no migration.",
   "approved_major": false
 }

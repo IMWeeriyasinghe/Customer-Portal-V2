@@ -2433,6 +2433,16 @@ export const api = {
       method: "POST",
       body,
     }),
+  /** Non-production only: create (idempotent) or remove the labelled synthetic
+   *  Team Member Leave Approval test data. The API refuses outside dev/test. */
+  seedSyntheticLeaveApprovals: (auth: AuthHeaders) =>
+    apiFetch<{ client_id: string; client_name: string; employees: number; requests: number; created: boolean }>(
+      "/api/v1/leave/approvals/synthetic/seed",
+      auth,
+      { method: "POST" },
+    ),
+  removeSyntheticLeaveApprovals: (auth: AuthHeaders) =>
+    apiFetch<{ removed: Record<string, number> }>("/api/v1/leave/approvals/synthetic", auth, { method: "DELETE" }),
   checkLeaveDecisionStatus: (auth: AuthHeaders, id: string) =>
     apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}/check-status`, auth, {
       method: "POST",
