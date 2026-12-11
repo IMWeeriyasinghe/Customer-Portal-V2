@@ -1,6 +1,6 @@
 {
-  "version": "2.30.0",
+  "version": "2.31.0",
   "classification": "minor",
-  "notes": "v2.30.0: leave request panel redesign and mobile cards, stricter approval attribution (migration af5b6c7d8e94 adds actor_snapshot_source), synthetic data isolation and live-sync guard, compact Data Synchronisation overview with sanitised errors, Super Administrator Brochures & Documents, CP-04 invitation first-name greeting. MINOR: new backward-compatible functionality.",
+  "notes": "v2.31.0: Team Member Leave Approval notifications - role-scoped pending badge, durable in-app notifications with read state (migration b06c7d8e9fa5 leave_approval_inbox), leave approval email subject/greeting, deep link preserved through sign-in, leave.approve_all restricted to the Super Administrator role. MINOR: new backward-compatible functionality.",
   "approved_major": false
 }
