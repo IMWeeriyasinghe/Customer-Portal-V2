@@ -12,6 +12,27 @@ On 2026-12-01 the owner approved a second **one-time, release-specific exception
 
 **Neither exception changes the rule that CI must pass. They do not apply to any later release.** The next release to UAT or Production needs passing CI or a new, explicit decision by the owner.
 
+## Investigation 2026-12-11 (v2.28.0, PR #141)
+
+Evidence gathered with the repository owner's existing `gh` login (scopes `repo`, `workflow`, `gist`, `read:org`):
+
+- Repository: private, owned by a personal account, default branch `main`, not archived, not disabled, not a fork.
+- Actions: `enabled: true`, `allowed_actions: all`; default workflow permissions `read`. `CI` workflow (id 345820915) is `active`
+  and present, byte-identical, on `main`, `develop` and the PR branch. It is valid YAML, a regular file (mode 100644), ASCII,
+  with no BOM, CR or tab characters. Its triggers are `pull_request` (all branches) and `push` to `main`/`develop`.
+- No commit message on any branch contains a skip-CI marker.
+- GitHub records the events: `PushEvent`s to `develop` (2026-12-02) and to the PR branch, and a `PullRequestEvent`
+  (2026-12-10). Yet `actions/runs` has `total_count: 0`, for this workflow and for the repository overall.
+- githubstatus.com: Actions and Pull Requests operational.
+- **Not account billing:** another private repository on the same account, pushed by the same user, has a `ci.yml` and
+  ran Actions successfully between 2026-09-11 and 2026-10-20, a period in which this repository still had 0 runs.
+  So private-repository Actions worked for the account while this repository produced none.
+- Attempted fix: the workflow was disabled and re-enabled through the API, and PR #141 was closed and reopened.
+  Still 0 runs. A new commit was pushed to the PR branch afterwards (this one).
+- Render: a `render` GitHub App check suite is queued on each head commit. The repository has no `render.yaml`, no
+  webhooks, no environments and no deployments; the portal is hosted on Azure. It does not gate merging (branch
+  protection is unavailable on this plan). Its owner and purpose are still unknown; it was not changed.
+
 ## To investigate
 
 The cause is not known. These are things to check, not findings:
