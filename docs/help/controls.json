@@ -227,7 +227,7 @@
  {
   "file": "components/LeaveView.tsx",
   "kind": "button",
-  "label": "99+ , pending"
+  "label": "99+ pending , pending 99+ new , new"
  },
  {
   "file": "components/LeaveView.tsx",
@@ -2268,6 +2268,21 @@
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "textarea",
   "label": "(icon or changing text)"
+ },
+ {
+  "file": "components/leave/LeaveNotificationsBell.tsx",
+  "kind": "button",
+  "label": "99+"
+ },
+ {
+  "file": "components/leave/LeaveNotificationsBell.tsx",
+  "kind": "button",
+  "label": "Mark all as read"
+ },
+ {
+  "file": "components/leave/LeaveNotificationsBell.tsx",
+  "kind": "button",
+  "label": "New ·"
  },
  {
   "file": "components/leave/LeaveRequestDrawer.tsx",

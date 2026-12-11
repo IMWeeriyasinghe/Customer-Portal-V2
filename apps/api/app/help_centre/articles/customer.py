@@ -89,6 +89,8 @@ ARTICLES: tuple[Article, ...] = (
             "rejected by", "approval history", "write-back disabled", "approval source unverified",
             "observed via bamboohr sync", "last status change in bamboohr", "activity timeline",
             "leave request details", "synthetic test data", "not a verified snapshot",
+            "leave notifications", "notification bell", "new leave request", "mark all as read",
+            "pending badge", "new indicator", "review leave request email",
         ),
         synonyms=(
             "approve a holiday request", "decline time off", "accept a leave request",
@@ -100,6 +102,8 @@ ARTICLES: tuple[Article, ...] = (
             "approver information unavailable", "decisions cannot be submitted",
             "leave request drawer on my phone", "who last changed the leave status",
             "why is the sync blocked by synthetic data",
+            "where are my leave notifications", "what does 3 new mean", "what does 5 pending mean",
+            "clear the leave badge", "new leave request awaiting approval email", "stop leave emails",
         ),
         questions=(
             "How do I approve a team member's leave?",
@@ -199,6 +203,43 @@ ARTICLES: tuple[Article, ...] = (
                 Control("Team Member Leave Approval card", "On the Dashboard, shows how many requests are "
                         "waiting for you and opens the Leave Approvals tab.", changes_data="No."),
             )),
+            Block("notifications", "controls", "Badges, notifications and emails", controls=(
+                Control(
+                    "Pending badge", "The number on Leave in the menu and on the Leave Approvals tab, for "
+                    "example 5 pending: every request still waiting for a decision you can make.",
+                    who="People who can approve leave. Hidden when nothing is waiting.",
+                    changes_data="No. Opening or reading a request does not clear it; it goes down only when a "
+                                 "request is approved, rejected or cancelled, here or in BambooHR.",
+                ),
+                Control(
+                    "Leave approval notifications", "The bell at the top of the page. Its number, also shown "
+                    "on the Leave Approvals tab as, for example, 3 new, counts new requests you have not "
+                    "opened yet. Select it to see each request's team member, client, leave type, dates, "
+                    "duration, when it arrived and its current status.",
+                    who="People who can approve leave. Each list only contains requests you can decide now.",
+                    changes_data="No. Opening a request marks its notification as read on every device. It "
+                                 "never approves, rejects or changes the request.",
+                    success="When someone else decides the request, or it is cancelled or decided in BambooHR, "
+                            "the notification shows that status and is no longer marked New. A changed request "
+                            "gets one new notification.",
+                ),
+                Control(
+                    "Mark all as read", "Marks every leave approval notification as read.",
+                    when="Only when you have new notifications.",
+                    changes_data="Only your own read state. Leave requests are not changed.",
+                ),
+                Control(
+                    "New Leave Request Awaiting Approval email", "An email with the team member, client, leave "
+                    "type, dates and duration, and a Review Leave Request button that opens the request after "
+                    "you sign in.",
+                    who="Client Users and Client Managers who can decide the request, once per request. The "
+                        "Portal Super Administrator and Portal Administrators are not emailed.",
+                    restrictions="Only when approval emails are turned on and decisions can be sent to BambooHR "
+                                 "in that environment. Requests that already existed when emails were turned on "
+                                 "are not emailed. Notes and comments are never included.",
+                    changes_data="No.",
+                ),
+            )),
             Block("who", "statuses", "Who can approve", entries=(
                 Entry("Client User", "Front of House team members currently assigned to your client."),
                 Entry("Client Manager", "Your client's Front of House team members, or only your team if you "
@@ -266,10 +307,11 @@ ARTICLES: tuple[Article, ...] = (
                 "Approving in BambooHR still works as before. The portal is an optional extra way to decide, and "
                 "a decision made in either place is final in BambooHR.",
                 "Approved and Rejected counts cover the last 90 days.",
-                "When a new request needs your decision, you may get an email with a Review Leave Request "
-                "link that opens the request.",
-                "While viewing as another user, the tab is hidden and no decisions can be made. View-As is "
-                "read-only.",
+                "When a new request needs your decision, you see it under Leave approval notifications and may "
+                "also get an email with a Review Leave Request button that opens the request.",
+                "While viewing as another user, the tab is hidden and no decisions can be made. Leave approval "
+                "notifications show that person's list marked Preview - read only; you cannot mark them as read. "
+                "View-As is read-only.",
                 "The team member sees a short note in BambooHR, for example: Approved in the Customer Portal by "
                 "your name (your client), your comment, and a reference such as Ref CP-0F1E2D3C4B5A.",
                 "The Leave page tells you whether you can act. Approvers see that they can approve or reject "

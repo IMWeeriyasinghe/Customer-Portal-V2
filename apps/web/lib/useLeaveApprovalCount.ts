@@ -15,8 +15,8 @@ import { useAuthContext } from "./AuthContext";
 import { api } from "./api";
 import { useMe } from "./MeContext";
 
-const CHANGED_EVENT = "leave-approvals:changed";
-const POLL_MS = 5 * 60 * 1000;
+export const CHANGED_EVENT = "leave-approvals:changed";
+export const POLL_MS = 5 * 60 * 1000;
 
 let inFlight: Promise<number> | null = null;
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useAuthContext } from "@/lib/AuthContext";
 import { MenuIcon } from "./icons";
 import { UserMenu } from "./UserMenu";
+import { LeaveNotificationsBell } from "../leave/LeaveNotificationsBell";
 
 export function TopHeader({
   onOpenDrawer,
@@ -76,6 +77,7 @@ export function TopHeader({
 
         <div className="min-w-2 flex-1" />
 
+        {authenticated && <LeaveNotificationsBell />}
         {authenticated && <UserMenu />}
       </div>
     </header>
