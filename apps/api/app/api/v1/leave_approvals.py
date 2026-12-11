@@ -34,10 +34,13 @@ from app.models.leave import LeaveRequest, LeaveType
 from app.models.leave_approval import (
     ACTIVE_STATES,
     ATTRIBUTION_PORTAL,
+    SNAPSHOT_BACKFILLED,
+    SNAPSHOT_CAPTURED,
     STATE_CONFIRMED,
     STATE_FAILED,
     STATE_SUBMITTING,
     STATE_UNKNOWN,
+    SYNTHETIC_PREFIX,
     LeaveApprovalDecision,
 )
 from app.models.user import User
@@ -159,10 +162,14 @@ def _decision_out(
         # positive evidence (see app/services/leave_approval.py).
         if latest.actor_attribution == ATTRIBUTION_PORTAL:
             # v2.29.0: the immutable snapshot, never the user's current name.
+            # v2.30.0: a backfilled snapshot (or a fallback to the current
+            # users record) is flagged as not verified.
             actor_name = latest.actor_name
+            verified = (latest.actor_snapshot_source or SNAPSHOT_CAPTURED) != SNAPSHOT_BACKFILLED
             if not actor_name:
                 actor = db.get(User, latest.actor_user_id)
                 actor_name = (actor.display_name or actor.email) if actor else None
+                verified = False
             return ApprovalDecisionOut(
                 decision=latest.decision,
                 state=latest.state,
@@ -171,12 +178,13 @@ def _decision_out(
                 source="portal",
                 outcome_confirmed=True,
                 actor_confirmed=True,
+                actor_verified=verified,
             )
         return ApprovalDecisionOut(
             decision=latest.decision,
             state=latest.state,
             decided_at=request.bamboo_updated_at or latest.completed_at,
-            source="bamboohr",
+            source="bamboohr_sync",
             outcome_confirmed=True,
             actor_confirmed=False,
             portal_attempted=True,
@@ -185,7 +193,7 @@ def _decision_out(
         return ApprovalDecisionOut(decision=latest.decision, state=latest.state, decided_at=latest.decided_at,
                                    error_code=latest.error_category or None)
     if final and request.status in ("approved", "denied", "declined"):
-        return ApprovalDecisionOut(source="bamboohr", decided_at=request.bamboo_updated_at,
+        return ApprovalDecisionOut(source="bamboohr_sync", decided_at=request.bamboo_updated_at,
                                    outcome_confirmed=True, actor_confirmed=False)
     return None
 
@@ -249,6 +257,7 @@ def _row(
         bamboo_request_id=request.bamboo_request_id,
         employee_id=request.employee_id,
         employee_name=employee_display_name(employee) if employee else "",
+        has_photo=bool(employee and employee.photo_url),
         client=primary,
         clients=clients,
         leave_type=leave_type.name if leave_type else "",
@@ -334,7 +343,10 @@ def list_leave_approvals(
         return db.query(LeaveRequest).filter(LeaveRequest.employee_id.in_(ids))
 
     cutoff = _history_cutoff()
-    summary_q = base_query(scoped_ids)
+    # v2.30.0: genuine counts never include synthetic test requests; those
+    # are reported separately (clearly labelled) below.
+    summary_q = base_query(scoped_ids).filter(~LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX))
+    syn_q = base_query(scoped_ids).filter(LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX))
     summary = LeaveApprovalSummary(
         pending=summary_q.filter(LeaveRequest.status == STATUS_REQUESTED).count(),
         approved=summary_q.filter(LeaveRequest.status == "approved", _changed_at() >= cutoff).count(),
@@ -342,6 +354,11 @@ def list_leave_approvals(
             LeaveRequest.status.in_(_STATUS_FILTERS["rejected"]), _changed_at() >= cutoff
         ).count(),
         history_window_days=HISTORY_WINDOW_DAYS,
+        synthetic_pending=syn_q.filter(LeaveRequest.status == STATUS_REQUESTED).count(),
+        synthetic_approved=syn_q.filter(LeaveRequest.status == "approved", _changed_at() >= cutoff).count(),
+        synthetic_rejected=syn_q.filter(
+            LeaveRequest.status.in_(_STATUS_FILTERS["rejected"]), _changed_at() >= cutoff
+        ).count(),
     )
 
     query = base_query(scoped_ids).join(Employee, Employee.id == LeaveRequest.employee_id)
@@ -434,11 +451,12 @@ def count_leave_approvals(
     ids = decidable_employee_ids(db, authority) or set()
     if not ids:
         return LeaveApprovalCountOut(enabled=True, pending=0)
-    pending_requests = (
-        db.query(LeaveRequest.id)
-        .filter(LeaveRequest.employee_id.in_(ids), LeaveRequest.status == STATUS_REQUESTED)
-        .all()
+    pending_q = db.query(LeaveRequest.id).filter(
+        LeaveRequest.employee_id.in_(ids), LeaveRequest.status == STATUS_REQUESTED
     )
+    # v2.30.0: the badge / Dashboard tile count genuine requests only.
+    synthetic_pending = pending_q.filter(LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX)).count()
+    pending_requests = pending_q.filter(~LeaveRequest.bamboo_request_id.startswith(SYNTHETIC_PREFIX)).all()
     request_ids = [r[0] for r in pending_requests]
     in_flight = set()
     if request_ids:
@@ -449,7 +467,9 @@ def count_leave_approvals(
                 LeaveApprovalDecision.state.in_(ACTIVE_STATES),
             )
         }
-    return LeaveApprovalCountOut(enabled=True, pending=len(set(request_ids) - in_flight))
+    return LeaveApprovalCountOut(
+        enabled=True, pending=len(set(request_ids) - in_flight), synthetic_pending=synthetic_pending
+    )
 
 
 def _load_authorised(

@@ -4,15 +4,24 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_scope
+from app.api.deps import get_permissions, get_scope
 from app.core.db import get_db
+from app.models.employee import Employee
 from app.models.leave import LeaveRequest
+from app.models.leave_approval import SYNTHETIC_PREFIX
+from app.models.rbac import PERM_LEAVE_APPROVE_ALL, ROLE_PORTAL_SUPER_ADMINISTRATOR
 from app.repositories.employees import visible_client_relationships_for_employees
 from app.repositories.leave_reads import list_current_team_balances, list_scoped_leave_requests
 from app.schemas.leave import ClientRef, RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
 from app.schemas.leave_approvals import ApprovalHistoryEvent
 from app.services.display_name import resolve_display_name
-from app.services.leave_approval_provenance import Viewer, history_for_request, provenance_for_requests
+from app.services.leave_approval_provenance import (
+    Viewer,
+    history_for_request,
+    is_synthetic,
+    provenance_for_requests,
+)
+from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/leave", tags=["leave"])
@@ -59,6 +68,10 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     data rather than a second fetch).
     """
     rows = list_current_team_balances(db, scope)
+    # v2.30.0: synthetic DEV test employees never appear in balances.
+    synthetic_ids = {
+        r[0] for r in db.query(Employee.id).filter(Employee.bamboo_employee_id.startswith(SYNTHETIC_PREFIX))
+    }
 
     grouped: dict = {}
     order: list = []
@@ -67,6 +80,8 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
          preferred_name, work_email, photo_url) = row[0:8]
         (type_name, balance, used_ytd, units, as_of_date, accrued, available, scheduled,
          effective_date) = row[8:]
+        if emp_id in synthetic_ids:
+            continue
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
@@ -138,6 +153,7 @@ def get_recent_requests(
         ),
     ),
     scope: Scope = Depends(get_scope),
+    perms: PermissionSet = Depends(get_permissions),
     db: Session = Depends(get_db),
 ) -> list[RecentRequestRow]:
     """
@@ -153,7 +169,7 @@ def get_recent_requests(
     # authoritative, scope-correct source Assigned Team uses.
     employee_ids = {row[0] for row in rows}
     # v2.29.0: approval origin / approver, batched, filtered for this viewer.
-    provenance = provenance_for_requests(db, [row[-1] for row in rows], _viewer(scope))
+    provenance = provenance_for_requests(db, [row[-1] for row in rows], _viewer(scope, perms))
     client_rels = visible_client_relationships_for_employees(db, scope, employee_ids)
 
     result = []
@@ -197,23 +213,29 @@ def get_recent_requests(
                 duration_days=_duration_days(req.start_date, req.end_date),
                 request_id=req.id,
                 approval=provenance[req.id].as_dict() if req.id in provenance else None,
+                synthetic=is_synthetic(req.bamboo_request_id),
             )
         )
     return result
 
 
-def _viewer(scope: Scope) -> Viewer:
-    """Portal Administrators are internal (approver email/role, BambooHR user
-    identity); everyone else sees portal approver names under their own
-    visible clients only. (v2.30.0) `full_admin`, not the raw column, so a
-    role-only Portal (Super) Administrator is treated as an administrator."""
-    return Viewer(internal=scope.full_admin, client_ids=frozenset(scope.visible_client_ids))
+def _viewer(scope: Scope, perms: PermissionSet) -> Viewer:
+    """v2.30.0: internal detail (approver email/role, BambooHR last-modifier
+    identity) only for the EFFECTIVE Portal Super Administrator (role, or
+    leave.approve_all) - the same rule as the Leave Approvals tab - never the
+    legacy users.is_portal_admin column. Everyone else sees portal approver
+    names under their own visible clients only."""
+    return Viewer(
+        internal=ROLE_PORTAL_SUPER_ADMINISTRATOR in perms.roles or PERM_LEAVE_APPROVE_ALL in perms.permissions,
+        client_ids=frozenset(scope.visible_client_ids),
+    )
 
 
 @router.get("/requests/{request_id}/approval-history", response_model=list[ApprovalHistoryEvent])
 def get_request_approval_history(
     request_id: uuid.UUID,
     scope: Scope = Depends(get_scope),
+    perms: PermissionSet = Depends(get_permissions),
     db: Session = Depends(get_db),
 ) -> list[ApprovalHistoryEvent]:
     """Chronological approval history of one request the caller can already
@@ -225,4 +247,4 @@ def get_request_approval_history(
     allowed = _scoped_employee_ids(scope, db)
     if request is None or (allowed is not None and request.employee_id not in allowed):
         raise HTTPException(status_code=404, detail="Not found")
-    return [ApprovalHistoryEvent(**e) for e in history_for_request(db, request, _viewer(scope))]
+    return [ApprovalHistoryEvent(**e) for e in history_for_request(db, request, _viewer(scope, perms))]

@@ -32,10 +32,25 @@ def is_back_of_house(department: str | None) -> bool:
     return normalize_key(department) in BACK_OF_HOUSE_DEPARTMENTS
 
 
+# v2.30.0: department values that say nothing about the team member's
+# house. Never approval-eligible (fail-closed), like NULL.
+UNKNOWN_DEPARTMENTS: frozenset[str] = frozenset(
+    normalize_key(v) for v in ("unknown", "n/a", "na", "none", "-", "tbc", "tbd")
+)
+
+
+def is_unknown_department(department: str | None) -> bool:
+    """NULL, blank/whitespace, or a placeholder such as "Unknown"."""
+    if department is None or not department.strip():
+        return True
+    return normalize_key(department) in UNKNOWN_DEPARTMENTS
+
+
 def is_confirmed_front_of_house(department: str | None) -> bool:
-    """Eligible for Team Member Leave Approval: department synced (not NULL) and
-    not Back of House. A blank-but-synced department ("") counts as Front of House."""
-    if department is None:
+    """Eligible for Team Member Leave Approval: a known, synced department that
+    is not Back of House. NULL, blank and placeholder departments ("Unknown")
+    are never eligible (v2.30.0 - blank used to count as Front of House)."""
+    if is_unknown_department(department):
         return False
     return not is_back_of_house(department)
 

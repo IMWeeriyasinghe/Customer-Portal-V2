@@ -264,7 +264,7 @@ def test_non_approvers_are_refused(env, user):
     rid = env.requests["foh1"].id
     assert c.post(f"/api/v1/leave/approvals/{rid}/decision",
                   json={"decision": "approve", "request_version": "x"}).status_code == 403
-    assert c.get("/api/v1/leave/approvals/count").json() == {"enabled": True, "pending": 0}
+    assert c.get("/api/v1/leave/approvals/count").json() == {"enabled": True, "pending": 0, "synthetic_pending": 0}
 
 
 def test_back_of_house_and_unsynced_are_never_actionable_even_for_super(env):
@@ -306,7 +306,8 @@ def test_ui_flag_off_hides_everything(env):
     env.settings.leave_approval_ui_enabled = False
     c = env.as_user("cu_a")
     assert c.get("/api/v1/leave/approvals").status_code == 404
-    assert c.get("/api/v1/leave/approvals/count").json() == {"enabled": False, "pending": 0}
+    assert c.get("/api/v1/leave/approvals/count").json() == {
+        "enabled": False, "pending": 0, "synthetic_pending": 0}
     rid = env.requests["foh1"].id
     assert c.post(f"/api/v1/leave/approvals/{rid}/decision",
                   json={"decision": "approve", "request_version": "x"}).status_code == 404
@@ -454,7 +455,7 @@ def test_outcome_unknown_is_never_retried_and_check_status_resolves(env):
     assert row.actor_attribution == "unconfirmed"
     d = check.json()["decision"]
     assert d["outcome_confirmed"] is True and d["actor_confirmed"] is False
-    assert d["source"] == "bamboohr" and d["actor_name"] is None and d["portal_attempted"] is True
+    assert d["source"] == "bamboohr_sync" and d["actor_name"] is None and d["portal_attempted"] is True
 
 
 def test_unconfirmed_post_stays_confirmation_pending(env):
@@ -471,7 +472,7 @@ def test_decision_elsewhere_is_never_attributed_to_portal_user(env):
     env.fake.rows[_rid(env, "foh1")]["status"]["status"] = "denied"
     r = env.requests["foh1"]
     check = env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status").json()
-    assert check["decision"]["source"] == "bamboohr"
+    assert check["decision"]["source"] == "bamboohr_sync"
     assert env.db.query(LeaveApprovalDecision).one().state == STATE_SUPERSEDED
 
 
@@ -521,7 +522,7 @@ def _ids_from(body):
 # --------------------------------------------------------------------------- #
 def test_count_excludes_in_flight(env):
     c = env.as_user("cu_a")
-    assert c.get("/api/v1/leave/approvals/count").json() == {"enabled": True, "pending": 2}
+    assert c.get("/api/v1/leave/approvals/count").json() == {"enabled": True, "pending": 2, "synthetic_pending": 0}
     env.fake.post_error = BambooHRWriteOutcomeUnknown("timeout")
     _decide(env, "cu_a", "foh1")
     assert env.as_user("cu_a").get("/api/v1/leave/approvals/count").json()["pending"] == 1
@@ -782,7 +783,7 @@ def test_matching_status_after_unknown_is_not_attributed_even_if_integration_use
     row["updated"] = "2026-12-03T10:00:00Z"
     r = env.requests["foh1"]
     d = env.as_user("cu_a").post(f"/api/v1/leave/approvals/{r.id}/check-status").json()["decision"]
-    assert d["source"] == "bamboohr" and d["actor_confirmed"] is False and d["outcome_confirmed"] is True
+    assert d["source"] == "bamboohr_sync" and d["actor_confirmed"] is False and d["outcome_confirmed"] is True
     assert env.db.query(LeaveApprovalDecision).one().actor_attribution == "unconfirmed"
 
 
@@ -895,7 +896,7 @@ def test_sync_settles_native_decision_as_superseded(env):
     row = env.db.query(LeaveApprovalDecision).one()
     assert counts["superseded"] == 1 and row.state == STATE_SUPERSEDED and row.actor_attribution == ""
     d = env.as_user("cu_a").get(f"/api/v1/leave/approvals/{r.id}").json()["decision"]
-    assert d["source"] == "bamboohr" and d["actor_name"] is None
+    assert d["source"] == "bamboohr_sync" and d["actor_name"] is None
 
 
 def test_sync_matching_status_after_unknown_is_unconfirmed(env):
@@ -915,7 +916,7 @@ def test_native_bamboo_decision_without_ledger_is_unaffected(env):
     env.db.commit()
     d = env.as_user("cu_a").get(f"/api/v1/leave/approvals/{r.id}").json()
     assert d["can_act"] is False
-    assert d["decision"]["source"] == "bamboohr" and d["decision"]["portal_attempted"] is False
+    assert d["decision"]["source"] == "bamboohr_sync" and d["decision"]["portal_attempted"] is False
 
 
 def test_second_decision_after_confirmation_never_posts_again(env):

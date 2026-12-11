@@ -59,6 +59,15 @@ ORIGINS = (ORIGIN_CUSTOMER_PORTAL, ORIGIN_BAMBOOHR, ORIGIN_UNVERIFIED)
 # carries this prefix and is only ever handled by the simulated client.
 SYNTHETIC_PREFIX = "SYN-"
 
+# v2.30.0: how the approver name/email snapshot on a ledger row came to be.
+# "captured" - from the authenticated human actor before the BambooHR call
+# (verified snapshot). "backfilled" - copied from the CURRENT users record
+# by migration ae4f5a6b7c83 for pre-v2.29.0 rows: NOT a verified snapshot
+# of who the actor was at decision time. "synthetic" - seeded test data.
+SNAPSHOT_CAPTURED = "captured"
+SNAPSHOT_BACKFILLED = "backfilled"
+SNAPSHOT_SYNTHETIC = "synthetic"
+
 NOTIFY_PENDING = "pending"
 NOTIFY_SENT = "sent"
 NOTIFY_FAILED = "failed"
@@ -108,6 +117,8 @@ class LeaveApprovalDecision(UUIDPKMixin, TimestampMixin, Base):
     # Technical integration identity BambooHR recorded for the change
     # (status.lastChangedByUserId) - NEVER presented as the human approver.
     integration_actor: Mapped[str] = mapped_column(String(64), default="")
+    # v2.30.0 - see SNAPSHOT_*. Never rewritten after insert.
+    actor_snapshot_source: Mapped[str] = mapped_column(String(16), default=SNAPSHOT_CAPTURED)
 
 
 class LeaveExternalDecision(UUIDPKMixin, TimestampMixin, Base):

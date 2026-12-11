@@ -318,8 +318,9 @@ describe("LeaveApprovalsPanel", () => {
     expect(within(tharinduRow).getByText("-")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Review leave request for Nadia Silva" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Clients")).toBeInTheDocument();
-    expect(within(dialog).getByText("Acme Corp, Beta Logistics")).toBeInTheDocument();
+    const requestInfo = within(dialog).getByTestId("drawer-request");
+    expect(within(requestInfo).getByText("Clients")).toBeInTheDocument();
+    expect(within(requestInfo).getByText("Acme Corp, Beta Logistics")).toBeInTheDocument();
   });
 
   it("never names the portal user when the actor is unconfirmed", async () => {
@@ -335,7 +336,7 @@ describe("LeaveApprovalsPanel", () => {
             state: "confirmed",
             actor_name: null,
             decided_at: "2026-12-02T10:00:00Z",
-            source: "bamboohr",
+            source: "bamboohr_sync",
             error_code: null,
             outcome_confirmed: true,
             actor_confirmed: false,
@@ -347,8 +348,10 @@ describe("LeaveApprovalsPanel", () => {
     render(<LeaveApprovalsPanel />);
     await user.click(await screen.findByRole("button", { name: "View leave request for Nadia Silva" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText(/In BambooHR · actor unconfirmed/)).toBeInTheDocument();
+    // v2.30.0: observed via sync - never "decided in BambooHR", never the portal user.
+    expect(within(dialog).getByText("Observed via BambooHR sync — approval source unverified")).toBeInTheDocument();
     expect(within(dialog).queryByText(/In the portal/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Decided in BambooHR|In BambooHR/)).not.toBeInTheDocument();
   });
 
   it("shows an empty state when nothing is pending", async () => {

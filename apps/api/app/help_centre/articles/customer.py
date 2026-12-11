@@ -87,6 +87,8 @@ ARTICLES: tuple[Article, ...] = (
             "leave approvals tab", "team member leave approval", "confirmation pending", "check status",
             "super administrator", "front of house", "back of house", "approval source", "approved by",
             "rejected by", "approval history", "write-back disabled", "approval source unverified",
+            "observed via bamboohr sync", "last status change in bamboohr", "activity timeline",
+            "leave request details", "synthetic test data", "not a verified snapshot",
         ),
         synonyms=(
             "approve a holiday request", "decline time off", "accept a leave request",
@@ -96,6 +98,8 @@ ARTICLES: tuple[Article, ...] = (
             "client manager from bamboohr", "read only leave approvals",
             "who approved this leave", "was this approved in bamboohr or the portal",
             "approver information unavailable", "decisions cannot be submitted",
+            "leave request drawer on my phone", "who last changed the leave status",
+            "why is the sync blocked by synthetic data",
         ),
         questions=(
             "How do I approve a team member's leave?",
@@ -111,7 +115,7 @@ ARTICLES: tuple[Article, ...] = (
             Block("steps", "steps", "Approve or reject a request", steps=(
                 "Open Leave and choose the Leave Approvals tab.",
                 "Find the request. Pending requests are shown first, earliest leave first.",
-                "Select Review to open the request.",
+                "Select Review to open the request details. On a phone the details fill the screen.",
                 "Optionally add a Note to BambooHR. BambooHR stores it with the decision.",
                 "Select Approve or Reject, then Yes, approve or Yes, reject to confirm.",
             )),
@@ -162,6 +166,15 @@ ARTICLES: tuple[Article, ...] = (
                 ),
                 Control("Refresh", "Loads the list again.", changes_data="No."),
                 Control(
+                    "View", "Opens the request details without deciding: team member, request, decision "
+                    "and activity.", who="Anyone who can see the request but cannot decide it now.",
+                    changes_data="No.",
+                ),
+                Control(
+                    "Close", "Closes the request details. Escape also closes them, except while a decision is "
+                    "being sent.", changes_data="No.",
+                ),
+                Control(
                     "Load synthetic test data", "Adds example requests marked [Synthetic] for testing.",
                     who="Portal Administrators and Portal Super Administrators.",
                     when="Only in test environments where synthetic data is turned on. "
@@ -174,10 +187,14 @@ ARTICLES: tuple[Article, ...] = (
                     who="Portal Administrators and Portal Super Administrators.",
                     when="Only in test environments where synthetic data is turned on.",
                     confirmation="You must confirm first.",
-                    changes_data="Yes, removes the synthetic data. Real requests are not touched.",
+                    changes_data="Yes, removes the synthetic data. Real requests are not touched. Running it "
+                                 "again is safe.",
+                    restrictions="While synthetic data exists, a live BambooHR synchronization (scheduled or "
+                                 "manual) will not start. Remove the synthetic data first. Dry runs still work.",
                 ),
-                Control("Approval Source / By", "Shows where a decision was made (Customer Portal, BambooHR or "
-                        "Approval source unverified) and who made it, when that is known.",
+                Control("Approval Source / By", "Shows where a decision was made (Customer Portal, or Approval "
+                        "source unverified when it was only observed via the BambooHR sync) and who made it, when "
+                        "that is known.",
                         when="Only for approved and rejected requests.", changes_data="No."),
                 Control("Team Member Leave Approval card", "On the Dashboard, shows how many requests are "
                         "waiting for you and opens the Leave Approvals tab.", changes_data="No."),
@@ -206,16 +223,32 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Submission failed", "BambooHR did not accept the decision. Nothing changed, and you "
                       "can try again."),
             )),
+            Block("drawer", "steps", "Request details", steps=(
+                "The top shows the team member's photo or initials, name, client, status and, for test "
+                "data, Synthetic test.",
+                "Request shows the leave type and amount, then the start, end and submitted dates and the client.",
+                "Decision appears for approved and rejected requests: the decision, approval source, who "
+                "decided (only when recorded and you may see it), decision time, comment and BambooHR "
+                "confirmation.",
+                "Activity lists what happened, in order, with the time and where it came from.",
+                "For a pending request you can decide, the comment box and Approve and Reject stay at the "
+                "bottom of the details.",
+            )),
             Block("source", "statuses", "Approval source and approver", entries=(
                 Entry("Customer Portal", "Decided in the portal. The approver's name, role, time and comment "
                       "were recorded when they decided, and do not change if their details change later."),
-                Entry("BambooHR", "Decided directly in BambooHR. BambooHR only records who last changed the "
-                      "status, so the person is shown to administrators only, as the last change in BambooHR."),
-                Entry("Approval source unverified", "The portal has no proof of where or by whom it was decided, "
-                      "for example older requests. It shows Approver information unavailable instead of "
-                      "guessing."),
-                Entry("History", "The request's drawer lists what happened in order: submitted, decided, "
-                      "confirmed by BambooHR and seen by the synchronization. Anything not recorded is marked "
+                Entry("Observed via BambooHR sync — approval source unverified", "The portal learnt the decision "
+                      "from the BambooHR synchronization and has no proof of where or by whom it was made. It "
+                      "shows Approver information unavailable instead of guessing. It does not mean the "
+                      "decision was made in BambooHR."),
+                Entry("Last status change in BambooHR by", "Shown separately, to the Portal Super Administrator "
+                      "only. It is the person BambooHR says last changed the status, which is not necessarily "
+                      "the approver, so it never appears as Approved by."),
+                Entry("Not a verified snapshot", "For some older portal decisions the approver's name was "
+                      "filled in later from the current user record. The name is shown with this warning."),
+                Entry("Activity", "The request details list what happened in order: submitted, synced into "
+                      "the portal, decided, confirmed by BambooHR and later changes. Each entry shows its time "
+                      "and source. System observations are marked system. Anything not recorded is marked "
                       "as unavailable."),
                 Entry("Email addresses", "Only administrators see an approver's email address. Customers see "
                       "the name of a portal approver for their own client."),
@@ -225,6 +258,9 @@ ARTICLES: tuple[Article, ...] = (
                 "turned off and nothing can be sent to BambooHR. You can still view requests and their history.",
                 "In test environments only, an administrator may add example requests marked [Synthetic] and "
                 "Synthetic test - BambooHR not changed. Deciding them changes nothing in BambooHR.",
+                "Synthetic requests are never counted in the Pending, Approved and Rejected counts, the Leave "
+                "badge, the Dashboard, balances, analytics or the export. Their own counts are shown "
+                "separately, marked Synthetic test. They never send emails.",
             )),
             Block("notes", "note", "Good to know", paragraphs=(
                 "Approving in BambooHR still works as before. The portal is an optional extra way to decide, and "
@@ -246,9 +282,12 @@ ARTICLES: tuple[Article, ...] = (
                       "Someone decided it in BambooHR or the portal first. The list shows its current status."),
                 Entry("Why does it say the request has changed?",
                       "The request was edited in BambooHR after you opened it. Review it again before deciding."),
-                Entry("What does actor unconfirmed mean?",
-                      "BambooHR shows the final decision, but the portal cannot prove who made it. It may have "
-                      "been made directly in BambooHR."),
+                Entry("What does approval source unverified mean?",
+                      "BambooHR shows the final decision, but the portal cannot prove who made it or where. It "
+                      "may have been made directly in BambooHR, or a portal decision could not be confirmed."),
+                Entry("Can I use this on my phone?",
+                      "Yes. On a narrow screen the requests are shown as cards and the details fill the screen, "
+                      "with Approve and Reject at the bottom."),
                 Entry("Why do I get Not found for a request?",
                       "You cannot decide it. It may belong to another client, to a Back of House team member, "
                       "or to someone you no longer look after."),

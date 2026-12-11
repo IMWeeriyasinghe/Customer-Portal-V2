@@ -26,20 +26,23 @@ class ApprovalDecisionOut(BaseModel):
     `outcome_confirmed` = BambooHR shows the final status; `actor_confirmed`
     = the ledger proves the portal user caused it (definitive 2xx to our own
     POST, or our unique reference in the manager note). `source` is "portal"
-    only when both hold; otherwise "bamboohr" with no actor - BambooHR's
-    last-changed user is never attributed to a portal user. `portal_attempted`
-    marks a portal submission whose effect could not be attributed
-    ("Decided in BambooHR - actor unconfirmed")."""
+    only when both hold; otherwise "bamboohr_sync" with no actor: the status
+    was OBSERVED via the BambooHR sync and its approval source is unverified
+    (v2.30.0 - never "Decided in BambooHR"). BambooHR's last-changed user is
+    never attributed to anyone. `portal_attempted` marks a portal submission
+    whose effect could not be attributed. `actor_verified` is False when the
+    actor name is not a verified decision-time snapshot."""
 
     decision: Literal["approve", "reject"] | None = None
     state: str | None = None
     actor_name: str | None = None
     decided_at: datetime | None = None
-    source: Literal["portal", "bamboohr"] | None = None
+    source: Literal["portal", "bamboohr_sync"] | None = None
     error_code: str | None = None
     outcome_confirmed: bool = False
     actor_confirmed: bool = False
     portal_attempted: bool = False
+    actor_verified: bool = True
 
 
 ApprovalOrigin = Literal["customer_portal", "bamboohr", "unverified"]
@@ -62,6 +65,14 @@ class ApprovalProvenanceOut(BaseModel):
     confirmation: str = ""
     synthetic: bool = False
     synthetic_label: str = ""
+    # v2.30.0 - see app/services/leave_approval_provenance.Provenance.
+    evidence: str = ""
+    approver_verified: bool = True
+    approver_snapshot_note: str = ""
+    approver_user_id: uuid.UUID | None = None
+    correlation_id: str | None = None
+    last_modified_by_name: str | None = None
+    last_modified_by_email: str | None = None
 
 
 class ApprovalHistoryEvent(BaseModel):
@@ -76,6 +87,13 @@ class ApprovalHistoryEvent(BaseModel):
     note: str | None = None
     state: str | None = None
     synthetic: bool = False
+    # v2.30.0 timeline metadata.
+    source: str | None = None
+    actor_type: str | None = None
+    actor_verified: bool = True
+    actor_snapshot_note: str | None = None
+    last_modified_by_name: str | None = None
+    last_modified_by_email: str | None = None
 
 
 class LeaveApprovalRow(BaseModel):
@@ -83,6 +101,8 @@ class LeaveApprovalRow(BaseModel):
     bamboo_request_id: str
     employee_id: uuid.UUID
     employee_name: str
+    # v2.30.0: true -> GET /staff/{employee_id}/photo (authorised); never a raw URL.
+    has_photo: bool = False
     # Primary client (the caller's acting context when there is one) and
     # every CURRENT client the caller is authorised to see this request under.
     client: ApprovalClientOut | None = None
@@ -110,6 +130,10 @@ class LeaveApprovalSummary(BaseModel):
     approved: int
     rejected: int
     history_window_days: int
+    # v2.30.0: synthetic test requests, never included in the genuine counts above.
+    synthetic_pending: int = 0
+    synthetic_approved: int = 0
+    synthetic_rejected: int = 0
 
 
 class LeaveApprovalListOut(BaseModel):
@@ -143,6 +167,8 @@ class SyntheticCleanupOut(BaseModel):
 class LeaveApprovalCountOut(BaseModel):
     enabled: bool
     pending: int
+    # v2.30.0: labelled separately; never part of `pending` (badge / Dashboard).
+    synthetic_pending: int = 0
 
 
 class LeaveDecisionIn(BaseModel):

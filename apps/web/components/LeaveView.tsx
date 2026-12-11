@@ -1,7 +1,7 @@
 "use client";
 
 import { HelpLink } from "@/components/help/HelpLink";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "@/lib/AuthContext";
 import { useMe } from "@/lib/MeContext";
 import { api, ApiError, type RecentRequestRow, type TeamBalanceRow } from "@/lib/api";
@@ -34,8 +34,9 @@ import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
 import { LeaveApprovalsPanel } from "./leave/LeaveApprovalsPanel";
 import { RequestApprovalDrawer } from "./leave/RequestApprovalDrawer";
-import { ApprovalSourceCell, approverText, ORIGIN_LABEL } from "./leave/ApprovalProvenance";
+import { ApprovalSourceCell, approverText, ORIGIN_LABEL, SyntheticBadge } from "./leave/ApprovalProvenance";
 import { useUrlSubtab } from "@/lib/useUrlSubtab";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { canShowLeaveApprovals, useLeaveApprovalCount } from "@/lib/useLeaveApprovalCount";
 
 const LEAVE_TABS = ["overview", "approvals"] as const;
@@ -326,7 +327,11 @@ export function LeaveView() {
   );
   const showClientContext = isAdmin || clientNames.length > 1;
 
-  const kpis = useMemo(() => computeKpis(requests, teamRows), [requests, teamRows]);
+  // v2.30.0: synthetic DEV test requests are listed (labelled) in Recent
+  // Requests but never counted in the figures, analytics or the export.
+  const genuineRequests = useMemo(() => requests.filter((r) => !r.synthetic), [requests]);
+  const syntheticCount = requests.length - genuineRequests.length;
+  const kpis = useMemo(() => computeKpis(genuineRequests, teamRows), [genuineRequests, teamRows]);
 
   if (authLoading) {
     return <div className="mx-auto max-w-[1600px] px-4 py-10 sm:px-6 lg:px-8" />;
@@ -370,8 +375,10 @@ export function LeaveView() {
           </button>
           <button
             type="button"
-            disabled={requests.length === 0}
-            onClick={() => downloadCsv(`leave_mi_dashboard_${new Date().toISOString().slice(0, 10)}.csv`, requestsToCsv(requests))}
+            disabled={genuineRequests.length === 0}
+            onClick={() =>
+              downloadCsv(`leave_mi_dashboard_${new Date().toISOString().slice(0, 10)}.csv`, requestsToCsv(genuineRequests))
+            }
             className="leave-action leave-action-primary rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
             style={{ background: "var(--dt-brand-red)" }}
           >
@@ -443,6 +450,16 @@ export function LeaveView() {
           aria-labelledby={showApprovals ? "leave-tab-overview" : undefined}
         >
           <CompactSummaryStrip kpis={kpis} />
+          {syntheticCount > 0 && (
+            <p
+              data-testid="synthetic-excluded-note"
+              className="mt-2 rounded-md border border-dashed px-3 py-1.5 text-xs"
+              style={{ borderColor: "var(--dt-brand-orange)", color: "var(--dt-text-secondary)" }}
+            >
+              {syntheticCount} synthetic test {syntheticCount === 1 ? "request is" : "requests are"} listed in Recent Requests
+              but not counted in these figures, balances, analytics or the export.
+            </p>
+          )}
           <TeamBalancesSection rows={teamRows} showClientContext={showClientContext} kpis={kpis} />
           <RecentRequestsSection
             rows={requests}
@@ -454,7 +471,7 @@ export function LeaveView() {
               setFullHistory(true);
             }}
           />
-          <AnalyticsSection teamRows={teamRows} requests={requests} />
+          <AnalyticsSection teamRows={teamRows} requests={genuineRequests} />
         </div>
       )}
     </div>
@@ -996,6 +1013,22 @@ function RecentRequestsSection({
   const clampedPage = Math.min(page, totalPages);
   const pageRows = sorted.slice((clampedPage - 1) * pageSize, clampedPage * pageSize);
 
+  // v2.30.0 mobile fix: the table is ~1,175px wide. On a narrow screen a
+  // horizontal scroll position (e.g. after reading the Approval Source
+  // column) used to survive filtering/paging, leaving only "—" and a small
+  // button in view - Recent Requests looked blank. Phones now get cards
+  // (below md) and the table's scroll position is reset on every change.
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  // Only one layout is rendered (md = 768px), so assistive technology never
+  // meets the same request twice.
+  const wide = !useIsMobile(768);
+  useEffect(() => {
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollLeft = 0;
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [search, clientFilter, typeFilter, statusFilter, sourceFilter, sortBy, sortDir, clampedPage, pageSize]);
+
   function toggleSort(col: ReqSortBy) {
     if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
@@ -1139,7 +1172,67 @@ function RecentRequestsSection({
             <EmptyState title="No rows." />
           </div>
         ) : (
-          <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border" style={{ borderColor: "var(--dt-border-base)" }}>
+          <>
+          {!wide && (
+          <ul className="mt-4 space-y-2" aria-label="Recent leave requests" data-testid="recent-requests-cards">
+            {pageRows.map((r) => (
+              <li
+                key={r.bamboo_request_id}
+                className="rounded-lg border p-3"
+                style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)" }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-semibold" style={{ color: "var(--dt-text-primary)" }}>
+                      {r.employee_name || "—"}
+                    </p>
+                    {showClientContext && r.client_name && (
+                      <p className="break-words text-xs" style={{ color: "var(--dt-text-muted)" }}>{r.client_name}</p>
+                    )}
+                    {r.synthetic && !r.approval && (
+                      <div className="mt-1">
+                        <SyntheticBadge short />
+                      </div>
+                    )}
+                  </div>
+                  <LeaveStatusBadge status={r.status} />
+                </div>
+                <p className="mt-2 text-sm" style={{ color: "var(--dt-text-primary)" }}>
+                  <span className="font-medium">{r.leave_type_name}</span>
+                  {" · "}
+                  <span className="font-medium">{formatLeaveAmount(r.amount, r.units)}</span>
+                </p>
+                <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                  {formatDate(r.start_date)}
+                  {r.end_date !== r.start_date ? ` – ${formatDate(r.end_date)}` : ""} · {r.duration_days} calendar{" "}
+                  {r.duration_days === 1 ? "day" : "days"}
+                </p>
+                {r.approval && (
+                  <div className="mt-2">
+                    <ApprovalSourceCell approval={r.approval} />
+                  </div>
+                )}
+                {r.request_id && (
+                  <button
+                    type="button"
+                    onClick={() => setDetail(r)}
+                    className="mt-2 min-h-10 w-full rounded-md border px-3 py-2 text-sm font-semibold"
+                    style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+                    aria-label={`View details and history for ${r.employee_name}`}
+                  >
+                    Details
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          )}
+          {wide && (
+          <div
+            ref={tableScrollRef}
+            className="mt-4 max-h-[460px] overflow-auto rounded-lg border"
+            style={{ borderColor: "var(--dt-border-base)" }}
+          >
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0" style={{ background: "var(--dt-surface-50)" }}>
                 <tr>
@@ -1158,7 +1251,14 @@ function RecentRequestsSection({
               <tbody>
                 {pageRows.map((r) => (
                   <tr key={r.bamboo_request_id} className="border-t" style={{ borderColor: "var(--dt-border-base)" }}>
-                    <td className="px-3 py-2">{r.employee_name || "—"}</td>
+                    <td className="px-3 py-2">
+                      {r.employee_name || "—"}
+                      {r.synthetic && !r.approval && (
+                        <div className="mt-0.5">
+                          <SyntheticBadge short />
+                        </div>
+                      )}
+                    </td>
                     {showClientContext && <td className="px-3 py-2">{r.client_name || "—"}</td>}
                     <td className="px-3 py-2">{r.leave_type_name}</td>
                     <td className="px-3 py-2">{formatDate(r.start_date)}</td>
@@ -1189,6 +1289,8 @@ function RecentRequestsSection({
               </tbody>
             </table>
           </div>
+          )}
+          </>
         )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -1211,7 +1313,13 @@ function RecentRequestsSection({
           <Pagination page={clampedPage} totalPages={totalPages} onChange={setPage} windowSize={5} />
         </div>
       </div>
-      {detail && <RequestApprovalDrawer row={detail} onClose={() => setDetail(null)} />}
+      {detail && (
+        <RequestApprovalDrawer
+          row={detail}
+          status={<LeaveStatusBadge status={detail.status} />}
+          onClose={() => setDetail(null)}
+        />
+      )}
     </section>
   );
 }
