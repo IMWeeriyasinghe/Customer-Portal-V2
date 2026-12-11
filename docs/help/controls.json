@@ -2182,7 +2182,17 @@
  {
   "file": "components/leave/LeaveApprovalsPanel.tsx",
   "kind": "button",
+  "label": "Load synthetic test data"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
   "label": "Reject"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Remove synthetic test data"
  },
  {
   "file": "components/leave/LeaveApprovalsPanel.tsx",

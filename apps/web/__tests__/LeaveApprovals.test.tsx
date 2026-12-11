@@ -30,6 +30,8 @@ vi.mock("@/lib/api", () => ({
     getLeaveApprovalCount: vi.fn(),
     decideLeaveRequest: vi.fn(),
     checkLeaveDecisionStatus: vi.fn(),
+    seedSyntheticLeaveApprovals: vi.fn(),
+    removeSyntheticLeaveApprovals: vi.fn(),
   },
 }));
 
@@ -361,5 +363,44 @@ describe("Sign-in return URL", () => {
     // navigateToLoginRequestUrl defaults to true; it must not be disabled, or
     // the email link /leave?tab=approvals&request=<id> would land on the root.
     expect((msalConfig.auth as { navigateToLoginRequestUrl?: boolean }).navigateToLoginRequestUrl).not.toBe(false);
+  });
+});
+
+describe("Synthetic test data controls (non-production)", () => {
+  const synthetic = () => list([row()], { synthetic_enabled: true, writeback_enabled: false } as Partial<LeaveApprovalList>);
+
+  it("shows Load / Remove only to administrators when synthetic data is enabled, and loads on click", async () => {
+    const user = userEvent.setup();
+    mockMe = { ...baseMe, roles: ["portal_super_administrator"] };
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(synthetic());
+    vi.mocked(api.seedSyntheticLeaveApprovals).mockResolvedValue({
+      client_id: "s1", client_name: "[Synthetic] Leave Approval Demo", employees: 8, requests: 26, created: true,
+    });
+    render(<LeaveApprovalsPanel />);
+    const controls = await screen.findByTestId("synthetic-controls");
+    await user.click(within(controls).getByRole("button", { name: "Load synthetic test data" }));
+    expect(api.seedSyntheticLeaveApprovals).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Synthetic test data loaded: 26 requests/)).toBeInTheDocument();
+  });
+
+  it("is hidden for a client user, when synthetic data is off, and during View-As", async () => {
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(synthetic());
+    const { unmount } = render(<LeaveApprovalsPanel />);
+    await screen.findByText(/Nadia Silva/);
+    expect(screen.queryByTestId("synthetic-controls")).not.toBeInTheDocument();
+    unmount();
+
+    mockMe = { ...baseMe, roles: ["portal_administrator"] };
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(list([row()]));
+    const second = render(<LeaveApprovalsPanel />);
+    await screen.findByText(/Nadia Silva/);
+    expect(screen.queryByTestId("synthetic-controls")).not.toBeInTheDocument();
+    second.unmount();
+
+    mockMe = { ...baseMe, roles: ["portal_administrator"], viewing_as: { session_id: "s" } };
+    vi.mocked(api.listLeaveApprovals).mockResolvedValue(synthetic());
+    render(<LeaveApprovalsPanel />);
+    await screen.findByText(/Nadia Silva/);
+    expect(screen.queryByTestId("synthetic-controls")).not.toBeInTheDocument();
   });
 });

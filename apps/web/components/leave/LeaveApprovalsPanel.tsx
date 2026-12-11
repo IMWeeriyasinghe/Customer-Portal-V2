@@ -21,7 +21,9 @@ import {
   type LeaveApprovalList,
   type LeaveApprovalRow,
   type LeaveApprovalStatusFilter,
+  type Me,
 } from "@/lib/api";
+import { useMe } from "@/lib/MeContext";
 import { notifyLeaveApprovalsChanged } from "@/lib/useLeaveApprovalCount";
 import { ApprovalHistoryList, ApprovalSourceCell, ProvenanceDetails, SyntheticBadge } from "./ApprovalProvenance";
 
@@ -122,10 +124,19 @@ function errorMessage(err: unknown): string {
   return "Something went wrong. Please try again.";
 }
 
+/** Only Portal Administrators / Super Administrators may manage synthetic
+ *  test data; the API enforces the same rule (and refuses during View-As). */
+function canManageSynthetic(me: Me | null): boolean {
+  const roles = me?.roles ?? [];
+  return Boolean(me && !me.viewing_as && (roles.includes("portal_administrator") || roles.includes("portal_super_administrator")));
+}
+
 export function LeaveApprovalsPanel() {
   const { headers } = useAuthContext();
+  const { me } = useMe();
   const searchParams = useSearchParams();
   const deepLinkId = searchParams.get("request");
+  const [syntheticBusy, setSyntheticBusy] = useState(false);
 
   const [status, setStatus] = useState<LeaveApprovalStatusFilter>("pending");
   const [q, setQ] = useState("");
@@ -247,6 +258,68 @@ export function LeaveApprovalsPanel() {
           {WRITEBACK_DISABLED_TEXT}
           {data.synthetic_enabled ? " Synthetic test requests can still be decided; BambooHR is not changed." : ""}
         </p>
+      )}
+
+      {data?.synthetic_enabled && !data.read_only && canManageSynthetic(me) && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm"
+          data-testid="synthetic-controls"
+          style={{ borderColor: "var(--dt-border-default)", color: "var(--dt-text-muted)" }}
+        >
+          <span>
+            Synthetic test data (this environment only). It is labelled everywhere and never changes BambooHR.
+          </span>
+          <button
+            type="button"
+            disabled={syntheticBusy || !headers}
+            className="rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+            style={{ borderColor: "var(--dt-border-default)", color: "var(--dt-text-primary)" }}
+            onClick={async () => {
+              if (!headers) return;
+              setSyntheticBusy(true);
+              try {
+                const r = await api.seedSyntheticLeaveApprovals(headers);
+                setNotice({
+                  tone: "success",
+                  text: r.created
+                    ? `Synthetic test data loaded: ${r.requests} requests for ${r.client_name}.`
+                    : `Synthetic test data is already loaded (${r.client_name}).`,
+                });
+                setPage(1);
+                setReloadKey((k) => k + 1);
+              } catch (err) {
+                setNotice({ tone: "danger", text: errorMessage(err) });
+              } finally {
+                setSyntheticBusy(false);
+              }
+            }}
+          >
+            Load synthetic test data
+          </button>
+          <button
+            type="button"
+            disabled={syntheticBusy || !headers}
+            className="rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+            style={{ borderColor: "var(--dt-border-default)", color: "var(--dt-text-primary)" }}
+            onClick={async () => {
+              if (!headers) return;
+              if (!window.confirm("Remove all synthetic test data from this environment?")) return;
+              setSyntheticBusy(true);
+              try {
+                await api.removeSyntheticLeaveApprovals(headers);
+                setNotice({ tone: "neutral", text: "Synthetic test data removed." });
+                setPage(1);
+                setReloadKey((k) => k + 1);
+              } catch (err) {
+                setNotice({ tone: "danger", text: errorMessage(err) });
+              } finally {
+                setSyntheticBusy(false);
+              }
+            }}
+          >
+            Remove synthetic test data
+          </button>
+        </div>
       )}
 
       {data?.read_only && (

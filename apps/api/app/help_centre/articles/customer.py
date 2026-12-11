@@ -160,6 +160,21 @@ ARTICLES: tuple[Article, ...] = (
                     changes_data="No. It reads BambooHR and does not send the decision again.",
                 ),
                 Control("Refresh", "Loads the list again.", changes_data="No."),
+                Control(
+                    "Load synthetic test data", "Adds example requests marked [Synthetic] for testing.",
+                    who="Portal Administrators and Portal Super Administrators.",
+                    when="Only in test environments where synthetic data is turned on. "
+                         "Never in UAT or Production.",
+                    changes_data="Yes, in this environment only. Nothing is sent to BambooHR.",
+                ),
+                Control(
+                    "Remove synthetic test data",
+                    "Deletes every [Synthetic] example request, team member and client.",
+                    who="Portal Administrators and Portal Super Administrators.",
+                    when="Only in test environments where synthetic data is turned on.",
+                    confirmation="You must confirm first.",
+                    changes_data="Yes, removes the synthetic data. Real requests are not touched.",
+                ),
                 Control("Approval Source / By", "Shows where a decision was made (Customer Portal, BambooHR or "
                         "Approval source unverified) and who made it, when that is known.",
                         when="Only for approved and rejected requests.", changes_data="No."),
