@@ -133,7 +133,9 @@ def test_feature_flag_off_hides_brochures_for_the_super_admin(docs, client_facto
     ("is_portal_admin", "unrestricted", "internal"),
     [(True, True, True), (False, True, True), (False, False, False)],
 )
-def test_leave_provenance_viewer_treats_role_only_administrators_as_internal(is_portal_admin, unrestricted, internal):
+def test_leave_provenance_viewer_treats_role_only_administrators_as_internal(
+    is_portal_admin, unrestricted, internal
+):
     """Compatibility fix: the leave approval provenance viewer read the raw
     users.is_portal_admin column, so a role-only (Super) Administrator saw
     the customer-filtered provenance. It now uses Scope.full_admin."""

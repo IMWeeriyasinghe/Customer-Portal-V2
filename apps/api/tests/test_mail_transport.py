@@ -197,14 +197,16 @@ def test_render_invitation_email_brand_wording_and_cta():
 
 def test_render_invitation_email_environment_markers():
     dev_subject, dev_html, dev_text = render_invitation_email(
-        recipient_email="ada@example.com", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     assert dev_subject == "[DEV TEST] You're invited to the Dijital Team Customer Portal"
     assert "non-production test invitation" in dev_html
     assert "Do not forward this email outside Dijital Team" in dev_text
 
     uat_subject, uat_html, _ = render_invitation_email(
-        recipient_email="ada@example.com", portal_url="https://customerportal-uat.dijitalteam.com", environment="uat"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-uat.dijitalteam.com", environment="uat"
     )
     assert uat_subject == "[UAT TEST] You're invited to the Dijital Team Customer Portal"
     assert "non-production test invitation" in uat_html
@@ -301,7 +303,8 @@ def test_render_invitation_email_preview_and_delivered_share_one_template():
     render_invitation_email() with the same arguments (bar logo_src) - there
     is no second copy of the wording anywhere else to drift."""
     _s1, delivered_html, delivered_text = render_invitation_email(
-        recipient_email="ada@example.com", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     _s2, preview_html, preview_text = render_invitation_email(
         recipient_email="ada@example.com",
@@ -318,7 +321,8 @@ def test_render_invitation_email_preview_and_delivered_share_one_template():
 
 def test_render_invitation_email_preserves_required_elements():
     subject, html_body, text_body = render_invitation_email(
-        recipient_email="ada@example.com", portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
+        recipient_email="ada@example.com",
+        portal_url="https://customerportal-dev.dijitalteam.com", environment="azure-dev"
     )
     assert "non-production test invitation" in html_body  # warning banner
     assert "no separate portal password to create" in html_body  # sign-in info
