@@ -79,6 +79,20 @@ describe("MeProvider", () => {
   });
 
   it("fetches /me a constant number of times regardless of how many components consume useMe() - the direct proof for the redundant-call fix", async () => {
+    // The provider's effect re-runs when the auth headers settle, so the
+    // count is read only once it has stopped changing - otherwise a slow
+    // run can measure one render before that re-run and the other after it.
+    async function settledCallCount(): Promise<number> {
+      let last = -1;
+      for (let i = 0; i < 40; i++) {
+        const now = mockGetMe.mock.calls.length;
+        if (now === last) return now;
+        last = now;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return mockGetMe.mock.calls.length;
+    }
+
     // Simulates the real app shape: the shell (sidebar/user menu) and
     // several independent pages (Dashboard/Leave/Staff/Admin) all call
     // useMe() - previously each of those page components additionally
@@ -104,7 +118,7 @@ describe("MeProvider", () => {
       </MeProvider>
     );
     await waitFor(() => expect(screen.getByText("shared@example.com")).toBeInTheDocument());
-    const callsWithOneConsumer = mockGetMe.mock.calls.length;
+    const callsWithOneConsumer = await settledCallCount();
     unmount();
 
     mockGetMe.mockClear();
@@ -117,7 +131,7 @@ describe("MeProvider", () => {
       </MeProvider>
     );
     await waitFor(() => expect(screen.getAllByText("shared@example.com")).toHaveLength(4));
-    const callsWithFourConsumers = mockGetMe.mock.calls.length;
+    const callsWithFourConsumers = await settledCallCount();
 
     expect(callsWithFourConsumers).toBe(callsWithOneConsumer);
   });
