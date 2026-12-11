@@ -6,6 +6,7 @@ import { api, ApiError, type AuthHeaders, type SyncRun } from "@/lib/api";
 
 import { primaryBtnCls } from "./adminShared";
 import { SyncHistoryPanel } from "./SyncHistoryPanel";
+import { SyncStatusOverview } from "./SyncStatusOverview";
 import { InlineLoader } from "./InlineLoader";
 
 /**
@@ -53,6 +54,8 @@ export function SyncSection({
         Read-only against BambooHR. Dry run reports counts without writing. A live run is idempotent - re-running
         it never creates duplicates.
       </p>
+
+      <SyncStatusOverview headers={headers} active={active} reloadKey={syncReloadKey} />
 
       <div className="mt-4 grid gap-3 rounded-xl border bg-white p-4 shadow-sm sm:grid-cols-[1fr_auto] sm:items-center" style={{ borderColor: "#eadfd8" }}>
         <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-orange-50/60 p-3 text-sm">

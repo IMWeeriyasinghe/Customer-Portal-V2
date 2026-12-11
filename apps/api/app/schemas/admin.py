@@ -348,6 +348,55 @@ class SyncRunOut(BaseModel):
     sanitized_error: str
 
 
+class SyncRunSummaryOut(BaseModel):
+    id: str
+    status: str
+    mode: str
+    source: str
+    started_at: str | None
+    completed_at: str | None
+    duration_seconds: int | None
+    error_preview: str | None = None
+
+
+class SyncStatusOut(BaseModel):
+    """
+    GET /admin/sync-status (v2.29.0, CP-01) - the Data Synchronisation
+    overview. Read-only and DB-only; see app/services/sync/schedule_status.py.
+    All timestamps are UTC ISO-8601 ("...Z"); ``now`` is the server clock so
+    the client can correct browser clock skew for its countdown.
+    """
+
+    now: str
+    timezone: str
+    scheduler_enabled: bool
+    scheduler_status: str  # active | paused | not_configured
+    bamboo_configured: bool
+    scheduled_mode: str  # LIVE | DRY_RUN (what an automatic run would do)
+    cron_hour: str
+    cron_minute: str
+    config_fallback: bool
+    schedule_description: str
+    effective_schedule_description: str
+    next_run_at: str | None
+    previous_scheduled_at: str | None
+    delayed: bool
+    delayed_grace_minutes: int
+    running: bool
+    lock_held: bool
+    lock_acquired_at: str | None
+    lock_holder: str | None  # scheduled | manual | null
+    current_run: SyncRunSummaryOut | None
+    last_successful_refresh: SyncRunSummaryOut | None
+    last_attempt: SyncRunSummaryOut | None
+    last_dry_run: SyncRunSummaryOut | None
+    last_failure: SyncRunSummaryOut | None
+    last_completed: SyncRunSummaryOut | None
+    last_duration_seconds: int | None
+    last_outcome: str | None  # SUCCESS | FAILED | null
+    state: str  # running | failed | delayed | paused | not_configured | ok
+
+
 class AuditTimelineEntryOut(BaseModel):
     """
     Read-only, derived merge of real AuditEvent rows (manual admin

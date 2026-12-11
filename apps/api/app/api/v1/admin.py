@@ -216,6 +216,7 @@ from app.schemas.admin import (
     RetentionJobRunRequest,
     SetAutoMaintenanceRequest,
     SyncRunOut,
+    SyncStatusOut,
     TeamMemberExclusionOut,
     UpdateAnnouncementRequest,
     UpdateAuditRetentionConfigRequest,
@@ -265,6 +266,7 @@ from app.services.scope import (
 from app.services.sync.db_retry import call_with_db_resume_retry
 from app.services.sync.lock import release_sync_lock, try_acquire_sync_lock
 from app.services.sync.orchestrator import MODE_DRY_RUN, MODE_LIVE, run_full_sync
+from app.services.sync.schedule_status import compute_sync_status
 from app.services.view_as_lifecycle import (
     close_expired_view_as_sessions,
     insert_view_as_session_if_none_active,
@@ -6321,6 +6323,23 @@ def trigger_sync_run(
         step_results=result.step_results or {},
         sanitized_error=sanitized_error,
     )
+
+
+@router.get("/sync-status", response_model=SyncStatusOut)
+def get_sync_status(
+    admin: User = Depends(require_permission("sync.view")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SyncStatusOut:
+    """
+    Data Synchronisation overview (v2.29.0, CP-01): effective automatic
+    schedule, next fixed run (derived from the same cron settings the
+    scheduler uses - never from in-process APScheduler state, which a given
+    gunicorn worker may not hold), and the latest run summaries. Same
+    permission as the run history; read-only, so (like every read-only admin
+    route) it is not blocked by View-As. DB-only - never calls BambooHR.
+    """
+    return SyncStatusOut(**compute_sync_status(db, settings))
 
 
 @router.get("/sync-runs", response_model=list[SyncRunOut])

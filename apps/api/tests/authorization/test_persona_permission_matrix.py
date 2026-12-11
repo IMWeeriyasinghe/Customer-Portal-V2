@@ -28,6 +28,7 @@ _ENDPOINTS = {
     "/api/v1/admin/relationships": "access.manage",
     "/api/v1/admin/announcements": "dashboard_content.view",
     "/api/v1/admin/sync-runs": "sync.view",
+    "/api/v1/admin/sync-status": "sync.view",
     "/api/v1/admin/derived-access-grants": "derived_access.view",
     "/api/v1/admin/data-explorer/tables": "data_explorer.view",
     "/api/v1/admin/view-as/active": "impersonation.use",

@@ -450,26 +450,70 @@ ARTICLES: tuple[Article, ...] = (
     Article(
         id="data-synchronization",
         title="Review BambooHR synchronization",
-        summary="Check synchronization runs and understand their results.",
+        summary="See the automatic sync schedule, the next refresh and recent runs, and understand their results.",
         category="management-operations",
-        answer="Open Management, Data Synchronization to see recent BambooHR runs and their results.",
+        answer="Open Management, Data Synchronization. The overview at the top shows the automatic schedule, "
+               "the next refresh with a countdown, the last successful data refresh and any running, failed or "
+               "delayed sync. The run history below lists every run.",
         feature_ids=("data-sync",),
         applies=_any(*f.SYNC),
         keywords=(
             "bamboohr sync", "synchronization failed", "run sync now", "dry run", "sync history", "run sync",
-            "run a sync",
+            "run a sync", "sync schedule", "next sync", "next refresh", "last successful refresh",
+            "sync delayed", "sync countdown",
         ),
         synonyms=(
             "import bamboohr data", "update employee data now", "sync without saving", "see the last sync",
             "when did the last sync run", "start a sync", "trigger a sync", "preview sync changes",
-            "refresh employee data",
+            "refresh employee data", "when is the next sync", "how often does bamboohr sync",
+            "is the automatic sync paused", "is a sync running right now", "when was data last updated",
         ),
         questions=("How do I check whether a sync worked?", "Why did the synchronization fail?",
-                   "Where is the sync history?"),
+                   "Where is the sync history?", "When will the next BambooHR sync run?"),
         intents=("how_to", "troubleshoot"),
         related=("audit-log",),
         order=10,
         blocks=(
+            Block(
+                "overview", "statuses", "Synchronisation overview",
+                entries=(
+                    Entry(
+                        "Automatic schedule",
+                        "How often the automatic sync runs, in fixed UTC times, for example every 6 hours at "
+                        "00:00, 06:00, 12:00 and 18:00 UTC, or every 30 minutes. It says Automatic "
+                        "synchronisation paused when the schedule is off. It also says whether automatic runs "
+                        "are live or dry runs. A manual run never moves the schedule.",
+                    ),
+                    Entry(
+                        "Next refresh",
+                        "When the next automatic run is due, in your local time with UTC in brackets, and a "
+                        "countdown. It shows Not scheduled when the schedule is off.",
+                    ),
+                    Entry(
+                        "Last successful data refresh",
+                        "The latest live run that succeeded. A dry run never counts, because it does not "
+                        "change data.",
+                    ),
+                    Entry("Currently running", "Whether a sync is running now, and who started it."),
+                    Entry(
+                        "Last attempted sync",
+                        "The latest run of any kind, with the last outcome and how long the last finished run "
+                        "took.",
+                    ),
+                    Entry("Last dry run and Last failed sync", "The latest dry run, and the latest failed run with "
+                          "its error."),
+                    Entry(
+                        "Delayed",
+                        "An automatic run was due more than 15 minutes ago and has not started. Check the run "
+                        "history; if it continues, ask the people who look after the portal to check the "
+                        "server.",
+                    ),
+                    Entry(
+                        "Schedule unavailable",
+                        "The overview could not be loaded. The run history below still works. Try again later.",
+                    ),
+                ),
+            ),
             Block("steps", "steps", "Check a run", steps=(
                 "Open Management, then Data Synchronization.",
                 "Find the run in the history and check its status and mode.",
@@ -509,8 +553,8 @@ ARTICLES: tuple[Article, ...] = (
                     Entry("Mode", "Live can update portal data. Dry run does not."),
                     Entry(
                         "Source",
-                        "Scheduled runs start automatically. Where the schedule is on, they run at 00:00, "
-                        "06:00, 12:00 and 18:00 UTC. Manual runs are started by a person.",
+                        "Scheduled runs start automatically at the times shown under Automatic schedule. "
+                        "Manual runs are started by a person.",
                     ),
                 ),
             ),
