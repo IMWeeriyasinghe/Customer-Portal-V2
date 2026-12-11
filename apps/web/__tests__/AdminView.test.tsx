@@ -507,10 +507,11 @@ describe("AdminView", () => {
 
     // The By-User table is server-driven: this search is a 300ms-debounced
     // request round-trip (not a synchronous client filter), so allow more than
-    // the 1000ms default when the box is under load.
+    // the 1000ms default when the box is under load (the full suite runs many
+    // forked workers in parallel).
     await waitFor(
       () => expect(screen.queryByRole("button", { name: "admin@example.com" })).not.toBeInTheDocument(),
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     expect(screen.getByRole("button", { name: "cs@example.com" })).toBeInTheDocument();
   });
