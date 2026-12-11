@@ -1,11 +1,13 @@
 """Customer-facing articles. Each statement was checked against the component or endpoint it describes."""
 from app.help_centre.features import LEAVE_APPROVERS
 from app.help_centre.types import Article, Block, Control, Entry
+from app.models.rbac import ROLE_PORTAL_SUPER_ADMINISTRATOR
 from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
 from app.services.content_applicability import Applicability
 
 _BROCHURES = Applicability(client_services=(SERVICE_BROCHURES,))
 _MERCH = Applicability(client_services=(SERVICE_MERCHANDISE,))
+_MERCH_SUPER = Applicability(client_services=(SERVICE_MERCHANDISE,), roles=(ROLE_PORTAL_SUPER_ADMINISTRATOR,))
 
 ARTICLES: tuple[Article, ...] = (
     Article(
@@ -340,12 +342,14 @@ ARTICLES: tuple[Article, ...] = (
         applies=_MERCH,
         keywords=(
             "order merchandise", "custom request", "branded merchandise", "quantity",
+            "choose the client", "super administrator merchandise",
         ),
         synonyms=(
             "order a t-shirt", "buy a gift voucher", "request a gift hamper", "order branded clothing",
             "buy company shirts", "order hoodies", "request a t-shirt", "order a mug",
             "choose size and colour", "get branded items", "new merchandise order",
             "make a merchandise request", "place an order", "request branded products",
+            "order merchandise for a client", "which client is this request for",
         ),
         questions=("How do I order merchandise?", "How do I request a gift hamper?",
                    "How do I buy a gift voucher?"),
@@ -362,9 +366,26 @@ ARTICLES: tuple[Article, ...] = (
                 "Check the details, then select Submit request.",
                 "Keep the reference shown in the confirmation.",
             )),
+            Block(
+                "super-administrator", "note", "Requesting as a Portal Super Administrator",
+                paragraphs=(
+                    "A Portal Super Administrator has no client of their own, so the form asks which client each "
+                    "request is for. The Client list shows every active customer client, and no client is chosen "
+                    "for you.",
+                    "The request is recorded against the client you choose and under your own name. It follows "
+                    "the same item, artwork, ticket and notification rules as any other request.",
+                ),
+                applies=_MERCH_SUPER,
+            ),
             Block("merchandise-request-figure", "figure", "See it on screen", figure_id="merchandise-request"),
             Block("merchandise-products-figure", "figure", "See it on screen", figure_id="merchandise-products"),
             Block("controls", "controls", "Fields to know", controls=(
+                Control("Client", "The client the request is for.",
+                        when="Shown when you can request for more than one client, and always for a Portal "
+                             "Super Administrator.",
+                        required="Yes. A Portal Super Administrator must choose one; it is never pre-selected.",
+                        restrictions="Only active customer clients you may request for are listed. The server "
+                                     "checks the choice again when you submit."),
                 Control("Quantity", "How many you need.", required="A whole number from 1 to 1,000."),
                 Control("Value (AUD)", "The voucher or gift value, when the item type offers it.",
                         optional="From 0.01 to 100,000, with up to two decimal places."),
@@ -395,7 +416,9 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("The product is unavailable",
                       "Choose another product, or use Other / Custom Request."),
                 Entry("Merchandise Requests is not available for your account",
-                      "Requests can be made by Client Users and Client Managers of an eligible client."),
+                      "Requests can be made by Client Users and Client Managers of an eligible client, and by "
+                      "Portal Super Administrators for a client they choose. A Portal Administrator manages "
+                      "requests in Management instead."),
             )),
             Block(
                 "buttons", "statuses", "Buttons",

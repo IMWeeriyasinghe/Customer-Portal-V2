@@ -111,6 +111,16 @@ class Scope:
     # "all employees" query path must also filter by it.
     excluded_employee_ids: set[uuid.UUID] = field(default_factory=set)
 
+    @property
+    def full_admin(self) -> bool:
+        """(v2.29.0) Administrator-wide data access by EITHER signal - the
+        legacy users.is_portal_admin column or an active Portal Administrator /
+        Portal Super Administrator role (compute_scope sets `unrestricted`
+        only on those two paths). Use this, not the raw column mirror, for
+        "admin sees everything" branches so a role-only (Super) Administrator
+        is never treated as less than an administrator."""
+        return self.is_portal_admin or self.unrestricted
+
     def can_see_client(self, client_id: uuid.UUID) -> bool:
         return self.is_portal_admin or self.unrestricted or client_id in self.visible_client_ids
 

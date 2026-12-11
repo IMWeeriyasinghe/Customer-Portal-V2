@@ -76,7 +76,7 @@ def visible_client_relationships_for_employee(
     # CURRENT client assignments unfiltered; every other caller keeps the
     # existing visible_client_ids gate (prevents a Client-A-only user from
     # learning a shared employee's Client-B relationship).
-    if not scope.is_portal_admin and employee_id not in scope.bp_derived_employee_ids:
+    if not scope.full_admin and employee_id not in scope.bp_derived_employee_ids:
         if not scope.visible_client_ids:
             return []
         query = query.filter(EmployeeClientAssignment.client_id.in_(scope.visible_client_ids))
@@ -129,7 +129,7 @@ def visible_client_relationships_for_employees(
         )
 
     rows: list[tuple] = []
-    if scope.is_portal_admin:
+    if scope.full_admin:
         rows = _base_query(employee_ids).all()
     else:
         # Split: BP-derived employees get every CURRENT client assignment
@@ -212,7 +212,7 @@ def list_visible_employees(
     Returns (rows_for_this_page, total_matching_count) so callers can
     build proper pagination without a second round trip.
     """
-    if scope.is_portal_admin:
+    if scope.full_admin:
         query = db.query(Employee)
         if client_id_filter is not None:
             visible_ids = _current_employee_ids_for_client_admin(db, client_id_filter)

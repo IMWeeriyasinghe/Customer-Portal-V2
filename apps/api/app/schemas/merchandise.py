@@ -48,6 +48,9 @@ class MerchandiseCatalogueOut(BaseModel):
     # True during View-As: the form is shown for inspection only and the
     # submit endpoint refuses the request (v2.17.2).
     read_only: bool = False
+    # v2.29.0: True for a Portal Super Administrator - the form must ask
+    # which client the request is for and never pre-select one.
+    client_selection_required: bool = False
     # v2.20.0: published Branded Merchandise products (customer projection).
     products: list[CatalogueProductOut] = []
     # Optional customer branding artwork upload limits (Branded Merchandise).
