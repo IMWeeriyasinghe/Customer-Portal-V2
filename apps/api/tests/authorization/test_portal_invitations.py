@@ -642,3 +642,63 @@ def test_mail_health_endpoint_exposes_delivery_enabled_and_label(client_factory)
     assert body["transport"] == "null"
     assert body["delivery_enabled"] is False
     assert "disabled" in body["delivery_label"].lower()
+
+
+def test_invitation_greeting_is_consistent_across_send_resend_batch_and_preview(
+    client_factory, seeded, monkeypatch
+):
+    """CP-04 (v2.30.0): initial send, forced resend, bulk send and the preview
+    all render the same "Dear <First>," salutation in both HTML and text."""
+    from app.services.mail import transport as transport_mod
+
+    sent: list = []
+
+    class _Capture:
+        name = "capture"
+
+        def send(self, message):
+            sent.append(message)
+            return transport_mod.MailResult(status="disabled", detail="captured")
+
+        def health(self):
+            return {"transport": "capture", "sends_email": False}
+
+    monkeypatch.setattr("app.api.v1.invitations.get_transport", lambda *_a, **_k: _Capture())
+    c = client_factory("admin")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "yasiru.desilva@example.com"}).json()["id"]
+    generic_id = c.post("/api/v1/admin/invitations", json={"email": "info@example.com"}).json()["id"]
+
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/send").status_code == 200
+    assert c.post(f"/api/v1/admin/invitations/{inv_id}/resend", json={"force": True}).status_code == 200
+    assert c.post(
+        "/api/v1/admin/invitations/send-batch", json={"ids": [inv_id, generic_id], "force": True}
+    ).status_code == 200
+    preview = c.get(f"/api/v1/admin/invitations/{inv_id}/preview").json()
+
+    personal = [m for m in sent if m.to.lower().startswith("yasiru")]
+    assert len(personal) == 3
+    for html_body, text_body in [(m.html_body, m.text_body) for m in personal] + [
+        (preview["html_body"], preview["text_body"])
+    ]:
+        assert ">Dear Yasiru,</p>" in html_body
+        assert text_body.count("Dear Yasiru,") == 1
+        assert "Hi yasiru" not in html_body + text_body
+    generic = [m for m in sent if m.to.lower() == "info@example.com"]
+    assert generic and ">Hello,</p>" in generic[0].html_body and "Hello,\n" in generic[0].text_body
+
+
+def test_invitation_greeting_uses_locally_synced_employee_first_name(client_factory, seeded):
+    from app.models.employee import Employee
+
+    db = seeded["db"]
+    db.add(
+        Employee(
+            bamboo_employee_id="greet-1", first_name="Yasiru", preferred_name="Yas",
+            last_name="De Silva", work_email="ywds@example.com",
+        )
+    )
+    db.commit()
+    c = client_factory("admin")
+    inv_id = c.post("/api/v1/admin/invitations", json={"email": "YWDS@example.com"}).json()["id"]
+    preview = c.get(f"/api/v1/admin/invitations/{inv_id}/preview").json()
+    assert ">Dear Yas,</p>" in preview["html_body"] and "Dear Yas," in preview["text_body"]
