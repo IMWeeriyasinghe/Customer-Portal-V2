@@ -130,17 +130,25 @@ def test_feature_flag_off_hides_brochures_for_the_super_admin(docs, client_facto
 
 
 @pytest.mark.parametrize(
-    ("is_portal_admin", "unrestricted", "internal"),
-    [(True, True, True), (False, True, True), (False, False, False)],
+    ("roles", "permissions", "internal"),
+    [
+        (frozenset({"portal_super_administrator"}), frozenset(), True),
+        (frozenset(), frozenset({"leave.approve_all"}), True),
+        (frozenset({"portal_administrator"}), frozenset(), False),
+        (frozenset(), frozenset(), False),
+    ],
 )
-def test_leave_provenance_viewer_treats_role_only_administrators_as_internal(
-    is_portal_admin, unrestricted, internal
-):
-    """Compatibility fix: the leave approval provenance viewer read the raw
-    users.is_portal_admin column, so a role-only (Super) Administrator saw
-    the customer-filtered provenance. It now uses Scope.full_admin."""
+def test_leave_provenance_viewer_internal_only_for_effective_super_administrator(roles, permissions, internal):
+    """v2.30.0: internal provenance detail (approver email/role, last-modifier
+    identity) follows the EFFECTIVE Super Administrator role or
+    leave.approve_all, never the legacy users.is_portal_admin column, so an
+    ordinary Portal Administrator (legacy flag or role) is not internal."""
     from app.api.v1.leave import _viewer
+    from app.models.rbac import PERM_LEAVE_APPROVE_ALL, ROLE_PORTAL_SUPER_ADMINISTRATOR
+    from app.services.permissions import PermissionSet
     from app.services.scope import Scope
 
-    scope = Scope(user_id=uuid.uuid4(), is_portal_admin=is_portal_admin, unrestricted=unrestricted)
-    assert _viewer(scope).internal is internal
+    assert ROLE_PORTAL_SUPER_ADMINISTRATOR == "portal_super_administrator"
+    assert PERM_LEAVE_APPROVE_ALL == "leave.approve_all"
+    scope = Scope(user_id=uuid.uuid4(), is_portal_admin=True, unrestricted=True)
+    assert _viewer(scope, PermissionSet(permissions=permissions, roles=roles)).internal is internal
