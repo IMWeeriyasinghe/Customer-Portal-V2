@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { DrawerDecision, DrawerIdentity, DrawerSection, DrawerRequestInfo, DrawerShell, DrawerTimeline } from "./LeaveRequestDrawer";
 import { useSearchParams } from "next/navigation";
 import { useAuthContext } from "@/lib/AuthContext";
 import {
@@ -24,8 +25,9 @@ import {
   type Me,
 } from "@/lib/api";
 import { useMe } from "@/lib/MeContext";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { notifyLeaveApprovalsChanged } from "@/lib/useLeaveApprovalCount";
-import { ApprovalHistoryList, ApprovalSourceCell, ProvenanceDetails, SyntheticBadge } from "./ApprovalProvenance";
+import { ApprovalSourceCell, SyntheticBadge, UNVERIFIED_SYNC_LABEL } from "./ApprovalProvenance";
 
 export const WRITEBACK_DISABLED_TEXT =
   "BambooHR write-back is disabled in this environment. Decisions cannot be submitted.";
@@ -114,9 +116,12 @@ export function clientLabel(row: LeaveApprovalRow): string {
  * never attributed to the portal user.
  */
 export function decidedLabel(d: LeaveApprovalDecisionInfo): string {
-  if (d.source === "portal") return `In the portal${d.actor_name ? ` by ${d.actor_name}` : ""}`;
-  if (d.portal_attempted) return "In BambooHR · actor unconfirmed";
-  return "In BambooHR";
+  if (d.source === "portal") {
+    const by = d.actor_name ? ` by ${d.actor_name}${d.actor_verified === false ? " (unverified)" : ""}` : "";
+    return `In the portal${by}`;
+  }
+  // v2.30.0: a status seen by the sync is never "decided in BambooHR".
+  return UNVERIFIED_SYNC_LABEL;
 }
 
 function errorMessage(err: unknown): string {
@@ -153,6 +158,7 @@ export function LeaveApprovalsPanel() {
   const [selected, setSelected] = useState<LeaveApprovalRow | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "danger" | "neutral"; text: string } | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const narrow = useIsMobile(768);
 
   // Debounced search.
   useEffect(() => {
@@ -381,6 +387,16 @@ export function LeaveApprovalsPanel() {
             Approved and rejected: last {data.summary.history_window_days} days
           </span>
         )}
+        {data && (data.summary.synthetic_pending || data.summary.synthetic_approved || data.summary.synthetic_rejected) ? (
+          <span
+            data-testid="synthetic-summary"
+            className="self-center rounded-full border border-dashed px-2.5 py-1 text-xs"
+            style={{ borderColor: "var(--dt-brand-orange)", color: "var(--dt-text-secondary)" }}
+          >
+            Synthetic test (not counted above): {data.summary.synthetic_pending ?? 0} pending ·{" "}
+            {data.summary.synthetic_approved ?? 0} approved · {data.summary.synthetic_rejected ?? 0} rejected
+          </span>
+        ) : null}
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
@@ -490,6 +506,52 @@ export function LeaveApprovalsPanel() {
           title={status === "pending" && !filtersActive ? "No leave requests are waiting for approval" : "No matching leave requests"}
           subtitle={filtersActive ? "Try clearing the filters." : undefined}
         />
+      ) : narrow ? (
+        // v2.30.0: cards below 768px - the nine-column table does not fit a phone.
+        <ul className="space-y-2" aria-label="Team member leave requests" aria-busy={loading} data-testid="leave-approvals-cards">
+          {data.rows.map((row) => (
+            <li key={row.id} className="rounded-xl border p-3" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)", color: "var(--dt-text-primary)" }}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-semibold">{row.employee_name}</p>
+                  {(data.is_global || data.clients.length > 1) && (
+                    <p className="break-words text-xs" style={{ color: "var(--dt-text-muted)" }}>{clientNames(row).join(", ") || "-"}</p>
+                  )}
+                </div>
+                <ApprovalStatusBadge status={row.display_status} />
+              </div>
+              <p className="mt-2 text-sm">
+                <span className="font-medium">{row.leave_type}</span> · <span className="font-medium">{formatAmount(row)}</span>
+              </p>
+              <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+                {formatDate(row.start_date)}
+                {row.end_date !== row.start_date ? ` to ${formatDate(row.end_date)}` : ""} · Submitted {formatDate(row.submitted_at)}
+              </p>
+              {row.provenance && (
+                <div className="mt-2">
+                  <ApprovalSourceCell approval={row.provenance} />
+                </div>
+              )}
+              {row.synthetic && !row.provenance && (
+                <div className="mt-2">
+                  <SyntheticBadge />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  returnFocusRef.current = e.currentTarget;
+                  setSelected(row);
+                }}
+                className="mt-2 min-h-10 w-full rounded-md border px-3 py-2 text-sm font-semibold"
+                style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+                aria-label={`${row.can_act ? "Review" : "View"} leave request for ${row.employee_name}`}
+              >
+                {row.can_act ? "Review" : "View"}
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : (
         <div className="overflow-x-auto rounded-xl border" style={{ borderColor: "var(--dt-border-base)", background: "var(--dt-surface-white)" }} aria-busy={loading}>
           <table className="w-full text-left text-sm">
@@ -572,7 +634,7 @@ export function LeaveApprovalsPanel() {
   );
 }
 
-// ---------------- Review drawer ----------------
+// ---------------- Review drawer (v2.30.0 redesign) ----------------
 type Pending = { decision: "approve" | "reject" } | null;
 
 function ReviewDrawer({
@@ -590,19 +652,17 @@ function ReviewDrawer({
 }) {
   const { headers } = useAuthContext();
   const titleId = useId();
+  const noteId = useId();
   const [note, setNote] = useState("");
   const [confirming, setConfirming] = useState<Pending>(null);
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [detail, setDetail] = useState<LeaveApprovalRow | null>(null);
+  // Guards a second click landing before React re-renders the disabled state.
+  const inFlight = useRef(false);
   // The single-request read carries the history; fall back to the list row.
   const row = detail && detail.id === initialRow.id && !initialRow.history ? detail : initialRow;
-
-  useEffect(() => {
-    closeRef.current?.focus();
-  }, []);
 
   useEffect(() => {
     if (initialRow.history || !headers) return;
@@ -618,18 +678,13 @@ function ReviewDrawer({
     };
   }, [headers, initialRow.id, initialRow.history]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting && !confirming) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, submitting, confirming]);
-
   const canAct = row.can_act && !readOnly;
+  const pending = row.status === "requested";
+  const blockedByWriteback = !canAct && !readOnly && writebackDisabled && !row.synthetic && pending;
 
   const submit = async (decision: "approve" | "reject") => {
-    if (submitting) return; // one POST per confirmation - never retried
+    if (submitting || inFlight.current) return; // one POST per confirmation - never retried
+    inFlight.current = true;
     setSubmitting(true);
     setInlineError(null);
     try {
@@ -649,6 +704,7 @@ function ReviewDrawer({
       setInlineError(msg);
       onUpdated(null, { tone: "danger", text: msg });
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -672,173 +728,162 @@ function ReviewDrawer({
     }
   };
 
-  // Portalled to <body>: inside the page's stacking context the sticky
-  // app header would otherwise paint over the overlay.
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end" style={{ background: "rgba(15, 11, 10, .35)" }}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex h-full w-full max-w-md flex-col overflow-y-auto shadow-2xl"
-        style={{ background: "var(--dt-surface-white)", color: "var(--dt-text-primary)" }}
-      >
-        <div className="flex items-start justify-between gap-3 border-b px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-          <div>
-            <h3 id={titleId} className="text-base font-semibold">
-              Leave request: {row.employee_name}
-            </h3>
-            <div className="mt-1 flex flex-wrap gap-1">
-              <ApprovalStatusBadge status={row.display_status} />
-              {row.synthetic && <SyntheticBadge />}
-            </div>
-          </div>
-          <button ref={closeRef} type="button" onClick={onClose} disabled={submitting} aria-label="Close" className="text-xl leading-none">
-            ×
+  const decided = row.display_status === "approved" || row.display_status === "rejected";
+
+  let footer: React.ReactNode = null;
+  if (canAct) {
+    footer = (
+      <div className="space-y-3">
+        <label htmlFor={noteId} className="block text-sm font-medium">
+          Note to BambooHR (optional)
+        </label>
+        <textarea
+          id={noteId}
+          value={note}
+          maxLength={NOTE_MAX}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          disabled={submitting}
+          className="block w-full rounded-md border px-2 py-1.5 text-sm"
+          style={{ borderColor: "var(--dt-border-medium)", background: "var(--dt-surface-white)", color: "var(--dt-text-primary)" }}
+        />
+        <div className="flex items-center justify-between text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          <span>{row.synthetic ? "Synthetic test - BambooHR is not changed." : "Sent to BambooHR as a final decision."}</span>
+          <span>
+            {note.length}/{NOTE_MAX}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirming({ decision: "approve" })}
+            disabled={submitting}
+            aria-busy={submitting}
+            className="min-h-11 rounded-md px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+            style={{ background: "var(--dt-brand-green)" }}
+          >
+            {submitting && confirming?.decision === "approve" ? "Submitting…" : "Approve"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirming({ decision: "reject" })}
+            disabled={submitting}
+            aria-busy={submitting}
+            className="min-h-11 rounded-md px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+            style={{ background: "var(--dt-brand-red)" }}
+          >
+            {submitting && confirming?.decision === "reject" ? "Submitting…" : "Reject"}
           </button>
         </div>
-
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 py-4 text-sm">
-          {clientNames(row).length > 0 && (
-            <>
-              <dt style={{ color: "var(--dt-text-muted)" }}>{clientNames(row).length > 1 ? "Clients" : "Client"}</dt>
-              <dd>{clientNames(row).join(", ")}</dd>
-            </>
-          )}
-          <dt style={{ color: "var(--dt-text-muted)" }}>Leave type</dt>
-          <dd>{row.leave_type}</dd>
-          <dt style={{ color: "var(--dt-text-muted)" }}>Dates</dt>
-          <dd>
-            {formatDate(row.start_date)}
-            {row.end_date !== row.start_date ? ` to ${formatDate(row.end_date)}` : ""}
-          </dd>
-          <dt style={{ color: "var(--dt-text-muted)" }}>Amount</dt>
-          <dd>{formatAmount(row)}</dd>
-          <dt style={{ color: "var(--dt-text-muted)" }}>Submitted</dt>
-          <dd>{formatDate(row.submitted_at)}</dd>
-          {row.decision && (row.decision.source === "portal" || row.decision.source === "bamboohr") && (
-            <>
-              <dt style={{ color: "var(--dt-text-muted)" }}>Decided</dt>
-              <dd>
-                {decidedLabel(row.decision)}
-                {row.decision.decided_at ? `, ${formatDate(row.decision.decided_at)}` : ""}
-              </dd>
-            </>
-          )}
-        </dl>
-
-        {row.provenance && (
-          <div className="border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-            <ProvenanceDetails approval={row.provenance} />
-          </div>
-        )}
-        {row.history && (
-          <div className="border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-            <h4 className="mb-2 text-sm font-semibold">History</h4>
-            <ApprovalHistoryList events={row.history} />
-          </div>
-        )}
-
-        {row.display_status === "confirmation_pending" && (
-          <div className="mx-5 mb-4 rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--dt-status-neutral-border)", background: "var(--dt-status-neutral-bg)" }}>
-            <p>Your decision was sent, but BambooHR has not confirmed it yet. Do not submit it again.</p>
-            {!readOnly && (
-              <button
-                type="button"
-                onClick={checkStatus}
-                disabled={checking}
-                className="mt-2 rounded-md border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
-                style={{ borderColor: "var(--dt-border-medium)" }}
-              >
-                {checking ? "Checking…" : "Check status"}
-              </button>
-            )}
-          </div>
-        )}
-
-        {inlineError && (
-          <p role="alert" className="mx-5 mb-3 text-sm" style={{ color: "var(--dt-status-danger-text)" }}>
-            {inlineError}
-          </p>
-        )}
-
-        {!canAct && !readOnly && writebackDisabled && !row.synthetic && row.status === "requested" && (
-          <div className="mt-auto space-y-2 border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-            <p className="text-sm" style={{ color: "var(--dt-status-danger-text)" }}>{WRITEBACK_DISABLED_TEXT}</p>
-            <div className="flex gap-2">
-              <button type="button" disabled className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-green)" }}>
-                Approve
-              </button>
-              <button type="button" disabled className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-red)" }}>
-                Reject
-              </button>
-            </div>
-          </div>
-        )}
-
-        {canAct && (
-          <div className="mt-auto space-y-3 border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
-            <label className="block text-sm font-medium">
-              Note to BambooHR (optional)
-              <textarea
-                value={note}
-                maxLength={NOTE_MAX}
-                onChange={(e) => setNote(e.target.value)}
-                rows={3}
-                className="mt-1 block w-full rounded-md border px-2 py-1.5 text-sm"
-                style={{ borderColor: "var(--dt-border-medium)", background: "var(--dt-surface-white)", color: "var(--dt-text-primary)" }}
-              />
-              <span className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
-                {note.length}/{NOTE_MAX}
-              </span>
-            </label>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirming({ decision: "approve" })}
-                disabled={submitting}
-                className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                style={{ background: "var(--dt-brand-green)" }}
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirming({ decision: "reject" })}
-                disabled={submitting}
-                className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                style={{ background: "var(--dt-brand-red)" }}
-              >
-                Reject
-              </button>
-            </div>
-          </div>
-        )}
       </div>
+    );
+  } else if (blockedByWriteback) {
+    footer = (
+      <div className="space-y-2" data-testid="writeback-blocked">
+        <p className="text-sm" style={{ color: "var(--dt-status-danger-text)" }}>{WRITEBACK_DISABLED_TEXT}</p>
+        <p className="text-xs" style={{ color: "var(--dt-text-muted)" }}>
+          The request can still be approved or rejected in BambooHR. Synthetic test requests can be decided here.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" disabled className="min-h-11 rounded-md px-3 py-2.5 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-green)" }}>
+            Approve
+          </button>
+          <button type="button" disabled className="min-h-11 rounded-md px-3 py-2.5 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-red)" }}>
+            Reject
+          </button>
+        </div>
+      </div>
+    );
+  } else if (readOnly && pending) {
+    footer = (
+      <p className="text-sm" style={{ color: "var(--dt-text-muted)" }}>
+        Read-only while viewing as another user. Decisions are not available.
+      </p>
+    );
+  }
+
+  return (
+    <DrawerShell titleId={titleId} onClose={onClose} busy={submitting} blockEscape={!!confirming} footer={footer} testId="leave-request-drawer">
+      <DrawerIdentity
+        titleId={titleId}
+        employeeId={row.employee_id}
+        hasPhoto={!!row.has_photo}
+        name={row.employee_name}
+        clients={clientNames(row)}
+        status={<ApprovalStatusBadge status={row.display_status} />}
+        synthetic={row.synthetic}
+        onClose={onClose}
+        closeDisabled={submitting}
+      />
+      <DrawerRequestInfo
+        leaveType={row.leave_type}
+        duration={formatAmount(row)}
+        startDate={row.start_date}
+        endDate={row.end_date}
+        submittedAt={row.submitted_at}
+        clients={clientNames(row)}
+      />
+      {decided && <DrawerDecision approval={row.provenance} statusLabel={DISPLAY_STATUS_LABEL[row.display_status]} />}
+      {decided && !row.provenance && row.decision && (
+        <DrawerSection title="Decision" testId="drawer-decision">
+          <p className="text-sm">{decidedLabel(row.decision)}</p>
+        </DrawerSection>
+      )}
+
+      {row.display_status === "processing" && (
+        <div role="status" className="mx-5 mb-4 rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--dt-status-neutral-border)", background: "var(--dt-status-neutral-bg)" }}>
+          A decision is being sent to BambooHR. Do not submit it again.
+        </div>
+      )}
+      {row.display_status === "confirmation_pending" && (
+        <div className="mx-5 mb-4 rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--dt-status-neutral-border)", background: "var(--dt-status-neutral-bg)" }}>
+          <p>Your decision was sent, but BambooHR has not confirmed it yet. Do not submit it again.</p>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={checkStatus}
+              disabled={checking}
+              className="mt-2 rounded-md border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+              style={{ borderColor: "var(--dt-border-medium)" }}
+            >
+              {checking ? "Checking…" : "Check status"}
+            </button>
+          )}
+        </div>
+      )}
+      {inlineError && (
+        <p role="alert" className="mx-5 mb-3 text-sm" style={{ color: "var(--dt-status-danger-text)" }}>
+          {inlineError}
+        </p>
+      )}
+
+      <DrawerTimeline events={row.history ?? (detail ? [] : null)} />
 
       {confirming && (
         <ConfirmDialog
           decision={confirming.decision}
           name={row.employee_name}
+          synthetic={!!row.synthetic}
           submitting={submitting}
           onCancel={() => setConfirming(null)}
           onConfirm={() => submit(confirming.decision)}
         />
       )}
-    </div>,
-    document.body,
+    </DrawerShell>
   );
 }
 
 function ConfirmDialog({
   decision,
   name,
+  synthetic = false,
   submitting,
   onCancel,
   onConfirm,
 }: {
   decision: "approve" | "reject";
   name: string;
+  synthetic?: boolean;
   submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -873,8 +918,17 @@ function ConfirmDialog({
           {verb} this leave request?
         </h4>
         <p id={descId} className="mt-2 text-sm" style={{ color: "var(--dt-text-secondary)" }}>
-          {name}&apos;s request will be {decision === "approve" ? "approved" : "rejected"} in BambooHR as a final
-          decision. This cannot be undone from the portal.
+          {synthetic ? (
+            <>
+              This synthetic test request will be {decision === "approve" ? "approved" : "rejected"} by the simulator.
+              BambooHR is not changed.
+            </>
+          ) : (
+            <>
+              {name}&apos;s request will be {decision === "approve" ? "approved" : "rejected"} in BambooHR as a final
+              decision. This cannot be undone from the portal.
+            </>
+          )}
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <button

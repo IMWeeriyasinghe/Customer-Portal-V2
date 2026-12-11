@@ -1307,6 +1307,8 @@ export interface RecentRequestRow {
   request_id?: string | null;
   /** v2.29.0: approval origin + approver, only for approved / rejected requests. */
   approval?: ApprovalProvenance | null;
+  /** v2.30.0: synthetic DEV test request - listed (labelled) but never counted. */
+  synthetic?: boolean;
 }
 
 /** v2.29.0 approval origin. Never inferred: "unverified" when there is no positive evidence. */
@@ -1326,6 +1328,17 @@ export interface ApprovalProvenance {
   confirmation: string;
   synthetic: boolean;
   synthetic_label: string;
+  /** v2.30.0: "portal_decision" (ledger row) | "sync_observation" (seen by the BambooHR sync only). */
+  evidence?: string;
+  /** False: the approver name is not a verified decision-time snapshot (backfilled). */
+  approver_verified?: boolean;
+  approver_snapshot_note?: string;
+  /** Internal viewers only. */
+  approver_user_id?: string | null;
+  correlation_id?: string | null;
+  /** BambooHR's last status modifier (internal viewers only) - NEVER the approver. */
+  last_modified_by_name?: string | null;
+  last_modified_by_email?: string | null;
 }
 
 export interface ApprovalHistoryEvent {
@@ -1341,6 +1354,14 @@ export interface ApprovalHistoryEvent {
   note?: string | null;
   state?: string | null;
   synthetic?: boolean;
+  /** v2.30.0: "customer_portal" | "bamboohr_sync" | "bamboohr". */
+  source?: string | null;
+  /** "human" decision vs "system" observation. */
+  actor_type?: "human" | "system" | null;
+  actor_verified?: boolean;
+  actor_snapshot_note?: string | null;
+  last_modified_by_name?: string | null;
+  last_modified_by_email?: string | null;
 }
 
 export interface AdminUser {
@@ -2099,7 +2120,8 @@ export interface LeaveApprovalDecisionInfo {
   state: string | null;
   actor_name: string | null;
   decided_at: string | null;
-  source: "portal" | "bamboohr" | null;
+  /** "bamboohr_sync": observed via the BambooHR sync - approval source unverified (v2.30.0). */
+  source: "portal" | "bamboohr_sync" | null;
   error_code: string | null;
   /** BambooHR shows the decision's final status. */
   outcome_confirmed?: boolean;
@@ -2107,6 +2129,8 @@ export interface LeaveApprovalDecisionInfo {
   actor_confirmed?: boolean;
   /** A portal submission was made but its effect could not be attributed. */
   portal_attempted?: boolean;
+  /** False: the actor name is not a verified decision-time snapshot. */
+  actor_verified?: boolean;
 }
 
 export interface LeaveApprovalRow {
@@ -2114,6 +2138,8 @@ export interface LeaveApprovalRow {
   bamboo_request_id: string;
   employee_id: string;
   employee_name: string;
+  /** v2.30.0: true -> the authorised /staff/{id}/photo endpoint; never a raw URL. */
+  has_photo?: boolean;
   client: LeaveApprovalClient | null;
   /** Every CURRENT client the caller may see this request under (sorted by name). */
   clients?: LeaveApprovalClient[];
@@ -2140,7 +2166,16 @@ export interface LeaveApprovalList {
   total: number;
   page: number;
   page_size: number;
-  summary: { pending: number; approved: number; rejected: number; history_window_days: number };
+  /** Genuine counts; synthetic_* are reported separately and never included (v2.30.0). */
+  summary: {
+    pending: number;
+    approved: number;
+    rejected: number;
+    history_window_days: number;
+    synthetic_pending?: number;
+    synthetic_approved?: number;
+    synthetic_rejected?: number;
+  };
   read_only: boolean;
   is_global: boolean;
   clients: LeaveApprovalClient[];
@@ -2423,7 +2458,7 @@ export const api = {
   getLeaveApproval: (auth: AuthHeaders, id: string) =>
     apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}`, auth),
   getLeaveApprovalCount: (auth: AuthHeaders) =>
-    apiFetch<{ enabled: boolean; pending: number }>("/api/v1/leave/approvals/count", auth),
+    apiFetch<{ enabled: boolean; pending: number; synthetic_pending?: number }>("/api/v1/leave/approvals/count", auth),
   decideLeaveRequest: (
     auth: AuthHeaders,
     id: string,
