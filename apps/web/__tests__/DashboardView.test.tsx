@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, cleanup, act } from "@testing-library/react";
 
 vi.mock("@/lib/whatsNew/useWhatsNew", () => ({
   useWhatsNew: () => ({ data: undefined, unreadCount: 0, readOnly: false, acknowledge: vi.fn() }),
@@ -226,11 +226,24 @@ describe("DashboardView", () => {
 
     render(<DashboardView />);
     await waitFor(() => expect(screen.getByText("Slide One")).toBeInTheDocument());
+    // The dashboard can re-fetch once its request headers settle, which
+    // remounts the carousel; wait until the fetch count is stable so the
+    // dots clicked below are the ones actually on screen.
+    let seen = -1;
+    await waitFor(() => {
+      const n = vi.mocked(api.getDashboard).mock.calls.length;
+      const stable = n === seen;
+      seen = n;
+      expect(stable).toBe(true);
+      expect(screen.getByText("Slide One")).toBeInTheDocument();
+    });
 
     const dots = screen.getAllByRole("tab");
     expect(dots).toHaveLength(2);
 
-    dots[1].click();
+    act(() => {
+      dots[1].click();
+    });
     await waitFor(() => expect(screen.getByText("Slide Two")).toBeInTheDocument());
   });
 
