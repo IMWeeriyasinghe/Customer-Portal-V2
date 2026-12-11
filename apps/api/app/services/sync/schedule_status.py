@@ -12,6 +12,7 @@ from the SAME cron configuration the scheduler uses
 never from in-process APScheduler state. A manual "Run sync now" never
 shifts it: the schedule is fixed wall-clock UTC slots.
 """
+
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.sync import SOURCE_SCHEDULED, SyncLock, SyncRun
 from app.services.scheduler import resolve_bamboo_sync_schedule
+from app.services.sync.error_summary import summarize_sync_error
 from app.services.sync.lock import LOCK_ID, stale_after_for
 
 # A slot is "delayed" when this long has passed since it was due and no
@@ -106,6 +108,18 @@ def describe_schedule(trigger) -> str:
     return f"{len(times)} times a day at {listed} UTC" if listed else f"{len(times)} times a day (UTC)"
 
 
+def short_frequency(trigger) -> str:
+    """The cadence alone, for the overview's hero metric: 'Every 30 minutes',
+    'Every 6 hours', 'Daily at 03:15 UTC' - describe_schedule minus the slot list."""
+    full = describe_schedule(trigger)
+    if full.startswith("Every "):
+        for sep in (" at ", " ("):
+            full = full.split(sep, 1)[0]
+    elif " times a day" in full:
+        full = full.split(" at ", 1)[0].split(" (", 1)[0]
+    return full
+
+
 def previous_fire_time(trigger, now: datetime) -> datetime | None:
     """The most recent slot at or before ``now`` (within the last day)."""
     times = daily_fire_minutes(trigger)
@@ -135,17 +149,13 @@ def _summary(run: SyncRun | None, *, with_error: bool = False) -> dict | None:
         "duration_seconds": round(duration) if duration is not None and duration >= 0 else None,
     }
     if with_error:
-        out["error_preview"] = (run.sanitized_error or "")[:_ERROR_PREVIEW]
+        # v2.30.0: a fixed display-safe summary, never the raw stored text.
+        out["error_preview"] = (summarize_sync_error(run.sanitized_error) or "")[:_ERROR_PREVIEW]
     return out
 
 
 def _latest(db: Session, *criteria) -> SyncRun | None:
-    return (
-        db.query(SyncRun)
-        .filter(*criteria)
-        .order_by(SyncRun.started_at.desc(), SyncRun.id.desc())
-        .first()
-    )
+    return db.query(SyncRun).filter(*criteria).order_by(SyncRun.started_at.desc(), SyncRun.id.desc()).first()
 
 
 @dataclass(frozen=True)
@@ -190,9 +200,7 @@ def compute_sync_status(db: Session, settings: Settings, now: datetime | None = 
     lock = _lock_state(db, now)
     # A RUNNING row only counts while it is younger than the lock's own stale
     # threshold - a crashed process can leave a RUNNING row behind forever.
-    running_row = _latest(
-        db, SyncRun.status == "RUNNING", SyncRun.started_at >= now - stale_after_for(LOCK_ID)
-    )
+    running_row = _latest(db, SyncRun.status == "RUNNING", SyncRun.started_at >= now - stale_after_for(LOCK_ID))
     running = lock.held or running_row is not None
 
     next_run = trigger.get_next_fire_time(None, now) if active else None
@@ -227,6 +235,7 @@ def compute_sync_status(db: Session, settings: Settings, now: datetime | None = 
         "config_fallback": fell_back,
         "schedule_description": describe_schedule(trigger) if enabled else PAUSED_DESCRIPTION,
         "effective_schedule_description": describe_schedule(trigger),
+        "refresh_frequency": short_frequency(trigger),
         "next_run_at": _iso(next_run),
         "previous_scheduled_at": _iso(previous_slot),
         "delayed": delayed,
