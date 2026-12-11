@@ -93,6 +93,12 @@ class Employee(UUIDPKMixin, TimestampMixin, Base):
     # confirmed future starter is never confused with (or displayed
     # identically to) a genuinely active employee with missing fields).
     employment_lifecycle_state: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
+    # BambooHR employee Department (custom-report field "4"), stored verbatim
+    # (v2.28.0, CP-02). NULL = not yet synced since the column was added -
+    # treated as NOT confirmed Front of House (fail-closed) by
+    # app/services/employee_eligibility.py, the only place the Back of
+    # House rule lives. Never confused with Client.classification.
+    department: Mapped[str | None] = mapped_column(String(256), nullable=True, default=None)
 
 
 class EmployeeClientAssignment(UUIDPKMixin, TimestampMixin, Base):

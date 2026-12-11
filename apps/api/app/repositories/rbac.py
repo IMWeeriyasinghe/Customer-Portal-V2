@@ -17,6 +17,7 @@ from app.models.rbac import (
     ROLE_CATALOGUE,
     ROLE_PERMISSIONS,
     ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
     Permission,
     Role,
     RolePermission,
@@ -316,14 +317,20 @@ def count_other_active_full_admins(db: Session, *, exclude_user_id: uuid.UUID) -
         row[0]
         for row in db.query(User.id).filter(User.is_portal_admin == true(), User.id != exclude_user_id).all()
     }
-    role = get_role_by_key(db, ROLE_PORTAL_ADMINISTRATOR)
+    # v2.28.0: a Portal Super Administrator holds full administrator
+    # authority through its own role, so it counts too.
+    role_db_ids = [
+        r.id
+        for r in (get_role_by_key(db, k) for k in (ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR))
+        if r is not None
+    ]
     role_ids: set[uuid.UUID] = set()
-    if role is not None:
+    if role_db_ids:
         role_ids = {
             row[0]
             for row in db.query(UserRole.user_id)
             .filter(
-                UserRole.role_id == role.id,
+                UserRole.role_id.in_(role_db_ids),
                 UserRole.revoked_at.is_(None),
                 UserRole.user_id != exclude_user_id,
             )

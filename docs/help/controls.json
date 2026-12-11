@@ -217,6 +217,11 @@
  {
   "file": "components/LeaveView.tsx",
   "kind": "button",
+  "label": "99+ , pending"
+ },
+ {
+  "file": "components/LeaveView.tsx",
+  "kind": "button",
   "label": "Clear"
  },
  {
@@ -2123,6 +2128,96 @@
   "file": "components/help/TourButtons.tsx",
   "kind": "button",
   "label": "Take the guided tour"
+ },
+ {
+  "file": "components/leave/LeaveApprovalIndicators.tsx",
+  "kind": "Link",
+  "label": "Team Member Leave Approval leave request is / requests are waiting for your approval. Revi"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Approve"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Cancel"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Checking… / Check status"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Close"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Dismiss message"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Reject"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "Submitting… / Yes, …"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "–"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "… leave request for …"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "button",
+  "label": "↻ Refresh"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "input:date",
+  "label": "From"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "input:date",
+  "label": "To"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "input:search",
+  "label": "Search team member"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "select",
+  "label": "Client All clients"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "select",
+  "label": "Leave type All types"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "select",
+  "label": "Status"
+ },
+ {
+  "file": "components/leave/LeaveApprovalsPanel.tsx",
+  "kind": "textarea",
+  "label": "Note to BambooHR (optional) /"
  },
  {
   "file": "components/services/BrochuresView.tsx",

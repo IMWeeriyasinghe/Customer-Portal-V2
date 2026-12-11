@@ -1,0 +1,492 @@
+"""
+Team Member Leave Approval email notifications (v2.28.0, CP-03).
+
+Independent of approval authority and of BambooHR write-back: everything here
+is gated by LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, which stops BOTH queueing and
+the delivery of rows already queued.
+
+Effective flag combinations (see ``emails_effective``):
+
+======== ============= ========== =============================================
+UI flag  Notifications Write-back Behaviour
+======== ============= ========== =============================================
+off      any           any        No page, no emails (an email would link to a
+                                  page that returns 404). Queued rows are held,
+                                  never sent, and revalidated if later enabled.
+on       off           any        Approvers use the page; no emails.
+on       on            off        Emails sent; deciding is refused
+                                  ("write-back disabled") - page still visible.
+on       on            on         Full feature.
+======== ============= ========== =============================================
+
+Turning notifications off never affects the page or write-back.
+
+* Recipients: portal users whose own customer relationship authorises them
+  to decide the request (app/services/leave_approval.py) - never every user
+  of the client, never the Portal Super Administrator (who sees everything
+  in the app but is not emailed per request).
+* One row per (request, recipient, request_version) - the UNIQUE constraint
+  makes repeated syncs idempotent; a modified request (new version) gets one
+  fresh email.
+* Baseline: the first time notifications run in an environment, every
+  already-pending request is recorded as ``baseline`` (never emailed), so
+  enabling the feature cannot flood customers with historical requests. The
+  marker lives in PortalRuntimeConfig (``leave_approval_notification_baseline``).
+* Delivery revalidates the request (still requested, same version, eligible)
+  and the recipient (active, still authorised) immediately before sending.
+  The transport's allowlist guard is NOT bypassed (DEV/UAT stay allowlisted).
+* Unroutable requests (no authorised customer recipient) -> an operational
+  audit event per request/version and at most ONE internal digest per sync
+  run to the existing runtime-config notification recipients.
+"""
+from __future__ import annotations
+
+import html
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from sqlalchemy import true, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.integrations.bamboo.time_off import STATUS_REQUESTED
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, STATUS_ACTIVE, UserClientAssignment
+from app.models.derived_access import GRANT_ACTIVE, KIND_CLIENT_MANAGER, DerivedAccessGrant
+from app.models.employee import Employee
+from app.models.leave import LeaveRequest, LeaveType
+from app.models.leave_approval import (
+    NOTIFY_BASELINE,
+    NOTIFY_FAILED,
+    NOTIFY_PENDING,
+    NOTIFY_SENT,
+    NOTIFY_SKIPPED,
+    LeaveApprovalNotification,
+)
+from app.models.user import User
+from app.services.audit import record_audit_event
+from app.services.leave_approval import (
+    ApprovalAuthority,
+    compute_approval_authority,
+    current_client_ids,
+    employee_display_name,
+    employee_is_eligible,
+)
+from app.services.mail.transport import (
+    LOGO_CID,
+    InlineImage,
+    MailMessage,
+    _env_marker,
+    build_transport,
+    load_logo_bytes,
+)
+from app.services.runtime_config import get_notification_recipients, get_runtime_config, set_runtime_config
+
+logger = logging.getLogger(__name__)
+
+SUBJECT = "Customer Portal \u2014 Team Member Leave Approval Required"
+CONFIG_BASELINE = "leave_approval_notification_baseline"
+CONFIG_UNROUTABLE_REPORTED = "leave_approval_unroutable_reported"
+MAX_ATTEMPTS = 5
+BATCH_LIMIT = 50
+_STATUS_SENDING = "sending"
+_UNROUTABLE_MEMORY = 500
+
+
+@dataclass
+class QueueResult:
+    status: str = "disabled"
+    queued: int = 0
+    baseline: int = 0
+    obsoleted: int = 0
+    unroutable: int = 0
+    digest_sent: bool = False
+
+    def as_dict(self) -> dict:
+        return self.__dict__.copy()
+
+
+@dataclass
+class DeliveryResult:
+    processed: int = 0
+    sent: int = 0
+    skipped: int = 0
+    failed: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+def portal_link(settings: Settings, leave_request_id: uuid.UUID) -> str:
+    base = (settings.portal_public_url or settings.portal_base_url or "").rstrip("/")
+    return f"{base}/leave?tab=approvals&request={leave_request_id}"
+
+
+# --------------------------------------------------------------------------- #
+# Recipient resolution                                                        #
+# --------------------------------------------------------------------------- #
+class _AuthorityCache:
+    def __init__(self, db: Session, settings: Settings) -> None:
+        self.db = db
+        self.settings = settings
+        self._cache: dict[uuid.UUID, ApprovalAuthority] = {}
+
+    def get(self, user: User) -> ApprovalAuthority:
+        if user.id not in self._cache:
+            self._cache[user.id] = compute_approval_authority(self.db, user, self.settings)
+        return self._cache[user.id]
+
+
+def candidate_recipients(db: Session, client_ids: set[uuid.UUID]) -> list[User]:
+    """Users holding an active customer relationship (portal or derived Client
+    Manager) to one of these clients. Authority is checked separately."""
+    if not client_ids:
+        return []
+    user_ids = {
+        r[0]
+        for r in db.query(UserClientAssignment.user_id).filter(
+            UserClientAssignment.client_id.in_(client_ids),
+            UserClientAssignment.status == STATUS_ACTIVE,
+            UserClientAssignment.assignment_type.in_((CLIENT_USER, CLIENT_MANAGER)),
+        )
+    }
+    user_ids |= {
+        r[0]
+        for r in db.query(DerivedAccessGrant.user_id).filter(
+            DerivedAccessGrant.client_id.in_(client_ids),
+            DerivedAccessGrant.status == GRANT_ACTIVE,
+            DerivedAccessGrant.kind == KIND_CLIENT_MANAGER,
+        )
+    }
+    if not user_ids:
+        return []
+    return db.query(User).filter(User.id.in_(user_ids), User.is_active == true()).all()
+
+
+def recipients_for(db: Session, request: LeaveRequest, cache: _AuthorityCache) -> list[User]:
+    employee = db.get(Employee, request.employee_id)
+    if not employee_is_eligible(employee):
+        return []
+    clients = current_client_ids(db, employee.id)
+    out = []
+    for user in candidate_recipients(db, clients):
+        authority = cache.get(user)
+        # Customer relationship authority only - a Super Administrator who also
+        # happens to hold a relationship is still notified for that relationship.
+        ctx = ApprovalAuthority(user_id=user.id, per_client=authority.per_client).client_context(
+            employee.id, clients, preferred=request.client_id
+        )
+        if ctx is not None:
+            out.append(user)
+    return out
+
+
+def _pending_requests(db: Session) -> list[LeaveRequest]:
+    return db.query(LeaveRequest).filter(LeaveRequest.status == STATUS_REQUESTED).all()
+
+
+# --------------------------------------------------------------------------- #
+# Queueing (called from the sync, LIVE mode only)                             #
+# --------------------------------------------------------------------------- #
+def _insert(db: Session, request: LeaveRequest, user: User, status: str) -> bool:
+    version = request.request_version or ""
+    exists = (
+        db.query(LeaveApprovalNotification.id)
+        .filter(
+            LeaveApprovalNotification.leave_request_id == request.id,
+            LeaveApprovalNotification.recipient_user_id == user.id,
+            LeaveApprovalNotification.request_version == version,
+        )
+        .first()
+    )
+    if exists:
+        return False
+    try:
+        with db.begin_nested():
+            db.add(
+                LeaveApprovalNotification(
+                    leave_request_id=request.id,
+                    recipient_user_id=user.id,
+                    request_version=version,
+                    status=status,
+                    attempts=0,
+                    last_error="",
+                )
+            )
+    except IntegrityError:
+        return False
+    return True
+
+
+def obsolete_stale_notifications(db: Session) -> int:
+    """A pending notification for a request that is no longer requested, or
+    whose version changed, is never sent."""
+    count = 0
+    rows = (
+        db.query(LeaveApprovalNotification, LeaveRequest)
+        .join(LeaveRequest, LeaveRequest.id == LeaveApprovalNotification.leave_request_id)
+        .filter(LeaveApprovalNotification.status == NOTIFY_PENDING)
+        .all()
+    )
+    for notif, request in rows:
+        if request.status != STATUS_REQUESTED or (request.request_version or "") != notif.request_version:
+            notif.status = NOTIFY_SKIPPED
+            notif.last_error = "request_no_longer_actionable"
+            count += 1
+    return count
+
+
+def emails_effective(settings: Settings) -> bool:
+    """Approval emails are actionable only while the approval page exists."""
+    return bool(settings.leave_approval_notifications_enabled and settings.leave_approval_ui_enabled)
+
+
+def queue_leave_approval_notifications(
+    db: Session, settings: Settings, *, actor_user_id: uuid.UUID | None = None
+) -> QueueResult:
+    """Never commits - runs inside the sync transaction."""
+    result = QueueResult()
+    result.obsoleted = obsolete_stale_notifications(db)
+    if not emails_effective(settings):
+        return result
+    cache = _AuthorityCache(db, settings)
+    baseline_done = bool((get_runtime_config(db, CONFIG_BASELINE, settings.environment) or {}).get("established"))
+    unroutable: list[LeaveRequest] = []
+    for request in _pending_requests(db):
+        employee = db.get(Employee, request.employee_id)
+        if not employee_is_eligible(employee):
+            continue
+        recipients = recipients_for(db, request, cache)
+        if not recipients:
+            unroutable.append(request)
+            continue
+        for user in recipients:
+            if _insert(db, request, user, NOTIFY_PENDING if baseline_done else NOTIFY_BASELINE):
+                if baseline_done:
+                    result.queued += 1
+                else:
+                    result.baseline += 1
+    if not baseline_done:
+        set_runtime_config(
+            db, CONFIG_BASELINE, settings.environment,
+            {"established": True, "at": datetime.now(UTC).isoformat(), "baseline_rows": result.baseline},
+        )
+        result.status = "baseline_established"
+        # Historical unroutable requests are recorded as reported, not digested.
+        _remember_unroutable(db, settings, unroutable)
+        result.unroutable = len(unroutable)
+        return result
+    result.status = "queued"
+    new_unroutable = _new_unroutable(db, settings, unroutable)
+    result.unroutable = len(new_unroutable)
+    if new_unroutable:
+        for request in new_unroutable:
+            if actor_user_id is not None:
+                record_audit_event(
+                    db,
+                    actor_user_id=actor_user_id,
+                    action="leave_approval.notification_unroutable",
+                    correlation_id=str(uuid.uuid4()),
+                    target_type="leave_request",
+                    target_id=str(request.id),
+                    details={"bamboo_request_id": request.bamboo_request_id},
+                    commit=False,
+                )
+            else:
+                logger.warning("Team Member Leave Approval: no approver for leave request %s", request.id)
+        result.digest_sent = _send_unroutable_digest(db, settings, new_unroutable)
+        _remember_unroutable(db, settings, new_unroutable)
+    return result
+
+
+def _reported_keys(db: Session, settings: Settings) -> list[str]:
+    cfg = get_runtime_config(db, CONFIG_UNROUTABLE_REPORTED, settings.environment) or {}
+    return list(cfg.get("keys") or [])
+
+
+def _key(request: LeaveRequest) -> str:
+    return f"{request.id}:{request.request_version or ''}"
+
+
+def _new_unroutable(db: Session, settings: Settings, requests: list[LeaveRequest]) -> list[LeaveRequest]:
+    reported = set(_reported_keys(db, settings))
+    return [r for r in requests if _key(r) not in reported]
+
+
+def _remember_unroutable(db: Session, settings: Settings, requests: list[LeaveRequest]) -> None:
+    if not requests:
+        return
+    keys = _reported_keys(db, settings) + [_key(r) for r in requests]
+    set_runtime_config(db, CONFIG_UNROUTABLE_REPORTED, settings.environment, {"keys": keys[-_UNROUTABLE_MEMORY:]})
+
+
+def _send_unroutable_digest(db: Session, settings: Settings, requests: list[LeaveRequest]) -> bool:
+    emails = [e for e in get_notification_recipients(db, settings) if e]
+    if not emails:
+        return False
+    prefix, banner = _env_marker(settings.environment)
+    lines = [
+        f"- Leave request {r.bamboo_request_id} ({r.start_date} to {r.end_date})" for r in requests[:50]
+    ]
+    text = (
+        "The following Front of House team member leave requests have no Customer Portal approver "
+        "(no authorised Client User or Client Manager). They can still be approved in BambooHR.\n\n"
+        + "\n".join(lines)
+    )
+    if banner:
+        text = f"{banner}\n\n{text}"
+    msg = MailMessage(
+        to=emails[0],
+        to_list=tuple(dict.fromkeys(emails)),
+        subject=f"{prefix}Customer Portal \u2014 Team Member Leave Approval: no approver found",
+        html_body="<pre>" + html.escape(text) + "</pre>",
+        text_body=text,
+        correlation_id="leave-approval-unroutable",
+    )
+    try:
+        build_transport(settings).send(msg)
+        return True
+    except Exception as exc:  # noqa: BLE001 - a digest failure never breaks the sync
+        logger.warning("Team Member Leave Approval unroutable digest not sent: %s", exc)
+        return False
+
+
+# --------------------------------------------------------------------------- #
+# Delivery (scheduler job, every 2 minutes)                                   #
+# --------------------------------------------------------------------------- #
+def _duration_label(request: LeaveRequest) -> str:
+    amount = float(request.amount or 0)
+    text = f"{amount:g}"
+    return f"{text} {request.units or 'hours'}"
+
+
+def render_email(db: Session, settings: Settings, request: LeaveRequest, recipient: User) -> MailMessage:
+    employee = db.get(Employee, request.employee_id)
+    leave_type = db.get(LeaveType, request.leave_type_id)
+    name = employee_display_name(employee) if employee else "A team member"
+    link = portal_link(settings, request.id)
+    prefix, banner = _env_marker(settings.environment)
+    dates = (
+        request.start_date.strftime("%d %b %Y")
+        if request.start_date == request.end_date
+        else f"{request.start_date.strftime('%d %b %Y')} to {request.end_date.strftime('%d %b %Y')}"
+    )
+    type_name = leave_type.name if leave_type else "Leave"
+    duration = _duration_label(request)
+    esc = html.escape
+    banner_html = (
+        '<tr><td style="background:#FEF3C7;color:#92400E;padding:10px 32px;font-size:13px;">'
+        f"{esc(banner)}</td></tr>"
+        if banner else ""
+    )
+    html_body = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>{esc(SUBJECT)}</title></head>
+<body style="margin:0;padding:0;background:#f5f5f5;font-family:Arial,Helvetica,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f5;padding:32px 0;">
+<tr><td align="center">
+<table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden;">
+<tr><td style="background:#0f0b0a;padding:24px 32px;">
+  <img src="cid:{LOGO_CID}" alt="Dijital Team" height="32" style="display:block;"></td></tr>
+{banner_html}
+<tr><td style="padding:32px;">
+  <h1 style="margin:0 0 16px;font-size:20px;color:#0f0b0a;">Team Member Leave Approval Required</h1>
+  <p style="margin:0 0 16px;color:#374151;">{esc(name)} has requested leave and is waiting for a decision.</p>
+  <p style="margin:0 0 8px;color:#374151;"><strong>Leave type:</strong> {esc(type_name)}</p>
+  <p style="margin:0 0 8px;color:#374151;"><strong>Dates:</strong> {esc(dates)}</p>
+  <p style="margin:0 0 24px;color:#374151;"><strong>Duration:</strong> {esc(duration)}</p>
+  <a href="{esc(link)}" style="display:inline-block;background:#E84C1E;color:#ffffff;text-decoration:none;
+     padding:12px 20px;border-radius:8px;font-weight:bold;">Review Leave Request</a>
+  <p style="margin:24px 0 0;color:#6b7280;font-size:12px;">You will be asked to sign in to the Customer Portal.
+  The request can also still be approved in BambooHR as usual.</p>
+</td></tr></table></td></tr></table></body></html>"""
+    text_body = (
+        (f"{banner}\n\n" if banner else "")
+        + f"Team Member Leave Approval Required\n\n{name} has requested leave.\n"
+        f"Leave type: {type_name}\nDates: {dates}\nDuration: {duration}\n\n"
+        f"Review Leave Request: {link}\n\nYou will be asked to sign in to the Customer Portal."
+    )
+    return MailMessage(
+        to=recipient.email,
+        subject=f"{prefix}{SUBJECT}",
+        html_body=html_body,
+        text_body=text_body,
+        correlation_id=str(request.id),
+        inline_images=(InlineImage(content_id=LOGO_CID, filename="dijital-team-logo.png", mime="image/png",
+                                   data=load_logo_bytes()),),
+    )
+
+
+def _claim(db: Session, notif_id: uuid.UUID) -> bool:
+    res = db.execute(
+        update(LeaveApprovalNotification)
+        .where(LeaveApprovalNotification.id == notif_id, LeaveApprovalNotification.status == NOTIFY_PENDING)
+        .values(status=_STATUS_SENDING)
+    )
+    db.commit()
+    return res.rowcount == 1
+
+
+def process_leave_approval_notifications(db: Session, settings: Settings) -> DeliveryResult:
+    result = DeliveryResult()
+    if not emails_effective(settings):
+        return result  # queued rows stay queued - never delivered while disabled
+    rows = (
+        db.query(LeaveApprovalNotification)
+        .filter(LeaveApprovalNotification.status == NOTIFY_PENDING)
+        .order_by(LeaveApprovalNotification.created_at)
+        .limit(BATCH_LIMIT)
+        .all()
+    )
+    transport = None
+    cache = _AuthorityCache(db, settings)
+    for row in rows:
+        if not _claim(db, row.id):
+            continue
+        result.processed += 1
+        notif = db.get(LeaveApprovalNotification, row.id)
+        request = db.get(LeaveRequest, notif.leave_request_id)
+        recipient = db.get(User, notif.recipient_user_id)
+        reason = ""
+        if request is None or request.status != STATUS_REQUESTED:
+            reason = "request_no_longer_pending"
+        elif (request.request_version or "") != notif.request_version:
+            reason = "request_changed"
+        elif recipient is None or not recipient.is_active:
+            reason = "recipient_inactive"
+        elif recipient not in recipients_for(db, request, cache):
+            reason = "recipient_not_authorised"
+        if reason:
+            notif.status = NOTIFY_SKIPPED
+            notif.last_error = reason
+            db.commit()
+            result.skipped += 1
+            continue
+        notif.attempts = (notif.attempts or 0) + 1
+        try:
+            transport = transport or build_transport(settings)
+            transport.send(render_email(db, settings, request, recipient))
+        except Exception as exc:  # noqa: BLE001 - recorded, retried up to MAX_ATTEMPTS
+            notif.last_error = f"{type(exc).__name__}: {str(exc)[:400]}"
+            notif.status = NOTIFY_FAILED if notif.attempts >= MAX_ATTEMPTS else NOTIFY_PENDING
+            db.commit()
+            result.failed += 1
+            result.errors.append(notif.last_error)
+            continue
+        notif.status = NOTIFY_SENT
+        notif.sent_at = datetime.now(UTC)
+        notif.last_error = ""
+        db.commit()
+        result.sent += 1
+    return result
+
+
+__all__ = [
+    "SUBJECT",
+    "candidate_recipients",
+    "emails_effective",
+    "portal_link",
+    "process_leave_approval_notifications",
+    "queue_leave_approval_notifications",
+    "recipients_for",
+    "render_email",
+]

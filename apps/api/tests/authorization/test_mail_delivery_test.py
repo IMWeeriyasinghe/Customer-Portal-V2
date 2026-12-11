@@ -129,10 +129,14 @@ def test_uat_allowlist_policy_requires_corporate_domain(seeded):
         mail_delivery_test_policy="internal_allowlist",
         mail_allowlist_list=["allow@notcorporate.example", "corp@dijitalteam.com"],
     )
-    blocked = evaluate_delivery_test_recipient(seeded["db"], recipient_email="allow@notcorporate.example", settings=settings)
+    blocked = evaluate_delivery_test_recipient(
+        seeded["db"], recipient_email="allow@notcorporate.example", settings=settings
+    )
     assert blocked.allowed is False
     assert blocked.rejection_code == "DELIVERY_TEST_RECIPIENT_NOT_APPROVED"
-    allowed = evaluate_delivery_test_recipient(seeded["db"], recipient_email="corp@dijitalteam.com", settings=settings)
+    allowed = evaluate_delivery_test_recipient(
+        seeded["db"], recipient_email="corp@dijitalteam.com", settings=settings
+    )
     assert allowed.allowed is True
 
 
@@ -214,7 +218,11 @@ def test_fixed_server_owned_content_ignores_extra_request_fields(client_factory,
     c = client_factory("admin")
     r = c.post(
         "/api/v1/admin/mail/delivery-test/send",
-        json={"email": "someone@example.com", "subject": "attacker subject", "html_body": "<script>evil()</script>"},
+        json={
+            "email": "someone@example.com",
+            "subject": "attacker subject",
+            "html_body": "<script>evil()</script>",
+        },
     )
     assert r.status_code == 200
     sent = fake.calls[0]["json"]["message"]
@@ -222,7 +230,9 @@ def test_fixed_server_owned_content_ignores_extra_request_fields(client_factory,
     assert "evil()" not in sent["body"]["content"]
 
 
-def test_audit_and_history_record_environment_policy_scope_transport_result(client_factory, tmp_path, monkeypatch, seeded):
+def test_audit_and_history_record_environment_policy_scope_transport_result(
+    client_factory, tmp_path, monkeypatch, seeded
+):
     _env(monkeypatch, tmp_path, enabled=True, policy="admin_any_recipient")
     fake = _FakeGraph(202)
     _use_real_graph(monkeypatch, fake)
@@ -233,7 +243,13 @@ def test_audit_and_history_record_environment_policy_scope_transport_result(clie
 
     from app.models.audit import AuditEvent
 
-    events = seeded["db"].query(AuditEvent).filter(AuditEvent.correlation_id == corr).order_by(AuditEvent.created_at).all()
+    events = (
+        seeded["db"]
+        .query(AuditEvent)
+        .filter(AuditEvent.correlation_id == corr)
+        .order_by(AuditEvent.created_at)
+        .all()
+    )
     actions = [e.action for e in events]
     assert "mail.delivery_test.requested" in actions
     assert "mail.delivery_test.submitted" in actions
@@ -258,10 +274,18 @@ def test_no_portal_invitation_or_entra_row_is_ever_created(client_factory, tmp_p
     fake = _FakeGraph(202)
     _use_real_graph(monkeypatch, fake)
     c = client_factory("admin")
-    before_inv = seeded["db"].query(__import__("app.models.invitation", fromlist=["PortalInvitation"]).PortalInvitation).count()
+    before_inv = (
+        seeded["db"]
+        .query(__import__("app.models.invitation", fromlist=["PortalInvitation"]).PortalInvitation)
+        .count()
+    )
 
     r = c.post("/api/v1/admin/mail/delivery-test/send", json={"email": "never.an.invitation@client-corp.example"})
     assert r.status_code == 200
 
-    after_inv = seeded["db"].query(__import__("app.models.invitation", fromlist=["PortalInvitation"]).PortalInvitation).count()
+    after_inv = (
+        seeded["db"]
+        .query(__import__("app.models.invitation", fromlist=["PortalInvitation"]).PortalInvitation)
+        .count()
+    )
     assert after_inv == before_inv

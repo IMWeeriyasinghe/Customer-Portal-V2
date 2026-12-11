@@ -55,7 +55,9 @@ def test_team_member_must_match_manager_client(client_factory, seeded):
     relationships = client.get("/api/v1/admin/relationships").json()
     team_scoped = next(r for r in relationships if r["manager_scope"] == "TEAM_SCOPED" and r["status"] == "ACTIVE")
 
-    out_of_scope_employee = seeded["employees"]["a1"].id  # belongs to Client A, manager relationship is for Client B
+    out_of_scope_employee = seeded["employees"][
+        "a1"
+    ].id  # belongs to Client A, manager relationship is for Client B
 
     response = client.post(
         "/api/v1/admin/manager-employee-assignments",

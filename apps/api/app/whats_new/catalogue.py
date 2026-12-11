@@ -26,10 +26,12 @@ How to add a release: see docs/releases/WHATS_NEW_AUTHORING.md.
 """
 from datetime import date
 
-from app.help_centre.features import OVERVIEW
+from app.help_centre.features import LEAVE_APPROVERS, OVERVIEW
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.rbac import (
     PERM_ACCESS_LOOKUP_VIEW,
+    PERM_ACCESS_MANAGE,
+    PERM_ACCESS_USERS_MANAGE,
     PERM_CLIENT_DOCUMENTS_MANAGE,
     PERM_IMPERSONATION_USE,
     PERM_LEAVE_VIEW,
@@ -52,6 +54,42 @@ _MERCH_ON = ("merchandise_requests_enabled",)
 _DOCS_ON = ("client_documents_enabled",)
 
 RELEASES: tuple[Release, ...] = (
+    Release(
+        version="2.28.0",
+        title="Team Member Leave Approval and Portal Super Administrator",
+        summary="Approve or reject your team members' leave requests from the Leave page.",
+        available_on={},
+        features=(
+            Feature(
+                id="wn-2.28.0-leave-approval",
+                title="Approve team members' leave in the portal",
+                description=(
+                    "A new Leave Approvals tab lists leave waiting for your decision. Review a request, "
+                    "then approve or reject it. Your decision is final and updates the team member's leave record."
+                ),
+                category="leave",
+                icon="check",
+                applies=LEAVE_APPROVERS,
+                route="/leave",
+                doc_section_id="leave-approvals",
+            ),
+            Feature(
+                id="wn-2.28.0-back-of-house",
+                title="Back of House employees are visible only to Super Administrators",
+                description=(
+                    "Employees in the Back of House department no longer appear in team lists, leave or "
+                    "Management employee lists unless you hold the Portal Super Administrator role."
+                ),
+                category="management",
+                icon="eye",
+                applies=Applicability(
+                    any_permissions=(PERM_ACCESS_MANAGE, PERM_ACCESS_USERS_MANAGE),
+                    requires_settings=("back_of_house_exclusion_enabled",),
+                ),
+                doc_section_id="users",
+            ),
+        ),
+    ),
     Release(
         version="2.27.0",
         title="Brochures & Documents: audience and external links",
@@ -168,7 +206,10 @@ RELEASES: tuple[Release, ...] = (
     Release(
         version="2.25.4",
         title="Directory search and thumbnail fixes",
-        summary="Fixes organisation directory search for ticket owner and notification recipient selection, and resolves broken product thumbnails in the admin request list.",
+        summary=(
+            "Fixes organisation directory search for ticket owner and notification recipient selection, and "
+            "resolves broken product thumbnails in the admin request list."
+        ),
         available_on={},
         features=(
             Feature(
@@ -205,7 +246,10 @@ RELEASES: tuple[Release, ...] = (
     Release(
         version="2.25.3",
         title="Merchandise UI improvements",
-        summary="Product images now appear in My Requests, the admin request list has a cleaner card layout, and directory search fields now use a proper searchable combobox with group support.",
+        summary=(
+            "Product images now appear in My Requests, the admin request list has a cleaner card layout, and "
+            "directory search fields now use a proper searchable combobox with group support."
+        ),
         available_on={},
         features=(
             Feature(

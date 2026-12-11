@@ -559,7 +559,7 @@ def test_scenario_a_tshirt_end_to_end(client_factory, seeded, settings, fake):
     }
 
     draft = fake.created[0]
-    # v2.25.0 subject format: "Merchandise Request – {ref} – {item} ({client})"
+    # v2.25.0 subject format: "Merchandise Request - {ref} - {item} ({client})"
     assert "Merchandise Request" in draft.subject
     assert "Dijital Team Polo" in draft.subject
     assert "Acme Corp" in draft.subject

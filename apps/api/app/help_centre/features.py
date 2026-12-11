@@ -7,6 +7,7 @@ fail when they drift. Pages and endpoints still enforce their own access.
 """
 from app.help_centre.types import Feature
 from app.models import rbac as p
+from app.models.assignment import CLIENT_MANAGER, CLIENT_USER
 from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
 from app.services.content_applicability import Applicability
 
@@ -74,6 +75,19 @@ OVERVIEW = tuple(
 
 _MERCH = Applicability(client_services=(SERVICE_MERCHANDISE,))
 
+# Team Member Leave Approval (v2.28.0): Client Users and Client Managers (portal or
+# derived from BambooHR - compute_scope adds an ACTIVE derived Client Manager
+# grant as a CLIENT_MANAGER relationship), or the
+# Portal Super Administrator, while the UI flag is on. The endpoints still make
+# the real decision (team scope, Front of House eligibility, View-As).
+LEAVE_APPROVERS = Applicability(
+    requires_settings=("leave_approval_ui_enabled",),
+    any_of=(
+        Applicability(assignment_types=(CLIENT_USER, CLIENT_MANAGER)),
+        Applicability(roles=(p.ROLE_PORTAL_SUPER_ADMINISTRATOR,)),
+    ),
+)
+
 FEATURES: tuple[Feature, ...] = (
     Feature("dashboard", "Dashboard", "Your summary and the latest announcements.", "Dashboard", "/",
             aliases=("home", "home page")),
@@ -81,6 +95,9 @@ FEATURES: tuple[Feature, ...] = (
             aliases=("staff", "my team", "team directory")),
     Feature("leave", "Leave", "Leave balances and requests for the people you can see.", "Leave", "/leave",
             aliases=("time off", "leave balances")),
+    Feature("leave-approvals", "Leave Approvals", "Approve or reject team members' leave requests.", "Leave",
+            "/leave?tab=approvals", LEAVE_APPROVERS,
+            ("team member leave approval", "approve leave", "pending leave requests")),
     Feature("calendar", "Calendar", "Public holidays by month.", "Calendar", "/calendar",
             aliases=("public holidays", "holiday calendar")),
     Feature("client-services", "Client Services", "Services available to your organisation.",

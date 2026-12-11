@@ -1,7 +1,9 @@
 """
-In-process BambooHR sync on a fixed UTC clock schedule (00:00/06:00/
-12:00/18:00, see start_scheduler's CronTrigger below; enabled via
-app/core/config.py's bamboo_sync_scheduler_enabled). Runs inside the
+In-process BambooHR sync on a fixed UTC wall-clock schedule (v2.28.0:
+configured per environment by BAMBOO_SYNC_CRON_HOUR / BAMBOO_SYNC_CRON_MINUTE,
+default 00:00/06:00/12:00/18:00, Production "*"/"0,30" = every 30 min; see
+start_scheduler's CronTrigger below; enabled via app/core/config.py's
+bamboo_sync_scheduler_enabled). Runs inside the
 same gunicorn worker process as the API itself - no separate deployment
 artifact, no Azure resource of its own (see the WebJob investigation this
 replaced: this app's Python/Oryx build extracts code+venv to an ephemeral
@@ -62,6 +64,7 @@ VIEW_AS_SWEEP_JOB_ID = "view_as_sweep"
 ENTRA_DIRECTORY_JOB_ID = "entra_directory_sync"
 MERCH_HUBSPOT_SYNC_JOB_ID = "merchandise_hubspot_sync"
 MERCH_NOTIFICATION_JOB_ID = "merchandise_notification_processor"
+LEAVE_APPROVAL_NOTIFICATION_JOB_ID = "leave_approval_notification_processor"
 
 
 def run_view_as_sweep() -> None:
@@ -129,7 +132,8 @@ def run_entra_directory_sync() -> None:
         return
     db = SessionLocal()
     try:
-        if not try_acquire_sync_lock(db, holder="scheduled", lock_id=ENTRA_DIRECTORY_LOCK_ID):
+        entra_token = try_acquire_sync_lock(db, holder="scheduled", lock_id=ENTRA_DIRECTORY_LOCK_ID)
+        if not entra_token:
             logger.info("Entra directory sync skipped: lock unavailable (already running).")
             return
         try:
@@ -142,7 +146,7 @@ def run_entra_directory_sync() -> None:
             else:
                 logger.error("Entra directory sync failed: %s", result.error)
         finally:
-            release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID)
+            release_sync_lock(db, lock_id=ENTRA_DIRECTORY_LOCK_ID, token=entra_token)
     except Exception as exc:  # noqa: BLE001 - a bad tick must never kill the job
         db.rollback()
         logger.warning("Entra directory sync tick failed: %s", exc)
@@ -194,7 +198,7 @@ def _resolve_scheduled_actor(db) -> uuid.UUID | None:
     return admins[0].id if len(admins) == 1 else None
 
 
-def _open_session_and_acquire_lock() -> tuple[Session, bool]:
+def _open_session_and_acquire_lock() -> tuple[Session, str | None]:
     """
     The single retried unit each tick: open a fresh session and attempt
     the lock compare-and-set. Deliberately nothing more than this - a
@@ -206,10 +210,10 @@ def _open_session_and_acquire_lock() -> tuple[Session, bool]:
     leaks a connection.
     """
 
-    def _attempt() -> tuple[Session, bool]:
+    def _attempt() -> tuple[Session, str | None]:
         db = SessionLocal()
         try:
-            acquired = try_acquire_sync_lock(db, holder="scheduled")
+            acquired = try_acquire_sync_lock(db, holder=f"scheduled:{os.getpid()}")
         except Exception:
             db.close()
             raise
@@ -291,7 +295,7 @@ def run_scheduled_sync() -> None:
             ).sync_reconcile_enabled
 
             logger.info("Scheduled BambooHR sync started (pid=%s): mode=%s.", pid, mode)
-            result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_SCHEDULED)
+            result = run_full_sync(db, sync_input, mode=mode, source=SOURCE_SCHEDULED, lock_token=acquired)
             if result.status == "SUCCESS":
                 logger.info(
                     "Scheduled BambooHR sync succeeded (pid=%s): mode=%s correlation_id=%s",
@@ -304,8 +308,13 @@ def run_scheduled_sync() -> None:
                 )
         finally:
             client.close()
-            release_sync_lock(db)
-            logger.info("Scheduled BambooHR sync: lock released (pid=%s).", pid)
+            if release_sync_lock(db, token=acquired):
+                logger.info("Scheduled BambooHR sync: lock released (pid=%s).", pid)
+            else:
+                logger.warning(
+                    "Scheduled BambooHR sync (pid=%s): lock was no longer held by this run at release "
+                    "(reclaimed as stale) - nothing released.", pid,
+                )
     finally:
         db.close()
         duration_seconds = (datetime.now(UTC) - tick_started).total_seconds()
@@ -348,6 +357,27 @@ def run_merchandise_notification_processor_job() -> None:
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("merchandise_notification_processor tick failed: %s", exc)
+    finally:
+        db.close()
+
+
+def run_leave_approval_notification_job() -> None:
+    """v2.28.0 Team Member Leave Approval email delivery. A no-op unless
+    LEAVE_APPROVAL_NOTIFICATIONS_ENABLED (queued rows are never delivered while off)."""
+    from app.services.notifications.leave_approval_notifications import process_leave_approval_notifications
+    settings = get_settings()
+    if not settings.leave_approval_notifications_enabled:
+        return
+    db = SessionLocal()
+    try:
+        result = process_leave_approval_notifications(db, settings)
+        if result.processed:
+            logger.info(
+                "leave_approval_notifications: processed=%d sent=%d skipped=%d failed=%d",
+                result.processed, result.sent, result.skipped, result.failed,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("leave_approval_notifications tick failed: %s", exc)
     finally:
         db.close()
 
@@ -439,6 +469,15 @@ def start_scheduler(settings: Settings) -> None:
         coalesce=True,
     )
     logger.info("Merchandise notification processor registered (pid=%s): every 2 minutes.", pid)
+    # v2.28.0: Team Member Leave Approval email delivery (every 2 min). Always
+    # registered; the job itself is a no-op unless the notifications flag is on.
+    _scheduler.add_job(
+        run_leave_approval_notification_job,
+        trigger=IntervalTrigger(minutes=2, timezone=ZoneInfo("UTC")),
+        id=LEAVE_APPROVAL_NOTIFICATION_JOB_ID,
+        max_instances=1,
+        coalesce=True,
+    )
 
     if not want_sync:
         _scheduler.start()
@@ -446,10 +485,12 @@ def start_scheduler(settings: Settings) -> None:
             "Scheduler started (pid=%s): retention/idle-sweep/merch jobs (no BambooHR sync).", pid
         )
         return
+    sync_trigger, sync_hour, sync_minute = build_bamboo_sync_trigger(settings)
     _scheduler.add_job(
         run_scheduled_sync,
-        # Fixed wall-clock schedule (00:00/06:00/12:00/18:00 UTC), not an
-        # interval measured from process start. A CronTrigger always
+        # Fixed wall-clock schedule (BAMBOO_SYNC_CRON_HOUR/_MINUTE, UTC,
+        # default 00:00/06:00/12:00/18:00), not an interval measured from
+        # process start. A CronTrigger always
         # computes the next matching fixed time from "now" regardless of
         # when the job was added, so an ordinary deploy/restart at, say,
         # 03:20 UTC waits for 06:00 - it never fires immediately and never
@@ -457,7 +498,7 @@ def start_scheduler(settings: Settings) -> None:
         # IntervalTrigger + next_run_time=now() previously did (confirmed
         # via live Azure evidence to cause every restart to trigger an
         # unreviewed live BambooHR write).
-        trigger=CronTrigger(hour="0,6,12,18", minute=0, timezone=ZoneInfo("UTC")),
+        trigger=sync_trigger,
         id=JOB_ID,
         # A tick that fires while the previous one is still the running
         # instance (a sync running long past the interval) is coalesced
@@ -479,10 +520,39 @@ def start_scheduler(settings: Settings) -> None:
     _scheduler.start()
     job = _scheduler.get_job(JOB_ID)
     logger.info(
-        "BambooHR sync scheduler started (pid=%s): fixed schedule 00:00/06:00/12:00/18:00 UTC, "
+        "BambooHR sync scheduler started (pid=%s): fixed UTC schedule hour=%r minute=%r, "
         "next execution: %s.",
-        pid, job.next_run_time if job else "unknown",
+        pid, sync_hour, sync_minute, job.next_run_time if job else "unknown",
     )
+
+
+DEFAULT_SYNC_CRON_HOUR = "0,6,12,18"
+DEFAULT_SYNC_CRON_MINUTE = "0"
+
+
+def build_bamboo_sync_trigger(settings: Settings) -> tuple[CronTrigger, str, str]:
+    """
+    The scheduled BambooHR sync's fixed wall-clock CronTrigger (UTC) from
+    BAMBOO_SYNC_CRON_HOUR / BAMBOO_SYNC_CRON_MINUTE (v2.28.0, CP-01).
+    An invalid configuration logs a clear warning and falls back to the
+    safe default (00:00/06:00/12:00/18:00 UTC) - it never stops the app.
+    Returns (trigger, effective_hour, effective_minute).
+    """
+    hour = (getattr(settings, "bamboo_sync_cron_hour", "") or "").strip() or DEFAULT_SYNC_CRON_HOUR
+    minute = (getattr(settings, "bamboo_sync_cron_minute", "") or "").strip() or DEFAULT_SYNC_CRON_MINUTE
+    try:
+        return CronTrigger(hour=hour, minute=minute, timezone=ZoneInfo("UTC")), hour, minute
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Invalid BambooHR sync schedule BAMBOO_SYNC_CRON_HOUR=%r BAMBOO_SYNC_CRON_MINUTE=%r (%s); "
+            "falling back to the default fixed schedule hour=%r minute=%r UTC.",
+            hour, minute, exc, DEFAULT_SYNC_CRON_HOUR, DEFAULT_SYNC_CRON_MINUTE,
+        )
+        return (
+            CronTrigger(hour=DEFAULT_SYNC_CRON_HOUR, minute=DEFAULT_SYNC_CRON_MINUTE, timezone=ZoneInfo("UTC")),
+            DEFAULT_SYNC_CRON_HOUR,
+            DEFAULT_SYNC_CRON_MINUTE,
+        )
 
 
 def shutdown_scheduler() -> None:

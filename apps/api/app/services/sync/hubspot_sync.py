@@ -266,7 +266,7 @@ def _process_ticket(
         # Queue customer notification for genuine transitions (not baseline).
         if not is_first_observation:
             # Capture recipient (requester email) at event creation time.
-            recipient_snapshot = json.dumps({"emails": [req.requester_email]}) if req.requester_email else json.dumps({"emails": []})
+            recipient_snapshot = json.dumps({"emails": [req.requester_email] if req.requester_email else []})
             idempotency_key = f"customer_stage_transition:{transition.id}"
             existing_notif = (
                 db.query(MerchandiseNotificationEvent)
@@ -371,7 +371,10 @@ def run_merchandise_hubspot_sync(settings: Settings) -> SyncResult:
 
     lock_db = SessionLocal()
     try:
-        if not try_acquire_sync_lock(lock_db, holder="merchandise_hubspot_sync", lock_id=LOCK_ID_MERCH_HUBSPOT):
+        hubspot_token = try_acquire_sync_lock(
+            lock_db, holder="merchandise_hubspot_sync", lock_id=LOCK_ID_MERCH_HUBSPOT
+        )
+        if not hubspot_token:
             logger.info("hubspot_sync: lock held by another instance, skipping tick")
             result.lock_failed = True
             return result
@@ -379,7 +382,7 @@ def run_merchandise_hubspot_sync(settings: Settings) -> SyncResult:
             with httpx.Client() as http_client:
                 _run_sync_body(settings, http_client, result)
         finally:
-            release_sync_lock(lock_db, lock_id=LOCK_ID_MERCH_HUBSPOT)
+            release_sync_lock(lock_db, lock_id=LOCK_ID_MERCH_HUBSPOT, token=hubspot_token)
     except _SyncAuthFailure:
         logger.error("hubspot_sync: auth failure — aborting sync run")
         result.errors += 1

@@ -113,6 +113,8 @@ class MeOut(BaseModel):
     # True during View-As: services are shown for inspection, but submitting
     # or modifying anything is refused server-side (v2.17.2).
     client_services_read_only: bool = False
+    # Team Member Leave Approval (CP-03) - Leave Approvals tab gate.
+    can_approve_leave: bool = False
 
 
 class TourStateOut(BaseModel):

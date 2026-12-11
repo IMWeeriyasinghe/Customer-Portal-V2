@@ -383,6 +383,8 @@ explicitly approved before changing".
 
 ## Current
 
+> **v2.28.0 — locally integrated, NOT deployed (2026-12-11).** Branch `integration/v2.28.0` (local only, not pushed). Ships CP-01 (fixed-clock sync schedule, owned/fenced sync lock), CP-02 (Back of House exclusion, flag off by default; Portal Super Administrator role) and CP-03 (Team Member Leave Approval with BambooHR write-back, three flags off by default). New migrations `ac2d3e4f5a61` → `ad3e4f5a6b72` (head), applied to no cloud database. **MINOR** bump (new backward-compatible functionality; no MAJOR approval needed). DEV, UAT and Production remain on v2.27.0 at `5ad1ee5f` / `ab1c2d3e4f50` (unchanged). Deployment and activation sequence: `docs/releases/v2.28.0_RELEASE_PLAN.md`. Every environment step there needs explicit owner authorisation.
+
 > **All environments on v2.27.0 (2026-12-03): DEV, UAT and Production run commit `5ad1ee5f656672d1f06f0017e7e6ac740f3188eb`, build `v2.27.0-20261202181605`, Alembic head `ab1c2d3e4f50`.** There is no DEV/UAT/PROD mismatch. Release: Brochures & Documents audience selection and external link support. **MINOR** bump (new backward-compatible features); no MAJOR approval needed.
 >
 > - **Version:** v2.27.0, MINOR. PR #139 squash-merged to `develop` 2026-12-02. Help coverage fix commit `5ad1ee5` added on top. DEV deployed 2026-12-03; UAT and Production promoted 2026-12-03 by owner authorization.

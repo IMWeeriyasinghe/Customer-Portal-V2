@@ -1,16 +1,16 @@
 """
 Migration 2c5cc1d1d955 (employees.employee_number, .manager_employee_number,
 ix_employees_employee_number) - upgrade/downgrade correctness against a
-disposable scratch database copy. Never touches apps/api/dev.db or
+disposable scratch database. Never touches apps/api/dev.db or
 apps/api/data/dev-live.db - each test works against its own temp file,
-copied fresh from dev.db's schema-only shape and deleted afterward.
+built by migrating an empty file to the prior revision and seeding
+synthetic employees (tests/_migration_scratch.py), deleted afterward.
 
 Run via subprocess (`python -m alembic ...`), matching how every
 migration in this repo has been manually verified so far - keeps
 Settings.database_url caching isolated per-subprocess rather than
 mutating process-wide state other tests share.
 """
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -18,8 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from tests._migration_scratch import build_scratch_db
+
 _API_ROOT = Path(__file__).resolve().parents[1]
-_DEV_DB = _API_ROOT / "dev.db"
 _PRIOR_REVISION = "c9d0e1f2a3b4"
 _THIS_REVISION = "2c5cc1d1d955"
 
@@ -42,14 +43,8 @@ def _run_alembic(*args: str, db_path: Path) -> subprocess.CompletedProcess:
 @pytest.fixture()
 def scratch_db(tmp_path):
     db_path = tmp_path / "scratch_migration_test.db"
-    shutil.copy(_DEV_DB, db_path)
-    # Ensure the scratch copy starts at the prior revision, regardless of
-    # what head dev.db itself happens to be at, so this test is not
-    # order-dependent on dev.db's own current state. dev.db is always at
-    # or ahead of _PRIOR_REVISION in practice (it's a real, continuously
-    # migrated dev database) - "upgrade" to an earlier target is a no-op
-    # in that direction, so this must walk backward via "downgrade".
-    _run_alembic("downgrade", _PRIOR_REVISION, db_path=db_path)
+    build_scratch_db(db_path, _PRIOR_REVISION)
+    assert _employee_count(db_path) > 0  # row-preservation assertions need real rows
     yield db_path
 
 

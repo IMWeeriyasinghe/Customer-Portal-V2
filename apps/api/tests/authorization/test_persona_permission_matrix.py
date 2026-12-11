@@ -1,6 +1,6 @@
 """
 Persona x endpoint matrix (architecture plan §14) - one representative
-GET per permission family, checked against every one of the four assignable
+GET per permission family, checked against every one of the assignable
 roles plus a no-role baseline user. Catches an accidentally-mis-wired
 require_permission(...) call anywhere in the PR 3 cutover that the
 per-feature test files might not happen to exercise.
@@ -15,6 +15,7 @@ from app.models.rbac import (
     ROLE_PORTAL_ADMINISTRATOR,
     ROLE_PORTAL_CONTENT_EDITOR,
     ROLE_PORTAL_OPERATIONS_MANAGER,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
     UserRole,
 )
 from app.repositories.rbac import get_role_by_key, seed_rbac_catalogue
@@ -38,6 +39,15 @@ _ROLE_GRANTS = {
     ROLE_PORTAL_CONTENT_EDITOR: {"dashboard_content.view"},
     ROLE_PORTAL_OPERATIONS_MANAGER: {"sync.view", "derived_access.view"},
     ROLE_PORTAL_ADMINISTRATOR: {
+        "access.manage",
+        "dashboard_content.view",
+        "sync.view",
+        "derived_access.view",
+        "data_explorer.view",
+        "impersonation.use",
+    },
+    # v2.28.0: Super Administrator holds every Administrator family too.
+    ROLE_PORTAL_SUPER_ADMINISTRATOR: {
         "access.manage",
         "dashboard_content.view",
         "sync.view",

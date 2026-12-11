@@ -20,6 +20,11 @@ def can_impersonate(
     target_holds_function_role: bool,
     bench_client_ids: set[uuid.UUID],
 ) -> bool:
+    # 0. v2.28.0 (CP-02) Back of House axis, checked before everything -
+    #    even an unrestricted operator: a target who can see an employee the
+    #    operator's exclusion hides would widen the operator's view.
+    if operator_scope.excluded_employee_ids - target_scope.excluded_employee_ids:
+        return False
     # 1. An unrestricted operator (portal_administrator role / is_portal_admin
     #    shim) covers everything - including another admin, matching today's
     #    behaviour (Portal-Admin-to-Portal-Admin View-As stays allowed: it

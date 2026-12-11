@@ -103,7 +103,9 @@ def test_case_09_revoked_relationship_grants_no_access(client_factory):
 def test_case_10_admin_api_requires_portal_admin(client_factory, seeded):
     admin_client = client_factory("admin")
     target = seeded["users"]["client_user_a"].id
-    response = admin_client.post("/api/v1/admin/view-as", json={"target_user_id": str(target), "reason": "support ticket #123"})
+    response = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target), "reason": "support ticket #123"}
+    )
     assert response.status_code == 201
 
     non_admin_client = client_factory("client_user_a")
@@ -118,7 +120,9 @@ def test_case_11_view_as_lifecycle_is_audited_and_actor_never_changes(client_fac
     admin_client = client_factory("admin")
     target = seeded["users"]["client_user_a"].id
 
-    start = admin_client.post("/api/v1/admin/view-as", json={"target_user_id": str(target), "reason": "audit test"})
+    start = admin_client.post(
+        "/api/v1/admin/view-as", json={"target_user_id": str(target), "reason": "audit test"}
+    )
     assert start.status_code == 201
     session_id = start.json()["id"]
     assert start.json()["actor_user_id"] == str(seeded["users"]["admin"].id)

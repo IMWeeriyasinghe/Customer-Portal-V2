@@ -15,6 +15,7 @@ from app.models.derived_access_config import DerivedAccessConfig
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
+from app.models.leave_approval import LeaveApprovalDecision, LeaveApprovalNotification
 from app.models.mail_allowlist import MailRecipientAllowlist
 from app.models.mail_delivery_test import MailDeliveryTest
 from app.models.merchandise_catalogue import (
@@ -25,11 +26,11 @@ from app.models.merchandise_catalogue import (
 )
 from app.models.merchandise_request import MerchandiseRequest
 from app.models.notification_event import MerchandiseNotificationEvent
-from app.models.runtime_config import PortalRuntimeConfig
-from app.models.stage_transition import MerchandiseStageTransition
 from app.models.preassignment import PortalPreassignment, PortalPreassignmentEmployeeAssignment
 from app.models.preassignment_team_exclusion import PortalPreassignmentTeamExclusion
 from app.models.rbac import Permission, Role, RolePermission, UserPermissionGrant, UserRole
+from app.models.runtime_config import PortalRuntimeConfig
+from app.models.stage_transition import MerchandiseStageTransition
 from app.models.sync import SyncRun
 from app.models.team_member_override import TeamMemberExclusion
 from app.models.tour_state import UserTourState
@@ -51,19 +52,20 @@ __all__ = [
     "EmployeeClientAssignment",
     "EmployeeClientAssignmentManager",
     "EntraDirectoryEntry",
+    "LeaveApprovalDecision",
+    "LeaveApprovalNotification",
     "LeaveBalanceSnapshot",
     "LeaveRequest",
     "LeaveType",
     "MailDeliveryTest",
     "MailRecipientAllowlist",
     "ManagerEmployeeAssignment",
+    "MerchandiseNotificationEvent",
     "MerchandiseProduct",
     "MerchandiseProductImage",
-    "MerchandiseNotificationEvent",
     "MerchandiseRequest",
-    "MerchandiseStageTransition",
-    "PortalRuntimeConfig",
     "MerchandiseRequestArtwork",
+    "MerchandiseStageTransition",
     "MerchandiseVariant",
     "Permission",
     "PortalAnnouncement",
@@ -71,6 +73,7 @@ __all__ = [
     "PortalPreassignment",
     "PortalPreassignmentEmployeeAssignment",
     "PortalPreassignmentTeamExclusion",
+    "PortalRuntimeConfig",
     "Role",
     "RolePermission",
     "SyncRun",

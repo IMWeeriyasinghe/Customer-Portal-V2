@@ -33,6 +33,7 @@ from app.schemas.whats_new import (
 )
 from app.services.client_services import client_services_for_me
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
+from app.services.leave_approval import can_approve_leave
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 from app.services.user_sessions import end_session
@@ -90,9 +91,12 @@ def read_me(
         # for a real dashboard total, an admin's counts must reflect every
         # active client/employee, not the literal (empty) scope set.
         visible_client_count = db.query(Client).filter(Client.is_active == true()).count()
-        visible_employee_count = (
-            db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL).count()
-        )
+        employee_count_query = db.query(Employee).filter(Employee.status == ACTIVE_STATUS_CANONICAL)
+        if scope.excluded_employee_ids:
+            # v2.28.0 (CP-02): Back of House employees are not counted for
+            # an administrator without employees.back_of_house.view.
+            employee_count_query = employee_count_query.filter(Employee.id.notin_(scope.excluded_employee_ids))
+        visible_employee_count = employee_count_query.count()
         represented_client_count = visible_client_count
     else:
         visible_client_count = len(scope.visible_client_ids)
@@ -181,6 +185,11 @@ def read_me(
             view_as_active=active_view_as is not None,
         ),
         client_services_read_only=active_view_as is not None,
+        # Team Member Leave Approval (CP-03): the REAL caller's own authority;
+        # always false during View-As (no actionable indicators).
+        can_approve_leave=(
+            active_view_as is None and can_approve_leave(db, real_user, settings)
+        ),
     )
 
 

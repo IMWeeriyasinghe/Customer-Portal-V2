@@ -952,6 +952,16 @@ def compute_prospective_scope(
             employee_ids = employee_ids - active_exclusion_employee_ids
         scope.visible_employee_ids |= employee_ids
 
+    # v2.28.0 (CP-02): a prospective (not-yet-signed-in) identity is an
+    # ordinary portal user - baseline permissions only - so the Back of
+    # House exclusion applies exactly as it will after their first login.
+    from app.models.rbac import BASELINE_PERMISSIONS
+    from app.services.employee_eligibility import hidden_employee_ids_for
+
+    scope.excluded_employee_ids = hidden_employee_ids_for(db, BASELINE_PERMISSIONS)
+    scope.visible_employee_ids -= scope.excluded_employee_ids
+    scope.bp_derived_employee_ids -= scope.excluded_employee_ids
+
     has_effective_scope = bool(
         scope.visible_employee_ids or scope.visible_client_ids or scope.client_relationships
     )

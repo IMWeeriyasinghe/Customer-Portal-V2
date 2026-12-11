@@ -45,6 +45,8 @@ FILES: dict[str, tuple[str, str]] = {
     "CalendarView": ("calendar", "calendar"),
     "DashboardView": ("dashboard", "dashboard"),
     "LeaveView": ("leave", "leave"),
+    "LeaveApprovalsPanel": ("leave-approvals", "leave-approvals"),
+    "LeaveApprovalIndicators": ("leave-approvals", "leave-approvals"),
     "SignInButton": ("", "sign-in"),
     "AuthErrorState": ("", "sign-in-problems"),
     "AuthGate": ("", "sign-in-problems"),
@@ -130,10 +132,19 @@ OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("adminShared", "Search title"): ("dashboard-content", "dashboard-content"),
     ("adminShared", "Area"): ("dashboard-content", "dashboard-content"),
     ("adminShared", "Status"): ("dashboard-content", "dashboard-content"),
+    ("LeaveView", "99+"): ("leave-approvals", "leave-approvals"),
 }
 
 # Screen-reader or placeholder wording -> the words people see on the page.
 VISIBLE = {
+    "99+ , pending": "Leave Approvals",
+    "Team Member Leave Approval leave request is / requests are waiting for your approval. Revi":
+        "Team Member Leave Approval",
+    "Submitting… / Yes, …": "Yes, approve",
+    "\u2013": "Pending",
+    "Client All clients": "Client",
+    "Leave type All types": "Leave type",
+    "Note to BambooHR (optional) /": "Note to BambooHR",
     "View-As: target person": "Target person",
     "Upload for client": "Client",
     "Data Explorer table": "Table",

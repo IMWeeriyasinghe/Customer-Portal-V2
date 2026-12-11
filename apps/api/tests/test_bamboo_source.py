@@ -21,12 +21,15 @@ class _FakeBambooClient:
         time_off_requests=None,
         directory=None,
         employee_fields=None,
+        pending_time_off_requests=None,
     ):
         self._list_employees = list_employees or []
         self._custom_reports = custom_reports or {}
         self._employee_tables = employee_tables or {}
         self._time_off_types = time_off_types or []
         self._time_off_requests = time_off_requests or []
+        self._pending_time_off_requests = pending_time_off_requests
+        self.time_off_calls: list[tuple[str, str, str | None]] = []
         self._directory = directory or []
         # {employee_id: {"supervisorEId": "...", "displayName": "...", "workEmail": "..."}}
         self._employee_fields = employee_fields or {}
@@ -48,7 +51,10 @@ class _FakeBambooClient:
     def get_time_off_types(self):
         return self._time_off_types
 
-    def get_time_off_requests(self, *, start, end):
+    def get_time_off_requests(self, *, start, end, status=None):
+        self.time_off_calls.append((start, end, status))
+        if status == "requested" and self._pending_time_off_requests is not None:
+            return self._pending_time_off_requests
         return self._time_off_requests
 
     def get_employee_fields(self, *, employee_id, fields):
@@ -464,3 +470,32 @@ def test_build_sync_input_leave_balance_accrual_fields_are_authoritative_and_bla
     assert toil["balance"] == 8.0
     for field in ("time_accrued", "available_balance", "time_scheduled", "adjustments", "balance_effective_date"):
         assert toil[field] is None, field
+
+
+def test_build_sync_input_also_discovers_future_pending_requests_deduplicated(db_session):
+    """v2.28.0 CP-03: a second status=requested fetch (today -> 31 Dec next year)
+    finds next-year pending leave; a request in both fetches is kept once and the
+    approval metadata (updated, actions, request_version) is captured."""
+    base = {"employeeId": "6006", "type": {"id": "88"}, "amount": {"amount": "8", "unit": "hours"}}
+    current = {**base, "id": "req-a", "status": {"status": "requested"},
+               "start": "2026-12-20", "end": "2026-12-20",
+               "updated": "2026-12-01T09:00:00Z", "actions": {"approve": True, "bypass": True}}
+    future = {**base, "id": "req-b", "status": {"status": "requested"}, "start": "2027-01-05", "end": "2027-01-05"}
+    client = _FakeBambooClient(
+        list_employees=[{"id": "6006", "status": "Active"}],
+        custom_reports={"Portal Employee Sync": [_employee_detail_row("6006")]},
+        employee_tables={"6006": [{"id": "row-1", "customClientName": "Acme Corp"}]},
+        time_off_types=[{"id": "88", "name": "Leave", "units": "hours"}],
+        time_off_requests=[current],
+        pending_time_off_requests=[current, future],
+    )
+
+    sync_input, _report = build_sync_input(client, db_session, as_of=date(2026, 12, 10))
+
+    assert ("2026-12-10", "2027-12-31", "requested") in client.time_off_calls
+    ids = [r["bamboo_request_id"] for r in sync_input.leave_request_rows]
+    assert sorted(ids) == ["req-a", "req-b"]
+    row_a = next(r for r in sync_input.leave_request_rows if r["bamboo_request_id"] == "req-a")
+    assert row_a["approve_action"] is True and row_a["bypass_action"] is True
+    assert row_a["bamboo_updated_at"] is not None
+    assert len(row_a["request_version"]) == 64

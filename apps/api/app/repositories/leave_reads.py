@@ -59,8 +59,13 @@ def list_leave_requests_for_employee(db: Session, employee_id: uuid.UUID) -> lis
 def _scoped_employee_ids(scope: Scope, db: Session) -> set[uuid.UUID] | None:
     """None means 'no employee-id restriction' (Portal Admin) - every other caller gets an explicit id set."""
     if scope.is_portal_admin:
-        return None
-    return set(scope.visible_employee_ids)
+        if not scope.excluded_employee_ids:
+            return None
+        # v2.28.0 (CP-02): an ordinary administrator still never sees Back
+        # of House employees' leave - every employee except the excluded.
+        all_ids = {row[0] for row in db.query(Employee.id).all()}
+        return all_ids - scope.excluded_employee_ids
+    return set(scope.visible_employee_ids) - scope.excluded_employee_ids
 
 
 def list_current_team_balances(

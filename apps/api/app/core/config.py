@@ -242,7 +242,40 @@ class Settings(BaseSettings):
     # each scheduled tick runs a harmless dry run (see app/services/
     # scheduler.py).
     bamboo_sync_scheduler_enabled: bool = False
+    # LEGACY / IGNORED - never read by the scheduler (the schedule has been a
+    # fixed-clock CronTrigger since the restart-triggered-write fix). Kept
+    # only so an environment still carrying BAMBOO_SYNC_INTERVAL_HOURS does
+    # not fail validation. Use the two cron settings below instead.
     bamboo_sync_interval_hours: float = 6.0
+    # Fixed wall-clock schedule (UTC) for the scheduled BambooHR sync (v2.28.0,
+    # CP-01). APScheduler CronTrigger field syntax. Defaults preserve the
+    # existing 00:00/06:00/12:00/18:00 UTC schedule; Production sets
+    # HOUR="*" MINUTE="0,30". An invalid value logs a warning and falls back
+    # to these defaults - it never stops the application.
+    bamboo_sync_cron_hour: str = "0,6,12,18"
+    bamboo_sync_cron_minute: str = "0"
+
+    # --- Back of House exclusion (v2.28.0, CP-02) ---
+    # Off by default. Enabled per environment only after the Department
+    # backfill has been validated (see docs/plans/CP_PRIORITY_REQUIREMENTS_INVESTIGATION.md).
+    # When on, employees whose BambooHR Department is "Dijital Team" - and any
+    # employee whose Department has not yet been synced (NULL) - are hidden
+    # from everyone without employees.back_of_house.view.
+    back_of_house_exclusion_enabled: bool = False
+
+    # --- Team Member Leave Approval (v2.28.0, CP-03) ---
+    # Four independent controls, all off by default in every environment.
+    # UI flag gates the Leave Approvals endpoints + tab; notifications flag
+    # gates both queueing AND delivery of approval emails; write-back flag
+    # gates every real BambooHR approval/denial POST.
+    leave_approval_ui_enabled: bool = False
+    leave_approval_notifications_enabled: bool = False
+    bamboo_leave_writeback_enabled: bool = False
+    # Shared-tenant safety: comma-separated BambooHR time-off request ids.
+    # When ENVIRONMENT != prod, write-back is refused for every request NOT
+    # in this list (an empty list therefore refuses all non-prod writes).
+    # In prod a non-empty list also restricts writes to those ids.
+    bamboo_leave_writeback_test_request_ids: str = ""
 
     # Derived-access (automatic Business Partner / Client Manager) kill
     # switches - all three default OFF in every environment. They are

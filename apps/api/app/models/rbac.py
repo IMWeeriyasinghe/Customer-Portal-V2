@@ -38,12 +38,18 @@ ROLE_ORG_WIDE_VIEWER = "org_wide_viewer"
 ROLE_PORTAL_CONTENT_EDITOR = "portal_content_editor"
 ROLE_PORTAL_OPERATIONS_MANAGER = "portal_operations_manager"
 ROLE_PORTAL_ADMINISTRATOR = "portal_administrator"
+# v2.28.0 (CP-02/CP-03): every Portal Administrator capability PLUS the
+# super-admin-only permissions below (Back of House visibility, global Team
+# Member Leave Approval). Held by the protected system owner; never granted
+# implicitly by the is_portal_admin shim.
+ROLE_PORTAL_SUPER_ADMINISTRATOR = "portal_super_administrator"
 
 FIXED_GRANTABLE_ROLES: tuple[str, ...] = (
     ROLE_ORG_WIDE_VIEWER,
     ROLE_PORTAL_CONTENT_EDITOR,
     ROLE_PORTAL_OPERATIONS_MANAGER,
     ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
 )
 
 # The implicit baseline persona. Resolved in code (compute_permissions) - it is
@@ -119,6 +125,17 @@ PERM_MERCHANDISE_REQUESTS_MANAGE = "merchandise_requests.manage"
 # archives. Neither confers any customer relationship or submission right.
 PERM_MERCHANDISE_CATALOGUE_VIEW = "merchandise_catalogue.view"
 PERM_MERCHANDISE_CATALOGUE_MANAGE = "merchandise_catalogue.manage"
+# v2.28.0. Back of House (BambooHR Department "Dijital Team") employee
+# visibility - Portal Super Administrator only (see
+# app/services/employee_eligibility.py, the single home of the rule).
+PERM_EMPLOYEES_BACK_OF_HOUSE_VIEW = "employees.back_of_house.view"
+# v2.28.0 Team Member Leave Approval. leave.approve is the functional
+# capability; it is DERIVED (compute_permissions) for a user holding an
+# active external Client User / Client Manager relationship, never part of
+# the baseline, and is not granted to ordinary Portal Administrators.
+# leave.approve_all is the Super Administrator's global (any client) scope.
+PERM_LEAVE_APPROVE = "leave.approve"
+PERM_LEAVE_APPROVE_ALL = "leave.approve_all"
 
 # Held implicitly by every *active authenticated* user (the baseline persona).
 # Breadth is still governed by data scope - a read capability is not data
@@ -216,16 +233,44 @@ PERMISSION_CATALOGUE: dict[str, str] = {
         "Send a fixed, non-invitation diagnostic email to any address to verify the mail channel is "
         "working, without creating portal access, an Entra guest, or a portal invitation."
     ),
+    PERM_EMPLOYEES_BACK_OF_HOUSE_VIEW: (
+        "View Back of House team members (BambooHR Department \"Dijital Team\"). "
+        "Portal Super Administrator only."
+    ),
+    PERM_LEAVE_APPROVE: (
+        "Approve or reject Front of House team member leave requests within the user's own "
+        "client/team scope (Team Member Leave Approval)."
+    ),
+    PERM_LEAVE_APPROVE_ALL: (
+        "Approve or reject leave for every eligible Front of House team member across all clients. "
+        "Portal Super Administrator only."
+    ),
 }
 
 ALL_PERMISSIONS: tuple[str, ...] = tuple(PERMISSION_CATALOGUE.keys())
+
+# Permissions an ordinary Portal Administrator (role or is_portal_admin shim)
+# does NOT hold - only the Portal Super Administrator role grants them.
+SUPER_ADMIN_ONLY_PERMISSIONS: tuple[str, ...] = (
+    PERM_EMPLOYEES_BACK_OF_HOUSE_VIEW,
+    PERM_LEAVE_APPROVE,
+    PERM_LEAVE_APPROVE_ALL,
+)
+ADMINISTRATOR_PERMISSIONS: tuple[str, ...] = tuple(
+    k for k in ALL_PERMISSIONS if k not in SUPER_ADMIN_ONLY_PERMISSIONS
+)
 
 # Every permission that, if held, makes the Management area relevant to the
 # caller (mirrors apps/web/lib/api.ts MANAGEMENT_PERMISSIONS). The four
 # baseline *.view permissions are deliberately excluded - every active user
 # holds them. Used to gate GET /admin/overview-summary and (frontend) the
 # "Management" nav entry.
-MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS)
+# v2.28.0: leave.approve is a customer-facing (relationship-derived)
+# capability, not a Management one - holding it must never surface the
+# Management area.
+MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(
+    k for k in ALL_PERMISSIONS if k not in BASELINE_PERMISSIONS and k != PERM_LEAVE_APPROVE
+)
 
 # Permission keys that may be granted to an individual user through the
 # per-user additive entitlement layer (``user_permission_grants`` /
@@ -258,6 +303,9 @@ MANAGEMENT_PERMISSIONS: tuple[str, ...] = tuple(k for k in ALL_PERMISSIONS if k 
 #   compute_permissions.
 NON_GRANTABLE_PERMISSIONS: frozenset[str] = frozenset(
     {PERM_ACCESS_EFFECTIVE_MANAGE, PERM_ACCESS_MANAGE, PERM_TEAM_ASSIGNMENTS_MANAGE}
+    # v2.28.0: super-admin-only and relationship-derived keys are never
+    # directly grantable to an individual user.
+    | set(SUPER_ADMIN_ONLY_PERMISSIONS)
 )
 
 # Legacy broad keys retired from new direct grants (v2.10.0) -> the specific
@@ -314,6 +362,14 @@ ROLE_CATALOGUE: dict[str, dict[str, str]] = {
             "operational audit log. No security audit, no derived-access configuration."
         ),
     },
+    ROLE_PORTAL_SUPER_ADMINISTRATOR: {
+        "display_name": "Portal Super Administrator",
+        "description": (
+            "Every Portal Administrator capability plus Back of House team member visibility and "
+            "global Team Member Leave Approval for all Front of House team members. Reserved for "
+            "the protected system owner."
+        ),
+    },
     ROLE_PORTAL_ADMINISTRATOR: {
         "display_name": "Portal Administrator",
         "description": (
@@ -337,7 +393,8 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         PERM_OPERATIONAL_AUDIT_VIEW,
         PERM_DERIVED_ACCESS_VIEW,
     ),
-    ROLE_PORTAL_ADMINISTRATOR: ALL_PERMISSIONS,
+    ROLE_PORTAL_ADMINISTRATOR: ADMINISTRATOR_PERMISSIONS,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR: ALL_PERMISSIONS,
 }
 
 # Roles whose active membership implies data-scope breadth. Computed in
@@ -345,8 +402,9 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
 ROLES_IMPLYING_ALL_CLIENTS: tuple[str, ...] = (
     ROLE_ORG_WIDE_VIEWER,
     ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
 )
-ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
+ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR, ROLE_PORTAL_SUPER_ADMINISTRATOR)
 
 # Roles whose holders see manager-restricted HR detail (e.g. date of birth).
 # org_wide_viewer is included (2026-09 correction, user-directed): it gets the
@@ -354,7 +412,11 @@ ROLES_IMPLYING_UNRESTRICTED: tuple[str, ...] = (ROLE_PORTAL_ADMINISTRATOR,)
 # its authorised scope - identical to a Client Manager. (Informational; the
 # actual gate is Scope.hr_detail_visible, left at its default True for this
 # role in compute_scope.)
-ROLES_WITH_HR_DETAIL: tuple[str, ...] = (ROLE_ORG_WIDE_VIEWER, ROLE_PORTAL_ADMINISTRATOR)
+ROLES_WITH_HR_DETAIL: tuple[str, ...] = (
+    ROLE_ORG_WIDE_VIEWER,
+    ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
+)
 
 
 def permissions_for_role_keys(role_keys: set[str] | frozenset[str]) -> set[str]:

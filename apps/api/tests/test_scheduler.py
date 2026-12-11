@@ -17,12 +17,18 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.services.scheduler as scheduler_module
-from app.core.config import Settings
+from app.core.config import Settings as _Settings
 from app.core.db import Base
 from app.models.sync import SyncRun
 from app.models.user import User
 from app.services.sync.lock import try_acquire_sync_lock
 from app.services.sync.orchestrator import SyncInput
+
+
+def Settings(**kwargs):  # drop-in for the Settings class in these tests
+    """Settings built ONLY from the arguments given: never from a developer's
+    apps/api/.env (which differs per machine and is absent in CI)."""
+    return _Settings(_env_file=None, **kwargs)
 
 
 def _transient_db_error() -> DBAPIError:
@@ -141,7 +147,7 @@ def test_scheduled_sync_runs_live_and_resolves_sole_admin_when_writes_enabled(mo
 def test_scheduled_sync_skips_when_lock_already_held(monkeypatch):
     session_factory, engine = _make_test_session_factory()
     lock_db = session_factory()
-    assert try_acquire_sync_lock(lock_db, holder="another-run") is True
+    assert try_acquire_sync_lock(lock_db, holder="another-run")
 
     monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
     monkeypatch.setattr(
@@ -213,6 +219,7 @@ def test_scheduled_sync_retries_transient_db_error_then_continues(monkeypatch):
         lambda: Settings(
             environment="test", database_url="sqlite:///:memory:",
             bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+            enable_bamboo_sync_writes=True,  # asserts a persisted (LIVE) SyncRun row
         ),
     )
     monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
@@ -337,6 +344,7 @@ def test_scheduled_sync_after_a_failed_tick_still_works_on_the_next_call(monkeyp
         lambda: Settings(
             environment="test", database_url="sqlite:///:memory:",
             bamboo_company_domain="test-tenant", bamboo_api_key="irrelevant-here",
+            enable_bamboo_sync_writes=True,  # asserts a persisted (LIVE) SyncRun row
         ),
     )
     monkeypatch.setattr(scheduler_module, "BambooHRClient", _FakeClient)
@@ -419,7 +427,8 @@ def test_start_scheduler_registers_bamboo_plus_merch_jobs(_started_scheduler_gua
     assert scheduler_module.JOB_ID in job_ids
     assert scheduler_module.MERCH_HUBSPOT_SYNC_JOB_ID in job_ids
     assert scheduler_module.MERCH_NOTIFICATION_JOB_ID in job_ids
-    assert len(jobs) == 3
+    assert scheduler_module.LEAVE_APPROVAL_NOTIFICATION_JOB_ID in job_ids
+    assert len(jobs) == 4
     job = next(j for j in jobs if j.id == scheduler_module.JOB_ID)
     assert isinstance(job.trigger, CronTrigger)
     fields = {f.name: str(f) for f in job.trigger.fields}
@@ -541,3 +550,44 @@ def test_shutdown_scheduler_stops_and_clears_the_singleton(_started_scheduler_gu
 
 def test_shutdown_scheduler_is_safe_when_never_started(_started_scheduler_guard):
     scheduler_module.shutdown_scheduler()  # must not raise
+
+
+# --- v2.28.0 (CP-01): environment-specific fixed-clock schedule ---
+def _fields(trigger):
+    return {f.name: str(f) for f in trigger.fields}
+
+
+def test_sync_trigger_defaults_to_existing_six_hourly_slots():
+    trigger, hour, minute = scheduler_module.build_bamboo_sync_trigger(
+        Settings(environment="test", database_url="sqlite:///:memory:")
+    )
+    assert (hour, minute) == ("0,6,12,18", "0")
+    assert _fields(trigger)["hour"] == "0,6,12,18" and _fields(trigger)["minute"] == "0"
+    assert str(trigger.timezone) == "UTC"
+
+
+def test_sync_trigger_production_every_thirty_minutes():
+    from datetime import UTC, datetime
+
+    trigger, hour, minute = scheduler_module.build_bamboo_sync_trigger(
+        Settings(environment="test", database_url="sqlite:///:memory:",
+                 bamboo_sync_cron_hour="*", bamboo_sync_cron_minute="0,30")
+    )
+    assert (hour, minute) == ("*", "0,30")
+    now = datetime(2026, 12, 10, 13, 7, 41, tzinfo=UTC)
+    assert trigger.get_next_fire_time(None, now) == datetime(2026, 12, 10, 13, 30, tzinfo=UTC)
+    # A restart exactly between slots never fires immediately.
+    assert trigger.get_next_fire_time(None, now) > now
+
+
+def test_invalid_sync_schedule_falls_back_with_a_warning(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="app.services.scheduler"):
+        trigger, hour, minute = scheduler_module.build_bamboo_sync_trigger(
+            Settings(environment="test", database_url="sqlite:///:memory:",
+                     bamboo_sync_cron_hour="25", bamboo_sync_cron_minute="every-half-hour")
+        )
+    assert (hour, minute) == ("0,6,12,18", "0")
+    assert _fields(trigger)["hour"] == "0,6,12,18"
+    assert "Invalid BambooHR sync schedule" in caplog.text

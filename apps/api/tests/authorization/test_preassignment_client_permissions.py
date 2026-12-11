@@ -86,7 +86,11 @@ def test_team_assignments_manage_alone_can_list_create_patch_preassignments(clie
 
     created = c.post(
         "/api/v1/admin/preassignments",
-        json={"email": "carla.candidate@example.com", "intended_role": "CLIENT_USER", "client_id_hint": str(client_a.id)},
+        json={
+            "email": "carla.candidate@example.com",
+            "intended_role": "CLIENT_USER",
+            "client_id_hint": str(client_a.id),
+        },
     )
     assert created.status_code == 201, created.text
     preassignment_id = created.json()["id"]
@@ -129,7 +133,11 @@ def test_client_mandatory_role_requires_a_client(client_factory, role):
 def test_client_mandatory_role_rejects_inactive_client(client_factory, role, inactive_client):
     resp = client_factory("admin").post(
         "/api/v1/admin/preassignments",
-        json={"email": f"bad.client.{role}@example.com", "intended_role": role, "client_id_hint": str(inactive_client.id)},
+        json={
+            "email": f"bad.client.{role}@example.com",
+            "intended_role": role,
+            "client_id_hint": str(inactive_client.id),
+        },
     )
     assert resp.status_code == 400
     assert "valid, active client" in resp.json()["detail"].lower()
@@ -138,7 +146,11 @@ def test_client_mandatory_role_rejects_inactive_client(client_factory, role, ina
 @pytest.mark.parametrize("role", ["CLIENT_USER", "CLIENT_MANAGER"])
 def test_client_mandatory_role_accepts_a_valid_active_client(client_factory, seeded, role):
     client_a = seeded["clients"]["a"]
-    payload = {"email": f"good.client.{role}@example.com", "intended_role": role, "client_id_hint": str(client_a.id)}
+    payload = {
+        "email": f"good.client.{role}@example.com",
+        "intended_role": role,
+        "client_id_hint": str(client_a.id),
+    }
     if role == "CLIENT_MANAGER":
         # A Client Manager pre-assignment requires an explicit, deliberate
         # access-scope choice (v2.6.0 Team-Scoped Client Manager

@@ -32,6 +32,12 @@ import { AnalyticsIcon, RequestsIcon, TeamMemberIcon } from "./leaveIcons";
 import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
+import { LeaveApprovalsPanel } from "./leave/LeaveApprovalsPanel";
+import { useUrlSubtab } from "@/lib/useUrlSubtab";
+import { canShowLeaveApprovals, useLeaveApprovalCount } from "@/lib/useLeaveApprovalCount";
+
+const LEAVE_TABS = ["overview", "approvals"] as const;
+type LeaveTab = (typeof LEAVE_TABS)[number];
 
 type TeamSortBy = "name" | "client" | "total";
 type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "amount" | "duration" | "status";
@@ -248,6 +254,12 @@ const LEAVE_UI_STYLES = `
 export function LeaveView() {
   const { headers, loading: authLoading, mode, selectDevIdentity } = useAuthContext();
   const { me } = useMe();
+  // Team Member Leave Approval (v2.28.0): the tab exists only when the API
+  // says this (real, non-View-As) user may approve leave.
+  const showApprovals = canShowLeaveApprovals(me);
+  const approvalCount = useLeaveApprovalCount();
+  const [requestedTab, setTab] = useUrlSubtab<LeaveTab>("tab", LEAVE_TABS, "overview");
+  const tab: LeaveTab = showApprovals ? requestedTab : "overview";
 
   const [teamRows, setTeamRows] = useState<TeamBalanceRow[]>([]);
   const [requests, setRequests] = useState<RecentRequestRow[]>([]);
@@ -328,8 +340,12 @@ export function LeaveView() {
           <h1 className="leave-hero-title font-semibold" style={{ color: "var(--dt-text-primary)" }}>
             Leave Management <span>Dashboard</span>
           </h1>
-          <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }}>
-            Leave balances and request history for the team assigned to you. Read-only.
+          <p className="mt-1 text-sm" style={{ color: "var(--dt-text-muted)" }} data-testid="leave-hero-subtitle">
+            {/* v2.28.0: approvers (never during View-As - canShowLeaveApprovals is
+                false there) can act on pending requests; everyone else is read-only. */}
+            {showApprovals
+              ? "Leave balances and request history for the team assigned to you. You can approve or reject pending leave requests in Leave Approvals."
+              : "Leave balances and request history for the team assigned to you. Read-only."}
           </p>
         </div>
         <div className="leave-actions flex flex-wrap gap-2">
@@ -353,7 +369,49 @@ export function LeaveView() {
         </div>
       </div>
 
-      {loading ? (
+      {showApprovals && (
+        <div role="tablist" aria-label="Leave sections" className="mt-5 flex gap-2">
+          {(
+            [
+              ["overview", "Overview"],
+              ["approvals", "Leave Approvals"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              id={`leave-tab-${value}`}
+              aria-selected={tab === value}
+              aria-controls={`leave-panel-${value}`}
+              onClick={() => setTab(value)}
+              className="inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium"
+              style={
+                tab === value
+                  ? { background: "var(--dt-pill-active-bg)", borderColor: "var(--dt-pill-active-border)", color: "var(--dt-pill-active-text)" }
+                  : { borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }
+              }
+            >
+              {label}
+              {value === "approvals" && approvalCount > 0 && (
+                <span
+                  className="rounded-full px-1.5 text-[11px] font-semibold"
+                  style={{ background: "var(--dt-status-danger-bg)", color: "var(--dt-status-danger-text)" }}
+                >
+                  <span aria-hidden="true">{approvalCount > 99 ? "99+" : approvalCount}</span>
+                  <span className="sr-only">, {approvalCount} pending</span>
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === "approvals" ? (
+        <div role="tabpanel" id="leave-panel-approvals" aria-labelledby="leave-tab-approvals">
+          <LeaveApprovalsPanel />
+        </div>
+      ) : loading ? (
         <div className="mt-6 space-y-4">
           <div className="flex flex-wrap gap-2">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -368,7 +426,11 @@ export function LeaveView() {
           <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
         </div>
       ) : (
-        <>
+        <div
+          id="leave-panel-overview"
+          role={showApprovals ? "tabpanel" : undefined}
+          aria-labelledby={showApprovals ? "leave-tab-overview" : undefined}
+        >
           <CompactSummaryStrip kpis={kpis} />
           <TeamBalancesSection rows={teamRows} showClientContext={showClientContext} kpis={kpis} />
           <RecentRequestsSection
@@ -382,7 +444,7 @@ export function LeaveView() {
             }}
           />
           <AnalyticsSection teamRows={teamRows} requests={requests} />
-        </>
+        </div>
       )}
     </div>
   );

@@ -21,7 +21,9 @@ from sqlalchemy.orm import Session
 from app.models.sync import SOURCE_MANUAL, SyncRun
 from app.services.employee_status import ACTIVE_STATUS_CANONICAL
 from app.services.employment_lifecycle import FUTURE_STARTER
+from app.services.sync.lock import LOCK_ID, fence_sync_lock, heartbeat_sync_lock
 from app.services.sync.stages import (
+    leave_approval_stage,
     purge_confirmed_inactive_employees_stage,
     reconcile_derived_access_stage,
     reconcile_missing_employees_stage,
@@ -76,9 +78,30 @@ class SyncInput:
     derived_access_reconcile_enabled: bool = False
 
 
+LOCK_LOST_ERROR_PREFIX = "lock_lost"
+
+
+class SyncLockLost(RuntimeError):
+    """Raised when the run's lock ownership token no longer holds the lock."""
+
+
 def run_full_sync(
-    db: Session, sync_input: SyncInput, *, mode: str = MODE_DRY_RUN, source: str = SOURCE_MANUAL
+    db: Session,
+    sync_input: SyncInput,
+    *,
+    mode: str = MODE_DRY_RUN,
+    source: str = SOURCE_MANUAL,
+    lock_token: str | None = None,
+    lock_id: str = LOCK_ID,
 ) -> SyncRun:
+    """
+    ``lock_token`` (v2.28.0, CP-01): the caller's SyncLock ownership token.
+    When given, ownership is fenced on THIS session between stages and,
+    crucially, immediately before the final commit - inside the same
+    transaction as the sync's writes (see app/services/sync/lock.py
+    fence_sync_lock). Lost ownership rolls back every write and records a
+    FAILED run whose sanitized_error starts with ``lock_lost``.
+    """
     if mode not in (MODE_DRY_RUN, MODE_LIVE):
         raise ValueError(f"Unknown sync mode: {mode!r}")
 
@@ -122,7 +145,32 @@ def run_full_sync(
         if row.get("employment_lifecycle_state") == FUTURE_STARTER
     }
 
+    def fence(stage: str) -> None:
+        """Ownership check before a stage.
+
+        The FINAL check ("commit") always runs inside the sync's own
+        transaction (fence_sync_lock), so the ownership proof and the data
+        commit atomically. Intermediate checks on Azure SQL use a separate,
+        immediately-committed heartbeat session instead: taking the lock
+        row's X-lock inside the long sync transaction would make every
+        concurrent acquire attempt (manual "Run sync now", the other
+        worker's scheduled tick) BLOCK for the whole run instead of being
+        refused at once. SQLite is single-writer, so a second session would
+        just wait on this transaction's write lock - there the in-transaction
+        fence is used throughout (no behavioural difference)."""
+        if lock_token is None:
+            return
+        bind = db.get_bind()
+        if stage != "commit" and bind.dialect.name != "sqlite":
+            with Session(bind=bind) as side:
+                owned = heartbeat_sync_lock(side, token=lock_token, lock_id=lock_id)
+        else:
+            owned = fence_sync_lock(db, token=lock_token, lock_id=lock_id)
+        if not owned:
+            raise SyncLockLost(f"{LOCK_LOST_ERROR_PREFIX}: sync lock ownership lost before {stage}")
+
     try:
+        fence("leave_types")
         step_results["leave_types"] = sync_leave_types_stage(db, sync_input.leave_type_rows)
         step_results["clients"] = sync_clients_stage(db, sync_input.client_rows)
         step_results["employees"] = sync_employees_stage(db, sync_input.employee_rows)
@@ -157,6 +205,7 @@ def run_full_sync(
                 actor_user_id=sync_input.actor_user_id,
             )
 
+        fence("employee_client_assignments")
         step_results["employee_client_assignments"] = sync_employee_client_assignments_stage(
             db,
             sync_input.assignment_rows,
@@ -169,8 +218,13 @@ def run_full_sync(
             newly_created_client_source_keys=set(step_results["clients"].get("created_source_keys", [])),
             fetch_failed_employee_bamboo_ids=sync_input.fetch_failed_employee_bamboo_ids,
         )
+        fence("leave_balances")
         step_results["leave_balances"] = sync_leave_balances_stage(db, sync_input.leave_balance_rows)
         step_results["leave_requests"] = sync_leave_requests_stage(db, sync_input.leave_request_rows)
+        # v2.28.0: Team Member Leave Approval reconciliation/notification
+        # queueing - LIVE only (a DRY_RUN must never queue anything).
+        if mode == MODE_LIVE:
+            step_results["leave_approval"] = leave_approval_stage(db, actor_user_id=sync_input.actor_user_id)
 
         # Runs last: derived Business Partner / Client Manager access is
         # reconciled only after every employee, client, assignment and
@@ -192,6 +246,9 @@ def run_full_sync(
         sync_run.completed_at = datetime.now(UTC)
 
         if mode == MODE_LIVE:
+            # Final fence: the owner-checked UPDATE and every sync write
+            # commit atomically, or not at all.
+            fence("commit")
             db.commit()
         else:
             # Flush already happened inside each stage (repository upserts

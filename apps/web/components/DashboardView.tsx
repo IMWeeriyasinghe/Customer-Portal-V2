@@ -1,6 +1,7 @@
 "use client";
 
 import { WhatsNewDiscoveryCard } from "./whats-new/WhatsNewDiscovery";
+import { LeaveApprovalDashboardTile } from "./leave/LeaveApprovalIndicators";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuthContext } from "@/lib/AuthContext";
@@ -840,6 +841,7 @@ export function DashboardView() {
       </div>
 
       <WhatsNewDiscoveryCard />
+      <LeaveApprovalDashboardTile />
 
       {me && (
         <section className="dash-summary-band" aria-label="Your access summary">

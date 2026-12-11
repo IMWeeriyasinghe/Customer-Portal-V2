@@ -1,0 +1,63 @@
+# Verification set 6. Never tune against this file or copy a question into the examples (see docs/help/AUTHORING.md).
+# article-id[,other guides that fully answer it] | question | question ...
+getting-started | new here, what is this portal used for | quick overview of the main sections please | where should a brand new user begin
+sign-in | can I log in using my work microsoft login | how do guests get into the portal | what account do I use to access the site
+roles-and-access | why does my manager see pages that I don't | who decides which team members show up for me | does my role change what services appear
+navigate-portal | where is the logout button | how do I open the menu on my mobile | what is under my profile picture in the top corner
+portal-assistant | can I ask the assistant a question about the portal | how does the chat helper take me to a page | what kind of questions can the help bot answer
+leave-requests | my holiday booking from twelve months ago is gone, how do I dig it up | how do I search for someone's past time off requests | older leave requests aren't showing, how do I load more
+leave-analytics | what do the graphs on the leave screen mean | explain the leave summary numbers at the top | leave chart breakdown meaning
+client-services | where do I find the services my company has | how do I open one of our available services | services hub how to use
+merchandise-gifts,merchandise-request | I want to order a gift voucher for an employee | how do I ask for a hamper to be sent | can I get a wellness pack for a staff member
+sign-in-problems | every time I try to get in it bounces me back with an error | I got logged out in the middle of working, why | cannot get past the sign in screen
+missing-team-data | my team list is completely empty | one of my staff has no leave balance showing | a person I manage isn't appearing anywhere
+feature-missing | there's a menu option my colleague has that I don't | why can't I see the merchandise page | a page I used last week has disappeared
+request-problems | my merchandise order wouldn't go through | not sure if my request actually submitted | error when sending a voucher request
+dashboard | what are the tiles I see straight after logging in | where do I read company announcements and news | dashboard summary explained
+assigned-team | how do I look up a colleague in my team | I want to open up a colleague's profile to check their job title | search for an employee by name
+leave | my boss wants the absence figures in excel, how do I get them out | where do I check my team's leave balances | download leave data to a spreadsheet
+product-tours-help | how do I restart the guided tour | where can I read about recent portal updates | is there a walkthrough of new features
+management-overview | where is the summary for the admin areas I manage | what does the management status page show | is there one screen that tells me how all my admin areas are doing
+access-relationships | which admin screen do I use to change someone's permissions | not sure whether to use users or relationships | I have a permissions job to do but don't know which admin tab handles it
+team-assignments | change which people a team manager can see | how do I add someone to a client manager's team | review a team scoped manager's members
+team-exclusions | stop one manager from seeing a particular employee | bring back a person I hid from a manager | exclude someone from a manager's bamboohr team
+portal-invitations | which part of invitations should I use | overview of the portal invitation pages | where do I start with inviting customers
+dashboard-content | how do I edit the announcements on the home page | change the news shown on the dashboard | update dashboard banner text
+leave-balances | what's the difference between current and available balance | what does scheduled mean in my leave figures | how is accrued leave different from taken
+leave-approvals | how do I approve my team member's leave request | why does a leave decision say confirmation pending | can a regular administrator reject someone's leave
+calendar | where can I see this year's public holidays | can I download the holiday list | bank holidays by month
+brochures | where are the PDFs shared with us | how do I download a company brochure | open an external link from the documents page
+merchandise-request,merchandise-gifts | how do I order branded items like t-shirts | request a custom product with our logo | submit a new order for merchandise
+merchandise-artwork | how do I attach our logo to an order | what file types can I upload for artwork | can I add a pdf design to my merch request
+merchandise-track | where can I check the progress of my order | what's the status of the hamper I requested | follow up on something I ordered
+access-lookup | check what bamboohr knows about a person before giving access | look up an individual's existing portal access | does this person already have an account
+users | how do I deactivate someone who has left | give a user an extra role | reactivate a disabled portal account
+relationships-manage | connect a staff member to a customer account so they can work on it | remove someone's access to a client | take away somebody's connection to a customer company they no longer handle
+preassignments | set up a role for someone before they log in for the first time | prepare access in advance for a new customer contact | can access be agreed for a contact who has never logged on yet
+eligible-recipients | why isn't this person in the list I can invite | how is the eligible recipients list put together | someone is missing from invitation candidates
+entra-match | what does a no match result mean for entra | what happens when I refresh the directory | entra match status meaning
+invitation-send | how do I email someone an invite to the portal | can I preview the invitation before it goes out | schedule an invitation to send later
+customer-onboarding | steps to give a new external customer access | full process for onboarding a client contact | how do I confirm a new customer's access after they first log in
+effective-access | why does this user have a permission I didn't give them | see all permissions a person has and where they came from | role versus direct grant for a user
+derived-access | what access is created automatically from bamboohr | why is someone a business partner without being assigned | derived client manager access explained
+derived-access-suppression | stop one automatic grant for a single user | undo a suppression on derived access | turn off derived access for one person only
+manager-scope | client wide or team scoped, which should I pick | difference between the two manager scopes | should a manager see the whole client or just their team
+pending-manager-team | set up a manager's team before they have ever signed in | prepare team members for a preassigned manager | team for a manager who hasn't logged in yet
+invitation-statuses | what does the delivery column mean on invitations | invite shows failed, what does that mean | meaning of invitation status values
+delivery-test | send a test email to check mail is working | how do I check whether invitation emails can be delivered | fire off a dummy message to prove the mailer is alive
+delivery-controls | which addresses are allowed to receive test invitations | why didn't my invite reach someone in uat | approved recipient list for non production
+workflow-check-access | what should I check before changing someone's permissions | someone says they can't see the right things, how do I investigate | steps to review a user's access
+workflow-client-manager | promote a colleague so they oversee a customer account | update the scope of an existing client manager and verify it | assign manager to a client end to end
+workflow-announcement | schedule a news item for next monday | steps to publish an announcement and check it went live | plan a dashboard post
+workflow-client-document,client-documents-manage | share a pdf with one specific client | how do I give all customers a link to a website | upload a document for clients to see
+workflow-merchandise,merchandise-admin-requests | the hubspot result for a request is unclear, what do I do | following up on a customer's merch order as admin | process a merchandise request that needs checking
+workflow-operations | how do I find out what changed after a sync | investigate an unexpected data change | use audit records to trace a sync issue
+impersonation | view the portal as a specific user | see exactly what a customer sees without affecting them | view as mode read only
+client-documents-manage | delete a document from a client's list | add a link visible to every client | manage per client files
+merchandise-catalogue-manage | hide a product so customers can't order it | what do product statuses mean in the catalogue | add a new branded item to the catalogue
+merchandise-admin-requests | where can admins see all merchandise requests | request needs confirmation, how do I resolve it | check details of a customer's merch order
+merchandise-settings | change who gets notified about new merchandise orders | set the default hubspot ticket owner | merch notification recipients
+data-synchronization | did the last bamboohr sync succeed | where can I see sync run history | what does a partial sync result mean
+data-explorer | can I look at raw portal tables | read only database viewer for troubleshooting | browse data to investigate a problem
+audit-log | someone altered a colleague's permissions yesterday, how can I find out who did it | search history of actions in the portal | find a record of a deleted relationship
+audit-retention | after how many months does the activity history get purged | what is a legal hold on audit data | which audit entries are protected from deletion

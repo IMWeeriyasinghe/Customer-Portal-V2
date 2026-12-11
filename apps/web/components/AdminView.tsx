@@ -309,6 +309,11 @@ const TEAM_SUBTABS = ["assignments", "preassignments"] as const;
 const INVITATION_SUBTABS = ["eligible", "history", "controls", "test"] as const;
 const AUDIT_SUBTABS = ["events", "retention"] as const;
 
+// v2.28.0: Portal Super Administrator is a superset of Portal Administrator.
+function isFullAdministrator(roles: readonly string[] | undefined): boolean {
+  return (roles ?? []).some((r) => r === "portal_administrator" || r === "portal_super_administrator");
+}
+
 function visibleCategories(me: Me | null | undefined): typeof ADMIN_CATEGORIES[number]["id"][] {
   const allAreas = Object.keys(CATEGORY_PERMISSIONS) as (keyof typeof CATEGORY_PERMISSIONS)[];
   const areas = allAreas.filter((id) => hasAnyPermission(me, CATEGORY_PERMISSIONS[id]));
@@ -1543,7 +1548,7 @@ export function AdminView() {
       />
 
       <section hidden={activeCategory !== "access" || accessSubsection !== "effective"} role="tabpanel" aria-label="Effective Access">
-        <EffectiveAccessPanel headers={headers} users={users} canManage={me?.roles?.includes("portal_administrator") ?? false} active={activeCategory === "access" && accessSubsection === "effective"} />
+        <EffectiveAccessPanel headers={headers} users={users} canManage={isFullAdministrator(me?.roles)} active={activeCategory === "access" && accessSubsection === "effective"} />
       </section>
 
       {/* ---------------- Derived Access Control Centre ---------------- */}
@@ -1702,7 +1707,7 @@ export function AdminView() {
         {hasPermission(me, PERMISSIONS.securityAuditView) && (
           <div hidden={auditSubsection !== "retention"}><RetentionPanel
             headers={headers}
-            canEdit={me?.roles?.includes("portal_administrator") ?? false}
+            canEdit={isFullAdministrator(me?.roles)}
             active={activeCategory === SECTION_CATEGORY["admin-audit"] && auditSubsection === "retention"}
           /></div>
         )}

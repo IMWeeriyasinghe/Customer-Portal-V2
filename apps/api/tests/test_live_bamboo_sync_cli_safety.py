@@ -10,24 +10,31 @@ the schema is untouched end to end.
 """
 import importlib.util
 import os
-import shutil
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from tests._migration_scratch import build_scratch_db
+
 _API_ROOT = Path(__file__).resolve().parents[1]
-_DEV_DB = _API_ROOT / "dev.db"
 _SCRIPT_PATH = _API_ROOT / "scripts" / "live_bamboo_sync.py"
-# One revision before the employee_number migration - dev.db is always at
-# or ahead of this in practice (a real, continuously migrated dev
-# database), so the fixture below must walk the scratch copy BACKWARD to
-# it (alembic downgrade), matching test_migration_employee_number.py's
-# own fixture and the same reasoning in its comment.
+# One revision before the employee_number migration. Scratch databases are
+# built by migrating an empty file to it and seeding synthetic employees
+# (tests/_migration_scratch.py) - never by copying a developer's dev.db,
+# which a clean checkout (CI) does not have.
 _PRIOR_REVISION = "c9d0e1f2a3b4"
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_bamboo_settings(monkeypatch):
+    """The CLI refuses to start without BambooHR settings. Every test here
+    replaces the BambooHR client with a fake, so synthetic values are given
+    explicitly - never taken from a developer's apps/api/.env (absent in CI)."""
+    monkeypatch.setenv("BAMBOO_COMPANY_DOMAIN", "synthetic-test-tenant")
+    monkeypatch.setenv("BAMBOO_API_KEY", "synthetic-not-a-key")
 
 
 @pytest.fixture(autouse=True)
@@ -63,18 +70,7 @@ def cli():
 
 @pytest.fixture()
 def scratch_db(tmp_path):
-    db_path = tmp_path / "scratch.db"
-    shutil.copy(_DEV_DB, db_path)
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "downgrade", _PRIOR_REVISION],
-        cwd=str(_API_ROOT),
-        env={**os.environ, "DATABASE_URL": f"sqlite:///{db_path.as_posix()}"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    return db_path
+    return build_scratch_db(tmp_path / "scratch.db", _PRIOR_REVISION)
 
 
 def _schema_has_employee_number(db_path: Path) -> bool:
@@ -97,14 +93,14 @@ def test_current_revision_is_read_only_and_never_migrates(cli, scratch_db):
     revision = cli._current_revision(scratch_db)
     after = _schema_has_employee_number(scratch_db)
 
-    assert revision  # dev.db already has some revision stamped
+    assert revision == _PRIOR_REVISION  # the scratch database's stamped revision
     assert before == after  # unchanged - purely a read
 
 
 def test_migration_status_reports_pending_without_migrating(cli, scratch_db):
     current, head, pending = cli._migration_status(scratch_db)
 
-    assert pending is True  # scratch copy of dev.db predates the employee_number migration
+    assert pending is True  # the scratch database predates the employee_number migration
     assert current != head
     assert not _schema_has_employee_number(scratch_db)  # still untouched
 
@@ -183,7 +179,9 @@ def test_migrate_only_is_the_only_mode_that_actually_upgrades(cli, monkeypatch):
     # needs a scratch file inside the repo tree - unlike every other
     # test here, which correctly uses pytest's own tmp_path.
     in_repo_scratch = _API_ROOT / "data" / "test_migrate_only_scratch.db"
-    shutil.copy(_DEV_DB, in_repo_scratch)
+    in_repo_scratch.unlink(missing_ok=True)
+    build_scratch_db(in_repo_scratch, _PRIOR_REVISION)
+    assert _schema_has_employee_number(in_repo_scratch) is False
     try:
         monkeypatch.setattr(
             sys, "argv", ["live_bamboo_sync.py", "--migrate-only", "--db-path", str(in_repo_scratch)]
@@ -236,7 +234,7 @@ def test_dry_run_with_pending_migration_previews_a_disposable_copy_never_the_rea
     """
     _fake_bamboo_client(monkeypatch, cli)
     before = _schema_has_employee_number(scratch_db)
-    assert before is False  # scratch copy of dev.db starts pending
+    assert before is False  # the scratch database starts pending
 
     monkeypatch.setattr(sys, "argv", ["live_bamboo_sync.py", "--dry-run", "--db-path", str(scratch_db)])
     cli.main()  # must not raise - the disposable copy is migrated and used successfully

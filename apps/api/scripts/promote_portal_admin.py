@@ -23,7 +23,8 @@ auto-promotion rule:
 
 Usage (from anywhere, using apps/api's venv):
     apps/api/.venv/Scripts/python.exe apps/api/scripts/promote_portal_admin.py --email you@example.com
-    apps/api/.venv/Scripts/python.exe apps/api/scripts/promote_portal_admin.py --email you@example.com --yes  # skip the confirmation prompt
+    apps/api/.venv/Scripts/python.exe apps/api/scripts/promote_portal_admin.py --email you@example.com --yes
+    (--yes skips the confirmation prompt)
 
 The general, repeatable alternative for *future* admins (once at least
 one Portal Admin exists) is the existing portal_preassignments mechanism:
@@ -41,9 +42,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.db import SessionLocal  # noqa: E402
-from app.models.audit import AuditEvent  # noqa: E402
-from app.models.user import User  # noqa: E402
+from app.core.db import SessionLocal
+from app.models.audit import AuditEvent
+from app.models.user import User
 
 
 def main() -> None:

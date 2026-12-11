@@ -1,4 +1,5 @@
 """Customer-facing articles. Each statement was checked against the component or endpoint it describes."""
+from app.help_centre.features import LEAVE_APPROVERS
 from app.help_centre.types import Article, Block, Control, Entry
 from app.services.client_services import SERVICE_BROCHURES, SERVICE_MERCHANDISE
 from app.services.content_applicability import Applicability
@@ -62,7 +63,151 @@ ARTICLES: tuple[Article, ...] = (
                 Entry("Why is there a dash instead of a number?",
                       "BambooHR has not supplied that figure. A dash does not mean zero."),
                 Entry("Can I approve leave here?",
-                      "No. The portal shows leave information only."),
+                      "Only if your Leave page shows a Leave Approvals tab. See Team Member Leave Approval."),
+            )),
+        ),
+    ),
+    Article(
+        id="leave-approvals",
+        title="Team Member Leave Approval",
+        summary="Approve or reject your team members' leave requests from the Leave page.",
+        category="leave",
+        answer=(
+            "Open Leave and choose the Leave Approvals tab. Select Review on a request, then Approve or "
+            "Reject and confirm. The decision is sent to BambooHR as final. Approving in BambooHR still works "
+            "as before; the portal is an optional extra way to decide."
+        ),
+        feature_ids=("leave-approvals",),
+        applies=LEAVE_APPROVERS,
+        keywords=(
+            "leave approval", "approve leave", "reject leave", "deny leave", "pending leave",
+            "leave approvals tab", "team member leave approval", "confirmation pending", "check status",
+            "super administrator", "front of house", "back of house",
+        ),
+        synonyms=(
+            "approve a holiday request", "decline time off", "accept a leave request",
+            "leave waiting for approval", "approve time off", "leave approval email",
+            "who can approve leave", "leave request needs approval", "submission failed",
+            "approve leave in bamboohr instead", "can an administrator approve leave",
+            "client manager from bamboohr", "read only leave approvals",
+        ),
+        questions=(
+            "How do I approve a team member's leave?",
+            "How do I reject a leave request?",
+            "What does Confirmation pending mean?",
+        ),
+        intents=("how_to", "explain"),
+        related=("leave-balances",),
+        introduced_in="2.28.0",
+        workflow=True,
+        order=25,
+        blocks=(
+            Block("steps", "steps", "Approve or reject a request", steps=(
+                "Open Leave and choose the Leave Approvals tab.",
+                "Find the request. Pending requests are shown first, earliest leave first.",
+                "Select Review to open the request.",
+                "Optionally add a Note to BambooHR. BambooHR stores it with the decision.",
+                "Select Approve or Reject, then Yes, approve or Yes, reject to confirm.",
+            )),
+            Block("filters", "controls", "Finding a request", controls=(
+                Control("Pending, Approved and Rejected", "Counts that also filter the list by status.",
+                        changes_data="No."),
+                Control("Search team member", "Finds requests by the team member's name.", changes_data="No."),
+                Control("Status", "Shows Pending, Approved, Rejected, Cancelled or All requests.",
+                        changes_data="No."),
+                Control("Leave type", "Shows one leave type, or All types.", changes_data="No."),
+                Control("From and To", "Shows leave that overlaps these dates.", changes_data="No."),
+                Control("Client", "Shows one client's requests, or All clients.",
+                        when="Only when you can approve leave for more than one client.", changes_data="No."),
+            )),
+            Block("controls", "controls", "Buttons", controls=(
+                Control(
+                    "Review", "Opens a request so you can check the details and decide.",
+                    who="People who can approve the team member's leave. Others see View instead.",
+                    changes_data="No.",
+                ),
+                Control(
+                    "Approve", "Approves the leave request in BambooHR.",
+                    who="Client Users and Client Managers, including Client Managers set up from BambooHR, for "
+                        "team members they look after, and the Portal Super Administrator.",
+                    optional="A note of up to 500 characters.",
+                    confirmation="You must confirm before anything is sent.",
+                    changes_data="Yes. The request becomes Approved in BambooHR.",
+                    integration="Sent to BambooHR once, as a final decision.",
+                    reversible="Not from the portal.",
+                    restrictions="Back of House team members' requests cannot be decided in the portal.",
+                    success="The status changes to Approved.",
+                    failure="A message explains what happened. Nothing is sent twice.",
+                ),
+                Control(
+                    "Reject", "Rejects the leave request in BambooHR.",
+                    who="The same people who can approve.",
+                    optional="A note of up to 500 characters.",
+                    confirmation="You must confirm before anything is sent.",
+                    changes_data="Yes. The request becomes Rejected in BambooHR.",
+                    integration="Sent to BambooHR once, as a final decision.",
+                    reversible="Not from the portal.",
+                    success="The status changes to Rejected.",
+                ),
+                Control(
+                    "Check status", "Asks BambooHR whether an unconfirmed decision was recorded.",
+                    when="Only when the status is Confirmation pending.",
+                    changes_data="No. It reads BambooHR and does not send the decision again.",
+                ),
+                Control("Refresh", "Loads the list again.", changes_data="No."),
+                Control("Team Member Leave Approval card", "On the Dashboard, shows how many requests are "
+                        "waiting for you and opens the Leave Approvals tab.", changes_data="No."),
+            )),
+            Block("who", "statuses", "Who can approve", entries=(
+                Entry("Client User", "Front of House team members currently assigned to your client."),
+                Entry("Client Manager", "Your client's Front of House team members, or only your team if you "
+                      "manage a team."),
+                Entry("Client Manager set up from BambooHR", "The team members BambooHR lists you as Client "
+                      "Manager for. This works without a separate portal relationship."),
+                Entry("Portal Super Administrator", "Front of House team members for every client."),
+                Entry("Portal Administrator", "Cannot approve or reject. Leave balances and requests stay "
+                      "read-only on the Leave page, and there is no Leave Approvals tab."),
+                Entry("Back of House team members", "Their requests never appear here and cannot be decided "
+                      "in the portal by anyone. Use BambooHR."),
+            )),
+            Block("statuses", "statuses", "What each status means", entries=(
+                Entry("Pending approval", "Waiting for a decision."),
+                Entry("Processing", "Your decision is being sent to BambooHR."),
+                Entry("Approved", "Approved, in the portal or in BambooHR."),
+                Entry("Rejected", "Rejected, in the portal or in BambooHR."),
+                Entry("Cancelled", "The request was cancelled or replaced in BambooHR."),
+                Entry("Confirmation pending", "The decision was sent but BambooHR has not confirmed it yet. "
+                      "Do not submit it again. Use Check status. The portal waits for several checks over at "
+                      "least 30 minutes, including a later synchronization, before it lets anyone try again."),
+                Entry("Submission failed", "BambooHR did not accept the decision. Nothing changed, and you "
+                      "can try again."),
+            )),
+            Block("notes", "note", "Good to know", paragraphs=(
+                "Approving in BambooHR still works as before. The portal is an optional extra way to decide, and "
+                "a decision made in either place is final in BambooHR.",
+                "Approved and Rejected counts cover the last 90 days.",
+                "When a new request needs your decision, you may get an email with a Review Leave Request "
+                "link that opens the request.",
+                "While viewing as another user, the tab is hidden and no decisions can be made. View-As is "
+                "read-only.",
+                "The team member sees a short note in BambooHR, for example: Approved in the Customer Portal by "
+                "your name (your client), your comment, and a reference such as Ref CP-0F1E2D3C4B5A.",
+                "The Leave page tells you whether you can act. Approvers see that they can approve or reject "
+                "in Leave Approvals. Everyone else sees Read-only.",
+            )),
+            Block("faq", "faq", "Common questions", entries=(
+                Entry("Why can't I see the Leave Approvals tab?",
+                      "It appears only for people who can approve leave, when the feature is turned on."),
+                Entry("Why does it say the request has already been handled?",
+                      "Someone decided it in BambooHR or the portal first. The list shows its current status."),
+                Entry("Why does it say the request has changed?",
+                      "The request was edited in BambooHR after you opened it. Review it again before deciding."),
+                Entry("What does actor unconfirmed mean?",
+                      "BambooHR shows the final decision, but the portal cannot prove who made it. It may have "
+                      "been made directly in BambooHR."),
+                Entry("Why do I get Not found for a request?",
+                      "You cannot decide it. It may belong to another client, to a Back of House team member, "
+                      "or to someone you no longer look after."),
             )),
         ),
     ),

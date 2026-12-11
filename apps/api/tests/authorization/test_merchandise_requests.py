@@ -264,7 +264,7 @@ def test_custom_request_is_recorded_with_name_and_description(client_factory, se
     assert out["item_key"] == "other" and out["item_label"] == "Other / Custom Request"
     assert out["custom_item_name"] == "Branded umbrellas" and out["quantity"] == 20
     draft = fake.created[0]
-    # v2.25.0 subject: "Merchandise Request – {ref} – {custom_item_name} ({client})"
+    # v2.25.0 subject: "Merchandise Request - {ref} - {custom_item_name} ({client})"
     assert "Merchandise Request" in draft.subject and "Branded umbrellas" in draft.subject
     assert "Item name:" in draft.content and "Branded umbrellas" in draft.content
     assert "Quantity:     20" in draft.content and "Twenty navy umbrellas" in draft.content
@@ -384,8 +384,8 @@ def test_ticket_subject_and_sections_follow_the_agreed_format(client_factory, se
     assert resp.status_code == 201
     draft = fake.created[0]
     ref = resp.json()["reference"]
-    # v2.25.0 format: "Merchandise Request – {ref} – {item} ({client})"
-    assert draft.subject == f"Merchandise Request – {ref} – Gift Hamper (Acme Corp)"
+    # v2.25.0 format: "Merchandise Request - {ref} - {item} ({client})"
+    assert draft.subject == f"Merchandise Request – {ref} – Gift Hamper (Acme Corp)"  # noqa: RUF001
     assert not draft.subject.startswith("[TEST")
     lines = draft.content.splitlines()
     for heading in ("REQUEST DETAILS", "ORDER"):
@@ -402,7 +402,7 @@ def test_test_ticket_mode_prefixes_subject_and_adds_banner(client_factory, seede
     assert resp.status_code == 201
     draft = fake.created[0]
     # v2.25.0 test-ticket format
-    assert draft.subject.startswith("[TEST - CUSTOMER PORTAL V2] Merchandise Request –")
+    assert draft.subject.startswith("[TEST - CUSTOMER PORTAL V2] Merchandise Request –")  # noqa: RUF001
     assert draft.content.splitlines()[0] == "Integration validation only - not a real customer request."
     assert len(fake.created) == 1
 

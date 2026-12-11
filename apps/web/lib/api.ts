@@ -872,6 +872,12 @@ export interface Me {
   client_services?: Partial<Record<ClientServiceKey, string[]>>;
   /** True during View-As: services are shown for inspection only (writes are refused server-side). */
   client_services_read_only?: boolean;
+  /**
+   * Team Member Leave Approval (v2.28.0): the signed-in user may approve or
+   * reject Front of House team members' leave. Always false during View-As.
+   * Optional so an older API build still parses (absent = hidden).
+   */
+  can_approve_leave?: boolean;
 }
 
 export type ClientServiceKey = "brochures" | "merchandise";
@@ -917,6 +923,10 @@ export const PERMISSIONS = {
   merchandiseRequestsView: "merchandise_requests.view",
   merchandiseCatalogueView: "merchandise_catalogue.view",
   merchandiseCatalogueManage: "merchandise_catalogue.manage",
+  // v2.28.0 - Portal Super Administrator only (never the ordinary Administrator).
+  employeesBackOfHouseView: "employees.back_of_house.view",
+  leaveApprove: "leave.approve",
+  leaveApproveAll: "leave.approve.all",
 } as const;
 
 // Every permission that, if held, means the "Management" area is relevant to
@@ -955,6 +965,10 @@ export const MANAGEMENT_PERMISSIONS: readonly string[] = [
   PERMISSIONS.merchandiseRequestsView,
   PERMISSIONS.merchandiseCatalogueView,
   PERMISSIONS.merchandiseCatalogueManage,
+  // v2.28.0: leave.approve / leave.approve.all are deliberately NOT here -
+  // leave.approve is derived for every Client User / Client Manager and
+  // must never surface the Management entry point. Neither is
+  // employees.back_of_house.view (a data-visibility key, not a screen).
 ];
 
 /** Client ids for a Client Service, or [] when the service isn't available to this identity. */
@@ -1032,6 +1046,8 @@ export const ASSIGNABLE_ROLES: readonly { key: string; label: string }[] = [
   { key: "portal_content_editor", label: "Portal Content Editor" },
   { key: "portal_operations_manager", label: "Portal Operations Manager" },
   { key: "portal_administrator", label: "Portal Administrator" },
+  // v2.28.0: Administrator + Back of House visibility + global leave approval.
+  { key: "portal_super_administrator", label: "Portal Super Administrator" },
 ];
 
 const ROLE_LABELS: Record<string, string> = Object.fromEntries(
@@ -1972,6 +1988,99 @@ export interface PublicConfig {
   derived_access_read_enabled?: boolean;
   derived_access_login_reconcile_enabled?: boolean;
   derived_access_sync_reconcile_enabled?: boolean;
+  /** Team Member Leave Approval UI flag (v2.28.0). */
+  leave_approval_ui_enabled?: boolean;
+}
+
+// ---------------- Team Member Leave Approval (v2.28.0) ----------------
+export type LeaveApprovalDisplayStatus =
+  | "pending_approval"
+  | "processing"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "confirmation_pending"
+  | "submission_failed";
+
+export type LeaveApprovalStatusFilter = "pending" | "approved" | "rejected" | "cancelled" | "all";
+
+export interface LeaveApprovalClient {
+  id: string;
+  name: string;
+}
+
+export interface LeaveApprovalDecisionInfo {
+  decision: "approve" | "reject" | null;
+  state: string | null;
+  actor_name: string | null;
+  decided_at: string | null;
+  source: "portal" | "bamboohr" | null;
+  error_code: string | null;
+  /** BambooHR shows the decision's final status. */
+  outcome_confirmed?: boolean;
+  /** The ledger proves the portal user caused it (never inferred from BambooHR's last actor). */
+  actor_confirmed?: boolean;
+  /** A portal submission was made but its effect could not be attributed. */
+  portal_attempted?: boolean;
+}
+
+export interface LeaveApprovalRow {
+  id: string;
+  bamboo_request_id: string;
+  employee_id: string;
+  employee_name: string;
+  client: LeaveApprovalClient | null;
+  /** Every CURRENT client the caller may see this request under (sorted by name). */
+  clients?: LeaveApprovalClient[];
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  amount: number;
+  units: string;
+  submitted_at: string | null;
+  status: string;
+  display_status: LeaveApprovalDisplayStatus;
+  request_version: string;
+  can_act: boolean;
+  decision: LeaveApprovalDecisionInfo | null;
+}
+
+export interface LeaveApprovalList {
+  rows: LeaveApprovalRow[];
+  total: number;
+  page: number;
+  page_size: number;
+  summary: { pending: number; approved: number; rejected: number; history_window_days: number };
+  read_only: boolean;
+  is_global: boolean;
+  clients: LeaveApprovalClient[];
+  leave_types: string[];
+}
+
+export interface LeaveApprovalListQuery {
+  status?: LeaveApprovalStatusFilter;
+  q?: string;
+  leave_type?: string;
+  client_id?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+}
+
+export interface LeaveDecisionResult {
+  state: string;
+  code: string | null;
+  message: string;
+  request: LeaveApprovalRow;
+}
+
+function leaveApprovalQuery(q: LeaveApprovalListQuery): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
 }
 
 export interface DevIdentity {
@@ -2215,6 +2324,26 @@ export const api = {
   getLeaveRequests: (auth: AuthHeaders, employeeId: string) =>
     apiFetch<LeaveRequestItem[]>(`/api/v1/staff/${employeeId}/leave-requests`, auth),
   getTeamBalances: (auth: AuthHeaders) => apiFetch<TeamBalanceRow[]>("/api/v1/leave/team-balances", auth),
+  // Team Member Leave Approval (v2.28.0). Decision POSTs are never retried.
+  listLeaveApprovals: (auth: AuthHeaders, query: LeaveApprovalListQuery = {}) =>
+    apiFetch<LeaveApprovalList>(`/api/v1/leave/approvals${leaveApprovalQuery(query)}`, auth),
+  getLeaveApproval: (auth: AuthHeaders, id: string) =>
+    apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}`, auth),
+  getLeaveApprovalCount: (auth: AuthHeaders) =>
+    apiFetch<{ enabled: boolean; pending: number }>("/api/v1/leave/approvals/count", auth),
+  decideLeaveRequest: (
+    auth: AuthHeaders,
+    id: string,
+    body: { decision: "approve" | "reject"; request_version: string; note?: string },
+  ) =>
+    apiFetch<LeaveDecisionResult>(`/api/v1/leave/approvals/${encodeURIComponent(id)}/decision`, auth, {
+      method: "POST",
+      body,
+    }),
+  checkLeaveDecisionStatus: (auth: AuthHeaders, id: string) =>
+    apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}/check-status`, auth, {
+      method: "POST",
+    }),
   // days omitted uses the backend's default recent window; pass 0 for
   // full, unbounded history (see LeaveView's "Load full history" action).
   getRecentRequests: (auth: AuthHeaders, days?: number) =>
