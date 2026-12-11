@@ -6,14 +6,21 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_permissions, get_scope
 from app.core.db import get_db
+from app.models.employee import Employee
 from app.models.leave import LeaveRequest
+from app.models.leave_approval import SYNTHETIC_PREFIX
 from app.models.rbac import PERM_LEAVE_APPROVE_ALL, ROLE_PORTAL_SUPER_ADMINISTRATOR
 from app.repositories.employees import visible_client_relationships_for_employees
 from app.repositories.leave_reads import list_current_team_balances, list_scoped_leave_requests
 from app.schemas.leave import ClientRef, RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
 from app.schemas.leave_approvals import ApprovalHistoryEvent
 from app.services.display_name import resolve_display_name
-from app.services.leave_approval_provenance import Viewer, history_for_request, provenance_for_requests
+from app.services.leave_approval_provenance import (
+    Viewer,
+    history_for_request,
+    is_synthetic,
+    provenance_for_requests,
+)
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
@@ -61,6 +68,10 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
     data rather than a second fetch).
     """
     rows = list_current_team_balances(db, scope)
+    # v2.30.0: synthetic DEV test employees never appear in balances.
+    synthetic_ids = {
+        r[0] for r in db.query(Employee.id).filter(Employee.bamboo_employee_id.startswith(SYNTHETIC_PREFIX))
+    }
 
     grouped: dict = {}
     order: list = []
@@ -69,6 +80,8 @@ def get_team_balances(scope: Scope = Depends(get_scope), db: Session = Depends(g
          preferred_name, work_email, photo_url) = row[0:8]
         (type_name, balance, used_ytd, units, as_of_date, accrued, available, scheduled,
          effective_date) = row[8:]
+        if emp_id in synthetic_ids:
+            continue
         if emp_id not in grouped:
             grouped[emp_id] = TeamBalanceRow(
                 employee_id=emp_id,
@@ -200,6 +213,7 @@ def get_recent_requests(
                 duration_days=_duration_days(req.start_date, req.end_date),
                 request_id=req.id,
                 approval=provenance[req.id].as_dict() if req.id in provenance else None,
+                synthetic=is_synthetic(req.bamboo_request_id),
             )
         )
     return result

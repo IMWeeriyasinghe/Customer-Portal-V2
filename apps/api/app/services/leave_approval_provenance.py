@@ -82,6 +82,7 @@ BACKFILLED_SNAPSHOT_NOTE = (
 SOURCE_PORTAL = "customer_portal"
 SOURCE_SYNC = "bamboohr_sync"
 SOURCE_BAMBOOHR = "bamboohr"
+SOURCE_SYNTHETIC = "synthetic"  # seeded test data - never BambooHR
 ACTOR_HUMAN = "human"
 ACTOR_SYSTEM = "system"
 SYNTHETIC_LABEL = "Synthetic test - BambooHR not changed"
@@ -288,7 +289,12 @@ def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> l
         e.setdefault("synthetic", synthetic_request)
         events.append(e)
 
-    if request.bamboo_created_at:
+    if synthetic_request:
+        # Seeded test data never existed in BambooHR: say so, never "in BambooHR".
+        if request.bamboo_created_at:
+            add(at=request.bamboo_created_at, kind="submitted", label="Submitted (synthetic test data)",
+                source=SOURCE_SYNTHETIC, actor_type=ACTOR_SYSTEM)
+    elif request.bamboo_created_at:
         add(at=request.bamboo_created_at, kind="submitted", label="Submitted in BambooHR",
             source=SOURCE_BAMBOOHR, actor_type=ACTOR_HUMAN)
     else:
@@ -297,7 +303,7 @@ def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> l
     if request.created_at:
         add(at=request.created_at, kind="synced_into_portal",
             label="Synthetic test request created" if synthetic_request else "Synced into the Customer Portal",
-            source=SOURCE_SYNC, actor_type=ACTOR_SYSTEM)
+            source=SOURCE_SYNTHETIC if synthetic_request else SOURCE_SYNC, actor_type=ACTOR_SYSTEM)
     rows = (
         db.query(LeaveApprovalDecision)
         .filter(LeaveApprovalDecision.leave_request_id == request.id)
@@ -318,7 +324,8 @@ def history_for_request(db: Session, request: LeaveRequest, viewer: Viewer) -> l
                 label=SYNTHETIC_LABEL if p.synthetic else (
                     "BambooHR confirmed the decision" if row.actor_attribution == ATTRIBUTION_PORTAL
                     else "BambooHR shows this status - portal attribution unconfirmed"),
-                synthetic=p.synthetic, source=SOURCE_BAMBOOHR, actor_type=ACTOR_SYSTEM)
+                synthetic=p.synthetic, source=SOURCE_SYNTHETIC if p.synthetic else SOURCE_BAMBOOHR,
+                actor_type=ACTOR_SYSTEM)
     for ext in (
         db.query(LeaveExternalDecision)
         .filter(LeaveExternalDecision.leave_request_id == request.id)

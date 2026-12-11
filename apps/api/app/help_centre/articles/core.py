@@ -146,16 +146,21 @@ ARTICLES: tuple[Article, ...] = (
             Block("exports", "controls", "Downloads", controls=(
                 Control("Export Report", "Downloads a CSV file of the leave requests loaded on the page.",
                         changes_data="No.",
-                        restrictions="For older requests, load the full history first."),
+                        restrictions="For older requests, load the full history first. Synthetic test requests "
+                                     "are never included."),
                 Control("Export Leave Balances",
                         "Downloads a CSV file of balances for everyone in your filtered list, on every page.",
                         changes_data="No."),
             )),
             Block("approval", "controls", "Who approved a request", controls=(
                 Control("View approval history for a team member",
-                        "The History button on a Recent Requests row. Opens the request's approval source, "
-                        "approver and history. Information that was never recorded is marked as unavailable.",
+                        "The History button on a Recent Requests row. Opens the request details: team member, "
+                        "request, decision (approval source and approver) and activity. Information that was "
+                        "never recorded is marked as unavailable.",
                         changes_data="No."),
+                Control("View details and history for a team member",
+                        "The Details button on a Recent Requests card. On a phone, requests are shown as cards "
+                        "and the details fill the screen.", changes_data="No."),
                 Control("Approval Source", "Filters Recent Requests by Customer Portal, BambooHR, Approval "
                         "source unverified or No decision yet.", changes_data="No."),
             )),

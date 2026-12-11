@@ -121,3 +121,5 @@ class RecentRequestRow(BaseModel):
     # app/services/leave_approval_provenance.py.
     request_id: uuid.UUID | None = None
     approval: ApprovalProvenanceOut | None = None
+    # v2.30.0: synthetic DEV test request - shown (labelled) but never counted.
+    synthetic: bool = False

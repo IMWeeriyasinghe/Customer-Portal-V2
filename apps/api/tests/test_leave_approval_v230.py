@@ -382,3 +382,24 @@ def test_ineligible_request_not_actionable_even_for_super(env, dept):
     assert c.get(f"/api/v1/leave/approvals/{r.id}").status_code == 404
     assert _decide(env, "super", "foh1").status_code == 404
     assert svc.employee_is_eligible(env.emps["foh1"]) is False
+
+
+def test_recent_requests_flag_synthetic_and_balances_exclude_synthetic_employees(env):
+    pbase._enable_synthetic(env)
+    c = env.as_user("super")
+    rows = c.get("/api/v1/leave/recent-requests?days=0").json()
+    syn = [r for r in rows if r["bamboo_request_id"].startswith("SYN-")]
+    assert syn and all(r["synthetic"] is True for r in syn)
+    assert all(r["synthetic"] is False for r in rows if not r["bamboo_request_id"].startswith("SYN-"))
+    syn_emp = {str(i) for (i,) in env.db.query(Employee.id).filter(Employee.bamboo_employee_id.startswith("SYN-"))}
+    balances = c.get("/api/v1/leave/team-balances").json()
+    assert not any(b["employee_id"] in syn_emp for b in balances)
+
+
+def test_synthetic_timeline_never_claims_bamboohr(env):
+    pbase._enable_synthetic(env)
+    req = env.db.query(LeaveRequest).filter(LeaveRequest.bamboo_request_id == "SYN-R001").one()
+    events = prov.history_for_request(env.db, req, prov.Viewer(internal=True))
+    assert events and all(e["synthetic"] for e in events)
+    assert not any(e["label"] == "Submitted in BambooHR" for e in events)
+    assert {e["source"] for e in events} == {"synthetic"}
