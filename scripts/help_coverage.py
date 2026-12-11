@@ -74,6 +74,7 @@ FILES: dict[str, tuple[str, str]] = {
     "RetentionPanel": ("audit-retention", "audit-retention"),
     "SyncHistoryPanel": ("data-sync", "data-synchronization"),
     "SyncSection": ("data-sync", "data-synchronization"),
+    "SyncStatusOverview": ("data-sync", "data-synchronization"),
     "TeamAssignmentsSection": ("team-assignments", "team-assignments"),
     "UsersSection": ("users", "users"),
     "adminShared": ("users", "users"),

@@ -1680,6 +1680,11 @@
   "label": "Dry run (no writes) Preview changes safely before choosing a live synchronization."
  },
  {
+  "file": "components/admin/SyncStatusOverview.tsx",
+  "kind": "button",
+  "label": "Retry"
+ },
+ {
   "file": "components/admin/TeamAssignmentsSection.tsx",
   "kind": "Combobox",
   "label": "Prospective team: employee"
