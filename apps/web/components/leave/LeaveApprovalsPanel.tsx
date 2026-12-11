@@ -23,6 +23,10 @@ import {
   type LeaveApprovalStatusFilter,
 } from "@/lib/api";
 import { notifyLeaveApprovalsChanged } from "@/lib/useLeaveApprovalCount";
+import { ApprovalHistoryList, ApprovalSourceCell, ProvenanceDetails, SyntheticBadge } from "./ApprovalProvenance";
+
+export const WRITEBACK_DISABLED_TEXT =
+  "BambooHR write-back is disabled in this environment. Decisions cannot be submitted.";
 import { EmptyState, ErrorState } from "../ui/EmptyState";
 import { Pagination } from "../ui/Pagination";
 import { SkeletonBlock } from "../ui/Skeleton";
@@ -233,6 +237,18 @@ export function LeaveApprovalsPanel() {
         </button>
       </div>
 
+      {data && data.writeback_enabled === false && (
+        <p
+          role="status"
+          data-testid="writeback-disabled-banner"
+          className="rounded-md border px-3 py-2 text-sm"
+          style={{ borderColor: "var(--dt-status-danger-border)", background: "var(--dt-status-danger-bg)", color: "var(--dt-status-danger-text)" }}
+        >
+          {WRITEBACK_DISABLED_TEXT}
+          {data.synthetic_enabled ? " Synthetic test requests can still be decided; BambooHR is not changed." : ""}
+        </p>
+      )}
+
       {data?.read_only && (
         <p
           role="status"
@@ -414,13 +430,17 @@ export function LeaveApprovalsPanel() {
                 <th scope="col" className="px-3 py-2">Amount</th>
                 <th scope="col" className="px-3 py-2">Submitted</th>
                 <th scope="col" className="px-3 py-2">Status</th>
+                <th scope="col" className="px-3 py-2">Approval Source / By</th>
                 <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {data.rows.map((row) => (
                 <tr key={row.id} className="border-b last:border-0" style={{ borderColor: "var(--dt-border-base)", color: "var(--dt-text-primary)" }}>
-                  <td className="px-3 py-2 font-medium">{row.employee_name}</td>
+                  <td className="px-3 py-2 font-medium">
+                    {row.employee_name}
+                    {row.synthetic && <div className="mt-0.5"><SyntheticBadge /></div>}
+                  </td>
                   {(data.is_global || data.clients.length > 1) && (
                     <td className="px-3 py-2" title={clientNames(row).join(", ") || undefined}>{clientLabel(row)}</td>
                   )}
@@ -432,6 +452,7 @@ export function LeaveApprovalsPanel() {
                   <td className="px-3 py-2 whitespace-nowrap">{formatAmount(row)}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{formatDate(row.submitted_at)}</td>
                   <td className="px-3 py-2"><ApprovalStatusBadge status={row.display_status} /></td>
+                  <td className="px-3 py-2"><ApprovalSourceCell approval={row.provenance} /></td>
                   <td className="px-3 py-2 text-right">
                     <button
                       type="button"
@@ -466,6 +487,7 @@ export function LeaveApprovalsPanel() {
         <ReviewDrawer
           row={selected}
           readOnly={!!data?.read_only}
+          writebackDisabled={data?.writeback_enabled === false}
           onClose={() => {
             setSelected(null);
             returnFocusRef.current?.focus();
@@ -481,13 +503,15 @@ export function LeaveApprovalsPanel() {
 type Pending = { decision: "approve" | "reject" } | null;
 
 function ReviewDrawer({
-  row,
+  row: initialRow,
   readOnly,
+  writebackDisabled = false,
   onClose,
   onUpdated,
 }: {
   row: LeaveApprovalRow;
   readOnly: boolean;
+  writebackDisabled?: boolean;
   onClose: () => void;
   onUpdated: (row: LeaveApprovalRow | null, notice: { tone: "success" | "danger" | "neutral"; text: string }) => void;
 }) {
@@ -499,10 +523,27 @@ function ReviewDrawer({
   const [checking, setChecking] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [detail, setDetail] = useState<LeaveApprovalRow | null>(null);
+  // The single-request read carries the history; fall back to the list row.
+  const row = detail && detail.id === initialRow.id && !initialRow.history ? detail : initialRow;
 
   useEffect(() => {
     closeRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (initialRow.history || !headers) return;
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => api.getLeaveApproval(headers, initialRow.id))
+      .then((r) => {
+        if (!cancelled && r) setDetail(r);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, initialRow.id, initialRow.history]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -574,7 +615,10 @@ function ReviewDrawer({
             <h3 id={titleId} className="text-base font-semibold">
               Leave request: {row.employee_name}
             </h3>
-            <div className="mt-1"><ApprovalStatusBadge status={row.display_status} /></div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <ApprovalStatusBadge status={row.display_status} />
+              {row.synthetic && <SyntheticBadge />}
+            </div>
           </div>
           <button ref={closeRef} type="button" onClick={onClose} disabled={submitting} aria-label="Close" className="text-xl leading-none">
             ×
@@ -610,6 +654,18 @@ function ReviewDrawer({
           )}
         </dl>
 
+        {row.provenance && (
+          <div className="border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <ProvenanceDetails approval={row.provenance} />
+          </div>
+        )}
+        {row.history && (
+          <div className="border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <h4 className="mb-2 text-sm font-semibold">History</h4>
+            <ApprovalHistoryList events={row.history} />
+          </div>
+        )}
+
         {row.display_status === "confirmation_pending" && (
           <div className="mx-5 mb-4 rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--dt-status-neutral-border)", background: "var(--dt-status-neutral-bg)" }}>
             <p>Your decision was sent, but BambooHR has not confirmed it yet. Do not submit it again.</p>
@@ -631,6 +687,20 @@ function ReviewDrawer({
           <p role="alert" className="mx-5 mb-3 text-sm" style={{ color: "var(--dt-status-danger-text)" }}>
             {inlineError}
           </p>
+        )}
+
+        {!canAct && !readOnly && writebackDisabled && !row.synthetic && row.status === "requested" && (
+          <div className="mt-auto space-y-2 border-t px-5 py-4" style={{ borderColor: "var(--dt-border-base)" }}>
+            <p className="text-sm" style={{ color: "var(--dt-status-danger-text)" }}>{WRITEBACK_DISABLED_TEXT}</p>
+            <div className="flex gap-2">
+              <button type="button" disabled className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-green)" }}>
+                Approve
+              </button>
+              <button type="button" disabled className="flex-1 rounded-md px-3 py-2 text-sm font-semibold text-white opacity-50" style={{ background: "var(--dt-brand-red)" }}>
+                Reject
+              </button>
+            </div>
+          </div>
         )}
 
         {canAct && (

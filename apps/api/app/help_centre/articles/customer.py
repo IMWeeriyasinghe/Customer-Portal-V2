@@ -82,7 +82,8 @@ ARTICLES: tuple[Article, ...] = (
         keywords=(
             "leave approval", "approve leave", "reject leave", "deny leave", "pending leave",
             "leave approvals tab", "team member leave approval", "confirmation pending", "check status",
-            "super administrator", "front of house", "back of house",
+            "super administrator", "front of house", "back of house", "approval source", "approved by",
+            "rejected by", "approval history", "write-back disabled", "approval source unverified",
         ),
         synonyms=(
             "approve a holiday request", "decline time off", "accept a leave request",
@@ -90,6 +91,8 @@ ARTICLES: tuple[Article, ...] = (
             "who can approve leave", "leave request needs approval", "submission failed",
             "approve leave in bamboohr instead", "can an administrator approve leave",
             "client manager from bamboohr", "read only leave approvals",
+            "who approved this leave", "was this approved in bamboohr or the portal",
+            "approver information unavailable", "decisions cannot be submitted",
         ),
         questions=(
             "How do I approve a team member's leave?",
@@ -155,6 +158,9 @@ ARTICLES: tuple[Article, ...] = (
                     changes_data="No. It reads BambooHR and does not send the decision again.",
                 ),
                 Control("Refresh", "Loads the list again.", changes_data="No."),
+                Control("Approval Source / By", "Shows where a decision was made (Customer Portal, BambooHR or "
+                        "Approval source unverified) and who made it, when that is known.",
+                        when="Only for approved and rejected requests.", changes_data="No."),
                 Control("Team Member Leave Approval card", "On the Dashboard, shows how many requests are "
                         "waiting for you and opens the Leave Approvals tab.", changes_data="No."),
             )),
@@ -181,6 +187,25 @@ ARTICLES: tuple[Article, ...] = (
                       "least 30 minutes, including a later synchronization, before it lets anyone try again."),
                 Entry("Submission failed", "BambooHR did not accept the decision. Nothing changed, and you "
                       "can try again."),
+            )),
+            Block("source", "statuses", "Approval source and approver", entries=(
+                Entry("Customer Portal", "Decided in the portal. The approver's name, role, time and comment "
+                      "were recorded when they decided, and do not change if their details change later."),
+                Entry("BambooHR", "Decided directly in BambooHR. BambooHR only records who last changed the "
+                      "status, so the person is shown to administrators only, as the last change in BambooHR."),
+                Entry("Approval source unverified", "The portal has no proof of where or by whom it was decided, "
+                      "for example older requests. It shows Approver information unavailable instead of guessing."),
+                Entry("History", "The request's drawer lists what happened in order: submitted, decided, "
+                      "confirmed by BambooHR and seen by the synchronization. Anything not recorded is marked "
+                      "as unavailable."),
+                Entry("Email addresses", "Only administrators see an approver's email address. Customers see "
+                      "the name of a portal approver for their own client."),
+            )),
+            Block("writeback", "note", "When decisions cannot be submitted", paragraphs=(
+                "If the page says BambooHR write-back is disabled in this environment, Approve and Reject are "
+                "turned off and nothing can be sent to BambooHR. You can still view requests and their history.",
+                "In test environments only, an administrator may add example requests marked [Synthetic] and "
+                "Synthetic test - BambooHR not changed. Deciding them changes nothing in BambooHR.",
             )),
             Block("notes", "note", "Good to know", paragraphs=(
                 "Approving in BambooHR still works as before. The portal is an optional extra way to decide, and "

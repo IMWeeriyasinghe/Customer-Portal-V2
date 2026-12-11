@@ -1,15 +1,18 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_scope
 from app.core.db import get_db
+from app.models.leave import LeaveRequest
 from app.repositories.employees import visible_client_relationships_for_employees
 from app.repositories.leave_reads import list_current_team_balances, list_scoped_leave_requests
 from app.schemas.leave import ClientRef, RecentRequestRow, TeamBalanceRow, TeamLeaveTypeBalance
+from app.schemas.leave_approvals import ApprovalHistoryEvent
 from app.services.display_name import resolve_display_name
+from app.services.leave_approval_provenance import Viewer, history_for_request, provenance_for_requests
 from app.services.scope import Scope
 
 router = APIRouter(prefix="/leave", tags=["leave"])
@@ -149,6 +152,8 @@ def get_recent_requests(
     # employee in this result set, instead of one call per row - the same
     # authoritative, scope-correct source Assigned Team uses.
     employee_ids = {row[0] for row in rows}
+    # v2.29.0: approval origin / approver, batched, filtered for this viewer.
+    provenance = provenance_for_requests(db, [row[-1] for row in rows], _viewer(scope))
     client_rels = visible_client_relationships_for_employees(db, scope, employee_ids)
 
     result = []
@@ -190,6 +195,33 @@ def get_recent_requests(
                 amount=float(req.amount),
                 units=req.units,
                 duration_days=_duration_days(req.start_date, req.end_date),
+                request_id=req.id,
+                approval=provenance[req.id].as_dict() if req.id in provenance else None,
             )
         )
     return result
+
+
+def _viewer(scope: Scope) -> Viewer:
+    """Portal Administrators are internal (approver email/role, BambooHR user
+    identity); everyone else sees portal approver names under their own
+    visible clients only."""
+    return Viewer(internal=bool(scope.is_portal_admin), client_ids=frozenset(scope.visible_client_ids))
+
+
+@router.get("/requests/{request_id}/approval-history", response_model=list[ApprovalHistoryEvent])
+def get_request_approval_history(
+    request_id: uuid.UUID,
+    scope: Scope = Depends(get_scope),
+    db: Session = Depends(get_db),
+) -> list[ApprovalHistoryEvent]:
+    """Chronological approval history of one request the caller can already
+    see in Recent Requests (same scope rules; otherwise 404 - existence never
+    leaks). Information that was never recorded is marked unavailable."""
+    from app.repositories.leave_reads import _scoped_employee_ids
+
+    request = db.get(LeaveRequest, request_id)
+    allowed = _scoped_employee_ids(scope, db)
+    if request is None or (allowed is not None and request.employee_id not in allowed):
+        raise HTTPException(status_code=404, detail="Not found")
+    return [ApprovalHistoryEvent(**e) for e in history_for_request(db, request, _viewer(scope))]

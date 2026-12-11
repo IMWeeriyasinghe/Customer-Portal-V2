@@ -47,6 +47,7 @@ FILES: dict[str, tuple[str, str]] = {
     "LeaveView": ("leave", "leave"),
     "LeaveApprovalsPanel": ("leave-approvals", "leave-approvals"),
     "LeaveApprovalIndicators": ("leave-approvals", "leave-approvals"),
+    "RequestApprovalDrawer": ("leave", "leave"),
     "SignInButton": ("", "sign-in"),
     "AuthErrorState": ("", "sign-in-problems"),
     "AuthGate": ("", "sign-in-problems"),
