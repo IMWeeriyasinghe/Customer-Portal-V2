@@ -30,6 +30,7 @@ from app.models.rbac import (
     BASELINE_PERMISSIONS,
     PERM_LEAVE_APPROVE,
     ROLE_PORTAL_ADMINISTRATOR,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
     SUPER_ADMIN_ONLY_PERMISSIONS,
     UserPermissionGrant,
     UserRole,
@@ -125,6 +126,15 @@ def _compute_permissions_uncached(db: Session, user: User, settings: Settings) -
         # administrator still holds those through their stored role.
         permissions = set(ADMINISTRATOR_PERMISSIONS) | (permissions & set(SUPER_ADMIN_ONLY_PERMISSIONS))
         roles.add(ROLE_PORTAL_ADMINISTRATOR)
+
+    # v2.31.0 defence in depth: the Super-Administrator-only keys (Back of
+    # House visibility, leave.approve_all, leave.approve) are honoured ONLY
+    # alongside an active Portal Super Administrator role - never from a
+    # stray direct grant row, a role_permissions edge on another role, or
+    # any future delegation path. leave.approve is re-derived below from an
+    # approving relationship.
+    if ROLE_PORTAL_SUPER_ADMINISTRATOR not in active_roles:
+        permissions -= set(SUPER_ADMIN_ONLY_PERMISSIONS)
 
     # v2.28.0 Team Member Leave Approval: leave.approve is a functional
     # capability DERIVED from an approving relationship (never the

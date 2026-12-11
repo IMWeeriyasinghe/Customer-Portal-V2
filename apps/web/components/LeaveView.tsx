@@ -38,6 +38,7 @@ import { ApprovalSourceCell, approverText, ORIGIN_LABEL, SyntheticBadge } from "
 import { useUrlSubtab } from "@/lib/useUrlSubtab";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { canShowLeaveApprovals, useLeaveApprovalCount } from "@/lib/useLeaveApprovalCount";
+import { useLeaveNotifications } from "@/lib/useLeaveNotifications";
 
 const LEAVE_TABS = ["overview", "approvals"] as const;
 type LeaveTab = (typeof LEAVE_TABS)[number];
@@ -270,6 +271,7 @@ export function LeaveView() {
   // says this (real, non-View-As) user may approve leave.
   const showApprovals = canShowLeaveApprovals(me);
   const approvalCount = useLeaveApprovalCount();
+  const { unread: approvalNew } = useLeaveNotifications();
   const [requestedTab, setTab] = useUrlSubtab<LeaveTab>("tab", LEAVE_TABS, "overview");
   const tab: LeaveTab = showApprovals ? requestedTab : "overview";
 
@@ -416,8 +418,18 @@ export function LeaveView() {
                   className="rounded-full px-1.5 text-[11px] font-semibold"
                   style={{ background: "var(--dt-status-danger-bg)", color: "var(--dt-status-danger-text)" }}
                 >
-                  <span aria-hidden="true">{approvalCount > 99 ? "99+" : approvalCount}</span>
+                  <span aria-hidden="true">{approvalCount > 99 ? "99+" : approvalCount} pending</span>
                   <span className="sr-only">, {approvalCount} pending</span>
+                </span>
+              )}
+              {value === "approvals" && approvalNew > 0 && (
+                <span
+                  data-testid="leave-approvals-new-count"
+                  className="rounded-full px-1.5 text-[11px] font-semibold"
+                  style={{ background: "var(--dt-brand-orange)", color: "#fff" }}
+                >
+                  <span aria-hidden="true">{approvalNew > 99 ? "99+" : approvalNew} new</span>
+                  <span className="sr-only">, {approvalNew} new</span>
                 </span>
               )}
             </button>

@@ -145,6 +145,16 @@ export function isInteractionInProgress(): boolean {
   return interactionInProgress;
 }
 
+/**
+ * v2.31.0: the sign-in redirect returns to the exact page that started it
+ * (e.g. an email deep link /leave?tab=approvals&request=<id>), query string
+ * included - MSAL's navigateToLoginRequestUrl (default true) navigates back to
+ * redirectStartPage after handleRedirectPromise().
+ */
+export function loginRedirectRequest(href: string) {
+  return { ...loginRequest, redirectStartPage: href };
+}
+
 export async function startInteractiveSignIn(): Promise<void> {
   if (!msalInstance || interactionInProgress) {
     return;
@@ -152,7 +162,7 @@ export async function startInteractiveSignIn(): Promise<void> {
   interactionInProgress = true;
   log("startInteractiveSignIn: loginRedirect");
   try {
-    await msalInstance.loginRedirect(loginRequest);
+    await msalInstance.loginRedirect(loginRedirectRequest(window.location.href));
     // loginRedirect navigates the whole page away on success; if it
     // resolves without navigating (can happen in edge cases), fall
     // through to reset the guard below.

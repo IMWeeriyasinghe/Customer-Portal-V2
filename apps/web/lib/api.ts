@@ -2470,6 +2470,15 @@ export const api = {
     apiFetch<LeaveApprovalRow>(`/api/v1/leave/approvals/${encodeURIComponent(id)}`, auth),
   getLeaveApprovalCount: (auth: AuthHeaders) =>
     apiFetch<{ enabled: boolean; pending: number; synthetic_pending?: number }>("/api/v1/leave/approvals/count", auth),
+  // v2.31.0 in-app leave approval notifications. GET is safe to poll (answers
+  // enabled=false while the feature is off); POST is refused during View-As.
+  listLeaveNotifications: (auth: AuthHeaders) =>
+    apiFetch<LeaveNotificationList>("/api/v1/leave/notifications", auth),
+  markLeaveNotificationsRead: (auth: AuthHeaders, body: { ids?: string[]; request_id?: string; all?: boolean }) =>
+    apiFetch<{ changed: number; unread: number }>("/api/v1/leave/notifications/read", auth, {
+      method: "POST",
+      body,
+    }),
   decideLeaveRequest: (
     auth: AuthHeaders,
     id: string,
@@ -3375,4 +3384,32 @@ export const api = {
     apiFetch<DirectoryOwnerMatch[]>(`/api/v1/admin/merchandise-requests/directory/search-owners?q=${encodeURIComponent(q)}`, auth),
   directoryPhotoUrl: (objectId: string) =>
     `/api/v1/admin/merchandise-requests/directory/photo/${objectId}`,
+};
+
+/** v2.31.0 in-app Team Member Leave Approval notification. */
+export type LeaveNotification = {
+  id: string;
+  request_id: string;
+  team_member: string;
+  client_name: string | null;
+  leave_type: string | null;
+  start_date: string;
+  end_date: string;
+  amount: number;
+  units: string;
+  created_at: string;
+  status: "pending_approval" | "approved" | "rejected" | "cancelled" | "request_changed" | string;
+  state: "awaiting" | "resolved";
+  resolution: string;
+  is_read: boolean;
+  is_new: boolean;
+  link: string;
+};
+
+export type LeaveNotificationList = {
+  enabled: boolean;
+  read_only: boolean;
+  preview: boolean;
+  unread: number;
+  items: LeaveNotification[];
 };

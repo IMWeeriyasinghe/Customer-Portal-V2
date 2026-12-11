@@ -28,6 +28,10 @@ vi.mock("@/lib/api", () => ({
     listLeaveApprovals: vi.fn(),
     getLeaveApproval: vi.fn(),
     getLeaveApprovalCount: vi.fn(),
+    listLeaveNotifications: vi.fn(() =>
+      Promise.resolve({ enabled: true, read_only: false, preview: false, unread: 0, items: [] }),
+    ),
+    markLeaveNotificationsRead: vi.fn(() => Promise.resolve({ changed: 0, unread: 0 })),
     decideLeaveRequest: vi.fn(),
     checkLeaveDecisionStatus: vi.fn(),
     getRequestApprovalHistory: vi.fn(),

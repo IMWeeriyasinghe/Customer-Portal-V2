@@ -770,10 +770,12 @@ def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dic
     right after sync_leave_requests_stage): settles open portal decisions from
     the just-synced BambooHR status (attribution only ever from the ledger),
     obsoletes notifications for changed/handled requests and, when
-    LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, queues new ones. Flushes only."""
+    LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, queues new ones; v2.31.0 also
+    creates/resolves in-app notifications. Flushes only."""
     from app.core.config import get_settings
     from app.services.leave_approval import reconcile_open_decisions
     from app.services.leave_approval_provenance import observe_synced_decisions
+    from app.services.notifications.leave_approval_inbox import sync_leave_approval_inbox
     from app.services.notifications.leave_approval_notifications import queue_leave_approval_notifications
 
     # Isolated in a savepoint: a failure here must never roll back the
@@ -791,7 +793,21 @@ def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dic
             observed = observe_synced_decisions(db, get_settings(), actor_user_id=actor_user_id)
     except Exception as exc:  # noqa: BLE001
         observed = {"status": "error", "error": type(exc).__name__}
-    return {"status": "ok", "decisions": decisions, "notifications": notifications.as_dict(), "observed": observed}
+    # v2.31.0 in-app notifications (LEAVE_APPROVAL_UI_ENABLED only, independent
+    # of the email flag) - runs after the observation above so a native
+    # BambooHR decision resolves items in the same run. Own savepoint.
+    try:
+        with db.begin_nested():
+            inbox = sync_leave_approval_inbox(db, get_settings()).as_dict()
+    except Exception as exc:  # noqa: BLE001
+        inbox = {"status": "error", "error": type(exc).__name__}
+    return {
+        "status": "ok",
+        "decisions": decisions,
+        "notifications": notifications.as_dict(),
+        "observed": observed,
+        "inbox": inbox,
+    }
 
 
 def reconcile_derived_access_stage(
