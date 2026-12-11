@@ -33,6 +33,8 @@ import { EmptyState, ErrorState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SkeletonBlock } from "./ui/Skeleton";
 import { LeaveApprovalsPanel } from "./leave/LeaveApprovalsPanel";
+import { RequestApprovalDrawer } from "./leave/RequestApprovalDrawer";
+import { ApprovalSourceCell, approverText, ORIGIN_LABEL } from "./leave/ApprovalProvenance";
 import { useUrlSubtab } from "@/lib/useUrlSubtab";
 import { canShowLeaveApprovals, useLeaveApprovalCount } from "@/lib/useLeaveApprovalCount";
 
@@ -40,7 +42,16 @@ const LEAVE_TABS = ["overview", "approvals"] as const;
 type LeaveTab = (typeof LEAVE_TABS)[number];
 
 type TeamSortBy = "name" | "client" | "total";
-type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "amount" | "duration" | "status";
+type ReqSortBy = "name" | "client" | "type" | "start" | "end" | "amount" | "duration" | "status" | "approval";
+
+// v2.29.0 Approval Source filter. "none" = pending / cancelled (no decision).
+const APPROVAL_SOURCE_OPTIONS = [
+  { value: "", label: "All sources" },
+  { value: "customer_portal", label: ORIGIN_LABEL.customer_portal },
+  { value: "bamboohr", label: ORIGIN_LABEL.bamboohr },
+  { value: "unverified", label: ORIGIN_LABEL.unverified },
+  { value: "none", label: "No decision yet" },
+];
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -912,6 +923,8 @@ function RecentRequestsSection({
   const [clientFilter, setClientFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [detail, setDetail] = useState<RecentRequestRow | null>(null);
   const [sortBy, setSortBy] = useState<ReqSortBy | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
@@ -920,7 +933,7 @@ function RecentRequestsSection({
   const clients = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.clients.map((c) => c.name)))).sort(), [rows]);
   const types = useMemo(() => Array.from(new Set(rows.map((r) => r.leave_type_name))).sort(), [rows]);
 
-  const hasActiveFilters = Boolean(search || clientFilter || typeFilter || statusFilter);
+  const hasActiveFilters = Boolean(search || clientFilter || typeFilter || statusFilter || sourceFilter);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -928,16 +941,18 @@ function RecentRequestsSection({
       if (clientFilter && !r.clients.some((c) => c.name === clientFilter)) return false;
       if (typeFilter && r.leave_type_name !== typeFilter) return false;
       if (statusFilter && r.status.toLowerCase() !== statusFilter) return false;
+      if (sourceFilter && (r.approval?.origin ?? "none") !== sourceFilter) return false;
       if (q) {
         // Match the rendered name plus the raw legal + preferred names, so
         // a person shown by their Preferred Name is still found by their
         // legal first/last/full name (and vice versa), and by Employee ID.
-        const haystack = `${r.employee_name} ${r.first_name} ${r.last_name} ${r.preferred_name} ${r.employee_number}`.toLowerCase();
+        // v2.29.0: also the approver's name, when the API shows it to this viewer.
+        const haystack = `${r.employee_name} ${r.first_name} ${r.last_name} ${r.preferred_name} ${r.employee_number} ${r.approval?.approver_name ?? ""}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [rows, search, clientFilter, typeFilter, statusFilter]);
+  }, [rows, search, clientFilter, typeFilter, statusFilter, sourceFilter]);
 
   const sorted = useMemo(() => {
     if (!sortBy) {
@@ -964,6 +979,8 @@ function RecentRequestsSection({
             return r.duration_days;
           case "status":
             return r.status;
+          case "approval":
+            return r.approval ? `${r.approval.origin_label} ${approverText(r.approval)}` : "";
           default:
             return r.employee_name;
         }
@@ -993,6 +1010,7 @@ function RecentRequestsSection({
     setClientFilter("");
     setTypeFilter("");
     setStatusFilter("");
+    setSourceFilter("");
     setPage(1);
   }
 
@@ -1034,7 +1052,7 @@ function RecentRequestsSection({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Name…"
+              placeholder="Name or approver…"
               className={`${CONTROL_HEIGHT_CLS} w-full min-w-0 max-w-full rounded-md border px-3 text-sm sm:w-56`}
               style={{ borderColor: "var(--dt-border-medium)" }}
             />
@@ -1089,6 +1107,21 @@ function RecentRequestsSection({
               placeholder="All statuses"
             />
           </div>
+          <div>
+            <span aria-hidden="true" className="mb-1 block text-xs" style={{ color: "var(--dt-text-muted)" }}>
+              Approval Source
+            </span>
+            <Combobox
+              label="Filter by approval source"
+              value={sourceFilter}
+              onChange={(v) => {
+                setSourceFilter(v);
+                setPage(1);
+              }}
+              options={APPROVAL_SOURCE_OPTIONS}
+              placeholder="All sources"
+            />
+          </div>
           {hasActiveFilters && (
             <button
               type="button"
@@ -1118,6 +1151,8 @@ function RecentRequestsSection({
                   <ReqSortTh label="Amount" column="amount" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Span (calendar days)" column="duration" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <ReqSortTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <ReqSortTh label="Approval Source / By" column="approval" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <th className="px-3 py-2"><span className="sr-only">Details</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -1132,6 +1167,22 @@ function RecentRequestsSection({
                     <td className="px-3 py-2" style={{ color: "var(--dt-text-muted)" }}>{r.duration_days}</td>
                     <td className="px-3 py-2">
                       <LeaveStatusBadge status={r.status} />
+                    </td>
+                    <td className="px-3 py-2">
+                      <ApprovalSourceCell approval={r.approval} />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      {r.request_id && (
+                        <button
+                          type="button"
+                          onClick={() => setDetail(r)}
+                          className="rounded-md border px-2 py-0.5 text-xs font-semibold"
+                          style={{ borderColor: "var(--dt-border-medium)", color: "var(--dt-text-secondary)" }}
+                          aria-label={`View approval history for ${r.employee_name}`}
+                        >
+                          History
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -1160,6 +1211,7 @@ function RecentRequestsSection({
           <Pagination page={clampedPage} totalPages={totalPages} onChange={setPage} windowSize={5} />
         </div>
       </div>
+      {detail && <RequestApprovalDrawer row={detail} onClose={() => setDetail(null)} />}
     </section>
   );
 }

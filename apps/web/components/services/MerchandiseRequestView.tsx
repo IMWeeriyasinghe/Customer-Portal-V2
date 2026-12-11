@@ -398,7 +398,8 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
         .then((c) => {
           if (isCancelled()) return;
           setCatalogue(c);
-          if (c.eligible_clients.length === 1) setClientId(c.eligible_clients[0].id);
+          // A Super Administrator always chooses the client (v2.29.0).
+          if (c.eligible_clients.length === 1 && !c.client_selection_required) setClientId(c.eligible_clients[0].id);
         })
         .catch(() => {
           if (!isCancelled()) setLoadError("The merchandise catalogue could not be loaded.");
@@ -576,6 +577,7 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
     return Object.keys(out).length ? out : undefined;
   }
   const clients = catalogue?.eligible_clients ?? [];
+  const selectionRequired = !!catalogue?.client_selection_required;
   const selectedClientName = clients.find((c) => c.id === clientId)?.name;
   const border = { borderColor: "var(--dt-border-base)" };
 
@@ -742,13 +744,20 @@ export function MerchandiseRequestView({ preview = false }: { preview?: boolean 
               Customers choose from the clients they hold a Client User or Client Manager relationship with.
             </p>
           )}
-          {clients.length > 1 && (
+          {(clients.length > 1 || (selectionRequired && !readOnly && clients.length > 0)) && (
             <div>
               <label htmlFor="mr-client" className="mb-1 block text-sm font-medium">
                 Client
               </label>
+              {selectionRequired && (
+                <p id="mr-client-hint" className="mb-1 text-xs text-slate-600">
+                  As a Portal Super Administrator, choose the client this request is for. It is recorded against
+                  that client and under your own name.
+                </p>
+              )}
               <select
                 id="mr-client"
+                aria-describedby={selectionRequired ? "mr-client-hint" : undefined}
                 value={clientId}
                 onChange={(e) => changeSelection({ clientId: e.target.value })}
                 className="w-full max-w-sm rounded-md border bg-white px-3 py-2 text-sm"

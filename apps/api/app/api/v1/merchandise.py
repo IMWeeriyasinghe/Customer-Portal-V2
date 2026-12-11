@@ -91,7 +91,10 @@ from app.schemas.merchandise import (
 )
 from app.schemas.merchandise_catalogue import ArtworkOut
 from app.services.audit import record_audit_event
-from app.services.client_services import merchandise_eligible_client_ids
+from app.services.client_services import (
+    merchandise_eligible_client_ids,
+    merchandise_requires_client_selection,
+)
 from app.services.content_storage import get_merchandise_artwork_storage
 from app.services.document_sniff import PDF_CONTENT_TYPE, sniff_pdf
 from app.services.image_sniff import sniff_image_content_type
@@ -305,6 +308,9 @@ def read_catalogue(
         # The catalogue is shown so ineligible users (e.g. DIJI_CS) can see what it
         # looks like, but the submit endpoint will refuse them.
         read_only=view_as is not None or not bool(_actor_client_ids(db, actor, settings)),
+        client_selection_required=merchandise_requires_client_selection(
+            effective_permissions if view_as is not None else compute_permissions(db, actor, settings=settings)
+        ),
         products=customer_products(db),
         artwork_max_bytes=settings.merchandise_artwork_max_bytes,
         artwork_types=list(_ARTWORK_TYPES),

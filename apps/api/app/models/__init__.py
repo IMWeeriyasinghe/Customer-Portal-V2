@@ -15,7 +15,7 @@ from app.models.derived_access_config import DerivedAccessConfig
 from app.models.employee import Employee, EmployeeClientAssignment
 from app.models.invitation import EntraDirectoryEntry, PortalInvitation
 from app.models.leave import LeaveBalanceSnapshot, LeaveRequest, LeaveType
-from app.models.leave_approval import LeaveApprovalDecision, LeaveApprovalNotification
+from app.models.leave_approval import LeaveApprovalDecision, LeaveApprovalNotification, LeaveExternalDecision
 from app.models.mail_allowlist import MailRecipientAllowlist
 from app.models.mail_delivery_test import MailDeliveryTest
 from app.models.merchandise_catalogue import (
@@ -55,6 +55,7 @@ __all__ = [
     "LeaveApprovalDecision",
     "LeaveApprovalNotification",
     "LeaveBalanceSnapshot",
+    "LeaveExternalDecision",
     "LeaveRequest",
     "LeaveType",
     "MailDeliveryTest",

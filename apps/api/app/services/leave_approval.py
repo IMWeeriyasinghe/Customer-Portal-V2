@@ -97,11 +97,13 @@ from app.models.leave_approval import (
     ACTIVE_STATES,
     ATTRIBUTION_PORTAL,
     ATTRIBUTION_UNCONFIRMED,
+    ORIGIN_CUSTOMER_PORTAL,
     STATE_CONFIRMED,
     STATE_FAILED,
     STATE_SUBMITTING,
     STATE_SUPERSEDED,
     STATE_UNKNOWN,
+    SYNTHETIC_PREFIX,
     LeaveApprovalDecision,
 )
 from app.models.rbac import ROLE_PORTAL_SUPER_ADMINISTRATOR
@@ -410,6 +412,17 @@ def _audit(db: Session, row: LeaveApprovalDecision, action: str, extra: dict | N
         "error_category": row.error_category,
         "confirmed_bamboo_status": row.confirmed_bamboo_status,
         "note_present": bool(row.note),
+        # v2.29.0 provenance (snapshot taken before the BambooHR call).
+        "origin": row.origin,
+        "actor_name": row.actor_name,
+        "actor_email": row.actor_email,
+        "decided_at": row.decided_at.isoformat() if row.decided_at else None,
+        "confirmation_status": row.state,
+        "outcome": row.confirmed_bamboo_status or None,
+        "actor_attribution": row.actor_attribution or None,
+        "integration_actor": row.integration_actor or None,
+        "correlation_id": row.correlation_id,
+        "synthetic": str(row.bamboo_request_id).startswith(SYNTHETIC_PREFIX),
     }
     if extra:
         details.update(extra)
@@ -485,6 +498,10 @@ def reserve_decision(
         state=STATE_SUBMITTING,
         correlation_id=str(uuid.uuid4()),
         decided_at=now,
+        # Immutable snapshot of the authenticated human actor (v2.29.0).
+        origin=ORIGIN_CUSTOMER_PORTAL,
+        actor_name=(actor.display_name or actor.email or "")[:255],
+        actor_email=(actor.email or "")[:320],
     )
     db.add(row)
     try:
@@ -562,7 +579,21 @@ def submit_decision(
     """Steps 8-17 of the agreed decision sequence (authorisation already done by the caller)."""
     if decision not in FINAL_STATUS_FOR_DECISION:
         raise DecisionError("invalid_decision", 422, "Decision must be 'approve' or 'reject'.")
-    refusal = writeback_refusal(settings, request.bamboo_request_id)
+    from app.services.leave_approval_synthetic import SimulatedBambooClient, synthetic_refusal
+
+    if str(request.bamboo_request_id).startswith(SYNTHETIC_PREFIX):
+        # Synthetic DEV test data: ONLY the simulated client, never BambooHR.
+        reason = synthetic_refusal(settings)
+        if reason or not isinstance(client, SimulatedBambooClient):
+            raise DecisionError(reason or "synthetic_requires_simulator", 409,
+                                "Synthetic test requests can only be decided in a non-production "
+                                "environment with synthetic data enabled.")
+        refusal = None
+    elif isinstance(client, SimulatedBambooClient):
+        raise DecisionError("synthetic_requires_simulator", 409,
+                            "The simulated BambooHR client only handles synthetic test requests.")
+    else:
+        refusal = writeback_refusal(settings, request.bamboo_request_id)
     if refusal:
         # Checked BEFORE reserving: a refused write never leaves an in-flight row.
         raise DecisionError(
@@ -648,6 +679,7 @@ def _confirm(
     if live is not None:
         apply_live_to_request(request, live)
     if live is not None and live.status in expected:
+        row.integration_actor = (live.last_changed_by or "")[:64]
         _finish(db, row, STATE_CONFIRMED, confirmed_status=live.status)
         return DecisionOutcome(state=STATE_CONFIRMED, decision=row)
     row.error_category = "confirmation_pending"

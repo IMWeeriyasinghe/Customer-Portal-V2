@@ -205,7 +205,8 @@ describe("LeaveApprovalsPanel", () => {
     vi.mocked(api.listLeaveApprovals).mockResolvedValue(list([row()], { total: 23 }));
     render(<LeaveApprovalsPanel />);
     await screen.findByText(/23 requests · page 1 of 3/);
-    await user.click(screen.getByRole("button", { name: /2/ }));
+    const pager = screen.getByRole("navigation", { name: "Pagination" });
+    await user.click(within(pager).getByRole("button", { name: "2" }));
     await waitFor(() =>
       expect(api.listLeaveApprovals).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ page: 2 })),
     );

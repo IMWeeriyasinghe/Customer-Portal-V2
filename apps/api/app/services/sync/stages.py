@@ -773,6 +773,7 @@ def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dic
     LEAVE_APPROVAL_NOTIFICATIONS_ENABLED, queues new ones. Flushes only."""
     from app.core.config import get_settings
     from app.services.leave_approval import reconcile_open_decisions
+    from app.services.leave_approval_provenance import observe_synced_decisions
     from app.services.notifications.leave_approval_notifications import queue_leave_approval_notifications
 
     # Isolated in a savepoint: a failure here must never roll back the
@@ -783,7 +784,14 @@ def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dic
             notifications = queue_leave_approval_notifications(db, get_settings(), actor_user_id=actor_user_id)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "error": type(exc).__name__}
-    return {"status": "ok", "decisions": decisions, "notifications": notifications.as_dict()}
+    # v2.29.0: externally observed decisions (origin + idempotent audit) in
+    # their own savepoint - a failure never undoes the step above.
+    try:
+        with db.begin_nested():
+            observed = observe_synced_decisions(db, get_settings(), actor_user_id=actor_user_id)
+    except Exception as exc:  # noqa: BLE001
+        observed = {"status": "error", "error": type(exc).__name__}
+    return {"status": "ok", "decisions": decisions, "notifications": notifications.as_dict(), "observed": observed}
 
 
 def reconcile_derived_access_stage(

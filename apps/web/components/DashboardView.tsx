@@ -859,7 +859,7 @@ export function DashboardView() {
           <Link href="/staff" className="block">
             <SummaryCard
               value={me.visible_employee_count}
-              label={me.is_portal_admin ? "Active Team Members" : "Active Team Members in Your Scope"}
+              label={me.is_portal_admin || me.client_scope_kind === "all" ? "Active Team Members" : "Active Team Members in Your Scope"}
               hint={ORG_WIDE_SCOPE_HINT(me)}
               icon="👥"
               action="View Assigned Staff →"

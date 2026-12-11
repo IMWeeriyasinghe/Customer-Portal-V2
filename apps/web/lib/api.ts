@@ -424,6 +424,9 @@ export interface MerchandiseCatalogue {
   ticket_mode: "null" | "hubspot";
   /** True during View-As: the form may be inspected but never submitted. */
   read_only?: boolean;
+  /** v2.29.0: Portal Super Administrator - the client must be chosen
+   *  explicitly for every request; never pre-selected. */
+  client_selection_required?: boolean;
   /** v2.20.0: published Branded Merchandise products. */
   products?: CatalogueProduct[];
   artwork_max_bytes?: number;
@@ -1300,6 +1303,44 @@ export interface RecentRequestRow {
   amount: number;
   units: string;
   duration_days: number;
+  /** v2.29.0: local leave request id (approval history drawer). */
+  request_id?: string | null;
+  /** v2.29.0: approval origin + approver, only for approved / rejected requests. */
+  approval?: ApprovalProvenance | null;
+}
+
+/** v2.29.0 approval origin. Never inferred: "unverified" when there is no positive evidence. */
+export type ApprovalOrigin = "customer_portal" | "bamboohr" | "unverified";
+
+export interface ApprovalProvenance {
+  origin: ApprovalOrigin;
+  origin_label: string;
+  decision: "approve" | "reject" | null;
+  /** Null when not recorded or not visible to this viewer. */
+  approver_name: string | null;
+  /** Internal (administrator) viewers only. */
+  approver_email: string | null;
+  approver_role: string | null;
+  approver_note: string;
+  decided_at: string | null;
+  confirmation: string;
+  synthetic: boolean;
+  synthetic_label: string;
+}
+
+export interface ApprovalHistoryEvent {
+  at: string | null;
+  kind: string;
+  label: string;
+  /** False when the information was never recorded (shown as unavailable). */
+  available: boolean;
+  actor_name?: string | null;
+  actor_email?: string | null;
+  actor_role?: string | null;
+  actor_unavailable_reason?: string | null;
+  note?: string | null;
+  state?: string | null;
+  synthetic?: boolean;
 }
 
 export interface AdminUser {
@@ -1797,6 +1838,50 @@ export interface SyncRun {
   sanitized_error: string;
 }
 
+/** One run as summarised by GET /admin/sync-status (all times UTC ISO "...Z"). */
+export interface SyncRunSummary {
+  id: string;
+  status: string;
+  mode: string;
+  source: string;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  error_preview?: string | null;
+}
+
+/** GET /admin/sync-status (v2.29.0) - Data Synchronisation overview. */
+export interface SyncStatus {
+  now: string;
+  timezone: string;
+  scheduler_enabled: boolean;
+  scheduler_status: "active" | "paused" | "not_configured" | string;
+  bamboo_configured: boolean;
+  scheduled_mode: "LIVE" | "DRY_RUN" | string;
+  cron_hour: string;
+  cron_minute: string;
+  config_fallback: boolean;
+  schedule_description: string;
+  effective_schedule_description: string;
+  next_run_at: string | null;
+  previous_scheduled_at: string | null;
+  delayed: boolean;
+  delayed_grace_minutes: number;
+  running: boolean;
+  lock_held: boolean;
+  lock_acquired_at: string | null;
+  lock_holder: string | null;
+  current_run: SyncRunSummary | null;
+  last_successful_refresh: SyncRunSummary | null;
+  last_attempt: SyncRunSummary | null;
+  last_dry_run: SyncRunSummary | null;
+  last_failure: SyncRunSummary | null;
+  last_completed: SyncRunSummary | null;
+  last_duration_seconds: number | null;
+  last_outcome: string | null;
+  state: "running" | "failed" | "delayed" | "paused" | "not_configured" | "ok" | string;
+}
+
 export interface ViewAsSession {
   id: string;
   actor_user_id: string;
@@ -2043,6 +2128,11 @@ export interface LeaveApprovalRow {
   request_version: string;
   can_act: boolean;
   decision: LeaveApprovalDecisionInfo | null;
+  provenance?: ApprovalProvenance | null;
+  /** Only on the single-request endpoints. */
+  history?: ApprovalHistoryEvent[] | null;
+  /** DEV synthetic test request - decided by a simulator, BambooHR not changed. */
+  synthetic?: boolean;
 }
 
 export interface LeaveApprovalList {
@@ -2055,6 +2145,9 @@ export interface LeaveApprovalList {
   is_global: boolean;
   clients: LeaveApprovalClient[];
   leave_types: string[];
+  /** False: write-back is disabled here - show the banner, disable Approve/Reject. */
+  writeback_enabled?: boolean;
+  synthetic_enabled?: boolean;
 }
 
 export interface LeaveApprovalListQuery {
@@ -2346,6 +2439,11 @@ export const api = {
     }),
   // days omitted uses the backend's default recent window; pass 0 for
   // full, unbounded history (see LeaveView's "Load full history" action).
+  getRequestApprovalHistory: (auth: AuthHeaders, requestId: string) =>
+    apiFetch<ApprovalHistoryEvent[]>(
+      `/api/v1/leave/requests/${encodeURIComponent(requestId)}/approval-history`,
+      auth,
+    ),
   getRecentRequests: (auth: AuthHeaders, days?: number) =>
     apiFetch<RecentRequestRow[]>(
       `/api/v1/leave/recent-requests${days !== undefined ? `?days=${days}` : ""}`,
@@ -2812,6 +2910,7 @@ export const api = {
       auth
     );
   },
+  getSyncStatus: (auth: AuthHeaders) => apiFetch<SyncStatus>("/api/v1/admin/sync-status", auth),
   listSyncRuns: (auth: AuthHeaders) => apiFetch<SyncRun[]>("/api/v1/admin/sync-runs", auth),
   triggerSync: (auth: AuthHeaders, dryRun: boolean) =>
     apiFetch<SyncRun>("/api/v1/admin/sync-runs", auth, { method: "POST", body: { dry_run: dryRun } }),

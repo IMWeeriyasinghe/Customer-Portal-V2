@@ -151,6 +151,14 @@ ARTICLES: tuple[Article, ...] = (
                         "Downloads a CSV file of balances for everyone in your filtered list, on every page.",
                         changes_data="No."),
             )),
+            Block("approval", "controls", "Who approved a request", controls=(
+                Control("View approval history for a team member",
+                        "The History button on a Recent Requests row. Opens the request's approval source, "
+                        "approver and history. Information that was never recorded is marked as unavailable.",
+                        changes_data="No."),
+                Control("Approval Source", "Filters Recent Requests by Customer Portal, BambooHR, Approval "
+                        "source unverified or No decision yet.", changes_data="No."),
+            )),
             Block("privacy", "warning", "Protect downloaded files", paragraphs=(
                 "These files contain personal information. Store them securely and share them only with "
                 "people who are allowed to see them.",

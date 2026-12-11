@@ -9,8 +9,13 @@ hold an ACTIVE relationship of an allowed type to the client:
 - Brochures: Client User, Client Manager (client-wide or team-scoped, portal
   or BambooHR-derived) or Diji CS.
 - (v2.17.0) Merchandise: Client User or Client Manager only.
+- (v2.29.0) Merchandise, Portal Super Administrator: any active external
+  client, chosen EXPLICITLY per request (the catalogue reports
+  client_selection_required so the form never pre-selects one). Ordinary
+  Portal Administrators are deliberately unchanged (no submission).
 
-Deliberately NOT eligible through breadth alone: Portal Administrator
+Deliberately NOT eligible through breadth alone (apart from the v2.29.0
+Super Administrator merchandise rule above): Portal Administrator
 (`unrestricted`), Organisation-wide Viewer (`all_clients_read`), Business
 Partner employee-level grants, or any Management permission. Dijital staff
 manage and inspect documents through Management instead. A client must also
@@ -30,7 +35,11 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.assignment import CLIENT_MANAGER, CLIENT_USER, DIJI_CS
 from app.models.client import Client
-from app.models.rbac import PERM_CLIENT_DOCUMENTS_VIEW, PERM_MERCHANDISE_REQUESTS_SUBMIT
+from app.models.rbac import (
+    PERM_CLIENT_DOCUMENTS_VIEW,
+    PERM_MERCHANDISE_REQUESTS_SUBMIT,
+    ROLE_PORTAL_SUPER_ADMINISTRATOR,
+)
 from app.services.permissions import PermissionSet
 from app.services.scope import Scope
 
@@ -71,6 +80,26 @@ def document_eligible_client_ids(
     return _eligible_external_client_ids(db, related)
 
 
+def _all_eligible_external_client_ids(db: Session) -> set[uuid.UUID]:
+    rows = (
+        db.query(Client.id)
+        .filter(
+            Client.is_active == true(),
+            Client.is_internal_bench == false(),
+            Client.classification == "external",
+        )
+        .all()
+    )
+    return {r[0] for r in rows}
+
+
+def merchandise_requires_client_selection(actor_permissions: PermissionSet) -> bool:
+    """(v2.29.0) True for a Portal Super Administrator: they have no client
+    relationship of their own, so every request names the client explicitly
+    and the form must never pre-select one."""
+    return ROLE_PORTAL_SUPER_ADMINISTRATOR in actor_permissions.roles
+
+
 def merchandise_eligible_client_ids(
     db: Session, actor_scope: Scope, actor_permissions: PermissionSet, settings: Settings
 ) -> set[uuid.UUID]:
@@ -79,6 +108,10 @@ def merchandise_eligible_client_ids(
     target's) and must refuse submission while View-As is active."""
     if not settings.merchandise_requests_enabled or not actor_permissions.has(PERM_MERCHANDISE_REQUESTS_SUBMIT):
         return set()
+    if merchandise_requires_client_selection(actor_permissions):
+        # The Super Administrator role itself is the authority; the chosen
+        # client is still validated against this set server-side.
+        return _all_eligible_external_client_ids(db)
     related = {
         r.client_id
         for r in actor_scope.client_relationships

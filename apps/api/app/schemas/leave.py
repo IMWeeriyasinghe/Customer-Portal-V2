@@ -3,6 +3,8 @@ from datetime import date
 
 from pydantic import BaseModel
 
+from app.schemas.leave_approvals import ApprovalProvenanceOut
+
 
 class LeaveBalanceOut(BaseModel):
     leave_type_name: str
@@ -114,3 +116,8 @@ class RecentRequestRow(BaseModel):
     # calculateDurationDays - independent of the request's own units,
     # used for the "Avg Duration" KPI and the table's Duration column.
     duration_days: int
+    # v2.29.0 approval provenance (approved / rejected only; None for
+    # pending and cancelled). Filtered for the viewer - see
+    # app/services/leave_approval_provenance.py.
+    request_id: uuid.UUID | None = None
+    approval: ApprovalProvenanceOut | None = None

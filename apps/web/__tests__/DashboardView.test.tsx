@@ -364,6 +364,10 @@ describe("DashboardView", () => {
 
   it("previous / next controls change the featured post and update the pagination state, wrapping around (UAT parity)", async () => {
     await renderNews(4);
+    // Manual controls only: stop the real 7 s auto-rotation first, or a slow
+    // run can rotate the carousel between an action and its assertion.
+    fireEvent.click(screen.getByRole("button", { name: "Pause story rotation" }));
+    await screen.findByRole("button", { name: "Resume story rotation" });
 
     fireEvent.click(screen.getByRole("button", { name: "Next story" }));
     await waitFor(() => expect(featuredText()).toContain("Story 2"));

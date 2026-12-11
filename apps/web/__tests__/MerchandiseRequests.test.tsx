@@ -480,3 +480,37 @@ describe("MerchandiseRequestsSection customer form preview", () => {
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 });
+
+describe("MerchandiseRequestView client selection (v2.29.0)", () => {
+  it("a Super Administrator must explicitly choose the client - never pre-selected, even with one client", async () => {
+    vi.mocked(api.getMerchandiseCatalogue).mockResolvedValue({ ...CATALOGUE, client_selection_required: true });
+    vi.mocked(api.submitMerchandiseRequest).mockResolvedValue(result("RECORDED_ONLY", "Recorded."));
+    render(<MerchandiseRequestView />);
+    const select = (await screen.findByLabelText("Client")) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(screen.getByText(/As a Portal Super Administrator, choose the client/)).toBeInTheDocument();
+    await pickHamper();
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose the client this request is for.");
+    expect(api.submitMerchandiseRequest).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: "c-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    await waitFor(() => expect(api.submitMerchandiseRequest).toHaveBeenCalled());
+    expect(vi.mocked(api.submitMerchandiseRequest).mock.calls[0][1]).toMatchObject({ client_id: "c-a" });
+  });
+
+  it("an ordinary single-client customer gets no selector and no Super Administrator hint", async () => {
+    render(<MerchandiseRequestView />);
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(5));
+    expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
+    expect(screen.queryByText(/As a Portal Super Administrator/)).not.toBeInTheDocument();
+  });
+
+  it("an account with no merchandise eligibility (e.g. an ordinary administrator) keeps the unchanged empty state", async () => {
+    mockServices = {};
+    render(<MerchandiseRequestView />);
+    expect(await screen.findByText("Merchandise Requests is not available for your account.")).toBeInTheDocument();
+    expect(api.getMerchandiseCatalogue).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
+  });
+});

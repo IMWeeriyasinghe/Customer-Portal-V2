@@ -530,6 +530,30 @@ DEFAULT_SYNC_CRON_HOUR = "0,6,12,18"
 DEFAULT_SYNC_CRON_MINUTE = "0"
 
 
+def resolve_bamboo_sync_schedule(settings: Settings) -> tuple[CronTrigger, str, str, bool]:
+    """
+    The single source of truth for the scheduled BambooHR sync's EFFECTIVE
+    schedule, shared by start_scheduler (via build_bamboo_sync_trigger) and the
+    read-only Data Synchronisation status endpoint (v2.29.0,
+    app/services/sync/schedule_status.py). Silent - never logs, so a status
+    poll can call it freely. Returns (trigger, effective_hour,
+    effective_minute, fell_back) where fell_back is True when the configured
+    BAMBOO_SYNC_CRON_HOUR / BAMBOO_SYNC_CRON_MINUTE were invalid and the safe
+    default (00:00/06:00/12:00/18:00 UTC) is what actually runs.
+    """
+    hour = (getattr(settings, "bamboo_sync_cron_hour", "") or "").strip() or DEFAULT_SYNC_CRON_HOUR
+    minute = (getattr(settings, "bamboo_sync_cron_minute", "") or "").strip() or DEFAULT_SYNC_CRON_MINUTE
+    try:
+        return CronTrigger(hour=hour, minute=minute, timezone=ZoneInfo("UTC")), hour, minute, False
+    except (ValueError, TypeError):
+        return (
+            CronTrigger(hour=DEFAULT_SYNC_CRON_HOUR, minute=DEFAULT_SYNC_CRON_MINUTE, timezone=ZoneInfo("UTC")),
+            DEFAULT_SYNC_CRON_HOUR,
+            DEFAULT_SYNC_CRON_MINUTE,
+            True,
+        )
+
+
 def build_bamboo_sync_trigger(settings: Settings) -> tuple[CronTrigger, str, str]:
     """
     The scheduled BambooHR sync's fixed wall-clock CronTrigger (UTC) from
@@ -538,21 +562,15 @@ def build_bamboo_sync_trigger(settings: Settings) -> tuple[CronTrigger, str, str
     safe default (00:00/06:00/12:00/18:00 UTC) - it never stops the app.
     Returns (trigger, effective_hour, effective_minute).
     """
-    hour = (getattr(settings, "bamboo_sync_cron_hour", "") or "").strip() or DEFAULT_SYNC_CRON_HOUR
-    minute = (getattr(settings, "bamboo_sync_cron_minute", "") or "").strip() or DEFAULT_SYNC_CRON_MINUTE
-    try:
-        return CronTrigger(hour=hour, minute=minute, timezone=ZoneInfo("UTC")), hour, minute
-    except (ValueError, TypeError) as exc:
+    trigger, hour, minute, fell_back = resolve_bamboo_sync_schedule(settings)
+    if fell_back:
         logger.warning(
-            "Invalid BambooHR sync schedule BAMBOO_SYNC_CRON_HOUR=%r BAMBOO_SYNC_CRON_MINUTE=%r (%s); "
+            "Invalid BambooHR sync schedule BAMBOO_SYNC_CRON_HOUR=%r BAMBOO_SYNC_CRON_MINUTE=%r; "
             "falling back to the default fixed schedule hour=%r minute=%r UTC.",
-            hour, minute, exc, DEFAULT_SYNC_CRON_HOUR, DEFAULT_SYNC_CRON_MINUTE,
+            getattr(settings, "bamboo_sync_cron_hour", ""), getattr(settings, "bamboo_sync_cron_minute", ""),
+            hour, minute,
         )
-        return (
-            CronTrigger(hour=DEFAULT_SYNC_CRON_HOUR, minute=DEFAULT_SYNC_CRON_MINUTE, timezone=ZoneInfo("UTC")),
-            DEFAULT_SYNC_CRON_HOUR,
-            DEFAULT_SYNC_CRON_MINUTE,
-        )
+    return trigger, hour, minute
 
 
 def shutdown_scheduler() -> None:

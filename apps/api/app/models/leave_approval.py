@@ -46,6 +46,19 @@ ACTIVE_STATES = (STATE_SUBMITTING, STATE_UNKNOWN)
 ATTRIBUTION_PORTAL = "portal"
 ATTRIBUTION_UNCONFIRMED = "unconfirmed"
 
+# v2.29.0 approval origin (who/where the decision was MADE), kept separately
+# from the sync source. "customer_portal" comes only from this ledger (a
+# portal row with actor_attribution "portal"); "bamboohr" only from positive
+# evidence recorded in LeaveExternalDecision; everything else "unverified".
+ORIGIN_CUSTOMER_PORTAL = "customer_portal"
+ORIGIN_BAMBOOHR = "bamboohr"
+ORIGIN_UNVERIFIED = "unverified"
+ORIGINS = (ORIGIN_CUSTOMER_PORTAL, ORIGIN_BAMBOOHR, ORIGIN_UNVERIFIED)
+
+# Synthetic DEV acceptance-test data (v2.29.0): every synthetic BambooHR id
+# carries this prefix and is only ever handled by the simulated client.
+SYNTHETIC_PREFIX = "SYN-"
+
 NOTIFY_PENDING = "pending"
 NOTIFY_SENT = "sent"
 NOTIFY_FAILED = "failed"
@@ -86,6 +99,41 @@ class LeaveApprovalDecision(UUIDPKMixin, TimestampMixin, Base):
     pending_reads: Mapped[int] = mapped_column(Integer, default=0)
     pending_sync_reads: Mapped[int] = mapped_column(Integer, default=0)
     last_pending_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # v2.29.0 provenance SNAPSHOT, captured from the authenticated human
+    # actor BEFORE the BambooHR call and never updated afterwards: a later
+    # rename / email change of the user does not rewrite history.
+    origin: Mapped[str] = mapped_column(String(16), default=ORIGIN_CUSTOMER_PORTAL)
+    actor_name: Mapped[str] = mapped_column(String(255), default="")
+    actor_email: Mapped[str] = mapped_column(String(320), default="")
+    # Technical integration identity BambooHR recorded for the change
+    # (status.lastChangedByUserId) - NEVER presented as the human approver.
+    integration_actor: Mapped[str] = mapped_column(String(64), default="")
+
+
+class LeaveExternalDecision(UUIDPKMixin, TimestampMixin, Base):
+    """v2.29.0: a final status (approved / denied) the sync OBSERVED in
+    BambooHR that this portal's ledger did not verifiably cause. Append-only;
+    ``dedupe_key`` (request id + status + BambooHR updated timestamp) makes
+    repeated syncs idempotent while a later re-decision gets a new row."""
+
+    __tablename__ = "leave_external_decisions"
+
+    leave_request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leave_requests.id"), index=True)
+    bamboo_request_id: Mapped[str] = mapped_column(String(64), index=True)
+    employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("employees.id"), index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    bamboo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(160), unique=True)
+    # "bamboohr" (positive evidence) | "unverified".
+    origin: Mapped[str] = mapped_column(String(16))
+    # BambooHR user id of the LAST status change (integration identity).
+    integration_actor: Mapped[str] = mapped_column(String(64), default="")
+    # Resolved from BambooHR's /meta/users ONLY when origin is "bamboohr".
+    approver_name: Mapped[str] = mapped_column(String(255), default="")
+    approver_email: Mapped[str] = mapped_column(String(320), default="")
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Set once the audit event is written (needs a real actor - see service).
+    audited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LeaveApprovalNotification(UUIDPKMixin, TimestampMixin, Base):

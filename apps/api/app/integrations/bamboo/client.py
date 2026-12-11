@@ -279,6 +279,17 @@ class BambooHRClient:
                 return row
         return None
 
+    def list_users(self) -> dict[str, dict]:
+        """GET /meta/users (read-only) - BambooHR USER accounts keyed by user id:
+        {id, employeeId, firstName, lastName, email, status}. Used only to
+        resolve status.lastChangedByUserId (a USER id, not an employee id).
+        Documented: https://documentation.bamboohr.com/reference/list-users.md"""
+        response = self._request_with_retry("GET", f"{self._base_url}/meta/users")
+        data = response.json()
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+
     def approve_time_off_request(self, request_id: str, *, note: str, bypass: bool) -> dict:
         """POST /time-off/requests/{id}/approvals {managerNote, bypass}. NEVER retried.
 
