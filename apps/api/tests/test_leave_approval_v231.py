@@ -721,3 +721,20 @@ def test_unroutable_memory_fits_runtime_config_column(env):
     before = row.value
     notif._remember_unroutable(env.db, env.settings, requests[-50:])
     assert row.value == before
+
+
+# v2.31.4: Production's env MAIL_ALLOWLIST is enabled and empty; a leave email
+# to a revalidated approver must pass it there, while DEV/UAT stay restricted.
+@pytest.mark.parametrize("environment, allowed", [("prod", True), ("uat", False), ("dev", False)])
+def test_leave_email_policy_approval_only_in_production(env, environment, allowed):
+    from app.services.mail import transport as mail_transport
+
+    settings = env.settings.model_copy(update={
+        "environment": environment, "mail_allowlist": "", "mail_allowlist_disabled": False})
+    msg = notif.render_email(env.db, settings, env.requests["foh1"], env.users["cu_a"])
+    assert msg.policy_approved is allowed
+    if allowed:
+        mail_transport._guard_allowlist(msg, settings)
+    else:
+        with pytest.raises(mail_transport.NotAllowlistedError):
+            mail_transport._guard_allowlist(msg, settings)
