@@ -520,3 +520,42 @@ def test_provenance_migration_renders(dialect):
     assert "origin" in ddl and "actor_email" in ddl and "integration_actor" in ddl
     if dialect == "mssql":
         assert "ALTER TABLE leave_approval_decisions ADD origin VARCHAR(16)" in ddl
+
+
+# v2.31.3: Azure SQL rejects a statement with more than 2,100 parameters; the
+# observation step ran an unbounded IN over every decided request.
+def test_observation_stays_under_the_sql_server_parameter_limit(env):
+    from sqlalchemy import event
+
+    from app.models import LeaveType
+
+    lt = env.db.query(LeaveType).first()
+    day = datetime(2026, 1, 1, tzinfo=UTC).date()
+    emp = env.requests[next(iter(env.requests))].employee_id
+    env.db.add_all(
+        LeaveRequest(
+            employee_id=emp, leave_type_id=lt.id, bamboo_request_id=str(50000 + i), status="approved",
+            start_date=day, end_date=day, amount=1,
+            units="days", bamboo_last_changed_by="42", bamboo_updated_at=datetime(2026, 1, 2, tzinfo=UTC),
+        )
+        for i in range(2300)
+    )
+    env.db.commit()
+    biggest = []
+
+    def track(conn, cursor, statement, parameters, context, executemany):
+        if not executemany:
+            biggest.append(len(parameters or ()))
+
+    engine = env.db.get_bind()
+    event.listen(engine, "before_cursor_execute", track)
+    try:
+        out = _observe(env, directory=DIRECTORY)
+        decided = env.db.query(LeaveRequest).filter(LeaveRequest.status.in_(prov.FINAL_DECIDED)).all()
+        prov.provenance_for_requests(env.db, decided, prov.Viewer(internal=True, client_ids=frozenset()))
+    finally:
+        event.remove(engine, "before_cursor_execute", track)
+    assert out["observed"] >= 2300
+    assert max(biggest) < 2100
+    # Idempotent across chunks: a second run records nothing new.
+    assert _observe(env, directory=DIRECTORY)["observed"] == 0
