@@ -511,6 +511,12 @@ def render_email(db: Session, settings: Settings, request: LeaveRequest, recipie
         html_body=html_body,
         text_body=text_body,
         correlation_id=str(request.id),
+        # v2.31.4: in Production the recipient was revalidated just before
+        # sending (active, authorised customer relationship, request still
+        # pending), so - like merchandise notifications - the message is
+        # policy-approved and not refused by the empty env MAIL_ALLOWLIST
+        # backstop. DEV/UAT keep the env allowlist as a hard restriction.
+        policy_approved=(settings.environment or "").strip().lower() == "prod",
         inline_images=(InlineImage(content_id=LOGO_CID, filename="dijital-team-logo.png", mime="image/png",
                                    data=load_logo_bytes()),),
     )
