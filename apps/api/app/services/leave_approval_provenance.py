@@ -232,6 +232,17 @@ def _unverified(request: LeaveRequest) -> Provenance:
     )
 
 
+# v2.31.3: Azure SQL allows at most 2,100 parameters per statement; an
+# unbounded IN over every decided request (~3,000) failed every sync with
+# DBAPIError. IN lists are split into chunks well under that limit.
+_IN_CHUNK = 1000
+
+
+def _chunks(values: list) -> Iterable[list]:
+    for i in range(0, len(values), _IN_CHUNK):
+        yield values[i : i + _IN_CHUNK]
+
+
 def provenance_for_requests(
     db: Session, requests: Iterable[LeaveRequest], viewer: Viewer
 ) -> dict[uuid.UUID, Provenance]:
@@ -241,19 +252,28 @@ def provenance_for_requests(
     if not decided:
         return {}
     ids = [r.id for r in decided]
+    portal_rows: list[LeaveApprovalDecision] = []
+    external_rows: list[LeaveExternalDecision] = []
+    for chunk in _chunks(ids):
+        portal_rows += (
+            db.query(LeaveApprovalDecision)
+            .filter(LeaveApprovalDecision.leave_request_id.in_(chunk))
+            .filter(LeaveApprovalDecision.state == STATE_CONFIRMED)
+            .order_by(LeaveApprovalDecision.decided_at)
+            .all()
+        )
+        external_rows += (
+            db.query(LeaveExternalDecision)
+            .filter(LeaveExternalDecision.leave_request_id.in_(chunk))
+            .order_by(LeaveExternalDecision.observed_at)
+            .all()
+        )
+    # All rows of one request fall in the same chunk, so per-chunk order keeps "latest wins".
     portal: dict[uuid.UUID, LeaveApprovalDecision] = {}
-    for row in (
-        db.query(LeaveApprovalDecision)
-        .filter(LeaveApprovalDecision.leave_request_id.in_(ids), LeaveApprovalDecision.state == STATE_CONFIRMED)
-        .order_by(LeaveApprovalDecision.decided_at)
-    ):
+    for row in portal_rows:
         portal[row.leave_request_id] = row
     external: dict[uuid.UUID, LeaveExternalDecision] = {}
-    for ext in (
-        db.query(LeaveExternalDecision)
-        .filter(LeaveExternalDecision.leave_request_id.in_(ids))
-        .order_by(LeaveExternalDecision.observed_at)
-    ):
+    for ext in external_rows:
         external[ext.leave_request_id] = ext
 
     out: dict[uuid.UUID, Provenance] = {}
@@ -469,18 +489,24 @@ def observe_external_decisions(
     )
     if candidates:
         keys = {dedupe_key(r): r for r in candidates}
-        seen = {
-            k for (k,) in db.query(LeaveExternalDecision.dedupe_key).filter(
-                LeaveExternalDecision.dedupe_key.in_(list(keys))
+        seen: set[str] = set()
+        for chunk in _chunks(list(keys)):
+            seen |= {
+                k for (k,) in db.query(LeaveExternalDecision.dedupe_key).filter(
+                    LeaveExternalDecision.dedupe_key.in_(chunk)
+                )
+            }
+        confirmed: list[LeaveApprovalDecision] = []
+        for chunk in _chunks([r.id for r in candidates]):
+            confirmed += (
+                db.query(LeaveApprovalDecision)
+                .filter(LeaveApprovalDecision.leave_request_id.in_(chunk))
+                .filter(LeaveApprovalDecision.state == STATE_CONFIRMED)
+                .order_by(LeaveApprovalDecision.decided_at)
+                .all()
             )
-        }
         latest: dict[uuid.UUID, LeaveApprovalDecision] = {}
-        for row in (
-            db.query(LeaveApprovalDecision)
-            .filter(LeaveApprovalDecision.leave_request_id.in_([r.id for r in candidates]))
-            .filter(LeaveApprovalDecision.state == STATE_CONFIRMED)
-            .order_by(LeaveApprovalDecision.decided_at)
-        ):
+        for row in confirmed:
             latest[row.leave_request_id] = row
         now = datetime.now(UTC)
         for key, request in keys.items():

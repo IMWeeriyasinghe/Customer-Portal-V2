@@ -1,6 +1,6 @@
 {
-  "version": "2.31.2",
+  "version": "2.31.3",
   "classification": "patch",
-  "notes": "v2.31.2: the Team Member Leave Approval email step no longer fails on Azure SQL when notifications are enabled. Remembered unroutable request keys are stored as short digests, trimmed to fit portal_runtime_config.value (Unicode(4000)); the sync step now logs the exception. PATCH: bug fix; no migration.",
+  "notes": "v2.31.3: the leave approval provenance observation step (externally decided BambooHR requests) no longer fails on Azure SQL; IN lists over every decided request are chunked under the 2,100-parameter limit. PATCH: bug fix; no migration.",
   "approved_major": false
 }
