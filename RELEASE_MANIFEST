@@ -1,6 +1,6 @@
 {
-  "version": "2.31.1",
+  "version": "2.31.2",
   "classification": "patch",
-  "notes": "v2.31.1: the What's New leave approval notifications entry now applies only where the Leave Approval UI is enabled and to approvers (LEAVE_APPROVERS), so environments with the feature disabled do not announce it. PATCH: bug fix; no migration.",
+  "notes": "v2.31.2: the Team Member Leave Approval email step no longer fails on Azure SQL when notifications are enabled. Remembered unroutable request keys are stored as short digests, trimmed to fit portal_runtime_config.value (Unicode(4000)); the sync step now logs the exception. PATCH: bug fix; no migration.",
   "approved_major": false
 }

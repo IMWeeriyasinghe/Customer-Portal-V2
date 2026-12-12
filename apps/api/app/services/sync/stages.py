@@ -12,6 +12,7 @@ None of these functions commit — the orchestrator (app/services/sync/
 orchestrator.py) owns the transaction so a DRY_RUN can flush (to compute
 real counts/ids) and then roll back everything at the end.
 """
+import logging
 import re
 import uuid
 from datetime import UTC, date, datetime
@@ -50,6 +51,8 @@ from app.services.employment_lifecycle import FUTURE_STARTER, INACTIVE, PERSISTA
 # truncated page, an empty/garbage payload) than with the roster itself -
 # skip reconciliation entirely rather than mass-deactivating real people.
 RECONCILE_GUARD_RATIO = 0.5
+
+logger = logging.getLogger(__name__)
 
 
 def sync_clients_stage(db: Session, client_rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -784,7 +787,8 @@ def leave_approval_stage(db: Session, *, actor_user_id: uuid.UUID | None) -> dic
         with db.begin_nested():
             decisions = reconcile_open_decisions(db)
             notifications = queue_leave_approval_notifications(db, get_settings(), actor_user_id=actor_user_id)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
+        logger.exception("leave_approval sync stage failed")
         return {"status": "error", "error": type(exc).__name__}
     # v2.29.0: externally observed decisions (origin + idempotent audit) in
     # their own savepoint - a failure never undoes the step above.
