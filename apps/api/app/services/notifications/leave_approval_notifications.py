@@ -56,7 +56,9 @@ Turning notifications off never affects the page or write-back.
 """
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -115,7 +117,13 @@ BATCH_LIMIT = 50
 _STATUS_SENDING = NOTIFY_SENDING
 STALE_SENDING_AFTER = timedelta(minutes=15)
 SUPPRESSED_APPROVAL_NOT_POSSIBLE = "approval_not_possible"
-_UNROUTABLE_MEMORY = 500
+# v2.31.2: the remembered keys live in portal_runtime_config.value
+# (Unicode(4000)). Full "<uuid>:<64-hex version>" keys overflowed it on Azure
+# SQL (~105 chars each; 70 pending requests = ~7,350 chars) and the whole
+# leave-approval sync step failed. Keys are now 16-hex digests and the stored
+# JSON is trimmed (oldest first) to stay under the column limit.
+_UNROUTABLE_MEMORY = 200
+_RUNTIME_VALUE_MAX = 3900
 
 
 @dataclass
@@ -357,7 +365,8 @@ def _reported_keys(db: Session, settings: Settings) -> list[str]:
 
 
 def _key(request: LeaveRequest) -> str:
-    return f"{request.id}:{request.request_version or ''}"
+    raw = f"{request.id}:{request.request_version or ''}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def _new_unroutable(db: Session, settings: Settings, requests: list[LeaveRequest]) -> list[LeaveRequest]:
@@ -368,8 +377,10 @@ def _new_unroutable(db: Session, settings: Settings, requests: list[LeaveRequest
 def _remember_unroutable(db: Session, settings: Settings, requests: list[LeaveRequest]) -> None:
     if not requests:
         return
-    keys = _reported_keys(db, settings) + [_key(r) for r in requests]
-    set_runtime_config(db, CONFIG_UNROUTABLE_REPORTED, settings.environment, {"keys": keys[-_UNROUTABLE_MEMORY:]})
+    keys = list(dict.fromkeys(_reported_keys(db, settings) + [_key(r) for r in requests]))[-_UNROUTABLE_MEMORY:]
+    while keys and len(json.dumps({"keys": keys})) > _RUNTIME_VALUE_MAX:
+        keys = keys[1:]
+    set_runtime_config(db, CONFIG_UNROUTABLE_REPORTED, settings.environment, {"keys": keys})
 
 
 def _send_unroutable_digest(db: Session, settings: Settings, requests: list[LeaveRequest]) -> bool:

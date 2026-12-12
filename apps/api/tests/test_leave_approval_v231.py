@@ -687,3 +687,37 @@ def test_inbox_migration_is_idempotent_and_downgrade_refuses_with_rows():
             conn.execute(sa.text("DELETE FROM leave_approval_inbox"))
             module.downgrade()
         assert not sa.inspect(conn).has_table("leave_approval_inbox")
+
+
+# v2.31.2: the remembered unroutable keys must always fit
+# portal_runtime_config.value (Unicode(4000)); Azure SQL enforces the length.
+def test_unroutable_memory_fits_runtime_config_column(env):
+    from app.models.runtime_config import PortalRuntimeConfig
+
+    lt = env.db.query(LeaveType).one()
+    requests = [
+        LeaveRequest(
+            employee_id=env.emps["foh2"].id,
+            leave_type_id=lt.id,
+            bamboo_request_id=str(9000 + i),
+            status="requested",
+            start_date=date(2027, 5, 1),
+            end_date=date(2027, 5, 2),
+            amount=1,
+            units="days",
+            request_version="f" * 64,
+        )
+        for i in range(400)
+    ]
+    env.db.add_all(requests)
+    env.db.flush()
+    notif._remember_unroutable(env.db, env.settings, requests[:300])
+    notif._remember_unroutable(env.db, env.settings, requests[300:])
+    row = env.db.get(PortalRuntimeConfig, (notif.CONFIG_UNROUTABLE_REPORTED, env.settings.environment))
+    limit = PortalRuntimeConfig.__table__.c.value.type.length
+    assert len(row.value) <= limit
+    # The newest requests are remembered (not re-reported); repeats add nothing.
+    assert notif._new_unroutable(env.db, env.settings, requests[-50:]) == []
+    before = row.value
+    notif._remember_unroutable(env.db, env.settings, requests[-50:])
+    assert row.value == before
